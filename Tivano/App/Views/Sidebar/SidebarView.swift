@@ -17,7 +17,6 @@ struct SidebarView: View {
     var presentation: SidebarPresentation = .standard
 
     @State private var search = ""
-    @State private var hoveredSection: SidebarSection?
     @State private var renaming: ChatThread?
     @State private var renameText = ""
     /// The thread whose delete popover is open, by id: the popover's binding compares two
@@ -588,48 +587,21 @@ struct SidebarView: View {
 
     private func sectionHeader(_ section: SidebarSection, isFirstInList: Bool = false) -> some View {
         let collapsed = section == .projects ? model.settings.sidebarProjectsCollapsed : model.settings.sidebarTasksCollapsed
-        let hovering = hoveredSection == section
-        return Button {
-            withAnimation(Chrome.panelSlide) {
-                switch section {
-                case .projects: model.settings.sidebarProjectsCollapsed.toggle()
-                case .tasks: model.settings.sidebarTasksCollapsed.toggle()
+        return SidebarSectionHeader(
+            section: section,
+            collapsed: collapsed,
+            isFirstInList: isFirstInList,
+            inPopover: inPopover,
+            onToggle: {
+                withAnimation(Chrome.panelSlide) {
+                    switch section {
+                    case .projects: model.settings.sidebarProjectsCollapsed.toggle()
+                    case .tasks: model.settings.sidebarTasksCollapsed.toggle()
+                    }
                 }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(verbatim: Chrome.localized(section.title))
-                    .font(.ui(.callout, weight: .semibold))
-                    .lineLimit(1)
-                DisclosureChevron(collapsed: collapsed, hovering: hovering)
-            }
-            .foregroundStyle(Chrome.secondaryText)
-            .padding(.leading, Chrome.rowHorizontalPadding)
-            .padding(.trailing, Chrome.rowHorizontalPadding + Chrome.iconSize)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: Chrome.rowHeight)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: Chrome.localized(section.title)))
-        .accessibilityValue(Text(verbatim: Chrome.localized(collapsed ? "Collapsed" : "Expanded")))
-        .overlay(alignment: .trailing) {
-            SidebarHeaderButton(
-                symbol: "plus",
-                hitSize: Chrome.iconSize,
-                help: section == .projects ? "Add project" : "New task"
-            ) { add(to: section) }
-                .padding(.trailing, Chrome.rowHorizontalPadding - (Chrome.iconSize - SidebarHeaderLayout.glyphWidth) / 2)
-                .opacity(hovering ? 1 : 0)
-                .allowsHitTesting(hovering)
-                .animation(Chrome.hover, value: hovering)
-        }
-        .onHover { hoveredSection = $0 ? section : (hoveredSection == section ? nil : hoveredSection) }
-        .modifier(SidebarHeaderLayout(
-            // A later section's gap must exceed the 40pt rhythm of collapsed project rows,
-            // or its header reads as part of the group above.
-            topSpacing: isFirstInList ? (section == .projects && !inPopover ? 0 : 8) : 21
-        ))
+            },
+            onAdd: { add(to: section) }
+        )
     }
 
     private func add(to section: SidebarSection) {
@@ -714,13 +686,33 @@ struct SidebarView: View {
             var grouped: [UUID: [ChatThread]] = [:]
             // Heads count while they are still in the lead's panel too (see
             // `AppModel.helpers(of:)`).
-            for thread in model.threads where !thread.isArchived && (!thread.isInPanel || thread.isHydraHead) {
+            for thread in model.threadsUnobserved where !thread.isArchived && (!thread.isInPanel || thread.isHydraHead) {
                 guard let parentID = thread.parentThreadID else { continue }
                 grouped[parentID, default: []].append(thread)
             }
             // Newest first, like the threads around them (see `AppModel.helpers(of:)`).
             return grouped.mapValues { $0.sorted { $0.createdAt > $1.createdAt } }
         }
+    }
+
+    /// Same filtering and sidebar order as `AppModel.threads(in:)`, reading `threadsUnobserved`
+    /// so revision-keyed cache builders never re-subscribe `SidebarView.body` to `threadsRevision`.
+    private func unobservedThreads(in affiliation: ThreadAffiliation, candidates: [ChatThread]? = nil) -> [ChatThread] {
+        let source = candidates ?? model.threadsUnobserved.filter { $0.projectID == affiliation.projectID }
+        let shown = source.filter { $0.isStandaloneListCandidate && (affiliation != .standalone || !$0.isHelper) }
+        let shownIDs = Set(shown.map(\.id))
+        return shown
+            .filter { $0.parentThreadID.map { !shownIDs.contains($0) } ?? true }
+            .sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                switch (lhs.sortOrder, rhs.sortOrder) {
+                case let (left?, right?) where left != right: return left < right
+                // Threads created after a reorder have no place yet and stay on top.
+                case (nil, .some): return true
+                case (.some, nil): return false
+                default: return lhs.createdAt > rhs.createdAt
+                }
+            }
     }
 
     /// The two sections, built only when placements, projects or task attention change. A
@@ -730,7 +722,7 @@ struct SidebarView: View {
         let todayFocus = model.settings.sidebarActivityView
         let (tasks, taskIDs): ([ChatThread], Set<UUID>) = todayFocus
             ? ([], [])
-            : itemCache.tasks(for: placements) { model.standaloneTasks }
+            : itemCache.tasks(for: placements) { unobservedThreads(in: .standalone) }
         let parentsShowingHeads: Set<UUID> = todayFocus ? [] : model.parentsWithRunningHeads
         let attention: Set<UUID>
         if todayFocus {
@@ -754,7 +746,7 @@ struct SidebarView: View {
             if key.todayFocus {
                 let now = Date.now
                 let cutoff = Calendar.current.startOfDay(for: now)
-                let threads = model.threads.filter {
+                let threads = model.threadsUnobserved.filter {
                     !$0.isArchived && !$0.isHelper && !$0.isInPanel && $0.updatedAt >= cutoff && $0.updatedAt <= now
                 }.sorted { $0.updatedAt > $1.updatedAt }
                 var items = [SidebarItem(id: "section-today", kind: .todayHeader)]
@@ -863,11 +855,16 @@ struct SidebarView: View {
     private func projectItems(helpers: [UUID: [ChatThread]], parentsShowingHeads: Set<UUID>) -> [SidebarItem] {
         var items: [SidebarItem] = []
         let active = model.projects.filter { !$0.isShelved }
+        var byProject: [UUID: [ChatThread]] = [:]
+        for thread in model.threadsUnobserved {
+            guard let projectID = thread.projectID else { continue }
+            byProject[projectID, default: []].append(thread)
+        }
         for (index, project) in active.enumerated() {
             if index > 0 {
                 items.append(SidebarItem(id: "gap-\(project.id)", kind: .gap(Chrome.groupGap)))
             }
-            let projectThreads = model.threads(in: project)
+            let projectThreads = unobservedThreads(in: .project(project.id), candidates: byProject[project.id] ?? [])
             items.append(SidebarItem(id: "project-\(project.id)", kind: .project(project, count: projectThreads.count)))
             guard project.isExpanded, projectDrag.id == nil else { continue }
             let orderedThreads = projectThreads.filter(\.isPinned) + projectThreads.filter { !$0.isPinned }
@@ -2547,14 +2544,16 @@ private struct SidebarThreadInteraction<Label: View>: View {
             .allowsHitTesting(!showsActions)
         }
         .overlay(alignment: .trailing) {
-            // Archive lives only in the menu: a row-level button was too easy to hit by accident.
-            RowActionsButton(
-                actions: (showsActions || isMenuPresented) ? actions() : [],
-                isPresented: $isMenuPresented
-            )
-            .padding(.trailing, 6)
-            .opacity(showsActions ? 1 : 0)
-            .allowsHitTesting(showsActions)
+            if showsActions || isMenuPresented {
+                // Archive lives only in the menu: a row-level button was too easy to hit by accident.
+                RowActionsButton(
+                    actions: actions(),
+                    isPresented: $isMenuPresented
+                )
+                .padding(.trailing, 6)
+                .opacity(showsActions ? 1 : 0)
+                .allowsHitTesting(showsActions)
+            }
         }
         // The helpers under the thread fold away and come back from here, as they do from the
         // connector beside them. The button sits before the ellipsis.
@@ -2574,15 +2573,69 @@ private struct SidebarThreadInteraction<Label: View>: View {
         }
         // The pointer resting on a row usually means a click is coming: decode its history now.
         .hoverWarm(isHovering: $isHovering, onWarm: onWarm)
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(GenieAnimator.coordinateSpace)) }) { frame in
-            guard isDragged || isHovering else { return }
-            windowFrame.note(frame)
+        .background {
+            if isDragged || isHovering {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(GenieAnimator.coordinateSpace)) }) { frame in
+                        windowFrame.note(frame)
+                    }
+            }
         }
     }
 
     private var fill: Double {
         if isSelected { return 0.12 }
         return isHovering ? 0.06 : 0
+    }
+}
+
+private struct SidebarSectionHeader: View {
+    let section: SidebarSection
+    let collapsed: Bool
+    let isFirstInList: Bool
+    let inPopover: Bool
+    let onToggle: () -> Void
+    let onAdd: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 5) {
+                Text(verbatim: Chrome.localized(section.title))
+                    .font(.ui(.callout, weight: .semibold))
+                    .lineLimit(1)
+                DisclosureChevron(collapsed: collapsed, hovering: isHovering)
+            }
+            .foregroundStyle(Chrome.secondaryText)
+            .padding(.leading, Chrome.rowHorizontalPadding)
+            .padding(.trailing, Chrome.rowHorizontalPadding + Chrome.iconSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: Chrome.rowHeight)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: Chrome.localized(section.title)))
+        .accessibilityValue(Text(verbatim: Chrome.localized(collapsed ? "Collapsed" : "Expanded")))
+        .overlay(alignment: .trailing) {
+            SidebarHeaderButton(
+                symbol: "plus",
+                hitSize: Chrome.iconSize,
+                help: section == .projects ? "Add project" : "New task",
+                action: onAdd
+            )
+            .padding(.trailing, Chrome.rowHorizontalPadding - (Chrome.iconSize - SidebarHeaderLayout.glyphWidth) / 2)
+            .opacity(isHovering ? 1 : 0)
+            .allowsHitTesting(isHovering)
+            .animation(Chrome.hover, value: isHovering)
+        }
+        .onHover { isHovering = $0 }
+        .modifier(SidebarHeaderLayout(
+            // A later section's gap must exceed the 40pt rhythm of collapsed project rows,
+            // or its header reads as part of the group above.
+            topSpacing: isFirstInList ? (section == .projects && !inPopover ? 0 : 8) : 21
+        ))
     }
 }
 

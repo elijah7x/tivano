@@ -13,9 +13,12 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from xcodegen_generate import (
     KNOWN_REGIONS_RE,
+    PINNED_LAST_UPGRADE_CHECK,
     pbxproj_known_regions,
+    pbxproj_last_upgrade_check,
     project_known_regions,
     rewrite_known_regions,
+    rewrite_last_upgrade_check,
 )
 
 PROJECT_YML = ROOT / 'project.yml'
@@ -106,6 +109,38 @@ def main():
                 'rewrite_known_regions did not raise ValueError when knownRegions block is missing'
             )
 
+    try:
+        pbx_upgrade_check = pbxproj_last_upgrade_check(pbxproj_text)
+    except ValueError as error:
+        failures.append(f'project.pbxproj: {error}')
+    else:
+        if pbx_upgrade_check != PINNED_LAST_UPGRADE_CHECK:
+            failures.append(
+                f'LastUpgradeCheck mismatch: expected {PINNED_LAST_UPGRADE_CHECK!r}, '
+                f'project.pbxproj has {pbx_upgrade_check!r}'
+            )
+
+    expected_upgrade_line = '\t\t\t\tLastUpgradeCheck = 1600;\n'
+    for sample in (
+        '\t\t\t\tLastUpgradeCheck = 1430;\n',
+        '\t\t\t\tLastUpgradeCheck = 2600;\n',
+    ):
+        rewritten_upgrade = rewrite_last_upgrade_check(sample)
+        if rewritten_upgrade != expected_upgrade_line:
+            failures.append(
+                f'rewrite_last_upgrade_check on {sample!r} produced '
+                f'{rewritten_upgrade!r}, expected {expected_upgrade_line!r}'
+            )
+
+    try:
+        rewrite_last_upgrade_check('\t\t\t\tBuildIndependentTargetsInParallel = YES;\n')
+    except ValueError:
+        pass
+    else:
+        failures.append(
+            'rewrite_last_upgrade_check did not raise ValueError when LastUpgradeCheck is missing'
+        )
+
     if failures:
         for failure in failures:
             print(f'FAIL: {failure}', file=sys.stderr)
@@ -113,7 +148,7 @@ def main():
 
     print(
         f'PASS: knownRegions match across project.yml, project.pbxproj, and Localizable.xcstrings '
-        f'({len(yml_regions)} regions).'
+        f'({len(yml_regions)} regions) and LastUpgradeCheck is pinned to {PINNED_LAST_UPGRADE_CHECK}.'
     )
     return 0
 

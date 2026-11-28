@@ -280,7 +280,6 @@ enum WindowChrome {
             button.translatesAutoresizingMaskIntoConstraints = true
         }
         window.standardWindowButton(.closeButton)?.superview?.needsLayout = true
-        window.standardWindowButton(.closeButton)?.superview?.layoutSubtreeIfNeeded()
     }
 
     /// Pins the native buttons with constraints, since the title bar's own layout pass resets
@@ -346,7 +345,7 @@ enum WindowChrome {
         guard changed else { return }
         // Never animated mid-resize: a fresh group every frame is what lagged the buttons.
         guard animated, !window.inLiveResize else {
-            titlebar.layoutSubtreeIfNeeded()
+            titlebar.needsLayout = true
             return
         }
         // The same run as Chrome.panelSlide, so the buttons and the chrome row that makes

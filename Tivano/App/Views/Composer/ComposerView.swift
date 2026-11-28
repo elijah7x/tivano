@@ -549,12 +549,16 @@ struct ComposerView: View {
             if suggestions.isVisible { suggestions = SuggestionState() }
             return
         }
+        let scan = controller.mentionScan(upToModelOffset: cursor)
+        guard !scan.endsAtCursor else {
+            if suggestions.isVisible { suggestions = SuggestionState() }
+            return
+        }
+        let floor = max(0, scan.lastMentionEnd)
         var start = cursor
-        while start > 0 {
+        while start > floor {
             let character = text.character(at: start - 1)
             if character == 0x20 || character == 0x0A || character == 0x09 { break }
-            // A chip ends the word too: what is typed right after it is a word of its own.
-            if controller.mentionEnds(atModelOffset: start) { break }
             start -= 1
         }
         let range = NSRange(location: start, length: cursor - start)
@@ -562,10 +566,6 @@ struct ComposerView: View {
         var kind = SuggestionState.Kind.file
         var items: [Suggestion] = []
         if word.hasPrefix("@") {
-            guard !controller.mentionEnds(atModelOffset: cursor) else {
-                if suggestions.isVisible { suggestions = SuggestionState() }
-                return
-            }
             let paths = await fileIndex.search(String(word.dropFirst()), limit: 20)
             // The caret moved on while the index was searched: the newer keystroke's refresh
             // is under way, and this answer is for a word that is gone.
@@ -1443,7 +1443,15 @@ final class FileIndex {
         var isASCII: Bool
     }
 
-    @ObservationIgnored private var entries: [Entry] = []
+    nonisolated private struct Snapshot: Sendable {
+        var entries: [Entry]
+        var topLevelFolders: [String]
+        var topFiles: [String]
+
+        static let empty = Snapshot(entries: [], topLevelFolders: [], topFiles: [])
+    }
+
+    @ObservationIgnored private var snapshot = Snapshot.empty
     @ObservationIgnored private var directory: String?
     @ObservationIgnored private var builtAt: Date?
     @ObservationIgnored private var generation = 0
@@ -1451,19 +1459,41 @@ final class FileIndex {
     /// Built indexes per directory, shared by every composer, so switching threads in a project
     /// never lists and lowercases its files again. A stale index is served and rebuilt behind it.
     /// A composer that finds its directory already building joins that build rather than
-    /// waiting on nothing; two builds run at most, and two indexes are kept.
-    private static var built = RecentCache<String, (entries: [Entry], builtAt: Date)>(limit: 12)
-    private static var building: [String: Task<[Entry], Never>] = [:]
+    /// waiting on nothing; two builds run at most, bounded by count and estimated memory cost.
+    private static let builtCacheLimit = 4
+    private static let builtCacheCostLimit = 32 * 1024 * 1024
+    private nonisolated static let bareSuggestionCap = 64
+    private static var built = makeBuiltCache()
+    private static var building: [String: Task<Snapshot, Never>] = [:]
+    private static var memoryPressureObserver: (any NSObjectProtocol)?
     private static let freshness: TimeInterval = 60
+
+    private static func makeBuiltCache() -> RecentCache<String, (snapshot: Snapshot, builtAt: Date)> {
+        RecentCache(limit: builtCacheLimit, costLimit: builtCacheCostLimit)
+    }
+
+    private static func armMemoryPressureIfNeeded() {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                built = makeBuiltCache()
+            }
+        }
+    }
 
     func reset() {
         generation &+= 1
         directory = nil
-        entries = []
+        snapshot = .empty
         builtAt = nil
     }
 
     func prepare(_ directory: String) async {
+        Self.armMemoryPressureIfNeeded()
         guard !Task.isCancelled else { return }
         if self.directory != directory {
             reset()
@@ -1473,13 +1503,13 @@ final class FileIndex {
         let generation = generation
         while !Task.isCancelled, self.generation == generation, self.directory == directory {
             if let cached = Self.built.value(for: directory) {
-                entries = cached.entries
+                snapshot = cached.snapshot
                 builtAt = cached.builtAt
                 guard Date.now.timeIntervalSince(cached.builtAt) > Self.freshness else { return }
             } else {
-                entries = []
+                snapshot = .empty
             }
-            let task: Task<[Entry], Never>
+            let task: Task<Snapshot, Never>
             if let pending = Self.building[directory] {
                 task = pending
             } else if Self.building.count >= 2, let pending = Self.building.values.first {
@@ -1488,7 +1518,7 @@ final class FileIndex {
             } else {
                 task = Task {
                     let fresh = await Self.build(directory)
-                    Self.built.insert((fresh, .now), for: directory)
+                    Self.built.insert((fresh, .now), for: directory, cost: max(64, fresh.entries.count * 96))
                     Self.building.removeValue(forKey: directory)
                     return fresh
                 }
@@ -1496,14 +1526,14 @@ final class FileIndex {
             }
             let fresh = await task.value
             guard !Task.isCancelled, self.generation == generation, self.directory == directory else { return }
-            entries = fresh
+            snapshot = fresh
             builtAt = Self.built.value(for: directory)?.builtAt ?? .now
             return
         }
     }
 
     @concurrent
-    private nonisolated static func build(_ directory: String) async -> [Entry] {
+    private nonisolated static func build(_ directory: String) async -> Snapshot {
         let files = await list(directory)
         var directories: Set<String> = []
         for file in files {
@@ -1535,7 +1565,23 @@ final class FileIndex {
                 isASCII: lowercased.utf8.allSatisfy { $0 < 128 }
             )
         }
-        return dirEntries + fileEntries
+        let topLevelFolders = Array(
+            dirEntries.lazy
+                .filter { $0.path.hasSuffix("/") && !$0.path.dropLast().contains("/") }
+                .prefix(bareSuggestionCap)
+                .map(\.path)
+        )
+        let topFiles = Array(
+            fileEntries.lazy
+                .filter { !$0.path.hasSuffix("/") }
+                .prefix(bareSuggestionCap)
+                .map(\.path)
+        )
+        return Snapshot(
+            entries: dirEntries + fileEntries,
+            topLevelFolders: topLevelFolders,
+            topFiles: topFiles
+        )
     }
 
     /// The best matches for a query. Scored off the main actor: the index holds up to
@@ -1549,13 +1595,20 @@ final class FileIndex {
         guard !Task.isCancelled, self.generation == generation, self.directory == directory else { return [] }
         let needle = query.lowercased()
         guard !needle.isEmpty else {
+            guard limit > 0 else { return [] }
             // A bare `@` lists some top-level folders and then files, so a project with many
             // folders still shows files (folders come first in the index).
-            let folders = entries.lazy.filter { $0.path.hasSuffix("/") && !$0.path.dropLast().contains("/") }.prefix(limit / 2).map(\.path)
-            let files = entries.lazy.filter { !$0.path.hasSuffix("/") }.prefix(limit - folders.count).map(\.path)
+            let folderCap = limit / 2
+            if limit <= Self.bareSuggestionCap {
+                let folders = snapshot.topLevelFolders.prefix(folderCap)
+                let files = snapshot.topFiles.prefix(limit - folders.count)
+                return Array(folders) + Array(files)
+            }
+            let folders = snapshot.entries.lazy.filter { $0.path.hasSuffix("/") && !$0.path.dropLast().contains("/") }.prefix(folderCap).map(\.path)
+            let files = snapshot.entries.lazy.filter { !$0.path.hasSuffix("/") }.prefix(limit - folders.count).map(\.path)
             return Array(folders) + Array(files)
         }
-        let matches = await Self.search(needle, in: entries, limit: limit)
+        let matches = await Self.search(needle, in: snapshot.entries, limit: limit)
         guard !Task.isCancelled, self.generation == generation, self.directory == directory else { return [] }
         return matches
     }

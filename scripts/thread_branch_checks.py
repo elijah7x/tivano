@@ -387,31 +387,37 @@ func testFirstMiddleLast() throws {
 }
 
 func requireSlice(_ doc: ThreadDocument, at point: ThreadBranchPoint, _ label: String) throws -> ThreadBranchSlice {
+    try require(ThreadBranch.canSlice(doc, at: point), "\(label): expected canSlice == true")
     guard let sliced = ThreadBranch.slice(doc, at: point) else {
         throw CheckFailure("\(label): expected non-nil slice")
     }
     return sliced
 }
 
+func requireNoSlice(_ doc: ThreadDocument, at point: ThreadBranchPoint, _ label: String) throws {
+    try require(ThreadBranch.slice(doc, at: point) == nil, "\(label): expected nil slice")
+    try require(!ThreadBranch.canSlice(doc, at: point), "\(label): expected canSlice == false")
+}
+
 func testUnknownAndInvalidStates() throws {
     let (base, turns) = makeThreeTurnDocument()
     let unknown = UUID()
-    try require(ThreadBranch.slice(base, at: .before(turnID: unknown)) == nil, "unknown id .before must be nil")
-    try require(ThreadBranch.slice(base, at: .through(turnID: unknown)) == nil, "unknown id .through must be nil")
+    try requireNoSlice(base, at: .before(turnID: unknown), "unknown id .before")
+    try requireNoSlice(base, at: .through(turnID: unknown), "unknown id .through")
 
     let empty = ThreadDocument(threadID: UUID())
-    try require(ThreadBranch.slice(empty, at: .before(turnID: unknown)) == nil, "empty doc .before must be nil")
-    try require(ThreadBranch.slice(empty, at: .through(turnID: unknown)) == nil, "empty doc .through must be nil")
+    try requireNoSlice(empty, at: .before(turnID: unknown), "empty doc .before")
+    try requireNoSlice(empty, at: .through(turnID: unknown), "empty doc .through")
 
     // Running target turn
     var runningTarget = base
     runningTarget.turns[1].status = .running
-    try require(ThreadBranch.slice(runningTarget, at: .before(turnID: turns[1])) == nil, "running target .before must be nil")
-    try require(ThreadBranch.slice(runningTarget, at: .through(turnID: turns[1])) == nil, "running target .through must be nil")
+    try requireNoSlice(runningTarget, at: .before(turnID: turns[1]), "running target .before")
+    try requireNoSlice(runningTarget, at: .through(turnID: turns[1]), "running target .through")
 
     // Running earlier kept turn
-    try require(ThreadBranch.slice(runningTarget, at: .before(turnID: turns[2])) == nil, "running earlier turn .before must be nil")
-    try require(ThreadBranch.slice(runningTarget, at: .through(turnID: turns[2])) == nil, "running earlier turn .through must be nil")
+    try requireNoSlice(runningTarget, at: .before(turnID: turns[2]), "running earlier turn .before")
+    try requireNoSlice(runningTarget, at: .through(turnID: turns[2]), "running earlier turn .through")
 
     // Running later unkept turn should not block slicing an earlier completed turn
     let beforeRunning = try requireSlice(runningTarget, at: .through(turnID: turns[0]), "completed before later running turn")
@@ -421,10 +427,10 @@ func testUnknownAndInvalidStates() throws {
     var streamingAssistant = base
     let a1Index = streamingAssistant.items.firstIndex { $0.id == "a1" }!
     streamingAssistant.items[a1Index].content = .assistant(AssistantMessage(text: "partial", isStreaming: true))
-    try require(ThreadBranch.slice(streamingAssistant, at: .before(turnID: turns[1])) == nil, "streaming assistant on target .before must be nil")
-    try require(ThreadBranch.slice(streamingAssistant, at: .through(turnID: turns[1])) == nil, "streaming assistant on target .through must be nil")
-    try require(ThreadBranch.slice(streamingAssistant, at: .before(turnID: turns[2])) == nil, "streaming assistant on earlier turn .before must be nil")
-    try require(ThreadBranch.slice(streamingAssistant, at: .through(turnID: turns[2])) == nil, "streaming assistant on earlier turn .through must be nil")
+    try requireNoSlice(streamingAssistant, at: .before(turnID: turns[1]), "streaming assistant on target .before")
+    try requireNoSlice(streamingAssistant, at: .through(turnID: turns[1]), "streaming assistant on target .through")
+    try requireNoSlice(streamingAssistant, at: .before(turnID: turns[2]), "streaming assistant on earlier turn .before")
+    try requireNoSlice(streamingAssistant, at: .through(turnID: turns[2]), "streaming assistant on earlier turn .through")
     let beforeStream = try requireSlice(streamingAssistant, at: .through(turnID: turns[0]), "completed before later streaming assistant")
     try assertConsistent(beforeStream, original: streamingAssistant, expectedTurns: Array(streamingAssistant.turns.prefix(1)), expectedDraft: nil, label: "completed before later streaming assistant")
 
@@ -432,10 +438,10 @@ func testUnknownAndInvalidStates() throws {
     var streamingReasoning = base
     let r0Index = streamingReasoning.items.firstIndex { $0.id == "r0" }!
     streamingReasoning.items[r0Index].content = .reasoning(ReasoningBlock(text: "thinking...", isStreaming: true))
-    try require(ThreadBranch.slice(streamingReasoning, at: .before(turnID: turns[0])) == nil, "streaming reasoning on target .before must be nil")
-    try require(ThreadBranch.slice(streamingReasoning, at: .through(turnID: turns[0])) == nil, "streaming reasoning on target .through must be nil")
-    try require(ThreadBranch.slice(streamingReasoning, at: .before(turnID: turns[1])) == nil, "streaming reasoning on earlier turn .before must be nil")
-    try require(ThreadBranch.slice(streamingReasoning, at: .through(turnID: turns[1])) == nil, "streaming reasoning on earlier turn .through must be nil")
+    try requireNoSlice(streamingReasoning, at: .before(turnID: turns[0]), "streaming reasoning on target .before")
+    try requireNoSlice(streamingReasoning, at: .through(turnID: turns[0]), "streaming reasoning on target .through")
+    try requireNoSlice(streamingReasoning, at: .before(turnID: turns[1]), "streaming reasoning on earlier turn .before")
+    try requireNoSlice(streamingReasoning, at: .through(turnID: turns[1]), "streaming reasoning on earlier turn .through")
 
     print("PASS unknown id, running turns, streaming assistant/reasoning items")
 }
@@ -609,8 +615,8 @@ func testRandomizedStress(iterations: Int = 2_000) throws {
 
         // Unknown turn always yields nil.
         let unknownID = rng.uuid()
-        try require(ThreadBranch.slice(doc, at: .before(turnID: unknownID)) == nil, "stress[\(iteration)]: unknown .before")
-        try require(ThreadBranch.slice(doc, at: .through(turnID: unknownID)) == nil, "stress[\(iteration)]: unknown .through")
+        try requireNoSlice(doc, at: .before(turnID: unknownID), "stress[\(iteration)]: unknown .before")
+        try requireNoSlice(doc, at: .through(turnID: unknownID), "stress[\(iteration)]: unknown .through")
 
         guard turnCount > 0 else { continue }
         let targetIndex = rng.int(in: 0...(turnCount - 1))
@@ -624,6 +630,8 @@ func testRandomizedStress(iterations: Int = 2_000) throws {
             let point: ThreadBranchPoint = modeIsBefore ? .before(turnID: targetID) : .through(turnID: targetID)
             let label = "stress[\(iteration)] target=\(targetIndex)/\(turnCount) mode=\(modeIsBefore ? "before" : "through")"
             let result = ThreadBranch.slice(doc, at: point)
+            let canSlice = ThreadBranch.canSlice(doc, at: point)
+            try require(canSlice == (result != nil), "\(label): canSlice (\(canSlice)) disagreed with slice != nil (\(result != nil))")
             if blocked {
                 try require(result == nil, "\(label): expected nil for running/streaming prefix")
                 rejectedSlices += 1
@@ -690,6 +698,7 @@ def main() -> int:
         "enum ThreadBranchFailure",
         "struct ThreadBranchSlice",
         "enum ThreadBranch",
+        "static func canSlice(",
         "static func slice(",
     ):
         if marker not in branch_text:

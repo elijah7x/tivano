@@ -32,6 +32,7 @@
 5. **环境干扰会让整轮数据作废。** 已知的有：锁屏（`CGSSessionScreenIsLocked`）、Stage Manager 把窗口挪走导致点击落到 Release、测量期间有 `xcodebuild` 在跑、App Nap、`sample` 自身扰动计时。Instruments `--launch` 下部分探针参数不生效，要直接启动后 `--attach`。
 6. **静态审计会高估，也会错判。** 10-11 大审计经复核撤回了多条缺陷判断；10-18 的“后台 delta 扇出到侧栏”假说查下来不成立（高频 delta 不触发 `threadsRevision`）。审计结论要么实测，要么标明未验证。
 7. **整机性能开关不能当实验变量。** 旧 Performance Mode 一次改动背景、玻璃和多处动画，还会持久改写 `clearerBackdrop`，用它做 A/B 无法归因。
+8. **复现里的 0 只有在对照组先复现出现场签名时才算证据。** 11-28 前两阶段 `CursorRepro` / `FoldReplyRepro` 全程 `reentrantly = 0`，负对照里重入也是 0，同期现场仍约每进程每天 50 条；第三阶段的夹具先让对照组产生 8 条同签名故障，再看修复后归零。
 
 ## 2. 热区地图
 
@@ -41,8 +42,8 @@
 | --- | --- | --- | --- | --- | --- |
 | 时间线滚动与跟随 | 极高（约 20 轮） | `App/Views/Chat/ThreadTimeline.swift`（约 21 个性能提交） | 从 SwiftUI 几何回调推断读者意图；re-pin 阈值反复调整 | `timeline_performance_checks`，`--timeline-stress`，`--held-drag` | 近期刚调过，动之前先读守护检查 |
 | 历史上翻加载 | 高（11-11 至 11-16 四个提交） | `ThreadTimeline.swift`（`loadEarlier`、`HistoryAnchorMath`、`ScrollViewProbe`） | 新页增高与滚动补偿不在同一拍 | `timeline_performance_checks`，`--history-scroll`，`--history-flick` | 已收敛到同拍同步补位 |
-| 流式渲染（Markdown、淡入、选择） | 高（约 10 轮） | `UI/Markdown/MarkdownView.swift`、`StreamVeil.swift`、`LinkParagraphView.swift`、`ProseRunView.swift` | 每个 token 对整段做全量工作 | `ui_audit_checks`，`markdown_typography_checks`，`selection_redraw_checks` | 主要热点已修；新增渲染路径要重新检查 |
-| 切会话与冷打开 | 中高 | `RootView.swift`、`ThreadTimeline.swift`（`TimelineWindow`）、`AppModel.swift` | 首帧构建块数、焦点链遍历、整段重建 | `first_send_checks`；`SwitchLatency` 打点（Dev 与 Preview） | 没有自动化延迟回归检查 |
+| 流式渲染（Markdown、淡入、选择） | 高（约 10 轮） | `UI/Markdown/MarkdownView.swift`、`StreamVeil.swift`、`LinkParagraphView.swift`、`ProseRunView.swift` | 每个 token 对整段做全量工作；Representable 测量与更新时序错位 | `ui_audit_checks`，`markdown_typography_checks`，`selection_redraw_checks`，`text_height_heal_checks` | 主要热点已修；新增渲染路径要重新检查 |
+| 切会话与冷打开 | 中高 | `RootView.swift`、`ThreadTimeline.swift`（`TimelineWindow`）、`AppModel.swift` | 首帧构建块数、焦点链遍历、整段重建 | `first_send_checks`、`switch_latency_checks`；`SwitchLatency` 打点（全版本） | 没有自动化延迟回归检查 |
 | 隐藏/遮盖列与后台空转 | 高（打地鼠式） | `RootView.swift`、`ChatView.swift`、各动画视图、`RenderBudget.swift` | 每个新动画或轮询功能都带来一份空转成本 | `weather_window_checks`（仅 Weather） | 新功能最容易在这里回归（§6） |
 | 设置页 | 中高 | `App/Views/Settings/*` | 大页面整体构建、窗口级动画、长列表 | 无（`SettingsInteractionProbe` 已退役） | 页面构建 30–130 ms 未解决 |
 | 侧栏 | 中 | `App/Views/Sidebar/SidebarView.swift` | 悬停与未读重建整列表、O(N) 扫描 | 无 | 数百会话规模从未测过 |
@@ -155,6 +156,8 @@
 | 跨版本共享库：每秒轮询加主线程三方合并 | 一天后整体删除 | 后来版本库分离，这套机制不再需要 | `8312cb913` → `172225aeb` |
 | Claude/Codex CLI 每 12 小时后台静默更新 | 撤回，只读检查版本 | 后台开销和不可控的副作用 | CHANGELOG 1.1.0 |
 | 滚动预加载被评为“高影响” | A/B 落在噪声内，评分已下调 | 静态判断高估 | 10-24 记录 |
+| `AnchoredPopover.show()` 改用 `host.view.fittingSize` 省临时 `NSHostingView` | 单次省约 0.3 ms，已撤回 | `host.sizingOptions = []` 关闭固有尺寸桥接，`fittingSize` 返回 `0×0` 并回退到 `300×200` 截断固定弹窗 | `regression-audit-2026-11-28.md` |
+| 聊天浮动面板统一注入 `isOnGlassPanel = true` | no-go | 把面板内胶囊与按钮的毛玻璃降级为平面半透明填充，改变外观 | `regression-audit-2026-11-28.md` |
 
 **Performance Mode 已按 owner 决定移除（3.0）。** 老设置在启动时迁移为 Texture 主题；不要把它当作性能手段恢复，性能改动应作用于默认外观本身。旧键只剩 `AppSettings` 的迁移读取；侧栏放大和设置图标栏阴影的遗留读取已在 11-17 清除。
 
@@ -169,6 +172,7 @@
 5. **布局过程中重绘导致中止。** 先给单个视图加保护，崩溃挪到下面的滚动视图；最后泛化成 `DCDisplayCycleGuardedWindow`，捕获后推迟到下一轮执行。它能挡住崩溃，也可能掩盖布局循环。排查卡顿时要看它的 `os_log`（`dev.tivano.Tivano` / `window`）有没有风暴。
 6. **Watchdog 干扰自己。** `/usr/bin/sample` 自身的开销被算进下一次卡顿，后来限制为每分钟最多一份报告并重置 CPU 基线。各类超时被反复收窄（Hydra 等待用户、agy 30 分钟），每加一种新的长任务，都要检查 watchdog 的豁免条件。
 7. **Hydra 队列与自旋。** 1.7.2 快照自旋、2.2.6 放回队列死循环、2.2.12 泄漏的 0.1 秒检查。共同形态是“入队 → 立即同步出队 → 启动 → 条件不满足再入队”。新增队列或重试逻辑时，确认不满足条件时出队一侧会停下来等，而不是马上重试。
+8. **空白回复与嵌套宿主重入。** 自 2.x 起反复修了近 10 轮，多数轮次是去掉一个同步强制布局的触发点或加 0 高自愈兜底；结构性切口是让承载聊天列的 `ThreadColumns` 自报尺寸，窗口布局不再下探进聊天列；今后任何把 SwiftUI 宿主作为子视图的 Representable 都必须实现 `sizeThatFits`（`host_nesting_checks` 守护）；现场仍有重入时，先看 `host-nesting` 哨兵记录的调用栈，不要再加兜底。11-28 第四阶段找到真正的触发者是渲染中新建文字视图关闭编辑引发的输入法同步嵌套事件循环，凡在 SwiftUI 渲染路径里可能转出嵌套事件循环的调用（输入法同步、模态、同步 XPC 等）都要移出渲染。3.0.37 只延后了关闭编辑，首次写入文字时视图仍可编辑，触发换成了文字写入后的选区调整；第五阶段让只读文字视图始终无输入上下文、输入框仅在第一响应者时持有，`host_nesting_checks` 要求每个 NSTextView 子类声明 `inputContext`。
 
 ## 6. 例行检查清单
 
@@ -198,12 +202,11 @@
 
 - **整库 JSON 编码**：忙碌时约每 4 秒序列化整个库，开销随 Hydra 任务数增长，从未在真实库上测过（`audit-2026-10-28-core-data.md`）。
 - **`snapshotForSave`** 仍会遍历全部条目来构建 head 和脏轮列表，只有位置分配做了缓存；`writeThreadSynchronously` 仍在主线程的若干路径上调用（`AppModel.swift`、`ThreadRuntime.swift`）。
-- **侧栏**：`DetailView` 的运行集合仍是 O(N) 扫描（attention 集合与 `MinuteClock` 已在 11-25 处理）。
 - **设置页构建**：切页冷启动 30–130 ms，Providers 页最重。General 页剖析结论是：外观不变的前提下最多再省 10–20 ms（系统开关约 2 ms/个）。
 - **文件图标和附件预览**的同步小读盘（`FileIcons.icon`、`AttachmentPreview`）。
-- **Markdown 预热优先级**：先取前 96 条再过滤已缓存的，较新的可见消息可能错过预热。
 - **`WindowChrome.fitTitlebar`** 可能自我重入，只是理论候选，从未证实。
-- **每次 shell 命令后对整个仓库做 git 扫描**：11-15 瘦身审计列为三大运行时机会之一，之后有没有处理，未查到记录。
+
+> 注：此前列出的三项已解决并移出——`DetailView` 运行集合 O(N) 扫描（已移除，attention 集合与 `MinuteClock` 亦于 3.0.23-dev 增量/暂停化）、Markdown 96 条预热顺序问题（已于 3.0.23-dev 修正）、每次 shell 命令后全仓库 git 扫描（已于 preview.26 改为 `WorkingTreeWatch` FSEvents 屏障 + 增量 pathspec）。
 
 ### 从没系统做过的方向
 
@@ -229,8 +232,14 @@
 | `runtime_audit_checks` | fast | 发送、中断竞态，32 MB 载荷，MCP 取消 |
 | `background_task_checks` | fast | Claude 后台任务期间不关闭会话 |
 | `binding_removal_checks` | fast | 拒绝 `ForEach($...)` |
-| `ui_audit_checks` | gui | 解码、解析、FileIndex 的过期结果丢弃与按键合并 |
+| `ui_audit_checks` | gui | 解码、解析、FileIndex 的过期结果丢弃与按键合并、`AnchoredPopover` 惰性初始化与理想尺寸测量不变量 |
 | `selection_redraw_checks` | gui | 选择重绘的脏区范围 |
+| `text_height_heal_checks` | gui | `LinkTextView` 与 `ProseTextLayout` 纯 SwiftUI 行高主权、Representable 同步测量与有限宽约束、`ProseRunView` 免环境宽度击穿与 `fixAttributes` 归一化、`StreamVeil` 显隐、`TextDisplayAudit` 视口/透明度提前退出及跨层零高裁剪不变量、`SpinnerLayerView` 异步失效与非动画标题栏无同步强制布局、嵌套宿主零重入 |
+| `host_nesting_checks` | fast | 把 SwiftUI 宿主作为子视图的 Representable 必须实现 `sizeThatFits`；`isEditable = false` 必须延后到主队列，`LinkTextView` 在此之前暂存选择开关；每个 `NSTextView` 子类必须声明 `override var inputContext`（`LinkTextView` 为 `nil`，`ComposerNSTextView` 仅在第一响应者时返回 `super.inputContext`） |
+| `switch_latency_checks` | fast | `SwitchLatency.start()` 全版本运行（无 Dev/Preview 门控）；`showsTitles` 仅在 Dev/Preview 打开，`label` 及所有接收标题的函数均声明 `@autoclosure`；调用点 `SwitchLatency.note` 仅传无内容文本、`noteSwitch`/`noteColumn`/`notePrebuilt`/`beginAction` 必须带 `title:` 标签，`.public` 日志插值不含 `title` |
+| `python_compat_checks` | fast | 每个 `scripts/*.py` 须能按 Python 3.9 语法解析，且未启用 `from __future__ import annotations` 时签名与模块级注解不得用 `X \| Y`：构建机用系统 Python 3.9 跑检查，新版 Python 下通过的写法会让检查在导入时就失败 |
+| `host_nesting_harness_checks` | gui（不可见） | 聊天列渲染中途发生窗口布局时不下探进聊天列：对照组复现重入故障，生产实现零故障且框架不变；生产哨兵记录可符号化到触发调用 |
+| `input_context_sync_checks` | gui（不可见） | 离屏且不激活应用，编入生产 `inputContext` / `isSelectable` / `isEditable` / `pendingSelectable` 声明：普通可编辑对照组先复现输入法同步，生产实现在渲染期文本写入、选区调整、选择开关与挂入窗口均零次同步，且输入框仅在第一响应者时持有输入上下文 |
 | `runtime_storage_checks` | slow | HangWatchdog 报告保留与诊断清理 |
 | `data_safety_audit_checks` | slow | 保存规模、缺失轮次拒绝 |
 
@@ -253,9 +262,10 @@ slow 和 gui 检查在构建主机上跑（`docs/operations/build-host-ci.md`）
 ### 运行时自带的仪表
 
 - `HangWatchdog`：主队列 4 秒无响应，或主线程 CPU 持续 ≥90% 达 8 秒（活锁），触发 `sample`，报告写入 `~/Library/Logs/<库名>/hang-*.txt`。用户报卡顿时先要这份报告。
-- `SwitchLatency`（Dev 与 Preview）：切会话和归档时的 signpost 和阻塞时长；归档另记 `archive steps:` 各步耗时，列构建记 `column …: cached/recycled/made`。
+- `SwitchLatency`（全版本，含 Release）：切会话和归档时的 signpost 与阻塞探针；Dev 与 Preview 下 `<label>` 显示标题，Release 下输出 `chat-xxxxxxxx` 标识而不记录会话标题。汇总行格式为 `switch to <label>: blocked N ms, busy M ms in 1 s; column <branch> <ms> ms; target running yes|no; running chats n; stack rebuilds k(reasons, rows max R)`；列准备与后台预建记 `column <label>: cached|recycled|made in <ms> ms`、`prebuilt <label> in <ms> ms`，归档另记 `archive steps:` 各步耗时。用 `log show --last 1d --predicate 'subsystem == "dev.tivano.Tivano" && category == "switch"'` 查看。
 - `DCDisplayCycleGuardedWindow` 的 `os_log` 风暴记录。
 - `MemoryPressure`：系统内存压力时释放隐藏列、闲置会话和缓存。
+- `HostNestingSentinel`：窗口在聊天列布局中途为 `ThreadColumns` 窗格求尺寸时（原故障点），以 fault 级记入 `host-nesting` 分类（每个布局周期一次，前 3 次带完整调用栈，每进程最多记录 40 次），用 `/usr/bin/log show --predicate 'category == "host-nesting"'` 查看。
 
 ### 测量协议要点
 
@@ -308,6 +318,13 @@ slow 和 gui 检查在构建主机上跑（`docs/operations/build-host-ci.md`）
 | 11-17 | preview.43 | 归档、切换、隐藏列 | 预建列在满员时先腾出最旧的已访问列（原先插到队首又从队首裁掉，刚建好就丢）；归档线程的列释放名额；预建等历史加载完再建；`chatColumnIsShown` 环境值改为每列一个 `ChatColumnVisibility` 对象，大视图 body 不再读显隐；去掉隐藏列的 `.disabled`；从未显示过的预建列在后台稳定首次布局不再标记“显示时整栈重测” | 本机隔离实例、200 会话合成库、⇧⌘⌫ 每轮 12 次交替 A/B：选中邻居后主线程阻塞 182–234 → 49 ms，之后 1 s 忙碌约 300 → 103 ms，命中预建列 2/12 → 12/12；按键到行开始消失 ~18 → ~14 ms。消融：只关环境值翻转 195 → 42 ms，`.disabled` 或 `WindowLiveResize` 单独关几乎无变化 | [archive-switch-hidden-columns.md](archive-switch-hidden-columns.md)；`private-artifacts/archive-latency-thor-1117` |
 | 11-24 | 3.0.19-dev | 流式、文字显示 | `LinkTextView` frame 主权收归 SwiftUI（关 `isVerticallyResizable` / `widthTracksTextView` / `backgroundLayoutEnabled`），容器宽只在 `setContainerWidth` 一处写入；有限宽在显示栈测并在绘制/命中/真实改宽/核对前还原，无限宽走每视图 `TextHeightMeasurer`；删定时自愈改为事件驱动 `reconcileDisplay`（最多 2 次复核）加 Release `TextDisplayAudit` | `-O` 独立线束 A/B（基线 `6a696b4f5`）：拖动改宽 −0.1%，核对不一致 0/20430；流式追加 −1.0%；整栈重测 −3.5%；FoldReplyRepro 9 场景与 27 轮 0 高度注入全恢复 | [text-display-structure.md](text-display-structure.md)；`private-artifacts/blank-hunt/bench/text_display_bench.py` |
 | 11-25 | `tivano/4062f22c`（基于 3.0.22-dev） | 全局：死代码、启动、流式、主线程 IO、编译 | 删 TokenLedger；启动同步活后移；流式原地追加；Pi/Omp 合并；Git/MCP/账户 IO 移出主线程；时间线、侧栏增量缓存；拆类型检查热点 | Thor `--subagent-panel-loop` A/B：大块流式 CPU −10%，其余 −2~−6%；干净编译慢约 6%（未达成）；冷启动未测 | [audit-2026-11-25-sweep.md](audit-2026-11-25-sweep.md)；`private-artifacts/perf-audit-ab-261125T132145` |
+| 11-27 | `fix/blank-reply-root-v2`（基于 3.0.28-dev） | 流式、文字显示、时间线 | 三个 `NSViewRepresentable` 抽出幂等 `syncContent` 在 `makeNSView` / `sizeThatFits` / `updateNSView` 同步最新文本；`@State layoutRevision` 经 `onInvalidateLayout` 闭环失效并支持 0 宽宿主回退；`LinkTextVeil` 显隐守卫；`TextDisplayAudit` 补 `zero_height`、视口裁剪与有界延迟上报；`TimelineBlockCache.buildTail` 稳定前缀防御 | Thor `-O -wmo` A/B（对比 `3.0.28-dev` / `3.0.15`）：拖动改宽 +0.8% / −0.2%（0/20430 不一致），流式追加 +0.5% / +0.0%，整栈重测 −47.2% / −48.9%；FoldReplyRepro 9 场景常规 18/18、注入 0 高度 18/18 全恢复、关核对负对照 2/2 失败 | [text-display-structure.md](text-display-structure.md)；`private-artifacts/blank-hunt/v2-20261127-215721` |
+| 11-28 | `fix/reentry-zero-v3`（基于 3.0.31-dev） | 切换、窗口、文字显示 | 针对 Thor 调用栈探针抓到的 `ThreadColumns.show -> layoutSubtreeIfNeeded` 与 `AppKitPlatformViewHost -> _setDefaultKeyViewLoop` 两条渲染期嵌套布局栈及 `0×0` 嵌套宿主/零高裁剪盲区：移除 `cover`/`show`/`recycle` 与 `resetTrafficLights` 同步 `layoutSubtreeIfNeeded()`，为 `FrameHostingView` 设 `canBecomeKeyView = false` 并让 `LinkTextView` 仅在已布局非空时参与 Tab 键视图链，补齐首帧列宽兜底，`TextDisplayAudit` 新增 `firstSizedAncestor`/`resolveAuditWidth` 与零高裁剪 `outside_host` 检出，并增加 DEBUG 同宿主重入计数 + `OSLogStore` `"reentrantly"`/`"Cycle detected"` 门禁与 `text_height_heal_checks` `(5c)/(9h)/(11)` 回归检查 | Thor 验证：`CursorRepro` 4/4 `PASS`（聚焦打字/点击切列/编程切列/拖选切列，`reentrantly=0`、`cycle=0`）；`FoldReplyRepro` 9 场景常规 18/18、真实 `.zero`（`0×0`）注入 18/18 全恢复、负对照 2/2 失败（均 `reentrant=0`）；`-O -wmo` A/B 对比 `1621faa96` / `3.0.15`：S1 `−0.0%` / `−0.4%`（0/20430 不一致），S2 `+0.3%` / `−0.3%`，S3 `−1.1%` / `−49.0%` | [text-display-structure.md](text-display-structure.md)；`private-artifacts/product-captures/v3-verify-20261128-112104` |
+| 11-28（第二阶段） | `fix/prose-layout-sovereignty-v4`（基于 3.0.32-dev） | 文字显示、窗口、Hydra 时间线 | `ProseRunView` 新增 `ProseTextLayout: Layout` 接管纯 SwiftUI 行高主权（含单段与 `parts.count == 2` 多段折叠回复）并移除 `sizeThatFits` 非有限宽 `cachedHeightHint`；`SpinnerLayerView` 设 `canBecomeKeyView = false` 且异步失效尺寸；`WindowChrome.placeTrafficLights` 非动画分支移除同步 `layoutSubtreeIfNeeded()` 并加 `FoldedAnswerView` 零高守卫；`TextDisplayAudit` 新增 `firstZeroHeightAncestor` 覆盖跨层零高裁剪自愈；`FoldReplyRepro` 新增 `hydraTwoTurn` 双轮面板自动收起场景并收紧逐段像素裁剪，`text_height_heal_checks` 扩至 77 静态 + 120 运行时检查 | Thor 验证：`CursorRepro` 4/4 `PASS`（`reentrantly=0`、`cycle=0`）；`FoldReplyRepro` 全 10 场景常规 20/20、零高注入 20/20 全恢复、负对照 2/2 失败（均 `reentrant=0`）；`-O -wmo` A/B 对比 `26b77650a` / `3.0.15`：S1 `+0.6%` / `+0.4%`（0/20430 不一致），S2 `−0.2%` / `−0.3%`，S3 `+0.8%` / `−49.0%` | [text-display-structure.md](text-display-structure.md)；`private-artifacts/product-captures/v4-verify-20261128-152629` |
+| 11-28（第三阶段） | `perf/regression-3035`（基于 3.0.34-dev） | 正文改宽、弹窗侧栏、输入框、时间线、Kimi/无头代理、工作树监听 | 移除 `ProseRunView` 对实时 `chatColumnInitialTimelineWidth` 的读取，补齐 `prepare` `fixAttributes` 与不可变 `renderedSource` 消除中英/Emoji 改宽双倍排版与双份 `NSTextStorage`；`AnchoredPopover` 惰性建 AppKit 对象（`host.view.fittingSize` 因 `sizingOptions = []` 退回 `300×200` 当场撤回），侧栏按需挂载 `RowActionsButton` 与根坐标几何；`FileIndex` 后台预计算裸 `@` 列表并收紧缓存接入内存压力，`mentionScan` 单遍替代逐字符重扫；新增零拷贝 `ThreadBranch.canSlice` 并隔离 `hydraWaitingTurns`/`reserveSlide` 与隐藏列刷新；`KimiWireTailer` 改 vnode 唤醒 + 空闲 1 Hz 与索引 stat 缓存，`EphemeralAgentRunner` 静态正则 + 内存压力回收 + 同步停进程，修 `WorkingTreeWatch` `realpath` 泄漏与单次超时永久降级 | Thor `-O -wmo` 3 轮交替 A/B（对比 `9e21ea244`，高度误差 `0.000 pt`，弹窗尺寸 `330×586` 一致）：中英/Emoji 320 步实时改宽 `−30.4%`（帧 p50 `33.18 → 22.25 ms`，`−32.9%`），侧栏 120 行挂载 `53.08 → 9.77 ms`（`−81.6%`），6 万文件裸 `@` ×200 `14396.84 → 0.09 ms`（`−100%`），按键词界扫描 `79.69 → 2.63 ms`（`−96.7%`），右键 `canBranch` ×500 `272.83 → 154.23 ms`（`−43.5%`），Kimi 空闲 CPU `−94.0%`/`−81.7%`、`notify` 唤醒 `72.02 → 1.33 ms`（`−98.2%`）；S1–S3 `+0.1%`/`−1.0%`/`+0.9%`（`0/20430` 不一致）；`FoldReplyRepro` `hydraTwoTurn` 零高注入 `2/2 PASS`、`CursorRepro` `4/4 PASS`（`reentrantly=0`、`cycle=0`） | [regression-audit-2026-11-28.md](regression-audit-2026-11-28.md)；`private-artifacts/product-captures/perf-3035-verify-20261128` |
+| 11-28（嵌套宿主） | 3.0.36-dev | 窗口、切换、文字显示、Hydra 时间线 | 现场回溯定位到窗口根宿主布局经 `ThreadColumns` 布局特征下探、重入渲染中的聊天列；`ThreadColumns` 实现 `sizeThatFits` 切断下探，加 Release 哨兵 `HostNestingSentinel` 在原故障点（窗格求尺寸）记录完整调用栈，新增 `host_nesting_checks` 与不可见夹具 `host_nesting_harness_checks` | 现场 8 小时 74 条重入中 72 条为本路径；本地夹具对照组 8 条重入故障，修复后 0 条，框架不变，哨兵记录经 `atos` 解析到触发调用；六种触发形态均归零，显式窗口约束更新仍可进入（边界）；现场待验证（基线约每进程每天 50 条） | [text-display-structure.md](text-display-structure.md) |
+| 11-28（输入法同步） | 3.0.37-dev | 文字显示、窗口、输入法 | 哨兵现场调用栈定位到 `LinkTextView.init` 的 `setEditable:` 触发输入法同步并在聊天列渲染中跑嵌套事件循环，改为延后到主队列，`host_nesting_checks` 增加延后规则 | 3.0.36 安装后重入故障 0 条但哨兵 7 次、`AttributeGraph` 环 12 条；探针确认只有关闭编辑触发同步；现场待验证 | [text-display-structure.md](text-display-structure.md) |
+| 11-28（输入法同步 II） | 3.0.38-dev | 文字显示、输入框、输入法 | 3.0.37 延后关闭编辑后，`LinkTextView.render` 在仍可编辑的视图上写入首段文字并调整选区，继续触发输入法同步；`LinkTextView` 覆写 `inputContext` 恒为 `nil`（保留延后 `isEditable = false` 与 `pendingSelectable`），`ComposerNSTextView` 仅在窗口第一响应者时返回 `super.inputContext`，`host_nesting_checks` 要求所有 `NSTextView` 子类声明 `inputContext` 并校验两处实现，新增离屏运行时检查 `input_context_sync_checks` | 3.0.37 安装后哨兵 3 次（同栈：`ProseTextLayout.placeSubviews` → `LinkTextView.render` → `setSelectedRanges` → `invalidateCharacterCoordinates` → 输入法停用嵌套循环）、15 ms 内跟随 `AttributeGraph` 环（共 5 条）、`laid out reentrantly` 0 条；离屏探针确认可编辑视图写文本/改选区/关编辑各同步 1 次，覆写 `inputContext` 为 `nil` 后写文本与改选区均 0 次（关编辑仍 1 次），输入框守卫在未聚焦写文本与改选区时 0 次、聚焦后正常输入；现场待验证 | [text-display-structure.md](text-display-structure.md) |
 
 ## 10. 维护
 

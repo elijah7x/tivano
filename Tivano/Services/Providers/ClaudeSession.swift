@@ -123,14 +123,26 @@ final class ClaudeSession: ProviderSession {
         // Resumed chats must use the current setting, even with Hydra off.
         if options.contains("--system-prompt-snapshot") { arguments += ["--system-prompt-snapshot", "off"] }
         var disallowedTools: [String] = []
+        var appendedSystemPrompts: [String] = []
         if let hydra = configuration.hydra {
             // The system prompt is rendered fresh rather than replayed from the
             // conversation's first request, so switching Hydra on for an existing chat
             // reaches the model. The heads are threads Tivano starts: the lead asks
             // for them with the delegation block, and its own agent tool goes, since a
             // head it spawned itself would run inside this session instead of the app.
-            arguments += ["--append-system-prompt", HydraPrompts.fallbackPolicy(hydra)]
+            appendedSystemPrompts.append(HydraPrompts.fallbackPolicy(hydra))
             disallowedTools += ["Agent", "Task"]
+        }
+        if let extraPrompt = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !extraPrompt.isEmpty {
+            appendedSystemPrompts.append(extraPrompt)
+        }
+        if !appendedSystemPrompts.isEmpty {
+            arguments += ["--append-system-prompt", appendedSystemPrompts.joined(separator: "\n\n")]
+        }
+        var seenDirs: Set<String> = [workingDirectory]
+        for directory in configuration.additionalDirectories where !directory.isEmpty && seenDirs.insert(directory).inserted {
+            arguments += ["--add-dir", directory]
         }
         if configuration.deniesShell {
             // A subagent would get its own shell, so ephemeral sessions deny delegation too.

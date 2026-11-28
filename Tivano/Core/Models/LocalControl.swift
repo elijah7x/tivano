@@ -330,7 +330,21 @@ enum ControlResult: Codable, Sendable {
     case agentEvent(ControlAgentLine)
 }
 
-// MARK: - Agent bridge (external readers such as BeRead)
+// MARK: - Agent bridge (headless CLI protocol)
+
+struct ControlAgentCapabilities: Codable, Sendable, Equatable {
+    var systemPrompt: Bool
+    var strictSession: Bool
+    var addDir: Bool
+    var allowShell: Bool
+
+    static let current = ControlAgentCapabilities(
+        systemPrompt: true,
+        strictSession: true,
+        addDir: true,
+        allowShell: true
+    )
+}
 
 struct ControlAgentModel: Codable, Sendable {
     /// Opaque to clients: `ControlAgentModel.encode(provider:model:)`.
@@ -350,6 +364,7 @@ struct ControlAgentModel: Codable, Sendable {
 struct ControlAgentModels: Codable, Sendable {
     var version = 1
     var models: [ControlAgentModel]
+    var capabilities: ControlAgentCapabilities? = nil
 }
 
 struct ControlAgentRun: Codable, Sendable {
@@ -357,9 +372,17 @@ struct ControlAgentRun: Codable, Sendable {
     var cwd: String
     /// A `ControlAgentModel.id`; nil uses Tivano's default model.
     var model: String? = nil
-    /// An earlier `session` event's value; unknown or expired starts a new session.
+    /// An earlier `session` event's value; unknown or expired starts a new session unless `strictSession` is true.
     var session: String? = nil
     var prompt: String
+    /// Optional caller-supplied system instructions for this session.
+    var systemPrompt: String? = nil
+    /// Optional extra absolute directories the agent may access alongside `cwd`.
+    var addDirs: [String]? = nil
+    /// Whether shell command execution is permitted in this headless session (defaults to false).
+    var allowShell: Bool? = nil
+    /// When true, an expired/unknown/mismatched `session` fails with `session_expired` instead of starting a new session.
+    var strictSession: Bool? = nil
 }
 
 /// One NDJSON event line, already encoded as a single-line JSON object (no newline),
@@ -369,32 +392,61 @@ struct ControlAgentLine: Codable, Sendable {
     var json: String
 }
 
-enum ControlAgentErrorCode: String, Sendable { case app_unavailable, model_unavailable, bad_request, `internal` }
+enum ControlAgentErrorCode: String, Sendable {
+    case app_unavailable
+    case model_unavailable
+    case bad_request
+    case `internal`
+    case sessionExpired = "session_expired"
+    case policyDenied = "policy_denied"
+    case interrupted = "interrupted"
+}
 
 enum ControlAgentEvent {
-    case session(String)
+    case session(String, resumed: Bool? = nil)
     case text(String)
     case thinking(String)
     /// `input` must be a JSONSerialization-compatible value (dictionary, array, string, number, bool, NSNull).
     case toolStart(id: String, name: String, input: Any?)
-    case toolEnd(id: String, ok: Bool)
+    case toolEnd(id: String, ok: Bool, status: String? = nil, summary: String? = nil)
     case file(String)
-    case done
+    case done(stopReason: String? = nil)
     case error(ControlAgentErrorCode, String)
+
+    static let maxToolSummaryLength = 500
 
     var line: ControlAgentLine {
         var object: [String: Any]
         switch self {
-        case .session(let id): object = ["type": "session", "session": id]
-        case .text(let delta): object = ["type": "text", "delta": delta]
-        case .thinking(let delta): object = ["type": "thinking", "delta": delta]
+        case .session(let id, let resumed):
+            object = ["type": "session", "session": id]
+            if let resumed { object["resumed"] = resumed }
+        case .text(let delta):
+            object = ["type": "text", "delta": delta]
+        case .thinking(let delta):
+            object = ["type": "thinking", "delta": delta]
         case .toolStart(let id, let name, let input):
             object = ["type": "tool_start", "id": id, "name": name]
             if let input, JSONSerialization.isValidJSONObject(["input": input]) { object["input"] = input }
-        case .toolEnd(let id, let ok): object = ["type": "tool_end", "id": id, "ok": ok]
-        case .file(let path): object = ["type": "file", "path": path]
-        case .done: object = ["type": "done"]
-        case .error(let code, let message): object = ["type": "error", "code": code.rawValue, "message": message]
+        case .toolEnd(let id, let ok, let status, let summary):
+            object = ["type": "tool_end", "id": id, "ok": ok]
+            if let status, !status.isEmpty { object["status"] = status }
+            if let summary {
+                let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let capped = trimmed.count > Self.maxToolSummaryLength
+                        ? String(trimmed.prefix(Self.maxToolSummaryLength - 1)) + "…"
+                        : trimmed
+                    object["summary"] = capped
+                }
+            }
+        case .file(let path):
+            object = ["type": "file", "path": path]
+        case .done(let stopReason):
+            object = ["type": "done"]
+            if let stopReason, !stopReason.isEmpty { object["stopReason"] = stopReason }
+        case .error(let code, let message):
+            object = ["type": "error", "code": code.rawValue, "message": message]
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])) ?? Data(#"{"type":"error","code":"internal","message":"encoding"}"#.utf8)
         return ControlAgentLine(type: object["type"] as? String ?? "error", json: String(decoding: data, as: UTF8.self))

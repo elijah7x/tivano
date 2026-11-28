@@ -53,7 +53,7 @@ extension FileIndex {
     fileprivate func auditExpire() {
         builtAt = .distantPast
         if let directory, let cached = Self.built.value(for: directory) {
-            Self.built.insert((cached.entries, .distantPast), for: directory)
+            Self.built.insert((cached.snapshot, .distantPast), for: directory, cost: max(64, cached.snapshot.entries.count * 96))
         }
     }
 }

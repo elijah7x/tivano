@@ -405,6 +405,47 @@ enum FileMentionText {
         return NSRange(location: start, length: max(0, end - start))
     }
 
+    struct MentionScanResult {
+        let endsAtCursor: Bool
+        let lastMentionEnd: Int
+    }
+
+    static func mentionScan(upToModelOffset offset: Int, in text: NSAttributedString) -> MentionScanResult {
+        guard offset > 0 else { return MentionScanResult(endsAtCursor: false, lastMentionEnd: 0) }
+
+        var currentModel = 0
+        var lastMentionEnd = 0
+        var endsAtCursor = false
+
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length), options: []) { value, attrRange, stop in
+            if let mention = value as? FileMentionAttachment {
+                let tokenLength = 1 + mention.path.utf16.count
+                for _ in 0..<attrRange.length {
+                    currentModel += tokenLength
+                    if currentModel < offset {
+                        lastMentionEnd = currentModel
+                    } else if currentModel == offset {
+                        lastMentionEnd = currentModel
+                        endsAtCursor = true
+                        stop.pointee = true
+                        return
+                    } else {
+                        stop.pointee = true
+                        return
+                    }
+                }
+            } else {
+                currentModel += attrRange.length
+                if currentModel >= offset {
+                    stop.pointee = true
+                    return
+                }
+            }
+        }
+
+        return MentionScanResult(endsAtCursor: endsAtCursor, lastMentionEnd: lastMentionEnd)
+    }
+
     static func mentionEnds(atModelOffset offset: Int, in text: NSAttributedString) -> Bool {
         if offset <= 0 { return false }
 

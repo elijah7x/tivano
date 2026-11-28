@@ -188,7 +188,19 @@ final class AppModel {
             if oldValue != selectedThreadID {
                 if let oldValue { selectionCells[oldValue]?.value = false }
                 if let selectedThreadID { selectionCell(selectedThreadID).value = true }
-                SwitchLatency.noteSwitch(to: selectedThreadID.flatMap(thread)?.title ?? "none")
+                if SwitchLatency.isActive {
+                    let targetRunning = selectedThreadID.flatMap(existingRuntime(for:))?.isRunning == true
+                    var runningCount = 0
+                    for runtime in runtimes.values where runtime.isRunning {
+                        runningCount += 1
+                    }
+                    SwitchLatency.noteSwitch(
+                        to: selectedThreadID,
+                        title: selectedThreadID.flatMap(thread)?.title,
+                        targetRunning: targetRunning,
+                        runningCount: runningCount
+                    )
+                }
             }
             if oldValue != selectedThreadID {
                 scheduleIdleSessionStop(leaving: oldValue)
@@ -957,6 +969,7 @@ final class AppModel {
         for thread in threadStorage {
             DocumentPrefetch.shared.forget(thread.id)
         }
+        localControl.handleMemoryPressure(critical: critical)
         releaseExcessIdleRuntimes(keeping: critical ? 2 : 4)
     }
 
@@ -1975,7 +1988,7 @@ final class AppModel {
         if probeOuter {
             archiveProbeSyncTotal = .zero
             archiveProbeSyncCount = 0
-            SwitchLatency.beginAction("archive " + (thread(id)?.title ?? "?"))
+            SwitchLatency.beginAction("archive", id: id, title: thread(id)?.title)
             isRunning = existingRuntime(for: id).map { $0.phase != .idle } ?? false
             t0 = .now
         }

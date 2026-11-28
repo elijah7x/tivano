@@ -136,7 +136,7 @@ struct PromptEditor<Extra: View, Actions: View>: View {
 /// which closes it; its row going away closes the popover alone and leaves the edit for
 /// the row's return.
 @MainActor
-final class PromptEditorPopover<Content: View>: NSObject {
+final class PromptEditorPopover<Content: View>: NSObject, NSPopoverDelegate {
     /// Made on the first show. Every row that can be edited owns one of these, and a
     /// popover per row that is never opened was an AppKit window waiting for nothing.
     private var shownPopover: NSPopover?
@@ -145,6 +145,7 @@ final class PromptEditorPopover<Content: View>: NSObject {
         let popover = NSPopover()
         popover.behavior = .applicationDefined
         popover.animates = true
+        popover.delegate = self
         shownPopover = popover
         return popover
     }
@@ -229,10 +230,24 @@ final class PromptEditorPopover<Content: View>: NSObject {
         shownPopover.animates = animates
     }
 
+    deinit {
+        MainActor.assumeIsolated {
+            stopMonitors()
+            shownPopover?.delegate = nil
+        }
+    }
+
     /// Closes the popover without touching the thread's edit.
     func close() {
         stopMonitors()
         if isShown { shownPopover?.performClose(nil) }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        stopMonitors()
+        if let shownPopover, !shownPopover.isShown {
+            shownPopover.contentViewController = nil
+        }
     }
 
     private func startMonitors() {

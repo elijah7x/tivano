@@ -7,8 +7,6 @@ struct ThreadTimeline: View, Equatable {
     @Environment(\.chatColumnInitialPaneHeight) private var initialPaneHeight
     @Environment(AppModel.self) private var model
     @Environment(WindowLiveResize.self) private var liveResize
-    @Environment(\.reserveSlideLeading) private var reserveSlideLeading
-    @Environment(\.reserveSlideOffset) private var reserveSlideOffset
     let runtime: ThreadRuntime
     let scrollChrome: ChromeScrollModel
     let scrollState: TimelineScrollState
@@ -112,9 +110,10 @@ struct ThreadTimeline: View, Equatable {
         isReshaping: Bool,
         liveResizeActive: Bool,
         sidebar: SidebarLayout,
-        widthLayout: WidthLayout
+        widthLayout: WidthLayout,
+        initialTimelineWidth: CGFloat = 0
     ) -> CGFloat? {
-        let paneWidth = paneGeometry.width
+        let paneWidth = paneGeometry.width > 0 ? paneGeometry.width : initialTimelineWidth
         // Branch before reading either shared observable. A restored column waits for
         // its own geometry callback, rather than committing its old host's width first.
         guard visibility.isShown, paneGeometry.isShown else {
@@ -357,7 +356,7 @@ struct ThreadTimeline: View, Equatable {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
-    private func timeline(_ blocks: [DisplayBlock], outline: [(id: String, hasUserMessage: Bool)], outlineIDs: [String], thread: ChatThread?, branchOrigin: ThreadBranchOrigin?, branchDivider: BranchDividerPlacement?, turnsWithMultipleEntries: Set<UUID>, hydraMentionPersonas: [HydraPersona], hydraMentionTargets: [String: HydraMentionTarget]) -> some View {
+    private func timeline(_ blocks: [DisplayBlock], outline: [MinimapOutlineBlock], outlineIDs: [String], thread: ChatThread?, branchOrigin: ThreadBranchOrigin?, branchDivider: BranchDividerPlacement?, turnsWithMultipleEntries: Set<UUID>, hydraMentionPersonas: [HydraPersona], hydraMentionTargets: [String: HydraMentionTarget]) -> some View {
         // The window is anchored on identity rather than a fixed suffix, so a block
         // appended at the end never pushes one out the front in the same pass. Older
         // history still loads on demand; only this start moves.
@@ -380,25 +379,12 @@ struct ThreadTimeline: View, Equatable {
         } else {
             rewindable = []
         }
-        let hydraJobs = thread?.hydraJobs ?? []
-        let hydraWaitingTurns: Set<UUID>
-        if hydraJobs.isEmpty {
-            hydraWaitingTurns = []
-        } else {
-            var waiting = Set(hydraJobs.compactMap(\.turnID))
-            var remaining = Set(visible.compactMap(\.turnID)).subtracting(waiting)
-            if !remaining.isEmpty {
-                for entry in runtime.entries {
-                    guard let turnID = entry.turnID, remaining.remove(turnID) != nil else { continue }
-                    let date = entry.item.date
-                    if hydraJobs.contains(where: { $0.startedAt <= date && ($0.finishedAt.map { date <= $0 } ?? true) }) {
-                        waiting.insert(turnID)
-                    }
-                    if remaining.isEmpty { break }
-                }
-            }
-            hydraWaitingTurns = waiting
-        }
+        let hydraWaitingTurns = blockCache.hydraWaitingTurns(
+            for: thread?.hydraJobs ?? [],
+            visible: visible,
+            entries: runtime.entries,
+            turnsStructureRevision: runtime.turnsStructureRevision
+        )
         let continuableTurn = continuableTurnID(thread: thread)
         openURLBox.model = model
         openURLBox.workingDirectory = workingDirectory
@@ -408,13 +394,19 @@ struct ThreadTimeline: View, Equatable {
         return ZStack(alignment: .leading) {
             timelineScroll(blocks: blocks, outline: outline, outlineIDs: outlineIDs, visible: visible, hidden: hidden, topSpace: topSpace, bottomSpace: bottomSpace, initialAnchor: initialAnchor, rewindable: rewindable, hydraWaitingTurns: hydraWaitingTurns, continuableTurn: continuableTurn, turnsWithMultipleEntries: turnsWithMultipleEntries, branchOrigin: branchOrigin, branchDivider: branchDivider)
             // The rail fades with the slide of the panel that takes its edge.
-            ZStack {
+            MinimapReserveContainer(
+                visibility: columnVisibility,
+                liveResize: liveResize,
+                runtime: runtime,
+                showsMinimap: showsMinimap
+            ) {
                 if showsMinimap, outline.lazy.filter(\.hasUserMessage).prefix(2).count > 1 {
                     // The rail starts under the title bar: nothing of it, not its hover
                     // tracking nor its scrub gesture, may sit over the window buttons and
                     // the chrome row at the top of the column.
                     TimelineMinimapColumn(
                         blocks: blocks,
+                        outline: outline,
                         tracking: tracking,
                         centerHeight: max(0, columnHeight - WindowChrome.titlebarHeight),
                         onNavigate: { id, animated in jump(to: id, in: blocks, animated: animated) }
@@ -427,16 +419,6 @@ struct ThreadTimeline: View, Equatable {
                     .transition(.opacity)
                 }
             }
-            // The rail fades with the slide of the panel that takes its edge. Held mid-resize:
-            // a fresh slide every frame lagged the whole chat behind the window.
-            .modifier(MinimapSlideAnimation(visibility: columnVisibility, liveResize: liveResize, runtime: runtime, showsMinimap: showsMinimap))
-            // The rail belongs to the column's leading edge, not to the conversation that
-            // re-centres beside a docked panel: the padding the slide adds is cancelled
-            // without animation, the way the slide itself adds it, and the glide that
-            // carries the rows is cancelled in step with them.
-            .offset(x: -reserveSlideLeading)
-            .animation(nil, value: reserveSlideLeading)
-            .offset(x: -reserveSlideOffset)
         }
         .environment(\.hydraMentionPersonas, hydraMentionPersonas)
         .environment(\.hydraMentionTargets, hydraMentionTargets)
@@ -794,6 +776,16 @@ struct ThreadTimeline: View, Equatable {
                 return
             }
         }
+        let rebuildReason: String?
+        if widthLayout.needsRemeasure {
+            rebuildReason = "remeasure"
+        } else if measurements.width != width {
+            rebuildReason = "width"
+        } else if widthLayout.fontSizes != fontSizes {
+            rebuildReason = "font"
+        } else {
+            rebuildReason = nil
+        }
         widthLayout.fontSizes = fontSizes
         widthLayout.needsRemeasure = false
         cancelHistoryRequest()
@@ -813,6 +805,9 @@ struct ThreadTimeline: View, Equatable {
         remeasurePending = true
         // Recreating the finite stack guarantees a callback even if a row's frame stays identical.
         bumpStackGeneration()
+        if SwitchLatency.isActive, columnVisibility.isShown, let rebuildReason {
+            SwitchLatency.noteStackRebuild(reason: rebuildReason, rows: blocks.count)
+        }
         if !tracking.isPinnedToBottom, let readerAnchor {
             keepAnchor(readerAnchor.0, offset: readerAnchor.1, scrollFirst: false)
         }
@@ -1196,7 +1191,7 @@ struct ThreadTimeline: View, Equatable {
         return nil
     }
 
-    private func timelineScroll(blocks: [DisplayBlock], outline: [(id: String, hasUserMessage: Bool)], outlineIDs: [String], visible: [DisplayBlock], hidden: Int, topSpace: CGFloat, bottomSpace: CGFloat, initialAnchor: UnitPoint, rewindable: Set<UUID>, hydraWaitingTurns: Set<UUID>, continuableTurn: UUID?, turnsWithMultipleEntries: Set<UUID>, branchOrigin: ThreadBranchOrigin?, branchDivider: BranchDividerPlacement?) -> some View {
+    private func timelineScroll(blocks: [DisplayBlock], outline: [MinimapOutlineBlock], outlineIDs: [String], visible: [DisplayBlock], hidden: Int, topSpace: CGFloat, bottomSpace: CGFloat, initialAnchor: UnitPoint, rewindable: Set<UUID>, hydraWaitingTurns: Set<UUID>, continuableTurn: UUID?, turnsWithMultipleEntries: Set<UUID>, branchOrigin: ThreadBranchOrigin?, branchDivider: BranchDividerPlacement?) -> some View {
         // What the stack renders last: the newest question badge, or the newest block.
         // Its change is something arriving at the end of the conversation.
         let lastEntryID = runtime.questions.last.map { "question-" + $0.id } ?? visible.last?.id
@@ -2234,6 +2229,7 @@ extension ThreadTimeline {
 
     private struct TimelineWidthFrameModifier: ViewModifier {
         @Environment(AppModel.self) private var model
+        @Environment(\.chatColumnInitialTimelineWidth) private var initialTimelineWidth
         let visibility: ChatColumnVisibility
         let liveResize: WindowLiveResize
         let runtime: ThreadRuntime
@@ -2249,10 +2245,37 @@ extension ThreadTimeline {
                     isReshaping: isReshaping,
                     liveResizeActive: liveResize.isActive,
                     sidebar: model.sidebar,
-                    widthLayout: widthLayout
+                    widthLayout: widthLayout,
+                    initialTimelineWidth: initialTimelineWidth
                 )
                 : nil
             content.frame(width: width, alignment: .leading)
+        }
+    }
+
+    private struct MinimapReserveContainer<Content: View>: View {
+        @Environment(\.reserveSlideLeading) private var reserveSlideLeading
+        @Environment(\.reserveSlideOffset) private var reserveSlideOffset
+        let visibility: ChatColumnVisibility
+        let liveResize: WindowLiveResize
+        let runtime: ThreadRuntime
+        let showsMinimap: Bool
+        @ViewBuilder let content: () -> Content
+
+        var body: some View {
+            ZStack {
+                content()
+            }
+            // The rail fades with the slide of the panel that takes its edge. Held mid-resize:
+            // a fresh slide every frame lagged the whole chat behind the window.
+            .modifier(MinimapSlideAnimation(visibility: visibility, liveResize: liveResize, runtime: runtime, showsMinimap: showsMinimap))
+            // The rail belongs to the column's leading edge, not to the conversation that
+            // re-centres beside a docked panel: the padding the slide adds is cancelled
+            // without animation, the way the slide itself adds it, and the glide that
+            // carries the rows is cancelled in step with them.
+            .offset(x: -reserveSlideLeading)
+            .animation(nil, value: reserveSlideLeading)
+            .offset(x: -reserveSlideOffset)
         }
     }
 
@@ -2284,6 +2307,7 @@ extension ThreadTimeline {
 
     private struct MeasurementLayoutModifier: ViewModifier {
         @Environment(AppModel.self) private var model
+        @Environment(\.chatColumnInitialTimelineWidth) private var initialTimelineWidth
         let visibility: ChatColumnVisibility
         let liveResize: WindowLiveResize
         let runtime: ThreadRuntime
@@ -2299,8 +2323,9 @@ extension ThreadTimeline {
                 isReshaping: isReshaping,
                 liveResizeActive: liveResize.isActive,
                 sidebar: model.sidebar,
-                widthLayout: widthLayout
-            ) ?? min(860, paneGeometry.width)
+                widthLayout: widthLayout,
+                initialTimelineWidth: initialTimelineWidth
+            ) ?? min(860, paneGeometry.width > 0 ? paneGeometry.width : initialTimelineWidth)
             let layout = MeasurementLayout(
                 width: width,
                 fontSizes: [TypeScale.shared.ui, TypeScale.shared.content, TypeScale.shared.code],
@@ -2616,7 +2641,7 @@ final class TimelineScrollTracking: ScrollActivityReporter {
 
     /// Returns whether the outline changed.
     @discardableResult
-    func setOutline(_ blocks: [(id: String, hasUserMessage: Bool)], ids: [String]) -> Bool {
+    func setOutline(_ blocks: [MinimapOutlineBlock], ids: [String]) -> Bool {
         guard ids != outlineIDs else { return false }
         outlineIDs = ids
         outlineSet = Set(ids)
@@ -4945,9 +4970,16 @@ final class TimelineBlockCache {
         var isLoadingHistory: Bool
     }
 
+    private struct HydraWaitingTurnsKey: Equatable {
+        var turnsStructureRevision: UInt64
+        var entriesCount: Int
+        var visibleTurnIDs: Set<UUID>
+        var hydraJobs: [HydraJobRecord]
+    }
+
     struct ResolvedBlocks {
         var blocks: [DisplayBlock] = []
-        var outline: [(id: String, hasUserMessage: Bool)] = []
+        var outline: [MinimapOutlineBlock] = []
         var outlineIDs: [String] = []
     }
 
@@ -4974,6 +5006,8 @@ final class TimelineBlockCache {
     private weak var rewindableRuntime: ThreadRuntime?
     private var rewindableRevision: UInt64?
     private var cachedRewindable: Set<UUID> = []
+    private var hydraWaitingTurnsKey: HydraWaitingTurnsKey?
+    private var cachedHydraWaitingTurns: Set<UUID> = []
     /// The mention list, once per roster of heads: heads come and go far more rarely
     /// than this body runs.
     private var personaHeads: [Int?] = []
@@ -5079,7 +5113,7 @@ final class TimelineBlockCache {
         if showsHelpersWorking {
             full.append(.helpersWorking)
         }
-        let outline = full.map { (id: $0.id, hasUserMessage: $0.hasUserMessage) }
+        let outline = full.map { MinimapOutlineBlock(id: $0.id, hasUserMessage: $0.hasUserMessage) }
         let outlineIDs = outline.map(\.id)
         resolved = ResolvedBlocks(blocks: full, outline: outline, outlineIDs: outlineIDs)
         resolvedGeneration = builtGeneration
@@ -5097,6 +5131,44 @@ final class TimelineBlockCache {
         rewindableRevision = revision
         cachedRewindable = ids
         return ids
+    }
+
+    func hydraWaitingTurns(
+        for jobs: [HydraJobRecord],
+        visible: [DisplayBlock],
+        entries: [TimelineEntry],
+        turnsStructureRevision: UInt64
+    ) -> Set<UUID> {
+        guard !jobs.isEmpty else {
+            hydraWaitingTurnsKey = nil
+            cachedHydraWaitingTurns = []
+            return []
+        }
+        let visibleTurnIDs = Set(visible.compactMap(\.turnID))
+        let wanted = HydraWaitingTurnsKey(
+            turnsStructureRevision: turnsStructureRevision,
+            entriesCount: entries.count,
+            visibleTurnIDs: visibleTurnIDs,
+            hydraJobs: jobs
+        )
+        if wanted == hydraWaitingTurnsKey {
+            return cachedHydraWaitingTurns
+        }
+        var waiting = Set(jobs.compactMap(\.turnID))
+        var remaining = visibleTurnIDs.subtracting(waiting)
+        if !remaining.isEmpty {
+            for entry in entries {
+                guard let turnID = entry.turnID, remaining.remove(turnID) != nil else { continue }
+                let date = entry.unobservedItem.date
+                if jobs.contains(where: { $0.startedAt <= date && ($0.finishedAt.map { date <= $0 } ?? true) }) {
+                    waiting.insert(turnID)
+                }
+                if remaining.isEmpty { break }
+            }
+        }
+        hydraWaitingTurnsKey = wanted
+        cachedHydraWaitingTurns = waiting
+        return waiting
     }
 
     /// Resolves the branch-origin divider placement once per block build: right after
@@ -5134,9 +5206,18 @@ final class TimelineBlockCache {
     /// last is as it was, and so are its blocks: a turn block that is not the last carries
     /// no working line, and a plain group reads nothing beyond its own run. So the last run
     /// and the synthetic blocks after it are built again, over the meta grown by the new
-    /// entries, and the rest is kept. Nil when a new end marker folds a kept turn block;
+    /// entries, and the rest is kept. Nil when a new end marker folds a kept turn block or
+    /// the kept prefix holds a synthetic `.headsWorking` or unfinished `.turn` block;
     /// that build starts over.
     private func buildTail(_ entries: [TimelineEntry], appendedFrom appended: Int, showReasoning: Bool, isRunning: Bool, hydraMergeID: String?, pills: HeadPills) -> DisplayBlock.Built? {
+        if built.blocks[..<built.stableCount].contains(where: { block in
+            switch block {
+            case .headsWorking, .turn(_, _, _, nil, _): return true
+            default: return false
+            }
+        }) {
+            return nil
+        }
         var grown = meta
         for entry in entries[appended...] {
             grown.add(entry)
@@ -6374,7 +6455,7 @@ struct ThreadResultReadProbe: NSViewRepresentable {
         }
 
         func scheduleRead(restart: Bool = false) {
-            guard !invalidated, hasUnread, window != nil, superview != nil else { return }
+            guard !invalidated, hasUnread, window != nil, superview != nil, !isHiddenOrHasHiddenAncestor else { return }
             // Updates and layout merge into the existing chain without moving its deadline.
             guard pendingRead == nil else { return }
             if restart { attemptsRemaining = 8 }
@@ -6407,7 +6488,7 @@ struct ThreadResultReadProbe: NSViewRepresentable {
                     return
                 }
                 self.attemptsRemaining -= 1
-                guard self.attemptsRemaining > 0, self.window != nil, self.superview != nil else { return }
+                guard self.attemptsRemaining > 0, self.window != nil, self.superview != nil, !self.isHiddenOrHasHiddenAncestor else { return }
                 self.enqueueRead(after: 0.25)
             }
             pendingRead = work

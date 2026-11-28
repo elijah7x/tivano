@@ -1,20 +1,30 @@
 import Foundation
 
 /// Runs single-turn or multi-turn ephemeral agent sessions on behalf of external CLI
-/// callers (such as BeRead) without creating, inserting or persisting any `ChatThread`.
+/// callers without creating, inserting or persisting any `ChatThread`.
 @MainActor final class EphemeralAgentRunner {
     private static let idleTTL: TimeInterval = 30 * 60
     private static let sweepInterval: Duration = .seconds(5 * 60)
     private static let maxErrorLength = 300
+    private static let secretRegexes: [NSRegularExpression] = [
+        #"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"#,
+        #"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|authorization)\s*[:=]\s*['"]?[^\s'",;}{]{6,}['"]?"#,
+        #"\b(sk-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{10,}|gho_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[A-Za-z0-9_\-]{20,}|AKIA[0-9A-Z]{16})\b"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
     private static let providerStatusWaitTimeout: TimeInterval = 10
     private static let providerStatusPollInterval: TimeInterval = 0.1
     private static let providerStatusIdleKickDelay: TimeInterval = 0.5
+    private static let headlessNoShellPolicy = "Shell command execution and interactive user prompts are disabled in this headless session. Use built-in file read, search, and edit tools within allowed directories."
+    private static let policyDeniedToolSummary = "Denied by headless session policy: shell commands and interactive approvals are disabled"
 
     private final class Entry {
         let id: String
         let provider: ProviderKind
         let modelID: String
         let cwd: String
+        let systemPrompt: String?
+        let addDirs: [String]
+        let allowShell: Bool
         let session: any ProviderSession
         var lastUsed: Date
         var isBusy: Bool
@@ -24,6 +34,9 @@ import Foundation
             provider: ProviderKind,
             modelID: String,
             cwd: String,
+            systemPrompt: String?,
+            addDirs: [String],
+            allowShell: Bool,
             session: any ProviderSession,
             lastUsed: Date = .now,
             isBusy: Bool = true
@@ -32,6 +45,9 @@ import Foundation
             self.provider = provider
             self.modelID = modelID
             self.cwd = cwd
+            self.systemPrompt = systemPrompt
+            self.addDirs = addDirs
+            self.allowShell = allowShell
             self.session = session
             self.lastUsed = lastUsed
             self.isBusy = isBusy
@@ -40,10 +56,24 @@ import Foundation
 
     @MainActor
     private final class TurnState {
+        enum Outcome {
+            case finished
+            case needsPolicyRecovery(declinedTitles: [String])
+        }
+
+        struct DeclinedApproval {
+            var title: String
+            var kind: ApprovalRequest.Kind
+        }
+
         struct ToolRecord {
             var kind: ToolCall.Kind
             var title: String
+            var detail: String?
+            var output: String
+            var exitCode: Int?
             var editPaths: [String]
+            var declinedReason: String?
             var ended: Bool
             var succeeded: Bool
         }
@@ -51,28 +81,50 @@ import Foundation
         let id = UUID()
         let entry: Entry
         let cwdURL: URL
+        private let allowRecovery: Bool
+        private let priorDeclinedTitles: [String]
         private let emitEvent: @MainActor (ControlAgentEvent) -> Void
-        private let sanitize: @MainActor (String) -> String
+        private let sanitize: @MainActor (String, Int, String) -> String
 
         private var continuation: CheckedContinuation<Void, Never>?
         private var streamedMessageIDs: Set<String> = []
         private var streamedReasoningIDs: Set<String> = []
         private var tools: [String: ToolRecord] = [:]
-        private var emittedFiles: Set<String> = []
+        private var emittedFiles: Set<String>
+        private var emittedTextCount = 0
+        private var declinedApprovals: [DeclinedApproval] = []
+        private var declinedToolReasons: [String: String] = [:]
+        private(set) var outcome: Outcome = .finished
         private(set) var isFinished = false
         private(set) var isCancelled = false
         /// False until the provider reports anything for this turn; a cancel before that
         /// may race the turn's start (Codex has no turn ID to interrupt yet).
         private(set) var sawProviderEvent = false
 
+        var touchedFiles: Set<String> { emittedFiles }
+
+        private var allDeclinedTitles: [String] {
+            priorDeclinedTitles + declinedApprovals.map(\.title)
+        }
+
+        private var hasPolicyDenial: Bool {
+            !declinedApprovals.isEmpty || !priorDeclinedTitles.isEmpty
+        }
+
         init(
             entry: Entry,
             cwdURL: URL,
+            allowRecovery: Bool,
+            priorDeclinedTitles: [String] = [],
+            initialEmittedFiles: Set<String> = [],
             emit: @escaping @MainActor (ControlAgentEvent) -> Void,
-            sanitize: @escaping @MainActor (String) -> String
+            sanitize: @escaping @MainActor (String, Int, String) -> String
         ) {
             self.entry = entry
             self.cwdURL = cwdURL
+            self.allowRecovery = allowRecovery
+            self.priorDeclinedTitles = priorDeclinedTitles
+            self.emittedFiles = initialEmittedFiles
             self.emitEvent = emit
             self.sanitize = sanitize
         }
@@ -97,7 +149,12 @@ import Foundation
 
         func fail(_ error: Error) {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            finish(with: .error(.`internal`, sanitize(message)))
+            finishOpenTools(succeeded: false)
+            if hasPolicyDenial && emittedTextCount == 0 && emittedFiles.isEmpty {
+                finish(with: .error(.policyDenied, EphemeralAgentRunner.policyDeniedMessage(titles: allDeclinedTitles, detail: sanitize(message, EphemeralAgentRunner.maxErrorLength, ""))))
+            } else {
+                finish(with: .error(.`internal`, sanitize(message, EphemeralAgentRunner.maxErrorLength, "Provider error.")))
+            }
         }
 
         func handle(_ event: ProviderEvent, onSessionExited: @MainActor () -> Void) {
@@ -107,11 +164,13 @@ import Foundation
             case .messageDelta(let id, let text):
                 guard !text.isEmpty else { return }
                 streamedMessageIDs.insert(id)
+                emittedTextCount += text.count
                 emitEvent(.text(text))
 
             case .messageCompleted(let id, let text):
                 guard !text.isEmpty, !streamedMessageIDs.contains(id) else { return }
                 streamedMessageIDs.insert(id)
+                emittedTextCount += text.count
                 emitEvent(.text(text))
 
             case .reasoningDelta(let id, let text):
@@ -127,6 +186,13 @@ import Foundation
             case .toolStarted(let id, let call):
                 handleToolStarted(id: id, call: call)
 
+            case .toolOutput(let id, let text):
+                guard !text.isEmpty, var record = tools[id] else { return }
+                if record.output.count < 4_000 {
+                    record.output += text
+                    tools[id] = record
+                }
+
             case .toolUpdated(let id, let update):
                 handleToolUpdated(id: id, update: update)
 
@@ -137,14 +203,27 @@ import Foundation
 
             case .approval(let request):
                 let session = entry.session
-                let optionID = EphemeralAgentRunner.approvalOptionID(for: request)
+                let decision = EphemeralAgentRunner.resolveApprovalDecision(for: request, allowShell: entry.allowShell)
+                if !decision.approved {
+                    let reason = EphemeralAgentRunner.policyDeniedToolSummary
+                    declinedApprovals.append(DeclinedApproval(title: request.title, kind: request.kind))
+                    if let toolID = request.toolItemID, !toolID.isEmpty {
+                        declinedToolReasons[toolID] = reason
+                        if var record = tools[toolID] {
+                            record.declinedReason = reason
+                            tools[toolID] = record
+                        }
+                    }
+                }
                 // Defer to the next MainActor turn so providers that register their continuation
                 // right after emitting `.approval` (such as OpenAICompatibleSession) see the reply.
                 Task { @MainActor in
-                    session.resolveApproval(request.id, optionID: optionID)
+                    session.resolveApproval(request.id, optionID: decision.optionID)
                 }
 
             case .question(let request):
+                let title = request.questions.first?.header ?? "Interactive question"
+                declinedApprovals.append(DeclinedApproval(title: title, kind: .tool))
                 let session = entry.session
                 let provider = entry.provider
                 Task { @MainActor in
@@ -160,17 +239,35 @@ import Foundation
                 case .completed:
                     if let error, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         finishOpenTools(succeeded: false)
-                        finish(with: .error(.`internal`, sanitize(error)))
+                        if hasPolicyDenial && emittedTextCount == 0 && emittedFiles.isEmpty {
+                            finishForPolicyDenial(detail: sanitize(error, EphemeralAgentRunner.maxErrorLength, ""))
+                        } else {
+                            finish(with: .error(.`internal`, sanitize(error, EphemeralAgentRunner.maxErrorLength, "Provider error.")))
+                        }
                     } else {
                         finishOpenTools(succeeded: true)
-                        finish(with: .done)
+                        if hasPolicyDenial && emittedTextCount == 0 && emittedFiles.isEmpty {
+                            finishForPolicyDenial(detail: nil)
+                        } else {
+                            finish(with: .done(stopReason: "end_turn"))
+                        }
                     }
                 case .failed:
                     finishOpenTools(succeeded: false)
-                    finish(with: .error(.`internal`, sanitize(error ?? "The provider failed to complete the turn.")))
+                    if hasPolicyDenial && emittedTextCount == 0 && emittedFiles.isEmpty {
+                        let detail = error.map { sanitize($0, EphemeralAgentRunner.maxErrorLength, "") }
+                        finishForPolicyDenial(detail: detail)
+                    } else {
+                        finish(with: .error(.`internal`, sanitize(error ?? "The provider failed to complete the turn.", EphemeralAgentRunner.maxErrorLength, "Provider error.")))
+                    }
                 case .interrupted:
                     finishOpenTools(succeeded: false)
-                    finish(with: .error(.`internal`, sanitize(error ?? "The turn was interrupted.")))
+                    if hasPolicyDenial {
+                        let detail = error.map { sanitize($0, EphemeralAgentRunner.maxErrorLength, "") }
+                        finishForPolicyDenial(detail: detail)
+                    } else {
+                        finish(with: .error(.interrupted, sanitize(error ?? "The turn was interrupted.", EphemeralAgentRunner.maxErrorLength, "The turn was interrupted.")))
+                    }
                 case .running:
                     break
                 }
@@ -178,9 +275,14 @@ import Foundation
             case .exited(let error):
                 onSessionExited()
                 finishOpenTools(succeeded: false)
-                finish(with: .error(.`internal`, sanitize(error ?? "\(entry.provider.displayName) stopped unexpectedly.")))
+                if hasPolicyDenial && emittedTextCount == 0 && emittedFiles.isEmpty {
+                    let detail = error.map { sanitize($0, EphemeralAgentRunner.maxErrorLength, "") }
+                    finish(with: .error(.policyDenied, EphemeralAgentRunner.policyDeniedMessage(titles: allDeclinedTitles, detail: detail)))
+                } else {
+                    finish(with: .error(.`internal`, sanitize(error ?? "\(entry.provider.displayName) stopped unexpectedly.", EphemeralAgentRunner.maxErrorLength, "Provider error.")))
+                }
 
-            case .sessionReady, .turnStarted, .backgroundTasks, .toolOutput,
+            case .sessionReady, .turnStarted, .backgroundTasks,
                  .planDelta, .planCompleted, .todos, .requestResolved,
                  .usage, .contextUsageCleared, .tokenSpend, .notice,
                  .usageLimit, .modeChanged, .models, .commands, .title,
@@ -190,11 +292,28 @@ import Foundation
             }
         }
 
+        private func finishForPolicyDenial(detail: String?) {
+            if allowRecovery && entry.session.isRunning {
+                guard !isFinished else { return }
+                outcome = .needsPolicyRecovery(declinedTitles: allDeclinedTitles)
+                isFinished = true
+                resumeWaiter()
+            } else {
+                finish(with: .error(.policyDenied, EphemeralAgentRunner.policyDeniedMessage(titles: allDeclinedTitles, detail: detail)))
+            }
+        }
+
         private func handleToolStarted(id: String, call: ToolCall) {
             let newPaths = call.edits.map(\.path).filter { !$0.isEmpty }
+            let declinedReason = declinedToolReasons[id]
+                ?? (call.status == .declined ? EphemeralAgentRunner.policyDeniedToolSummary : nil)
             if var existing = tools[id] {
                 existing.kind = call.kind
                 if !call.title.isEmpty { existing.title = call.title }
+                if let detail = call.detail, !detail.isEmpty { existing.detail = detail }
+                if !call.output.isEmpty { existing.output = call.output }
+                if let exitCode = call.exitCode { existing.exitCode = exitCode }
+                if let declinedReason, existing.declinedReason == nil { existing.declinedReason = declinedReason }
                 existing.editPaths.append(contentsOf: newPaths)
                 tools[id] = existing
                 if call.status != .running {
@@ -206,7 +325,11 @@ import Foundation
             let record = ToolRecord(
                 kind: call.kind,
                 title: call.title,
+                detail: call.detail,
+                output: call.output,
+                exitCode: call.exitCode,
                 editPaths: newPaths,
+                declinedReason: declinedReason,
                 ended: false,
                 succeeded: false
             )
@@ -225,6 +348,13 @@ import Foundation
             if var record = tools[id] {
                 if let kind = update.kind { record.kind = kind }
                 if let title = update.title, !title.isEmpty { record.title = title }
+                if let detail = update.detail, !detail.isEmpty { record.detail = detail }
+                if let output = update.output, !output.isEmpty { record.output = output }
+                if let exitCode = update.exitCode { record.exitCode = exitCode }
+                if update.status == .declined, record.declinedReason == nil {
+                    let trimmedOutput = update.output?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    record.declinedReason = trimmedOutput.isEmpty ? EphemeralAgentRunner.policyDeniedToolSummary : trimmedOutput
+                }
                 record.editPaths.append(contentsOf: updatePaths)
                 tools[id] = record
 
@@ -240,7 +370,8 @@ import Foundation
 
         private func settleTool(id: String, status: ToolCall.Status) {
             guard var record = tools[id] else { return }
-            let ok = status == .completed
+            let effectiveStatus: ToolCall.Status = (record.declinedReason != nil && status != .completed) ? .declined : status
+            let ok = effectiveStatus == .completed
             if ok {
                 emitFiles(for: record)
             }
@@ -251,19 +382,45 @@ import Foundation
             record.ended = true
             record.succeeded = ok
             tools[id] = record
-            emitEvent(.toolEnd(id: id, ok: ok))
+            let wireStatus = EphemeralAgentRunner.wireToolStatus(for: effectiveStatus)
+            let summary = toolSummary(for: record, status: effectiveStatus)
+            emitEvent(.toolEnd(id: id, ok: ok, status: wireStatus, summary: summary))
         }
 
         private func finishOpenTools(succeeded: Bool) {
             for (id, var record) in tools where !record.ended {
-                if succeeded {
+                let effectiveStatus: ToolCall.Status = record.declinedReason != nil ? .declined : (succeeded ? .completed : .failed)
+                let ok = effectiveStatus == .completed
+                if ok {
                     emitFiles(for: record)
                 }
                 record.ended = true
-                record.succeeded = succeeded
+                record.succeeded = ok
                 tools[id] = record
-                emitEvent(.toolEnd(id: id, ok: succeeded))
+                let wireStatus = EphemeralAgentRunner.wireToolStatus(for: effectiveStatus)
+                let summary = toolSummary(for: record, status: effectiveStatus)
+                emitEvent(.toolEnd(id: id, ok: ok, status: wireStatus, summary: summary))
             }
+        }
+
+        private func toolSummary(for record: ToolRecord, status: ToolCall.Status) -> String? {
+            if status == .declined, let reason = record.declinedReason {
+                let cleaned = sanitize(reason, ControlAgentEvent.maxToolSummaryLength, "")
+                if !cleaned.isEmpty { return cleaned }
+            }
+            let output = sanitize(record.output, ControlAgentEvent.maxToolSummaryLength, "")
+            if !output.isEmpty { return output }
+            if let exitCode = record.exitCode, exitCode != 0 {
+                return "Exit code \(exitCode)"
+            }
+            if let detail = record.detail {
+                let cleaned = sanitize(detail, ControlAgentEvent.maxToolSummaryLength, "")
+                if !cleaned.isEmpty { return cleaned }
+            }
+            if status == .declined {
+                return EphemeralAgentRunner.policyDeniedToolSummary
+            }
+            return nil
         }
 
         private func emitFiles(for record: ToolRecord) {
@@ -284,6 +441,7 @@ import Foundation
 
         private func finish(with event: ControlAgentEvent) {
             guard !isFinished else { return }
+            outcome = .finished
             isFinished = true
             if !isCancelled {
                 emitEvent(event)
@@ -301,16 +459,32 @@ import Foundation
     private weak var app: AppModel?
     private var entries: [String: Entry] = [:]
     private var activeTurns: [UUID: TurnState] = [:]
+    private var stoppingSessions: [ObjectIdentifier: any ProviderSession] = [:]
     private var sweepTask: Task<Void, Never>?
     private var initialRefreshTask: Task<Void, Never>?
+    private var memoryPressureObserver: NSObjectProtocol?
     private var shutdownGeneration: UInt64 = 0
 
     init(app: AppModel) {
         self.app = app
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { [weak self] notification in
+            let critical = notification.userInfo?["critical"] as? Bool ?? false
+            MainActor.assumeIsolated {
+                self?.handleMemoryPressure(critical: critical)
+            }
+        }
+    }
+
+    isolated deinit {
+        if let memoryPressureObserver {
+            NotificationCenter.default.removeObserver(memoryPressureObserver)
+        }
     }
 
     func models() async -> ControlAgentModels {
-        guard let app else { return ControlAgentModels(models: []) }
+        guard let app else { return ControlAgentModels(models: [], capabilities: .current) }
         await waitForProviderStatuses(for: enabledSupportedProviders(app: app), app: app)
 
         var candidates: [(provider: ProviderKind, option: ModelOption, isDefault: Bool)] = []
@@ -345,7 +519,7 @@ import Foundation
                 isDefault: item.isDefault
             )
         }
-        return ControlAgentModels(models: models)
+        return ControlAgentModels(models: models, capabilities: .current)
     }
 
     func run(_ request: ControlAgentRun, emit: @escaping @MainActor (ControlAgentEvent) -> Void) async {
@@ -377,6 +551,32 @@ import Foundation
             return
         }
 
+        let addDirs: [String]
+        switch Self.canonicalizeDirectories(request.addDirs, cwdPath: cwdURL.path) {
+        case .success(let dirs):
+            addDirs = dirs
+        case .failure(let failure):
+            emit(.error(failure.code, failure.message))
+            return
+        }
+
+        let allowShell = request.allowShell ?? false
+        let deniesShell = !allowShell
+        let normalizedSystemPrompt: String? = {
+            guard let raw = request.systemPrompt else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }()
+        let effectiveSystemPrompt = Self.buildEffectiveSystemPrompt(
+            deniesShell: deniesShell,
+            requested: normalizedSystemPrompt
+        )
+        let requestedSession: String? = {
+            guard let raw = request.session else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }()
+
         let statusTargets: [ProviderKind]
         if let requestedID = request.model,
            let provider = ProviderKind(rawValue: ControlAgentModel.decode(requestedID).provider),
@@ -392,7 +592,7 @@ import Foundation
         let resolved: (provider: ProviderKind, option: ModelOption)
         // A follow-up that names its session but no model keeps that session's model.
         var requestedModel = request.model
-        if requestedModel == nil, let sessionID = request.session, let hit = entries[sessionID] {
+        if requestedModel == nil, let sessionID = requestedSession, let hit = entries[sessionID] {
             requestedModel = ControlAgentModel.encode(provider: hit.provider.rawValue, model: hit.modelID)
         }
         switch resolveRequestedModel(requestedModel, app: app) {
@@ -411,11 +611,14 @@ import Foundation
         let serviceTier: String? = (provider == .codex && option.fastTier != nil) ? (fastMode ? option.fastTier : "default") : nil
 
         var reusedEntry: Entry?
-        if let requestedID = request.session,
+        if let requestedID = requestedSession,
            let existing = entries[requestedID],
            existing.provider == provider,
            existing.modelID == option.id,
-           existing.cwd == cwdURL.path {
+           existing.cwd == cwdURL.path,
+           existing.systemPrompt == normalizedSystemPrompt,
+           existing.addDirs == addDirs,
+           existing.allowShell == allowShell {
             if existing.isBusy {
                 emit(.error(.bad_request, "session_busy"))
                 return
@@ -431,32 +634,38 @@ import Foundation
 
         guard !Task.isCancelled else { return }
 
-        let sessionID: String
+        if reusedEntry == nil, requestedSession != nil, request.strictSession == true {
+            emit(.error(.sessionExpired, "Session expired or configuration changed"))
+            return
+        }
+
+        let entry: Entry
+        let isResumed: Bool
         if let existing = reusedEntry {
             existing.isBusy = true
             existing.lastUsed = .now
-            sessionID = existing.id
-        } else {
-            sessionID = UUID().uuidString
-        }
-
-        emit(.session(sessionID))
-
-        let entry: Entry
-        if let existing = reusedEntry {
             entry = existing
+            isResumed = true
+            emit(.session(existing.id, resumed: true))
         } else {
+            let newSessionID = UUID().uuidString
             guard let started = await startEntry(
-                id: sessionID,
+                id: newSessionID,
                 provider: provider,
                 option: option,
                 effort: effort,
                 fastMode: fastMode,
                 cwdURL: cwdURL,
+                systemPrompt: normalizedSystemPrompt,
+                effectiveSystemPrompt: effectiveSystemPrompt,
+                addDirs: addDirs,
+                allowShell: allowShell,
                 app: app,
                 emit: emit
             ) else { return }
             entry = started
+            isResumed = false
+            emit(.session(entry.id, resumed: false))
         }
 
         guard !Task.isCancelled else {
@@ -464,16 +673,83 @@ import Foundation
             return
         }
 
+        defer {
+            finishEntry(entry)
+        }
+
+        let initialPrompt = Self.initialTurnPrompt(
+            request.prompt,
+            provider: provider,
+            effectiveSystemPrompt: effectiveSystemPrompt,
+            isResumed: isResumed
+        )
+
+        let firstResult = await executeTurn(
+            entry: entry,
+            cwdURL: cwdURL,
+            prompt: initialPrompt,
+            modelID: option.id,
+            effort: effort,
+            serviceTier: serviceTier,
+            fastMode: fastMode,
+            allowRecovery: true,
+            priorDeclinedTitles: [],
+            initialEmittedFiles: [],
+            emit: emit
+        )
+
+        if case .needsPolicyRecovery(let declinedTitles) = firstResult.outcome {
+            guard !Task.isCancelled else { return }
+            guard entry.session.isRunning else {
+                emit(.error(.policyDenied, Self.policyDeniedMessage(titles: declinedTitles)))
+                return
+            }
+            let recoveryPrompt = Self.policyRecoveryPrompt(declinedTitles: declinedTitles, allowShell: allowShell)
+            _ = await executeTurn(
+                entry: entry,
+                cwdURL: cwdURL,
+                prompt: recoveryPrompt,
+                modelID: option.id,
+                effort: effort,
+                serviceTier: serviceTier,
+                fastMode: fastMode,
+                allowRecovery: false,
+                priorDeclinedTitles: declinedTitles,
+                initialEmittedFiles: firstResult.touchedFiles,
+                emit: emit
+            )
+        }
+    }
+
+    private func executeTurn(
+        entry: Entry,
+        cwdURL: URL,
+        prompt: String,
+        modelID: String,
+        effort: String?,
+        serviceTier: String?,
+        fastMode: Bool,
+        allowRecovery: Bool,
+        priorDeclinedTitles: [String],
+        initialEmittedFiles: Set<String>,
+        emit: @escaping @MainActor (ControlAgentEvent) -> Void
+    ) async -> (outcome: TurnState.Outcome, touchedFiles: Set<String>) {
         let turn = TurnState(
             entry: entry,
             cwdURL: cwdURL,
+            allowRecovery: allowRecovery,
+            priorDeclinedTitles: priorDeclinedTitles,
+            initialEmittedFiles: initialEmittedFiles,
             emit: emit,
-            sanitize: { [weak self] message in
-                self?.sanitizeError(message) ?? "Provider error."
+            sanitize: { [weak self] message, maxLength, fallback in
+                self?.sanitizeText(message, maxLength: maxLength, fallback: fallback) ?? fallback
             }
         )
         let turnID = turn.id
         activeTurns[turnID] = turn
+        defer {
+            activeTurns.removeValue(forKey: turnID)
+        }
 
         entry.session.onEvent = { [weak self, weak turn] event in
             guard let turn else { return }
@@ -485,9 +761,9 @@ import Foundation
         }
 
         let input = TurnInput(
-            text: request.prompt,
+            text: prompt,
             images: [],
-            model: option.id,
+            model: modelID,
             effort: effort,
             serviceTier: serviceTier,
             fastMode: fastMode,
@@ -496,11 +772,6 @@ import Foundation
             isFinalReport: false,
             command: nil
         )
-
-        defer {
-            activeTurns.removeValue(forKey: turnID)
-            finishEntry(entry)
-        }
 
         await withTaskCancellationHandler {
             do {
@@ -518,9 +789,41 @@ import Foundation
                 self?.cancelTurn(id: turnID)
             }
         }
+
+        return (turn.outcome, turn.touchedFiles)
     }
 
     func shutdown() {
+        let snapshot = drainForShutdown()
+        for entry in snapshot {
+            let session = entry.session
+            let key = ObjectIdentifier(session)
+            session.onEvent = nil
+            stoppingSessions[key] = session
+            Task { @MainActor [weak self] in
+                await session.interrupt()
+                session.stop()
+                self?.stoppingSessions.removeValue(forKey: key)
+            }
+        }
+    }
+
+    func shutdownSynchronously() {
+        let snapshot = drainForShutdown()
+        for entry in snapshot {
+            let session = entry.session
+            session.onEvent = nil
+            session.stop()
+        }
+        let pending = Array(stoppingSessions.values)
+        stoppingSessions.removeAll()
+        for session in pending {
+            session.onEvent = nil
+            session.stop()
+        }
+    }
+
+    private func drainForShutdown() -> [Entry] {
         shutdownGeneration &+= 1
         sweepTask?.cancel()
         sweepTask = nil
@@ -535,14 +838,12 @@ import Foundation
 
         let snapshot = Array(entries.values)
         entries.removeAll()
-        for entry in snapshot {
-            let session = entry.session
-            session.onEvent = nil
-            Task { @MainActor in
-                await session.interrupt()
-                session.stop()
-            }
-        }
+        return snapshot
+    }
+
+    func handleMemoryPressure(critical: Bool) {
+        sweepExpiredSessions()
+        evictIdleEntries(keeping: critical ? 0 : 2)
     }
 
     // MARK: - Session lifecycle
@@ -554,6 +855,10 @@ import Foundation
         effort: String?,
         fastMode: Bool,
         cwdURL: URL,
+        systemPrompt: String?,
+        effectiveSystemPrompt: String?,
+        addDirs: [String],
+        allowShell: Bool,
         app: AppModel,
         emit: @escaping @MainActor (ControlAgentEvent) -> Void
     ) async -> Entry? {
@@ -586,6 +891,9 @@ import Foundation
                 effort: effort,
                 fastMode: fastMode,
                 cwdURL: cwdURL,
+                effectiveSystemPrompt: effectiveSystemPrompt,
+                addDirs: addDirs,
+                allowShell: allowShell,
                 app: app
             )
         } catch is CancellationError {
@@ -663,6 +971,9 @@ import Foundation
             provider: provider,
             modelID: option.id,
             cwd: cwdURL.path,
+            systemPrompt: systemPrompt,
+            addDirs: addDirs,
+            allowShell: allowShell,
             session: session,
             lastUsed: .now,
             isBusy: true
@@ -678,6 +989,9 @@ import Foundation
         effort: String?,
         fastMode: Bool,
         cwdURL: URL,
+        effectiveSystemPrompt: String?,
+        addDirs: [String],
+        allowShell: Bool,
         app: AppModel
     ) async throws -> any ProviderSession {
         var claudeAccount: ProviderAccount?
@@ -756,8 +1070,10 @@ import Foundation
             dshFinalReport: false,
             claudeAccountID: claudeAccount?.id,
             claudeIdentity: claudeIdentity,
-            deniesShell: true,
-            isEphemeral: true
+            deniesShell: !allowShell,
+            isEphemeral: true,
+            appendSystemPrompt: effectiveSystemPrompt,
+            additionalDirectories: addDirs
         )
 
         return switch provider {
@@ -812,6 +1128,23 @@ import Foundation
                 entry.session.onEvent = nil
                 self.entries.removeValue(forKey: entryID)
             }
+        }
+        if entries.isEmpty {
+            sweepTask?.cancel()
+            sweepTask = nil
+        }
+    }
+
+    private func evictIdleEntries(keeping maxIdle: Int) {
+        let target = max(0, maxIdle)
+        let idle = entries.values.filter { !$0.isBusy }
+        guard idle.count > target else { return }
+        let oldest = idle.sorted { $0.lastUsed < $1.lastUsed }
+        for entry in oldest.prefix(idle.count - target) {
+            guard entries[entry.id] === entry else { continue }
+            entries.removeValue(forKey: entry.id)
+            entry.session.onEvent = nil
+            entry.session.stop()
         }
         if entries.isEmpty {
             sweepTask?.cancel()
@@ -1009,7 +1342,112 @@ import Foundation
         return .success((provider, option))
     }
 
-    // MARK: - Event mapping helpers
+    // MARK: - Event mapping & headless policy helpers
+
+    private static func canonicalizeDirectories(_ rawDirs: [String]?, cwdPath: String) -> Result<[String], ResolutionFailure> {
+        guard let rawDirs, !rawDirs.isEmpty else { return .success([]) }
+        let cwdCanonical = URL(fileURLWithPath: cwdPath).standardizedFileURL.resolvingSymlinksInPath().path
+        var seen: Set<String> = [cwdCanonical]
+        var canonical: [String] = []
+        for raw in rawDirs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("/") else {
+                return .failure(ResolutionFailure(code: .bad_request, message: "Additional directory must be an absolute path."))
+            }
+            let url = URL(fileURLWithPath: trimmed).standardizedFileURL
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+                return .failure(ResolutionFailure(code: .bad_request, message: "Additional directory does not exist or is not a directory."))
+            }
+            let resolved = url.resolvingSymlinksInPath().path
+            if seen.insert(resolved).inserted {
+                canonical.append(resolved)
+            }
+        }
+        return .success(canonical)
+    }
+
+    private static func buildEffectiveSystemPrompt(deniesShell: Bool, requested: String?) -> String? {
+        var parts: [String] = []
+        if deniesShell {
+            parts.append(headlessNoShellPolicy)
+        }
+        if let requested {
+            let trimmed = requested.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append(trimmed) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    private static func supportsNativeAppendSystemPrompt(_ provider: ProviderKind) -> Bool {
+        switch provider {
+        case .claude, .codex, .copilot, .omp, .pi, .deepseek, .meta, .zai:
+            return true
+        case .cursor, .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode, .zcode:
+            return false
+        }
+    }
+
+    private static func initialTurnPrompt(
+        _ prompt: String,
+        provider: ProviderKind,
+        effectiveSystemPrompt: String?,
+        isResumed: Bool
+    ) -> String {
+        guard !isResumed,
+              !supportsNativeAppendSystemPrompt(provider),
+              let instructions = effectiveSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !instructions.isEmpty else {
+            return prompt
+        }
+        return "<system_instructions>\n\(instructions)\n</system_instructions>\n\n\(prompt)"
+    }
+
+    private static func wireToolStatus(for status: ToolCall.Status) -> String {
+        switch status {
+        case .completed: "completed"
+        case .declined: "declined"
+        case .failed, .running: "failed"
+        }
+    }
+
+    private static func policyRecoveryPrompt(declinedTitles: [String], allowShell: Bool) -> String {
+        let denied = declinedTitles
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(3)
+            .joined(separator: ", ")
+        let subject = denied.isEmpty ? "Your previous tool call" : "Your previous tool call (\(denied))"
+        let capability = allowShell
+            ? "Interactive user prompts are disabled in this headless session."
+            : "Shell commands and interactive user prompts are disabled in this headless session."
+        return "\(subject) was denied by headless session policy. \(capability) Do not retry the denied action. Complete the request using only the allowed workspace file read, search, and edit tools, or explain clearly if the task cannot be completed without the denied capability."
+    }
+
+    private static func policyDeniedMessage(titles: [String], detail: String? = nil) -> String {
+        let denied = titles
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(3)
+            .joined(separator: ", ")
+        let base = denied.isEmpty
+            ? "Action denied by headless session policy: shell commands and interactive approvals are disabled."
+            : "Action denied by headless session policy (\(denied)): shell commands and interactive approvals are disabled."
+        if let detail, !detail.isEmpty {
+            return "\(base) \(detail)"
+        }
+        return base
+    }
+
+    private static func resolveApprovalDecision(for request: ApprovalRequest, allowShell: Bool) -> (optionID: String, approved: Bool) {
+        if request.kind == .fileChange || (request.kind == .command && allowShell) {
+            let optionID = request.options.first(where: { $0.role == .approve })?.id
+                ?? request.options.first(where: { $0.role == .approveAlways })?.id
+                ?? "allow"
+            return (optionID, true)
+        }
+        return (approvalOptionID(for: request), false)
+    }
 
     private static func approvalOptionID(for request: ApprovalRequest) -> String {
         switch request.kind {
@@ -1184,6 +1622,10 @@ import Foundation
     }
 
     private func sanitizeError(_ raw: String) -> String {
+        sanitizeText(raw, maxLength: Self.maxErrorLength, fallback: "Provider error.")
+    }
+
+    private func sanitizeText(_ raw: String, maxLength: Int, fallback: String) -> String {
         var cleaned = TextCleanup.stripANSI(raw)
         if let settings = app?.settings {
             for provider in ProviderKind.allCases where provider.acceptsAPIKey {
@@ -1193,24 +1635,17 @@ import Foundation
                 }
             }
         }
-        let secretPatterns = [
-            #"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"#,
-            #"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|authorization)\s*[:=]\s*['"]?[^\s'",;}{]{6,}['"]?"#,
-            #"\b(sk-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{10,}|gho_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[A-Za-z0-9_\-]{20,}|AKIA[0-9A-Z]{16})\b"#,
-        ]
-        for pattern in secretPatterns {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(cleaned.startIndex..., in: cleaned)
-                cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "[redacted]")
-            }
+        for regex in Self.secretRegexes {
+            let range = NSRange(cleaned.startIndex..., in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "[redacted]")
         }
         let collapsed = cleaned
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        guard !collapsed.isEmpty else { return "Provider error." }
-        if collapsed.count > Self.maxErrorLength {
-            return String(collapsed.prefix(Self.maxErrorLength - 1)) + "…"
+        guard !collapsed.isEmpty else { return fallback }
+        if collapsed.count > maxLength {
+            return String(collapsed.prefix(maxLength - 1)) + "…"
         }
         return collapsed
     }

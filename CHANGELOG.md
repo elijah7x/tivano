@@ -8,6 +8,42 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ## [Unreleased]
 
+## [3.0.41] - 2026-11-29
+
+### English
+
+### Bug fixes
+
+- Kimi Code sessions no longer stall silently or fail with a false “without a reply” error when background commands or sub-agent notifications trigger follow-up turns or queue new messages.
+- Replies no longer go blank or collapse to an empty gap: in folded turns, while sub-agents are dispatched or report back, when you click or switch chats while a reply is streaming, or while you type with an input method such as Chinese Pinyin. Previously the text often came back only after switching to another chat and back.
+- Choosing the Texture app icon in Settings › Appearance (or following the Texture theme) now updates the Dock icon immediately instead of staying on the previous Liquid Glass or Creation icon.
+
+### Refinements
+
+- Resizing the window or floating panels in long chats, opening `@` file suggestions in large repositories, scrolling the sidebar, right-clicking messages, and keeping Kimi Code chats open while idle all use less work on the main thread and in the background.
+- External `tivano agent run` sessions now support `--system-prompt`, repeatable `--add-dir`, `--allow-shell`, and `--strict-session`, report session reuse (`resumed`) and tool failure summaries in `--json` output, and automatically recover or report `policy_denied` instead of ending silently when a headless tool call is blocked by policy.
+- Swapped the Toolbox and Settings buttons in the chat header so Settings stays at the far right while the floating Toolbox panel stays flush with the right edge, replaced the header branch capsule with a subtle tag beside the chat title that opens Changes · Git, and moved branch switching and worktree actions into the Changes · Git card in the Toolbox.
+- Refined the Liquid Glass app icon with a deeper clear-sky glass backdrop and stronger porcelain sheen and edge contrast on the teru teru bozu, keeping its silhouette sharper at small Dock sizes.
+
+### 简体中文
+
+### 问题修复
+
+- Kimi Code 在后台命令或子代理通知触发后续回合、或将新发消息排队合并时，不再静默卡住无输出或误报「没有回复」失败。
+- 回复正文不会再变成空白或塌成空隙：无论是折叠的轮次、派出子代理或子代理回报前后、回复流式输出时点击或切换会话，还是用中文等输入法打字时。此前常常要切到别的会话再切回来才会显示。
+- 在「设置 › 外观」中选择「质感」应用图标（或跟随「质感」主题）时，Dock 栏图标会立即切换，不再停留在上一次的「液态玻璃」或「创作」图标。
+
+### 优化改进
+
+- 长对话中拖拽调整窗口或悬浮面板尺寸、在大仓库输入 `@` 唤出文件建议、滚动侧边栏、右键消息以及 Kimi Code 会话空闲等待时的响应更快、后台占用更低。
+- 外部 `tivano agent run` 无头会话新增 `--system-prompt`、可重复 `--add-dir`、`--allow-shell` 与 `--strict-session` 参数，在 `--json` 输出中透出 `resumed` 会话复用状态与工具失败摘要，并在工具调用被无头策略拦截时自动纠偏重试或明确返回 `policy_denied` 错误，不再静默中断为空回合。
+- 对换对话顶部栏「百宝箱」与「设置」按钮位置（「设置」固定在最右侧，展开的「百宝箱」悬浮面板保持贴右边缘不变），将原工作树胶囊简化为紧邻对话标题右侧的柔雾微签（点击直达「变更 · Git」），并将分支切换、新建/重命名分支与 worktree 操作统一收纳至百宝箱「变更 · Git」底卡中。
+- 优化「液态玻璃」应用图标：加深晴空玻璃背板层次，增强晴天娃娃凝脂质感与边缘对比度，在 Dock 小尺寸下轮廓更清晰。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.0.26] - 2026-11-27
 
 ### English

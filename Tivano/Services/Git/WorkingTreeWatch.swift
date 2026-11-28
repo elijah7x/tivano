@@ -86,16 +86,26 @@ final class WorkingTreeWatch: Sendable {
     /// past the bound the oldest is torn down on its own queue, after any callback in flight.
     private static let watches = Mutex<[(directory: String, watch: WorkingTreeWatch)]>([])
     private static let limit = 32
+    /// Up to 2 transient cookie timeouts allow recreating a fresh watch on a later snapshot;
+    /// at 3 timeouts the directory is treated as permanently unwatchable so broken volumes
+    /// never retry forever.
+    private static let maxTimeoutsBeforeDisable = 3
+    private static let timeoutCounts = Mutex<[String: Int]>([:])
 
     /// The watch for a directory on a local volume, with its git directory (a worktree's
     /// lies outside it) for the cookies; nil where FSEvents cannot vouch for the files, so
     /// every snapshot is taken fresh.
     static func shared(for directory: String, gitDirectory: String) -> WorkingTreeWatch? {
         if let existing = watches.withLock({ $0.first { $0.directory == directory }?.watch }) { return existing }
+        guard timeoutCounts.withLock({ ($0[directory] ?? 0) < maxTimeoutsBeforeDisable }) else { return nil }
         guard (try? URL(fileURLWithPath: directory).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == true else {
             return nil
         }
         let watch = WorkingTreeWatch(directory: directory, gitDirectory: gitDirectory)
+        guard timeoutCounts.withLock({ ($0[directory] ?? 0) < maxTimeoutsBeforeDisable }) else {
+            watch.tearDown()
+            return nil
+        }
         // Whoever reached the register first keeps it; the stream built here is then the one
         // to take down, never the registered one. Tearing that one down instead stopped its
         // stream and deleted the scratch index a capture may be writing through.
@@ -125,7 +135,9 @@ final class WorkingTreeWatch: Sendable {
     /// Events name the real path, /var as /private/var. Foundation's symlink resolution
     /// strips /private again, so this is realpath(3).
     private static func real(_ path: String) -> String {
-        path.withCString { path in realpath(path, nil).map { String(cString: $0) } } ?? path
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     private init(directory: String, gitDirectory: String) {
@@ -158,16 +170,35 @@ final class WorkingTreeWatch: Sendable {
     /// Stops the stream on its own queue, so no callback can be running when the stream
     /// goes and the watch is released after it.
     private func tearDown() {
-        guard let stream = state.withLock({ state in
-            defer { state.stream = nil }
-            return state.stream
-        }) else { return }
+        let (stream, waiters) = state.withLock { state -> (Stream?, [CheckedContinuation<Bool, Never>]) in
+            let stream = state.stream
+            state.stream = nil
+            let waiters = state.waiters.map(\.continuation)
+            state.waiters.removeAll()
+            return (stream, waiters)
+        }
+        for continuation in waiters { continuation.resume(returning: false) }
+        guard let stream else { return }
         queue.async {
             FSEventStreamStop(stream.ref)
             FSEventStreamInvalidate(stream.ref)
             FSEventStreamRelease(stream.ref)
             try? FileManager.default.removeItem(at: self.scratch)
         }
+    }
+
+    private func handleCookieTimeout() {
+        let evicted = Self.watches.withLock { watches -> Bool in
+            guard let index = watches.firstIndex(where: { $0.watch === self }) else { return false }
+            watches.remove(at: index)
+            return true
+        }
+        if evicted {
+            Self.timeoutCounts.withLock { counts in
+                counts[directory, default: 0] += 1
+            }
+        }
+        tearDown()
     }
 
     private static let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
@@ -246,8 +277,9 @@ final class WorkingTreeWatch: Sendable {
     /// The generation once every write that has already happened has been counted: a
     /// cookie is written in the git directory and the count is read when its event has
     /// arrived, as everything written before it has by then. Nil without a stream, when
-    /// nothing can be reused. A cookie that never arrives means the volume is not
-    /// reporting; the stream is torn down and every later snapshot is taken fresh, at once.
+    /// nothing can be reused. A cookie that never arrives tears down and evicts this watch
+    /// so up to 2 transient timeouts can recover on a later snapshot, while 3 timeouts mark
+    /// the directory permanently unwatchable.
     @concurrent
     private func settledGeneration() async -> UInt64? {
         guard state.withLock({ $0.stream }) != nil else { return nil }
@@ -266,15 +298,16 @@ final class WorkingTreeWatch: Sendable {
             self?.expireWaiter(waiter)
         }
         let arrived = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let seen = state.withLock { state -> Bool in
+            let immediate = state.withLock { state -> Bool? in
                 if state.cookieSeen >= cookie { return true }
+                if state.stream == nil { return false }
                 state.waiters.append((waiter, cookie, continuation))
-                return false
+                return nil
             }
-            if seen { continuation.resume(returning: true) }
+            if let immediate { continuation.resume(returning: immediate) }
         }
         timeout.cancel()
-        guard arrived else { tearDown(); return nil }
+        guard arrived else { handleCookieTimeout(); return nil }
         return state.withLock { $0.generation }
     }
 

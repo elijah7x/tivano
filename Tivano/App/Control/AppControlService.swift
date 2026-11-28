@@ -54,7 +54,11 @@ final class AppControlService {
             listening = false
             cachedThreadIDs = nil
             cachedProjectIDs = nil
-            agentRunner.shutdown()
+            if isShuttingDown {
+                agentRunner.shutdownSynchronously()
+            } else {
+                agentRunner.shutdown()
+            }
             return
         }
         guard server == nil else { return }
@@ -88,7 +92,11 @@ final class AppControlService {
     func suspendForShutdown() {
         isShuttingDown = true
         refreshListening()
-        agentRunner.shutdown()
+        agentRunner.shutdownSynchronously()
+    }
+
+    func handleMemoryPressure(critical: Bool) {
+        agentRunner.handleMemoryPressure(critical: critical)
     }
 
     func restoreAfterFailedShutdown() {
@@ -131,7 +139,10 @@ final class AppControlService {
             case .settingsGet: result = .settings(settingsSnapshot(app))
             case .create, .branch, .submit, .interrupt, .settingsSet:
                 result = .operation(try performWrite(request.command, app: app, source: source))
-            case .agentModels: result = .agentModels(await agentRunner.models())
+            case .agentModels:
+                var response = await agentRunner.models()
+                if response.capabilities == nil { response.capabilities = .current }
+                result = .agentModels(response)
             case .agentRun: throw ControlFailure(code: .invalidRequest, detail: "streaming_only")
             }
             return ControlResponse(id: request.id, result: result)

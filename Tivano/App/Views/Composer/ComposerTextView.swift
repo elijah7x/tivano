@@ -48,6 +48,13 @@ final class ComposerController {
         return FileMentionText.mentionEnds(atModelOffset: offset, in: textView.attributedString())
     }
 
+    func mentionScan(upToModelOffset offset: Int) -> FileMentionText.MentionScanResult {
+        guard let textView, textView.mentionResolver != nil else {
+            return FileMentionText.MentionScanResult(endsAtCursor: false, lastMentionEnd: 0)
+        }
+        return FileMentionText.mentionScan(upToModelOffset: offset, in: textView.attributedString())
+    }
+
     func replaceCharacters(in modelRange: NSRange, with replacement: String) {
         guard let textView, let storage = textView.textStorage else { return }
         guard let resolver = textView.mentionResolver else {
@@ -258,6 +265,17 @@ final class ComposerNSTextView: NSTextView {
     override var font: NSFont? {
         didSet { invalidatePlaceholderCache() }
     }
+
+    /// Only while this view is its window's first responder, when the input method types
+    /// into it. An editable text view's context syncs the input method with the first
+    /// responder on every text or selection change; the draft written in `makeNSView` and the
+    /// model text set from `updateNSView` run inside a chat column's layout, where a sync that
+    /// has to deactivate the input method waits for its reply in a nested run loop and the
+    /// column's pass is re-entered (blank replies). Unfocused, the view needs no context.
+    override var inputContext: NSTextInputContext? {
+        window?.firstResponder === self ? super.inputContext : nil
+    }
+
     var onAttach: (([AttachmentSource]) -> Void)?
     var onWidthChange: (() -> Void)?
     var onResign: (@MainActor () -> Void)?

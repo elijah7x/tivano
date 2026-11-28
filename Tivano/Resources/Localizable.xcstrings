@@ -11987,37 +11987,37 @@
         }
       }
     },
-    "Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID]   (prompt from stdin, NDJSON events on stdout)" : {
+    "Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)" : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Passerelle agent (ne nécessite pas l’interrupteur Contrôle local ; lance Tivano masqué s’il n’est pas en cours d’exécution) :\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID]   (prompt depuis stdin, événements NDJSON sur stdout)"
+            "value" : "Passerelle agent (ne nécessite pas l’interrupteur Contrôle local ; lance Tivano masqué s’il n’est pas en cours d’exécution) :\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt depuis stdin, événements NDJSON sur stdout)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "エージェントブリッジ（ローカル制御スイッチ不要。Tivano が未起動の場合は非表示で起動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID]   (stdin からプロンプト、stdout に NDJSON イベント)"
+            "value" : "エージェントブリッジ（ローカル制御スイッチ不要。Tivano が未起動の場合は非表示で起動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (stdin からプロンプト、stdout に NDJSON イベント)"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "에이전트 브리지(로컬 제어 스위치 불필요; 실행 중이 아니면 Tivano를 숨김 상태로 시작):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID]   (stdin에서 프롬프트 입력, stdout으로 NDJSON 이벤트 출력)"
+            "value" : "에이전트 브리지(로컬 제어 스위치 불필요; 실행 중이 아니면 Tivano를 숨김 상태로 시작):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (stdin에서 프롬프트 입력, stdout으로 NDJSON 이벤트 출력)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agent 桥接（无需开启“本地控制”开关；若 Tivano 未运行则隐藏启动）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID]   （从 stdin 读取提示词，stdout 输出 NDJSON 事件）"
+            "value" : "Agent 桥接（无需开启“本地控制”开关；若 Tivano 未运行则隐藏启动）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   （从 stdin 读取提示词，stdout 输出 NDJSON 事件）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agent 橋接（無需開啟「本機控制」開關；若 Tivano 未執行則隱藏啟動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID]   （從 stdin 讀取提示詞，stdout 輸出 NDJSON 事件）"
+            "value" : "Agent 橋接（無需開啟「本機控制」開關；若 Tivano 未執行則隱藏啟動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   （從 stdin 讀取提示詞，stdout 輸出 NDJSON 事件）"
           }
         }
       }
@@ -110286,6 +110286,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制路径"
+          }
+        }
+      }
+    },
+    "%@ - click to open Changes · Git" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ - 点击打开「变更 · Git」"
           }
         }
       }

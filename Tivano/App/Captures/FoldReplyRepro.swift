@@ -3,6 +3,7 @@ import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
+import OSLog
 import QuartzCore
 import ScreenCaptureKit
 import SwiftUI
@@ -10,7 +11,7 @@ import SwiftUI
 /// Repro harness for the folded-turn blank-reply bug in a `--website-captures` process.
 ///
 ///     open -n -W "Tivano.app" --args --website-captures <folder> --fold-repro \
-///         [--fold-repro-scenario all|front|covered|miniaturized|inactive|otherThread|scrolledUp|settings|hydraLead|hydraLeadReal] \
+///         [--fold-repro-scenario all|front|covered|miniaturized|inactive|otherThread|scrolledUp|settings|hydraLead|hydraLeadReal|hydraTwoTurn] \
 ///         [--fold-repro-provider claude|acp] \
 ///         [--fold-repro-stream-chunks N] [--fold-repro-chunk-gap SECONDS] \
 ///         [--fold-repro-tail-delay SECONDS] [--fold-repro-reasoning-seconds SECONDS] \
@@ -22,6 +23,10 @@ import SwiftUI
 ///     # Preset matching H8S real timing (stream-chunks 8, chunk-gap 0.4, tail-delay 10, reasoning-seconds 8, fresh-thread):
 ///     open -n -W "Tivano.app" --args --website-captures /tmp/fold-hydra-real --fold-repro \
 ///         --fold-repro-scenario hydraLeadReal --fold-repro-count 3
+///
+///     # End-to-end two-turn Hydra delegation + 2.2 s sub-agent panel auto-close regression (D9497334):
+///     open -n -W "Tivano.app" --args --website-captures /tmp/fold-hydra-two-turn --fold-repro \
+///         --fold-repro-scenario hydraTwoTurn --fold-repro-count 3
 ///
 ///     # Custom composable Hydra lead run (e.g. 30 s reasoning, 8 chunks, 10 s tail delay):
 ///     open -n -W "Tivano.app" --args --website-captures /tmp/fold-hydra-custom --fold-repro \
@@ -53,9 +58,15 @@ enum FoldReplyRepro {
         /// `--fold-repro-chunk-gap 0.4`, `--fold-repro-tail-delay 10`,
         /// `--fold-repro-reasoning-seconds 8`, and `--fold-repro-fresh-thread`.
         case hydraLeadReal
+        /// End-to-end two-turn Hydra regression matching the D9497334 thread: fresh `.acp` lead
+        /// delegates 2 heads, waits 3.8 s for `holdSentDelegationBlock` (`hydra-leaving` + block
+        /// removal), completes both heads to trigger the 2.2 s delayed panel auto-close (second
+        /// `ReserveSlide` + `bumpStackGeneration()`), and rehearses a short second turn spanning
+        /// the panel collapse without ever launching an external CLI process.
+        case hydraTwoTurn
 
         var isHydraLead: Bool {
-            self == .hydraLead || self == .hydraLeadReal
+            self == .hydraLead || self == .hydraLeadReal || self == .hydraTwoTurn
         }
     }
 
@@ -114,6 +125,8 @@ enum FoldReplyRepro {
     private static let interimPrefix = "Issue #58 是外部用户反馈"
     private static let userPrompt = "看下GitHub上的新issue。我有点忘了，在质感模式下是不是不能让用户自己换壁纸的，还是可以。"
     private static let hydraLeadUserPrompt = "这已经是第五次遇到折叠后回复空白的问题了，先派两位子代理并行排查历史修复链路和子代理面板合成层机制，查完汇总给我。"
+    private static let hydraTwoTurnUserPrompt = "请派两位子代理排查折叠回复与面板收起后的显示一致性，查完汇总给我。"
+    private static let hydraTwoTurnReportPrompt = "子代理 Otto 与 Milo 已回报核对结果，请核对本地状态后汇总。"
 
     private static var deadline = Date.now
     private static var reportState = ReportBuilder()
@@ -253,15 +266,20 @@ enum FoldReplyRepro {
         let turnDurationSeconds: Double
         let passed: Bool
         let failureReasons: [String]
+        let reentrantHostLayouts: Int
         let preFoldOcclusionVisible: Bool?
         let scrolledUpDelta: Double?
         let hydraConfig: HydraLeadConfig?
         let titleRewritesCount: Int?
         let hydraSpawnedHeadCount: Int?
         let hydraPanelOpenAfterFold: Bool?
+        let hydraPanelOpenFinal: Bool?
         let delegationMarkedSent: Bool?
         let markerFoundCount: Int
         let markerViews: [TextViewProbe]
+        let turn2Marker: String?
+        let turn2MarkerFoundCount: Int?
+        let turn2MarkerViews: [TextViewProbe]?
         let interimFoundCount: Int
         let interimViews: [InterimViewProbe]
         let scrollState: ScrollProbe?
@@ -602,6 +620,14 @@ enum FoldReplyRepro {
                 reasoningSeconds: reasoningSecondsOverride ?? 8.0,
                 freshThread: true
             )
+        case .hydraTwoTurn:
+            HydraLeadConfig(
+                streamChunks: streamChunksOverride ?? 4,
+                chunkGapSeconds: chunkGapOverride ?? 0.15,
+                tailDelaySeconds: tailDelayOverride ?? 0.0,
+                reasoningSeconds: reasoningSecondsOverride ?? 2.0,
+                freshThread: true
+            )
         default:
             HydraLeadConfig(
                 streamChunks: streamChunksOverride ?? defaultHydraStreamChunks,
@@ -619,7 +645,9 @@ enum FoldReplyRepro {
             let streamDuration = config.streamChunks > 1
                 ? Double(config.streamChunks - 1) * config.chunkGapSeconds
                 : 0.3
-            return config.reasoningSeconds + streamDuration + config.tailDelaySeconds + 18.0
+            // hydraTwoTurn adds ~3.8 s delegation-card hold + ~3.5 s Turn 2 across the 2.2 s panel close + headroom.
+            let twoTurnExtra = scenario == .hydraTwoTurn ? 15.0 : 0.0
+            return config.reasoningSeconds + streamDuration + config.tailDelaySeconds + 18.0 + twoTurnExtra
         }
         return 35.0 + holdSeconds
     }
@@ -644,6 +672,8 @@ enum FoldReplyRepro {
             try? await Task.sleep(for: .milliseconds(150))
         }
         await ensureWindowReady(window: window, stage: stage)
+        FrameHostingView.resetDebugLayoutReentryCount()
+        let repetitionLogStart = Date.now
 
         let reproProvider = effectiveProvider(for: scenario)
         let sendsMessageCompleted = reproProvider == .claude
@@ -682,9 +712,10 @@ enum FoldReplyRepro {
 
         // Open a real v2 Hydra job BEFORE creating `ThreadRuntime` so `ThreadRuntime.init`
         // adopts `hydraJobID` and `hydraJobPacketRequest` through the production path.
+        let leadPrompt = scenario == .hydraTwoTurn ? hydraTwoTurnUserPrompt : hydraLeadUserPrompt
         var openJobID: UUID?
         if isHydra {
-            openJobID = await model.beginHydraJob(for: thread.id, turnID: UUID(), request: hydraLeadUserPrompt)
+            openJobID = await model.beginHydraJob(for: thread.id, turnID: UUID(), request: leadPrompt)
         }
 
         model.selectedThreadID = thread.id
@@ -693,12 +724,13 @@ enum FoldReplyRepro {
         try? await Task.sleep(for: .milliseconds(250))
 
         let marker = String(format: "FOLDMARK%03d", globalIndex)
+        let turn2Marker: String? = scenario == .hydraTwoTurn ? String(format: "TURN2MARK%03d", globalIndex) : nil
         let prefix = "fold-\(scenario.rawValue)-\(repetition)"
         let turnStart = Date.now
 
         if let hydraConfig {
             WebsiteCaptures.log(
-                "fold-repro \(scenario.rawValue) rep=\(repetition) start thread=\(thread.id.uuidString) provider=\(reproProvider.rawValue) sentMsgCompleted=\(sendsMessageCompleted) chunks=\(hydraConfig.streamChunks) chunkGap=\(String(format: "%.2f", hydraConfig.chunkGapSeconds))s tailDelay=\(String(format: "%.2f", hydraConfig.tailDelaySeconds))s reasoning=\(String(format: "%.2f", hydraConfig.reasoningSeconds))s freshThread=\(hydraConfig.freshThread) marker=\(marker)"
+                "fold-repro \(scenario.rawValue) rep=\(repetition) start thread=\(thread.id.uuidString) provider=\(reproProvider.rawValue) sentMsgCompleted=\(sendsMessageCompleted) chunks=\(hydraConfig.streamChunks) chunkGap=\(String(format: "%.2f", hydraConfig.chunkGapSeconds))s tailDelay=\(String(format: "%.2f", hydraConfig.tailDelaySeconds))s reasoning=\(String(format: "%.2f", hydraConfig.reasoningSeconds))s freshThread=\(hydraConfig.freshThread) marker=\(marker)\(turn2Marker.map { " turn2Marker=\($0)" } ?? "")"
             )
         } else {
             WebsiteCaptures.log("fold-repro \(scenario.rawValue) rep=\(repetition) start thread=\(thread.id.uuidString) provider=\(reproProvider.rawValue) sentMsgCompleted=\(sendsMessageCompleted) marker=\(marker)")
@@ -710,17 +742,17 @@ enum FoldReplyRepro {
         var titleRewritesCount: Int? = usesFreshThread ? 0 : nil
 
         if isHydra, let hydraConfig {
-            runtime.rehearseTurn(hydraLeadUserPrompt)
+            runtime.rehearseTurn(leadPrompt)
             if usesFreshThread {
                 // Mirror `ThreadRuntime.generateTitle`: initial prompt-based title and `titleRefreshTurn = 1` on turn 0.
                 model.updateThread(thread.id) {
                     if !$0.hasCustomTitle {
-                        $0.title = TextCleanup.singleLine(hydraLeadUserPrompt, limit: 48)
+                        $0.title = TextCleanup.singleLine(leadPrompt, limit: 48)
                         $0.titleRefreshTurn = 1
                     }
                 }
             } else {
-                runtime.rehearseTitle(hydraLeadUserPrompt)
+                runtime.rehearseTitle(leadPrompt)
             }
             let turn = runtime.rehearsalTurnID
             let live = { runtime.isRunning && runtime.rehearsalTurnID == turn }
@@ -741,15 +773,47 @@ enum FoldReplyRepro {
                 }
             }
 
-            // Phase 2: ~90-char Chinese paragraph + valid 2-head Hydra block, streamed either as
-            // the original burst (`streamChunks == 1`) or as N spaced chunks (`streamChunks > 1`)
-            // so `StreamVeil` / `LinkTextVeil` runs live with the delegation opener in the last 1-2 chunks.
-            let paragraph = hydraLeadParagraph(marker: marker)
+            // Phase 2: ~90-char Chinese paragraph (or list markdown for `hydraTwoTurn`) + valid 2-head Hydra block.
+            // On even repetitions of `hydraTwoTurn`, split Turn 1 into 2 assistant parts separated by a completed
+            // tool (`parts.count == 2`: [prose+list, "已派出子代理。"]) matching the 154659E0 Turn 16 topology.
+            let usesMultiPartTurn1 = scenario == .hydraTwoTurn && repetition.isMultiple(of: 2)
+            let paragraph = scenario == .hydraTwoTurn
+                ? hydraTwoTurnParagraph(marker: marker)
+                : hydraLeadParagraph(marker: marker)
             let delegationBlock = hydraLeadDelegationBlock
-            let finalText = paragraph + "\n\n" + delegationBlock
-            let finalID = "\(prefix)-message-2"
+            let tailLeadIn = "已派出子代理。"
+            let finalText: String
+            let finalID: String
+            if usesMultiPartTurn1 {
+                let part1ID = "\(prefix)-message-1"
+                await streamFixed(runtime, id: part1ID, text: paragraph, chunkSize: 28, delayMs: 25, alive: live)
+                if live(), sendsMessageCompleted {
+                    runtime.rehearse(.messageCompleted(id: part1ID, text: paragraph))
+                }
+                let midToolID = "\(prefix)-t1-tool-1"
+                if live() {
+                    runtime.rehearse(.toolStarted(
+                        id: midToolID,
+                        call: ToolCall(kind: .read, title: "Read", detail: "Tivano/UI/Chrome/ChromeMaterial.swift")
+                    ))
+                    try? await Task.sleep(for: .milliseconds(160))
+                }
+                if live() {
+                    runtime.rehearse(.toolUpdated(
+                        id: midToolID,
+                        update: ToolUpdate(output: "1: enum ChromeMaterial { ... }", status: .completed, exitCode: nil)
+                    ))
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                finalText = tailLeadIn + "\n\n" + delegationBlock
+                finalID = "\(prefix)-message-2"
+            } else {
+                finalText = paragraph + "\n\n" + delegationBlock
+                finalID = "\(prefix)-message-2"
+            }
+            let effectiveParagraph = usesMultiPartTurn1 ? tailLeadIn : paragraph
             let chunks = buildHydraLeadChunks(
-                paragraph: paragraph,
+                paragraph: effectiveParagraph,
                 delegationBlock: delegationBlock,
                 count: hydraConfig.streamChunks,
                 gapSeconds: hydraConfig.chunkGapSeconds
@@ -872,7 +936,7 @@ enum FoldReplyRepro {
                 // Fire the 1 s pre-turnCompleted trigger for non-front / non-scrolledUp scenarios.
                 if !preFoldTriggered, remainingMs <= 1_000 {
                     switch scenario {
-                    case .front, .scrolledUp, .hydraLead, .hydraLeadReal:
+                    case .front, .scrolledUp, .hydraLead, .hydraLeadReal, .hydraTwoTurn:
                         break
                     case .covered:
                         preFoldTriggered = true
@@ -914,7 +978,7 @@ enum FoldReplyRepro {
             // Safety fallback if the final message was shorter than 1 s.
             if !preFoldTriggered {
                 switch scenario {
-                case .front, .scrolledUp, .hydraLead, .hydraLeadReal:
+                case .front, .scrolledUp, .hydraLead, .hydraLeadReal, .hydraTwoTurn:
                     break
                 case .covered:
                     preFoldTriggered = true
@@ -964,8 +1028,8 @@ enum FoldReplyRepro {
         while runtime.isRunning, Date.now < finishWait {
             await Task.yield()
         }
-        let foldCompletedAt = Date.now
-        let turnDuration = foldCompletedAt.timeIntervalSince(turnStart)
+        var foldCompletedAt = Date.now
+        var turnDuration = foldCompletedAt.timeIntervalSince(turnStart)
 
         var spawnedHeads: [ChatThread] = []
         var hydraSpawnedHeadCount: Int?
@@ -1011,6 +1075,134 @@ enum FoldReplyRepro {
         switch scenario {
         case .front, .hydraLead, .hydraLeadReal:
             break
+        case .hydraTwoTurn:
+            // Step (b): wait ~3.8 s so Turn 1's `holdSentDelegationBlock` completes `hydra-leaving` (3.2 s)
+            // and removes the delegation card from the reply (3.65 s).
+            try? await Task.sleep(for: .milliseconds(3800))
+            let cardAfterHold = delegationCardState(in: runtime, marker: marker)
+            WebsiteCaptures.log(
+                "fold-repro \(scenario.rawValue) rep=\(repetition) post-hold card=\(cardAfterHold ?? "nil")"
+            )
+
+            // Step (c): write simulated reports into the 2 spawned heads and mark them completed with
+            // the production 2.2 s (`HydraPanel.finishHold + 0.2`) delayed panel auto-close so `isInPanel`
+            // becomes `false`, `reserve.trailing` returns to 0, and the second `ReserveSlide` +
+            // `bumpStackGeneration()` fire — without calling `finishHydraHead`/`hydraHeadFinished` so
+            // `flushHydraReports` -> `startHydraReportTurn` -> `startTurn` never spawns a real CLI process.
+            let headsFinishedAt = Date.now
+            for (idx, head) in spawnedHeads.enumerated() {
+                let headSummary = idx == 0
+                    ? "已核对首轮折叠回复的高度测量与 ProseTextLayout 行高主权。\n\nDeviations: none\nUnfinished: none\nUncertain: none"
+                    : "已核对子代理面板自动收起时的 ReserveSlide 扩宽与堆栈重建路径。\n\nDeviations: none\nUnfinished: none\nUncertain: none"
+                let headRuntime = model.runtime(for: head.id)
+                headRuntime.rehearse(.messageDelta(id: "\(prefix)-head-\(idx + 1)-reply", text: headSummary))
+                headRuntime.hydraActivity = nil
+                headRuntime.hydraThinkingLabel = nil
+                let parsedNotes = HydraReportNotes.parse(headSummary)
+                model.updateHydraHead(head.id) {
+                    $0.status = .completed
+                    $0.summary = headSummary
+                    $0.finishedAt = headsFinishedAt
+                    $0.executionFinishedAt = headsFinishedAt
+                    $0.reportNotes = parsedNotes
+                    $0.activity = nil
+                }
+                if let openJobID {
+                    model.updateHydraJob(openJobID, of: thread.id) { job in
+                        guard let headIndex = job.heads.firstIndex(where: { $0.headID == head.id }) else { return }
+                        job.heads[headIndex].status = .completed
+                        job.heads[headIndex].notes = parsedNotes
+                        job.heads[headIndex].followedReportFormat = parsedNotes != nil
+                    }
+                }
+                let headID = head.id
+                let leadID = thread.id
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(HydraPanel.finishHold + 0.2))
+                    guard let current = model.thread(headID), current.isInPanel, current.hydra?.isFinished == true else { return }
+                    model.updateThread(headID) { $0.isInPanel = false }
+                    let leadRuntime = model.runtime(for: leadID)
+                    if leadRuntime.hydraSelectedHeadID == headID { leadRuntime.hydraSelectedHeadID = nil }
+                    if leadRuntime.hydraPoppedHeadID == headID { leadRuntime.hydraPoppedHeadID = nil }
+                    leadRuntime.hydraAutoPopHeld.remove(headID)
+                    leadRuntime.hydraAutoPanelDocks[headID] = nil
+                    leadRuntime.hydraAutoPanelPlaced[headID] = nil
+                    leadRuntime.panelStackOrder.removeAll { $0 == .auto(headID) }
+                }
+            }
+
+            // Rehearse Turn 2 on the lead runtime spanning the 2.2 s panel auto-close window, then fold Turn 2.
+            let t2Marker = turn2Marker ?? String(format: "TURN2MARK%03d", globalIndex)
+            runtime.rehearseTurn(hydraTwoTurnReportPrompt)
+            let turn2 = runtime.rehearsalTurnID
+            let live2 = { runtime.isRunning && runtime.rehearsalTurnID == turn2 }
+            try? await Task.sleep(for: .milliseconds(100))
+
+            let t2ThoughtID = "\(prefix)-t2-thought-1"
+            if live2() {
+                await streamReasoning(
+                    runtime,
+                    id: t2ThoughtID,
+                    text: hydraTwoTurnReasoningText,
+                    durationSeconds: 0.9,
+                    alive: live2
+                )
+                if live2(), sendsMessageCompleted {
+                    runtime.rehearse(.reasoningCompleted(id: t2ThoughtID, text: ""))
+                }
+            }
+
+            let t2InterimID = "\(prefix)-t2-m1"
+            let t2InterimText = "已收到两位子代理回报，先核对本地状态再收口。"
+            if live2() {
+                await streamFixed(runtime, id: t2InterimID, text: t2InterimText, chunkSize: 8, delayMs: 30, alive: live2)
+                if live2(), sendsMessageCompleted {
+                    runtime.rehearse(.messageCompleted(id: t2InterimID, text: t2InterimText))
+                }
+            }
+
+            // 1 completed tool call spanning across the 2.2 s panel auto-close window.
+            let t2ToolID = "\(prefix)-t2-tool-1"
+            if live2() {
+                runtime.rehearse(.toolStarted(
+                    id: t2ToolID,
+                    call: ToolCall(kind: .command, title: "verify-panel-collapse", detail: "Check folded rows across panel auto-close")
+                ))
+                // Hold past `headsFinishedAt + 2.55 s` so `isInPanel` -> `false` and `ReserveSlide` fire mid-turn.
+                let panelCloseTarget = headsFinishedAt.addingTimeInterval(HydraPanel.finishHold + 0.55)
+                let toolWait = max(0.35, panelCloseTarget.timeIntervalSinceNow)
+                try? await Task.sleep(for: .seconds(toolWait))
+            }
+            if live2() {
+                runtime.rehearse(.toolUpdated(
+                    id: t2ToolID,
+                    update: ToolUpdate(output: "panel_collapsed=true\nstack_rebuilt=true", status: .completed, exitCode: 0)
+                ))
+                try? await Task.sleep(for: .milliseconds(180))
+            }
+
+            let t2ClosingID = "\(prefix)-t2-m2"
+            let t2ClosingText = hydraTwoTurnClosing(turn2Marker: t2Marker)
+            if live2() {
+                await streamFixed(runtime, id: t2ClosingID, text: t2ClosingText, chunkSize: 16, delayMs: 35, alive: live2)
+                if live2(), sendsMessageCompleted {
+                    runtime.rehearse(.messageCompleted(id: t2ClosingID, text: t2ClosingText))
+                }
+                if live2() {
+                    runtime.rehearse(.turnCompleted(status: .completed, error: nil))
+                }
+            }
+
+            let finishWait2 = Date.now.addingTimeInterval(5)
+            while runtime.isRunning, Date.now < finishWait2 {
+                await Task.yield()
+            }
+            foldCompletedAt = Date.now
+            turnDuration = foldCompletedAt.timeIntervalSince(turnStart)
+            let panelAfterTurn2 = !runtime.isHydraPanelHidden && model.hydraTeam(of: thread.id).contains(where: \.isInPanel)
+            WebsiteCaptures.log(
+                "fold-repro \(scenario.rawValue) rep=\(repetition) turn2-folded panelOpen=\(panelAfterTurn2) turn2Marker=\(t2Marker)"
+            )
         case .covered:
             try? await Task.sleep(for: .seconds(holdSeconds))
             if let cover = coverWindow {
@@ -1075,8 +1267,8 @@ enum FoldReplyRepro {
             let tempForeground = markerView.map(inspectTemporaryForegroundColor)
             let storageForegroundMinAlpha = markerView.flatMap(inspectStorageForegroundMinAlpha)
             let boundsRect = markerView?.bounds
-            let visibleRect = markerView?.visibleRect
-            let visibleRectInWindow = markerView.map { $0.convert($0.visibleRect, to: nil) }
+            let visibleRect = markerView.map { $0.visibleRect.intersection($0.bounds) }
+            let visibleRectInWindow = markerView.map { $0.convert($0.visibleRect.intersection($0.bounds), to: nil) }
             let textContainerWidth = markerView?.textContainer.map { Double($0.containerSize.width) }
             let occlusionState = window.occlusionState
             let occlusionVisible = occlusionState.contains(.visible)
@@ -1117,12 +1309,14 @@ enum FoldReplyRepro {
             let visibleNonEmpty = visibleRect.map {
                 !$0.isNull && !$0.isEmpty && $0.width > 1 && $0.height > 1
             } ?? false
+            let collapsedZero = (boundsRect != nil)
+                && ((boundsRect?.width ?? 0) <= 1.0 || (boundsRect?.height ?? 0) <= 1.0)
+                && occlusionVisible
+                && (isHiddenOrAncestor == false)
             let hasCroppedPixels = (sampleInk?.totalPixels ?? 0) > 0
             let isBlank = (captured != nil)
                 && textNonEmpty
-                && visibleNonEmpty
-                && hasCroppedPixels
-                && (sampleInk?.inkRatio ?? 0) < blankInkRatioThreshold
+                && (collapsedZero || (visibleNonEmpty && hasCroppedPixels && (sampleInk?.inkRatio ?? 0) < blankInkRatioThreshold))
 
             var sampleStillFile: String?
             if isBlank, !savedBlankStill, let captured {
@@ -1284,6 +1478,18 @@ enum FoldReplyRepro {
         let blankSummary = summarizeBlankTimeline(samples)
         let representativeInk = samples.first(where: \.isBlank)?.inkAnalysis ?? samples.last?.inkAnalysis
         let anyCaptureSucceeded = samples.contains(where: \.stillCaptured)
+        let hydraPanelOpenFinal: Bool? = isHydra
+            ? (!runtime.isHydraPanelHidden && model.hydraTeam(of: thread.id).contains(where: \.isInPanel))
+            : nil
+        var turn2MarkerFoundCount: Int?
+        var turn2MarkerProbes: [TextViewProbe]?
+        var primaryTurn2View: LinkTextView?
+        if let turn2Marker {
+            let turn2Found = findMarkerViews(marker: turn2Marker, in: window)
+            primaryTurn2View = turn2Found.primary
+            turn2MarkerFoundCount = turn2Found.all.count
+            turn2MarkerProbes = turn2Found.all.map { probeMarkerView($0, scroll: $0.enclosingScrollView ?? primaryScroll) }
+        }
 
         // Evaluate pass/fail rules.
         var failureReasons: [String] = []
@@ -1292,6 +1498,30 @@ enum FoldReplyRepro {
                 failureReasons.append(
                     "hydra_delegation_not_triggered(heads=\(hydraSpawnedHeadCount ?? 0),sent=\(delegationMarkedSent ?? false),panel=\(hydraPanelOpenAfterFold ?? false))"
                 )
+            }
+        }
+        if scenario == .hydraTwoTurn {
+            if repetition.isMultiple(of: 2) {
+                let part2Views = allLinkViews.filter { ($0.textStorage?.string ?? $0.string).contains("已派出子代理。") }
+                if let part2View = part2Views.first {
+                    let p2Height = Double(part2View.bounds.height)
+                    if p2Height <= 14.0 {
+                        failureReasons.append(String(format: "turn1_part2_height_too_small(bounds=%.1f)", p2Height))
+                    }
+                } else {
+                    failureReasons.append("turn1_part2_view_missing")
+                }
+            }
+            if let turn2View = primaryTurn2View {
+                let t2Height = Double(turn2View.bounds.height)
+                if t2Height <= 20.0 {
+                    failureReasons.append(String(format: "turn2_height_too_small(bounds=%.1f)", t2Height))
+                }
+            } else {
+                failureReasons.append("turn2_marker_view_missing")
+            }
+            if hydraPanelOpenFinal != false {
+                failureReasons.append("hydra_panel_still_open")
             }
         }
         if matchingViews.isEmpty {
@@ -1313,7 +1543,7 @@ enum FoldReplyRepro {
         // Every scheduled sample must yield a real capture and ink analysis; a failed
         // capture mid-fold could otherwise hide a transient blank.
         let requiredSamples = injectZero ? samples.filter { $0.targetOffsetSeconds >= 4.0 } : samples
-        let incompleteSamples = requiredSamples.filter { ($0.inkAnalysis?.totalPixels ?? 0) == 0 }
+        let incompleteSamples = requiredSamples.filter { !$0.isBlank && ($0.inkAnalysis?.totalPixels ?? 0) == 0 }
         if !anyCaptureSucceeded {
             failureReasons.append("still_capture_failed")
         } else if !incompleteSamples.isEmpty {
@@ -1332,6 +1562,15 @@ enum FoldReplyRepro {
             }
         }
 
+        let logHazards = countProcessLayoutHazards(since: repetitionLogStart)
+        let reentrantLayouts = FrameHostingView.debugNestedOrReentrantLayoutCount + logHazards.reentrantLogs
+        if reentrantLayouts > 0 {
+            failureReasons.append("reentrant_host_layout(count=\(reentrantLayouts))")
+        }
+        if logHazards.cycleLogs > 0 {
+            failureReasons.append("attribute_graph_cycle(count=\(logHazards.cycleLogs))")
+        }
+
         let passed = failureReasons.isEmpty
 
         // Save final still for every failure and the first pass of each scenario.
@@ -1348,6 +1587,16 @@ enum FoldReplyRepro {
 
         // Clean up rehearsed heads and open job before the next repetition without relaying reports.
         if isHydra {
+            // Mark the lead thread interrupted first so `leadRuntime.hydraHeadFinished` skips `flushHydraReports()`.
+            model.updateThread(thread.id) {
+                $0.lastStatus = .interrupted
+            }
+            if let openJobID {
+                model.updateHydraJob(openJobID, of: thread.id) {
+                    $0.ending = .interrupted
+                    $0.finishedAt = .now
+                }
+            }
             for head in spawnedHeads {
                 model.updateHydraHead(head.id) {
                     $0.status = .stopped
@@ -1359,12 +1608,6 @@ enum FoldReplyRepro {
                 }
                 model.existingRuntime(for: head.id)?.rehearse(.turnCompleted(status: .interrupted, error: nil))
             }
-            if let openJobID {
-                model.updateHydraJob(openJobID, of: thread.id) {
-                    $0.ending = .interrupted
-                    $0.finishedAt = .now
-                }
-            }
         }
 
         let inkPct = (representativeInk?.inkRatio ?? 0) * 100
@@ -1372,7 +1615,7 @@ enum FoldReplyRepro {
         let firstBlankStr = blankSummary.firstBlankAtSeconds.map { "\(formatOffset($0))s" } ?? "none"
         let recoveredStr = blankSummary.selfRecovered.map { $0 ? "true" : "false" } ?? "n/a"
         let repLine = String(
-            format: "fold-repro %@ rep=%d provider=%@ sentMsgCompleted=%@ pass=%@ injectZero=%@ healDisabled=%@ found=%d interim=%d h=%.1f/%.1f ink=%.2f%% blanks=%d/%d firstBlank=%@ selfRecovered=%@ occludedVis=%@ reasons=%@",
+            format: "fold-repro %@ rep=%d provider=%@ sentMsgCompleted=%@ pass=%@ injectZero=%@ healDisabled=%@ found=%d interim=%d h=%.1f/%.1f ink=%.2f%% blanks=%d/%d firstBlank=%@ selfRecovered=%@ occludedVis=%@ reentrant=%d reasons=%@",
             scenario.rawValue,
             repetition,
             reproProvider.rawValue,
@@ -1390,6 +1633,7 @@ enum FoldReplyRepro {
             firstBlankStr,
             recoveredStr,
             preFoldOcclusionVisible.map { $0 ? "true" : "false" } ?? "nil",
+            reentrantLayouts,
             failureReasons.isEmpty ? "none" : failureReasons.joined(separator: ",")
         )
         WebsiteCaptures.log(repLine)
@@ -1405,15 +1649,20 @@ enum FoldReplyRepro {
             turnDurationSeconds: (turnDuration * 100).rounded() / 100,
             passed: passed,
             failureReasons: failureReasons,
+            reentrantHostLayouts: reentrantLayouts,
             preFoldOcclusionVisible: preFoldOcclusionVisible,
             scrolledUpDelta: scrolledUpDelta,
             hydraConfig: hydraConfig,
             titleRewritesCount: titleRewritesCount,
             hydraSpawnedHeadCount: hydraSpawnedHeadCount,
             hydraPanelOpenAfterFold: hydraPanelOpenAfterFold,
+            hydraPanelOpenFinal: hydraPanelOpenFinal,
             delegationMarkedSent: delegationMarkedSent,
             markerFoundCount: matchingViews.count,
             markerViews: markerProbes,
+            turn2Marker: turn2Marker,
+            turn2MarkerFoundCount: turn2MarkerFoundCount,
+            turn2MarkerViews: turn2MarkerProbes,
             interimFoundCount: interimMatchingViews.count,
             interimViews: interimProbes,
             scrollState: initialScrollProbe,
@@ -1436,6 +1685,29 @@ enum FoldReplyRepro {
         NSApp.unhide(nil)
         await stage.ensureActive()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private static func countProcessLayoutHazards(since startDate: Date) -> (reentrantLogs: Int, cycleLogs: Int) {
+        guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else {
+            return (0, 0)
+        }
+        let position = store.position(date: startDate)
+        guard let entries = try? store.getEntries(at: position) else {
+            return (0, 0)
+        }
+        var reentrant = 0
+        var cycles = 0
+        for entry in entries {
+            guard let logEntry = entry as? OSLogEntryLog else { continue }
+            let msg = logEntry.composedMessage
+            if msg.contains("reentrantly") {
+                reentrant += 1
+            }
+            if msg.contains("Cycle detected") {
+                cycles += 1
+            }
+        }
+        return (reentrant, cycles)
     }
 
     private static func orderCoverWindow(above window: NSWindow) -> NSWindow {
@@ -1640,13 +1912,21 @@ enum FoldReplyRepro {
     }
 
     private static func delegationCardState(in runtime: ThreadRuntime, marker: String) -> String? {
-        guard let entry = runtime.entries.last(where: { entry in
+        guard let markerIndex = runtime.entries.lastIndex(where: { entry in
             guard case .assistant(let message) = entry.item.content else { return false }
             return message.text.contains(marker)
-        }), case .assistant(let message) = entry.item.content else { return nil }
-        if HydraPrompts.hasLeavingDelegationBlock(in: message.text) { return "leaving" }
-        if HydraPrompts.hasSentDelegationBlock(in: message.text) { return "sent" }
-        if HydraPrompts.hasDelegationBlock(in: message.text) { return "raw" }
+        }) else { return nil }
+        let turnEndIndex = runtime.entries[markerIndex...].firstIndex(where: { entry in
+            if case .turnEnd = entry.item.content { return true }
+            return false
+        }) ?? runtime.entries.endIndex
+        let slice = runtime.entries[markerIndex..<turnEndIndex]
+        for entry in slice.reversed() {
+            guard case .assistant(let message) = entry.item.content else { continue }
+            if HydraPrompts.hasLeavingDelegationBlock(in: message.text) { return "leaving" }
+            if HydraPrompts.hasSentDelegationBlock(in: message.text) { return "sent" }
+            if HydraPrompts.hasDelegationBlock(in: message.text) { return "raw" }
+        }
         return "removed"
     }
 
@@ -1875,7 +2155,7 @@ enum FoldReplyRepro {
         for view: LinkTextView,
         opaqueBackgroundLuminance: CGFloat
     ) -> Double? {
-        let rect = view.visibleRect
+        let rect = view.visibleRect.intersection(view.bounds)
         guard !rect.isNull, !rect.isEmpty, rect.width > 1, rect.height > 1,
               let rep = view.bitmapImageRepForCachingDisplay(in: rect) else {
             return nil
@@ -1892,7 +2172,7 @@ enum FoldReplyRepro {
         image: CGImage,
         stillScreenRect: NSRect
     ) -> InkAnalysis? {
-        let viewVisibleRect = markerView.visibleRect
+        let viewVisibleRect = markerView.visibleRect.intersection(markerView.bounds)
         guard !viewVisibleRect.isNull, !viewVisibleRect.isEmpty,
               viewVisibleRect.width > 1, viewVisibleRect.height > 1 else {
             return InkAnalysis(
@@ -2114,6 +2394,26 @@ enum FoldReplyRepro {
 
     private static func hydraLeadParagraph(marker: String) -> String {
         "我已经先梳理完折叠渲染链路与子代理面板触发时机，接下来分成两条独立线并行排查：一条核对历史修复与高度测量路径，另一条追查面板切换和图层合成状态，等两位子代理回报后再统一收口方案（标记：\(marker)）。"
+    }
+
+    private static func hydraTwoTurnParagraph(marker: String) -> String {
+        """
+        我已经先梳理完折叠渲染与面板收起链路，接下来派两位子代理并行核对：
+
+        1. **第一项**：核对首轮折叠回复在面板展开与收起后的行高主权与可见性。
+        2. **第二项**：核对双轮连续对话在二次 ReserveSlide 与堆栈重建后的绘制一致性（标记：\(marker)）。
+        """
+    }
+
+    private static let hydraTwoTurnReasoningText = """
+    两位子代理已写入回报并触发 2.2 秒延后关面板流程。先结合回报做一次轻量本地核对，待面板自动收起并触发二次 ReserveSlide 与堆栈重建后，输出简短两行结语完成第 2 轮折叠，保持首轮与次轮回复同时处于视口内。
+    """
+
+    private static func hydraTwoTurnClosing(turn2Marker: String) -> String {
+        """
+        两位子代理核对一致，面板收起后首轮与次轮折叠布局均保持稳定。
+        双轮回归收口完成（标记：\(turn2Marker)）。
+        """
     }
 
     private static let hydraLeadDelegationBlock: String = {

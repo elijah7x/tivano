@@ -35,6 +35,7 @@ enum TextDisplayAudit {
         static let outsideHost = Issues(rawValue: 1 << 3)
         static let ancestorHidden = Issues(rawValue: 1 << 4)
         static let transparentText = Issues(rawValue: 1 << 5)
+        static let zeroHeight = Issues(rawValue: 1 << 6)
 
         var labels: [String] {
             var result: [String] = []
@@ -44,6 +45,7 @@ enum TextDisplayAudit {
             if contains(.outsideHost) { result.append("outside_host") }
             if contains(.ancestorHidden) { result.append("ancestor_hidden") }
             if contains(.transparentText) { result.append("transparent_text") }
+            if contains(.zeroHeight) { result.append("zero_height") }
             return result
         }
     }
@@ -53,173 +55,311 @@ enum TextDisplayAudit {
         let issues: Issues
     }
 
-    /// `textFading` is true while the caller is dissolving new text in through temporary
-    /// colours, so a paragraph that is legitimately still transparent is not reported.
-    @discardableResult
-    static func audit(_ view: NSTextView, reason: StaticString, textFading: Bool = false) -> Bool {
-        // 1. Preconditions: skip views that are off-screen, hidden, zero-sized, empty, or unconfigured.
-        guard let window = view.window,
-              window.occlusionState.contains(.visible),
-              !view.isHiddenOrHasHiddenAncestor else {
-            return false
-        }
-        let bounds = view.bounds
-        guard bounds.width > 0, bounds.height > 0 else {
-            return false
-        }
-        let visibleRect = view.visibleRect
-        guard !visibleRect.isEmpty,
-              let textStorage = view.textStorage, textStorage.length > 0,
-              let layoutManager = view.layoutManager,
-              let textContainer = view.textContainer else {
-            return false
-        }
-
-        var issues: Issues = []
-
-        // 2a. container_width: container width should match view bounds width within 0.5pt.
-        let containerWidth = textContainer.containerSize.width
-        if !(abs(containerWidth - bounds.width) <= tolerance) {
-            issues.insert(.containerWidth)
-        }
-
-        // Convert visibleRect to text-container coordinates and lay out only the visible slice
-        // (never calling full-container `ensureLayout(for:)`).
-        let origin = view.textContainerOrigin
-        let visibleInContainer = visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
-        layoutManager.ensureLayout(forBoundingRect: visibleInContainer, in: textContainer)
-        let usedRect = layoutManager.usedRect(for: textContainer)
-
-        // 2b. height_mismatch: compare full usedRect height when layout reached the end; when only
-        // a top slice was laid out, still flag overflow, clamped container height, or unlaid text
-        // remaining past a visible bottom edge.
-        let usedHeight = ceil(usedRect.height)
-        let layoutComplete = layoutManager.firstUnlaidCharacterIndex() >= textStorage.length
-        if layoutComplete {
-            if !(abs(usedHeight - bounds.height) <= tolerance) {
-                issues.insert(.heightMismatch)
+    @MainActor
+    static func firstSizedAncestor(of view: NSView) -> NSView? {
+        let stop = view.enclosingScrollView?.contentView ?? view.window?.contentView
+        var current = view.superview
+        while let ancestor = current {
+            if ancestor.bounds.width > 0 {
+                return ancestor
             }
-        } else if !(usedHeight <= bounds.height + tolerance)
-            || textContainer.containerSize.height < bounds.height - tolerance
-            || (view.isFlipped
-                && !layoutManager.allowsNonContiguousLayout
-                && visibleRect.maxY >= bounds.maxY - tolerance) {
-            issues.insert(.heightMismatch)
-        }
-
-        // 2c. no_glyphs_in_view: visible rect intersects usedRect yet yields zero glyphs.
-        let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: visibleInContainer, in: textContainer)
-        if visibleGlyphRange.length == 0,
-           !usedRect.isEmpty,
-           usedRect.intersects(visibleInContainer) {
-            issues.insert(.noGlyphsInView)
-        }
-
-        // 2d. outside_host: view.frame extends outside superview.bounds on any edge by > 0.5pt.
-        let frame = view.frame
-        let superview = view.superview
-        if let hostBounds = superview?.bounds {
-            let insideHost = frame.minX >= hostBounds.minX - tolerance
-                && frame.maxX <= hostBounds.maxX + tolerance
-                && frame.minY >= hostBounds.minY - tolerance
-                && frame.maxY <= hostBounds.maxY + tolerance
-            if !insideHost {
-                issues.insert(.outsideHost)
+            if ancestor === stop {
+                return nil
             }
+            current = ancestor.superview
         }
+        return nil
+    }
 
-        // 2e. ancestor_hidden: any ancestor from superview through window.contentView has near-zero
-        // alpha or a hidden/transparent layer (`isHidden` is already excluded by preconditions).
-        let contentView = window.contentView
-        var ancestor = superview
+    @MainActor
+    static func firstZeroHeightAncestor(of view: NSView) -> NSView? {
+        let stop = view.enclosingScrollView?.contentView ?? view.window?.contentView
+        var current = view.superview
+        while let ancestor = current {
+            if ancestor === stop {
+                return nil
+            }
+            if ancestor.bounds.height <= tolerance {
+                return ancestor
+            }
+            current = ancestor.superview
+        }
+        return nil
+    }
+
+    @MainActor
+    static func resolveAuditWidth(for view: NSView) -> CGFloat {
+        if view.bounds.width > 0 {
+            return view.bounds.width
+        }
+        if let superWidth = view.superview?.bounds.width, superWidth > 0 {
+            return superWidth
+        }
+        if let ancestor = firstSizedAncestor(of: view) {
+            return min(820, ancestor.bounds.width)
+        }
+        return 0
+    }
+
+    @MainActor
+    static func hasHiddenOrTransparentAncestor(_ view: NSView) -> Bool {
+        let contentView = view.window?.contentView
+        var ancestor = view.superview
         while let current = ancestor {
             let layerHidden = current.layer.map {
                 $0.opacity < hiddenLayerOpacityThreshold || $0.isHidden
             } ?? false
             if current.alphaValue < hiddenAlphaThreshold || layerHidden {
-                issues.insert(.ancestorHidden)
-                break
+                return true
             }
             if current === contentView { break }
             ancestor = current.superview
         }
+        return false
+    }
 
-        // 2f. transparent_text: the effective foreground alpha (temporary attribute overrides
-        // storage attribute) of every inspected visible character is near zero. One opaque
-        // character is enough to rule it out, so a fading tail never counts.
+    /// `textFading` is true while the caller is dissolving new text in through temporary
+    /// colours, so a paragraph that is legitimately still transparent is not reported.
+    @discardableResult
+    static func audit(_ view: NSTextView, reason: StaticString, textFading: Bool = false) -> Bool {
+        // 1. Preconditions: skip views that are off-screen, hidden, empty, or unconfigured.
+        guard let window = view.window,
+              window.occlusionState.contains(.visible),
+              !view.isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        guard let textStorage = view.textStorage, textStorage.length > 0,
+              let layoutManager = view.layoutManager,
+              let textContainer = view.textContainer else {
+            return false
+        }
+
+        let bounds = view.bounds
+        let superview = view.superview
+        let effectiveWidth = resolveAuditWidth(for: view)
+        guard effectiveWidth > 0 else { return false }
+
+        let frame = view.frame
+        let containerWidth = textContainer.containerSize.width
+        var issues: Issues = []
+        let usedRect: NSRect
+        let visibleRect: NSRect
+        let visibleGlyphCount: Int
         var maxEffectiveAlpha: CGFloat?
-        if !textFading, visibleGlyphRange.length > 0, visibleGlyphRange.location != NSNotFound {
-            let fullCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
-            let storageBounds = NSRange(location: 0, length: textStorage.length)
-            var inspectRange = NSIntersectionRange(fullCharRange, storageBounds)
-            if inspectRange.length > maxInspectedCharacters {
-                inspectRange.length = maxInspectedCharacters
+
+        if bounds.width <= 0 || bounds.height <= 0 {
+            let anchorView: NSView = superview ?? view
+            if let scroll = view.enclosingScrollView {
+                let probeRect = NSRect(
+                    x: anchorView.bounds.minX,
+                    y: anchorView.bounds.minY,
+                    width: max(1, effectiveWidth),
+                    height: max(1, anchorView.bounds.height)
+                )
+                let targetView = scroll.documentView ?? scroll.contentView
+                let rectInScroll = anchorView.convert(probeRect, to: targetView)
+                guard rectInScroll.intersects(scroll.documentVisibleRect) else { return false }
+            } else {
+                guard !anchorView.visibleRect.isEmpty || firstSizedAncestor(of: view)?.visibleRect.isEmpty == false else {
+                    return false
+                }
             }
-            if inspectRange.length > 0 {
-                let end = NSMaxRange(inspectRange)
-                view.effectiveAppearance.performAsCurrentDrawingAppearance {
-                    var index = inspectRange.location
-                    var lastColor: NSColor?
-                    var lastAlpha: CGFloat?
-                    while index < end {
-                        let remaining = NSRange(location: index, length: end - index)
-                        var tempRange = NSRange(location: index, length: 0)
-                        let tempValue = layoutManager.temporaryAttribute(
-                            .foregroundColor,
-                            atCharacterIndex: index,
-                            longestEffectiveRange: &tempRange,
-                            in: remaining
-                        )
-                        let clampedTempEnd: Int
-                        if tempRange.location != NSNotFound, tempRange.length > 0 {
-                            let rawEnd = NSMaxRange(tempRange)
-                            clampedTempEnd = rawEnd > index ? min(rawEnd, end) : index + 1
-                        } else {
-                            clampedTempEnd = index + 1
-                        }
 
-                        let effectiveColor: NSColor?
-                        let nextIndex: Int
-                        if let tempColor = tempValue as? NSColor {
-                            effectiveColor = tempColor
-                            nextIndex = clampedTempEnd
-                        } else {
-                            let storageLimit = NSRange(location: index, length: clampedTempEnd - index)
-                            var storageRange = NSRange(location: index, length: 0)
-                            let storageValue = textStorage.attribute(
-                                .foregroundColor,
-                                at: index,
-                                longestEffectiveRange: &storageRange,
-                                in: storageLimit
-                            )
-                            effectiveColor = storageValue as? NSColor
-                            if storageRange.location != NSNotFound, storageRange.length > 0 {
-                                let rawEnd = NSMaxRange(storageRange)
-                                nextIndex = rawEnd > index ? min(rawEnd, clampedTempEnd) : index + 1
-                            } else {
-                                nextIndex = index + 1
-                            }
-                        }
+            issues.insert(.zeroHeight)
+            if hasHiddenOrTransparentAncestor(view) {
+                issues.insert(.ancestorHidden)
+            }
+            if !(abs(containerWidth - effectiveWidth) <= tolerance) {
+                issues.insert(.containerWidth)
+            }
+            if containerWidth > 0 {
+                layoutManager.ensureLayout(
+                    forBoundingRect: NSRect(x: 0, y: 0, width: containerWidth, height: 64),
+                    in: textContainer
+                )
+                usedRect = layoutManager.usedRect(for: textContainer)
+            } else {
+                usedRect = .zero
+            }
+            visibleRect = .zero
+            visibleGlyphCount = 0
+        } else {
+            let clippedVisibleRect = view.visibleRect.intersection(bounds)
+            if clippedVisibleRect.isEmpty {
+                guard let clipAncestor = firstZeroHeightAncestor(of: view),
+                      bounds.height > tolerance else {
+                    return false
+                }
+                if let scroll = view.enclosingScrollView {
+                    let probeRect = NSRect(
+                        x: clipAncestor.bounds.minX,
+                        y: clipAncestor.bounds.minY,
+                        width: max(1, effectiveWidth),
+                        height: 1
+                    )
+                    let targetView = scroll.documentView ?? scroll.contentView
+                    let rectInScroll = clipAncestor.convert(probeRect, to: targetView)
+                    guard rectInScroll.intersects(scroll.documentVisibleRect) else { return false }
+                } else {
+                    guard firstSizedAncestor(of: view)?.visibleRect.isEmpty == false else { return false }
+                }
+                issues.insert(.outsideHost)
+                issues.insert(.zeroHeight)
+                if hasHiddenOrTransparentAncestor(view) {
+                    issues.insert(.ancestorHidden)
+                }
+                if !(abs(containerWidth - bounds.width) <= tolerance) {
+                    issues.insert(.containerWidth)
+                }
+                if containerWidth > 0 {
+                    layoutManager.ensureLayout(
+                        forBoundingRect: NSRect(x: 0, y: 0, width: containerWidth, height: 64),
+                        in: textContainer
+                    )
+                    usedRect = layoutManager.usedRect(for: textContainer)
+                } else {
+                    usedRect = .zero
+                }
+                visibleRect = .zero
+                visibleGlyphCount = 0
+            } else {
+                visibleRect = clippedVisibleRect
 
-                        if let color = effectiveColor {
-                            let resolvedAlpha: CGFloat?
-                            if color === lastColor {
-                                resolvedAlpha = lastAlpha
-                            } else {
-                                resolvedAlpha = color.usingColorSpace(.sRGB)?.alphaComponent
-                                lastColor = color
-                                lastAlpha = resolvedAlpha
-                            }
-                            if let alpha = resolvedAlpha {
-                                maxEffectiveAlpha = max(maxEffectiveAlpha ?? alpha, alpha)
-                            }
-                        }
+                // 2a. container_width: container width should match view bounds width within 0.5pt.
+                if !(abs(containerWidth - bounds.width) <= tolerance) {
+                    issues.insert(.containerWidth)
+                }
 
-                        index = nextIndex
+                // Convert visibleRect to text-container coordinates and lay out only the visible slice
+                // (never calling full-container `ensureLayout(for:)`).
+                let origin = view.textContainerOrigin
+                let visibleInContainer = visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
+                layoutManager.ensureLayout(forBoundingRect: visibleInContainer, in: textContainer)
+                usedRect = layoutManager.usedRect(for: textContainer)
+
+                // 2b. height_mismatch: compare full usedRect height when layout reached the end; when only
+                // a top slice was laid out, still flag overflow, clamped container height, or unlaid text
+                // remaining past a visible bottom edge.
+                let usedHeight = ceil(usedRect.height)
+                let layoutComplete = layoutManager.firstUnlaidCharacterIndex() >= textStorage.length
+                if layoutComplete {
+                    if !(abs(usedHeight - bounds.height) <= tolerance) {
+                        issues.insert(.heightMismatch)
+                    }
+                } else if !(usedHeight <= bounds.height + tolerance)
+                    || textContainer.containerSize.height < bounds.height - tolerance
+                    || (view.isFlipped
+                        && !layoutManager.allowsNonContiguousLayout
+                        && visibleRect.maxY >= bounds.maxY - tolerance) {
+                    issues.insert(.heightMismatch)
+                }
+
+                // 2c. no_glyphs_in_view: visible rect intersects usedRect yet yields zero glyphs.
+                let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: visibleInContainer, in: textContainer)
+                visibleGlyphCount = visibleGlyphRange.length
+                if visibleGlyphRange.length == 0,
+                   !usedRect.isEmpty,
+                   usedRect.intersects(visibleInContainer) {
+                    issues.insert(.noGlyphsInView)
+                }
+
+                // 2d. outside_host: view.frame extends outside superview.bounds on any edge by > 0.5pt.
+                if let hostBounds = superview?.bounds {
+                    let insideHost = frame.minX >= hostBounds.minX - tolerance
+                        && frame.maxX <= hostBounds.maxX + tolerance
+                        && frame.minY >= hostBounds.minY - tolerance
+                        && frame.maxY <= hostBounds.maxY + tolerance
+                    if !insideHost {
+                        issues.insert(.outsideHost)
                     }
                 }
-                if let alpha = maxEffectiveAlpha, alpha < transparentTextAlphaThreshold {
-                    issues.insert(.transparentText)
+
+                // 2e. ancestor_hidden: any ancestor from superview through window.contentView has near-zero
+                // alpha or a hidden/transparent layer (`isHidden` is already excluded by preconditions).
+                if hasHiddenOrTransparentAncestor(view) {
+                    issues.insert(.ancestorHidden)
+                }
+
+                // 2f. transparent_text: the effective foreground alpha (temporary attribute overrides
+                // storage attribute) of every inspected visible character is near zero. One opaque
+                // character is enough to rule it out, so a fading tail never counts.
+                if !textFading, visibleGlyphRange.length > 0, visibleGlyphRange.location != NSNotFound {
+                    let fullCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
+                    let storageBounds = NSRange(location: 0, length: textStorage.length)
+                    var inspectRange = NSIntersectionRange(fullCharRange, storageBounds)
+                    if inspectRange.length > maxInspectedCharacters {
+                        inspectRange.length = maxInspectedCharacters
+                    }
+                    if inspectRange.length > 0 {
+                        let end = NSMaxRange(inspectRange)
+                        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                            var index = inspectRange.location
+                            var lastColor: NSColor?
+                            var lastAlpha: CGFloat?
+                            while index < end {
+                                let remaining = NSRange(location: index, length: end - index)
+                                var tempRange = NSRange(location: index, length: 0)
+                                let tempValue = layoutManager.temporaryAttribute(
+                                    .foregroundColor,
+                                    atCharacterIndex: index,
+                                    longestEffectiveRange: &tempRange,
+                                    in: remaining
+                                )
+                                let clampedTempEnd: Int
+                                if tempRange.location != NSNotFound, tempRange.length > 0 {
+                                    let rawEnd = NSMaxRange(tempRange)
+                                    clampedTempEnd = rawEnd > index ? min(rawEnd, end) : index + 1
+                                } else {
+                                    clampedTempEnd = index + 1
+                                }
+
+                                let effectiveColor: NSColor?
+                                let nextIndex: Int
+                                if let tempColor = tempValue as? NSColor {
+                                    effectiveColor = tempColor
+                                    nextIndex = clampedTempEnd
+                                } else {
+                                    let storageLimit = NSRange(location: index, length: clampedTempEnd - index)
+                                    var storageRange = NSRange(location: index, length: 0)
+                                    let storageValue = textStorage.attribute(
+                                        .foregroundColor,
+                                        at: index,
+                                        longestEffectiveRange: &storageRange,
+                                        in: storageLimit
+                                    )
+                                    effectiveColor = storageValue as? NSColor
+                                    if storageRange.location != NSNotFound, storageRange.length > 0 {
+                                        let rawEnd = NSMaxRange(storageRange)
+                                        nextIndex = rawEnd > index ? min(rawEnd, clampedTempEnd) : index + 1
+                                    } else {
+                                        nextIndex = index + 1
+                                    }
+                                }
+
+                                if let color = effectiveColor {
+                                    let resolvedAlpha: CGFloat?
+                                    if color === lastColor {
+                                        resolvedAlpha = lastAlpha
+                                    } else {
+                                        resolvedAlpha = color.usingColorSpace(.sRGB)?.alphaComponent
+                                        lastColor = color
+                                        lastAlpha = resolvedAlpha
+                                    }
+                                    if let alpha = resolvedAlpha {
+                                        maxEffectiveAlpha = max(maxEffectiveAlpha ?? alpha, alpha)
+                                        if alpha >= transparentTextAlphaThreshold {
+                                            break
+                                        }
+                                    }
+                                }
+
+                                index = nextIndex
+                            }
+                        }
+                        if let alpha = maxEffectiveAlpha, alpha < transparentTextAlphaThreshold {
+                            issues.insert(.transparentText)
+                        }
+                    }
                 }
             }
         }
@@ -246,7 +386,6 @@ enum TextDisplayAudit {
         let containerWidthText = fmt(containerWidth)
         let usedHeightText = fmt(usedRect.height)
         let visibleText = "\(fmt(visibleRect.width))x\(fmt(visibleRect.height))"
-        let visibleGlyphCount = visibleGlyphRange.length
         let storageLength = textStorage.length
         let maxAlpha = maxEffectiveAlpha.map { Double($0) } ?? -1.0
         let isKeyWindow = window.isKeyWindow

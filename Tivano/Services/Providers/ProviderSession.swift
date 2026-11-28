@@ -65,6 +65,10 @@ struct SessionConfiguration: Sendable {
     /// Asks the provider not to keep the conversation on disk where supported
     /// (ephemeral agent sessions; context lives only in the running process).
     var isEphemeral: Bool = false
+    /// Optional caller-supplied system instructions appended for this session.
+    var appendSystemPrompt: String? = nil
+    /// Optional extra absolute directories this session may access alongside `workingDirectory`.
+    var additionalDirectories: [String] = []
 }
 
 /// One exchange of a conversation, for replaying it into a session that starts over.

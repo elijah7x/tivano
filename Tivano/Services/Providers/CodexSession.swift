@@ -326,6 +326,19 @@ final class CodexSession: ProviderSession {
     }
 
     private static let ordinaryThreadInstructions = "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra block; do the work and answer directly."
+    private static let shellDisabledInstructions = "Shell command execution is disabled in this session. Do not attempt to run shell commands; complete the task using the available file tools."
+
+    private func mergedDeveloperInstructions(base: String) -> String {
+        var parts: [String] = [base]
+        if configuration.deniesShell {
+            parts.append(Self.shellDisabledInstructions)
+        }
+        if let extra = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !extra.isEmpty {
+            parts.append(extra)
+        }
+        return parts.joined(separator: "\n\n")
+    }
 
     // Every thread sends developer instructions so a resumed thread cannot keep an earlier Hydra or voice policy alive.
     private var threadParameters: [String: JSONValue] {
@@ -340,16 +353,16 @@ final class CodexSession: ProviderSession {
         var config: [String: JSONValue] = [:]
         if let instructions = voiceInstructions {
             config["features"] = ["multi_agent": false, "multi_agent_v2": false]
-            params["developerInstructions"] = .string(instructions)
+            params["developerInstructions"] = .string(mergedDeveloperInstructions(base: instructions))
         } else if let hydra = configuration.hydra {
             // The heads are Tivano-run: the lead asks for them with the delegation block,
             // and Codex's own agents are switched off for the thread, whatever the user's
             // config enables. Told only in words, a lead still reached for spawn_agent and
             // ran its heads inside its own session, out of the app's sight.
             config["features"] = ["multi_agent": .bool(false), "multi_agent_v2": .bool(false)]
-            params["developerInstructions"] = .string(HydraPrompts.fallbackPolicy(hydra))
+            params["developerInstructions"] = .string(mergedDeveloperInstructions(base: HydraPrompts.fallbackPolicy(hydra)))
         } else {
-            params["developerInstructions"] = .string(Self.ordinaryThreadInstructions)
+            params["developerInstructions"] = .string(mergedDeveloperInstructions(base: Self.ordinaryThreadInstructions))
         }
         if !config.isEmpty { params["config"] = .object(config) }
         // Connected MCP servers from Settings ride along at launch; no file means none.

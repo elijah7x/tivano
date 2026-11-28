@@ -73,6 +73,10 @@ final class OmpSession: PiRPCSession {
         if let hydra = configuration.hydra {
             parts.append(HydraPrompts.fallbackPolicy(hydra))
         }
+        if let extraPrompt = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !extraPrompt.isEmpty {
+            parts.append(extraPrompt)
+        }
         if interactionMode == .plan { parts.append(Self.planPrompt) }
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }

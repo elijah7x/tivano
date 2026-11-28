@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run XcodeGen and restore project.yml's options.knownRegions in project.pbxproj."""
+"""Run XcodeGen and restore project.yml's options.knownRegions and pinned LastUpgradeCheck in project.pbxproj."""
 from pathlib import Path
 import re
 import shutil
@@ -10,10 +10,17 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT_YML = ROOT / 'project.yml'
 PBXPROJ = ROOT / 'Tivano.xcodeproj' / 'project.pbxproj'
 
+PINNED_LAST_UPGRADE_CHECK = '1600'
+
 KNOWN_REGIONS_RE = re.compile(
     r'^(?P<indent>[ \t]*)knownRegions = \(\n'
     r'(?P<body>(?:[ \t]+[^\n]*,\n)*)'
     r'(?P=indent)\);$',
+    re.MULTILINE,
+)
+
+LAST_UPGRADE_CHECK_RE = re.compile(
+    r'^(?P<prefix>[ \t]*LastUpgradeCheck = )(?P<value>[0-9]+)(?P<suffix>;)$',
     re.MULTILINE,
 )
 
@@ -130,6 +137,29 @@ def rewrite_known_regions(pbxproj_text, regions):
     return pbxproj_text[:match.start()] + replacement + pbxproj_text[match.end():]
 
 
+def _find_last_upgrade_check_match(pbxproj_text):
+    matches = list(LAST_UPGRADE_CHECK_RE.finditer(pbxproj_text))
+    if len(matches) != 1:
+        raise ValueError(
+            f'expected exactly 1 LastUpgradeCheck entry in project.pbxproj, found {len(matches)}'
+        )
+    return matches[0]
+
+
+def pbxproj_last_upgrade_check(text):
+    """Parse the single LastUpgradeCheck value from a project.pbxproj string."""
+    return _find_last_upgrade_check_match(text).group('value')
+
+
+def rewrite_last_upgrade_check(pbxproj_text, value=PINNED_LAST_UPGRADE_CHECK):
+    """Replace the single LastUpgradeCheck value in pbxproj_text with value."""
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]+', value):
+        raise ValueError(f'LastUpgradeCheck value must be digits, got {value!r}')
+    match = _find_last_upgrade_check_match(pbxproj_text)
+    replacement = f"{match.group('prefix')}{value}{match.group('suffix')}"
+    return pbxproj_text[:match.start()] + replacement + pbxproj_text[match.end():]
+
+
 def main():
     if shutil.which('xcodegen') is None:
         sys.exit('xcodegen is not on PATH; install XcodeGen to generate Tivano.xcodeproj')
@@ -141,8 +171,9 @@ def main():
         regions = project_known_regions(PROJECT_YML.read_text(encoding='utf-8'))
         pbxproj_text = PBXPROJ.read_text(encoding='utf-8')
         updated = rewrite_known_regions(pbxproj_text, regions)
+        updated = rewrite_last_upgrade_check(updated, PINNED_LAST_UPGRADE_CHECK)
     except (OSError, ValueError) as error:
-        sys.exit(f'Failed to restore knownRegions: {error}')
+        sys.exit(f'Failed to normalize project.pbxproj: {error}')
     if updated != pbxproj_text:
         PBXPROJ.write_text(updated, encoding='utf-8')
     return 0

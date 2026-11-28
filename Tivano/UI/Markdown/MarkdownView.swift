@@ -88,7 +88,9 @@ private enum MarkdownMemoryPressure {
         observer = NotificationCenter.default.addObserver(forName: .memoryPressure, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 MarkdownView.clearCaches()
+                MarkdownBlockView.clearCaches()
                 RichLink.clearCaches()
+                FaviconCache.clearCache()
                 ProseRunRepresentable.clearCache()
                 LinkParagraphView.clearCache()
                 TableBlock.clearCache()
@@ -703,6 +705,12 @@ struct MarkdownBlockView: View, Equatable {
     @MainActor private static var mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512)
     @MainActor private static var mentionSegmentsCache = RecentCache<MentionSegmentsKey, [VeiledText.Segment]?>(limit: 512)
 
+    @MainActor
+    fileprivate static func clearCaches() {
+        mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512)
+        mentionSegmentsCache = RecentCache<MentionSegmentsKey, [VeiledText.Segment]?>(limit: 512)
+    }
+
     /// Every head name mentioned anywhere in the paragraph, as prose/fixed segments so
     /// each renders as glyph + coloured bold name inline in one flowing Text. Matches are
     /// word-bounded (never another letter) and longest-name-first, so 'Hank 2' beats 'Hank'.
@@ -1214,18 +1222,20 @@ enum RichLink {
             let ns = text as NSString
             let matches = pattern.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
             let trimSet = ".,;:!?'\""
-            func candidate(_ match: NSTextCheckingResult) -> (text: String, url: URL?)? {
-                guard let range = Range(match.range, in: text) else { return nil }
-                var matchText = String(text[range])
+            var candidates: [(range: Range<String.Index>, count: Int, url: URL)] = []
+            for match in matches {
+                guard let range = Range(match.range, in: text) else { continue }
+                var matchText = text[range]
                 // Trailing punctuation belongs to the sentence, not the link.
-                while let last = matchText.last, trimSet.contains(last) { matchText.removeLast() }
-                let slash = matchText.firstIndex(of: "/")
-                let domainPart = slash.map { String(matchText[..<$0]) } ?? matchText
-                let lastLabel = domainPart.split(separator: ".").last.map(String.init)?.lowercased() ?? ""
-                let url = bareDomainTLDs.contains(lastLabel) ? URL(string: "https://" + matchText) : nil
-                return (matchText, url)
+                while let last = matchText.last, trimSet.contains(last) { matchText = matchText.dropLast() }
+                guard !matchText.isEmpty else { continue }
+                let domainPart = matchText.firstIndex(of: "/").map { matchText[..<$0] } ?? matchText
+                let lastLabel = domainPart.split(separator: ".").last?.lowercased() ?? ""
+                guard bareDomainTLDs.contains(lastLabel),
+                      let url = URL(string: "https://" + String(matchText)) else { continue }
+                candidates.append((range: range, count: matchText.count, url: url))
             }
-            guard matches.contains(where: { candidate($0)?.url != nil }) else {
+            guard !candidates.isEmpty else {
                 out?.append(AttributedString(slice))
                 continue
             }
@@ -1253,23 +1263,17 @@ enum RichLink {
                 pieceOffset = span.upperBound
                 return AttributedString(slice[lo..<hi])
             }
-            for match in matches {
-                guard let range = Range(match.range, in: text) else { continue }
-                let distance = text.distance(from: textIndex, to: range.lowerBound)
+            for candidate in candidates {
+                let distance = text.distance(from: textIndex, to: candidate.range.lowerBound)
                 let start = textOffset + distance
-                textIndex = text.index(textIndex, offsetBy: distance)
+                textIndex = candidate.range.lowerBound
                 textOffset = start
                 guard start >= cursor else { continue }
-                guard let candidate = candidate(match) else { continue }
-                let end = start + candidate.text.count
+                let end = start + candidate.count
                 if start > cursor { built.append(piece(cursor..<start)) }
-                if let url = candidate.url {
-                    var linkSlice = piece(start..<end)
-                    linkSlice.link = url
-                    built.append(linkSlice)
-                } else if end > cursor {
-                    built.append(piece(start..<end))
-                }
+                var linkSlice = piece(start..<end)
+                linkSlice.link = candidate.url
+                built.append(linkSlice)
                 cursor = end
             }
             let count = textOffset + text.distance(from: textIndex, to: text.endIndex)
@@ -1369,6 +1373,7 @@ struct MarkdownBlockSelection: ViewModifier {
 @MainActor
 enum FaviconCache {
     private static var memory: [String: NSImage] = [:]
+    private static let failedLimit = 512
 
     static func cached(host: String) -> NSImage? {
         memory[host.lowercased()]
@@ -1378,7 +1383,7 @@ enum FaviconCache {
         let key = host.lowercased()
         if memory[key] != nil || failed.contains(key) { return false }
         guard isPublic(host: key) else {
-            failed.insert(key)
+            rememberFailed(key)
             return false
         }
         return true
@@ -1389,6 +1394,19 @@ enum FaviconCache {
     private static var failed: Set<String> = []
     private static var inFlight: [String: Task<NSImage?, Never>] = [:]
 
+    private static func rememberFailed(_ key: String) {
+        guard !failed.contains(key) else { return }
+        if failed.count >= failedLimit {
+            failed.removeAll(keepingCapacity: true)
+        }
+        failed.insert(key)
+    }
+
+    fileprivate static func clearCache() {
+        memory.removeAll(keepingCapacity: false)
+        failed.removeAll(keepingCapacity: false)
+    }
+
     static func image(for host: String) async -> NSImage? {
         let key = host.lowercased()
         if let hit = memory[key] { return hit }
@@ -1396,7 +1414,7 @@ enum FaviconCache {
         // Icons come from a service on the web, so the host is told to it. Tool output is
         // full of names that belong to this machine and this network; those never leave.
         guard isPublic(host: key) else {
-            failed.insert(key)
+            rememberFailed(key)
             return nil
         }
         if let task = inFlight[key] { return await task.value }
@@ -1417,7 +1435,7 @@ enum FaviconCache {
             memory[key] = image
             RichLink.bumpAssetGeneration()
         } else {
-            failed.insert(key)
+            rememberFailed(key)
         }
         return image
     }
@@ -1602,6 +1620,7 @@ struct InlineText: View {
     @Environment(\.markdownLinkBase) private var markdownLinkBase
     @Environment(\.openURL) private var openURL
     @State private var faviconRevision = 0
+    @State private var layoutRevision = 0
     /// The link paragraph's text view, for the hover that sets the cursor.
     @State private var linkView = WeakView()
     /// Whether the pointing hand is up over a link, so hover only sets the cursor on change.
@@ -1642,7 +1661,8 @@ struct InlineText: View {
             // paragraph (and its styled text) alive after it scrolls away.
             let linkBox = linkView
             let targets = hydraMentionTargets
-            LinkParagraphView(source: source, pointSize: scaled, codePointSize: codeSize, lineSpacingOverride: lineSpacingOverride, dimmed: dimmed, streaming: streaming, revision: faviconRevision, mentions: hydraMentionPersonas, targets: hydraMentionTargets, linkBase: markdownLinkBase, hugsContent: hugsContent, onOpenHead: { url in openURL(url) }, onHost: { [weak linkBox] view in linkBox?.value = view })
+            let layoutRev = $layoutRevision
+            LinkParagraphView(source: source, pointSize: scaled, codePointSize: codeSize, lineSpacingOverride: lineSpacingOverride, dimmed: dimmed, streaming: streaming, revision: faviconRevision, layoutRevision: layoutRevision, mentions: hydraMentionPersonas, targets: hydraMentionTargets, linkBase: markdownLinkBase, hugsContent: hugsContent, onOpenHead: { url in openURL(url) }, onInvalidateLayout: { layoutRev.wrappedValue &+= 1 }, onHost: { [weak linkBox] view in linkBox?.value = view })
                 .frame(maxWidth: hugsContent ? nil : .infinity, alignment: .leading)
                 .alignmentGuide(.firstTextBaseline) { _ in ascender }
                 .alignmentGuide(.lastTextBaseline) { $0.height - lineHeight + ascender }

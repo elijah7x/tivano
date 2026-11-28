@@ -92,6 +92,7 @@ enum TimelineMinimap {
 /// block skips this entirely.
 struct TimelineMinimapColumn: View, Equatable {
     let blocks: [DisplayBlock]
+    let outline: [MinimapOutlineBlock]
     /// Which blocks are on screen and whether the timeline follows new text. Scrolling
     /// writes here, and only the selection below reads it.
     let tracking: TimelineScrollTracking
@@ -101,7 +102,7 @@ struct TimelineMinimapColumn: View, Equatable {
     var onNavigate: (String, Bool) -> Void
 
     nonisolated static func == (lhs: TimelineMinimapColumn, rhs: TimelineMinimapColumn) -> Bool {
-        lhs.blocks == rhs.blocks && lhs.tracking === rhs.tracking && lhs.centerHeight == rhs.centerHeight
+        lhs.blocks == rhs.blocks && lhs.outline == rhs.outline && lhs.tracking === rhs.tracking && lhs.centerHeight == rhs.centerHeight
     }
 
     @MainActor
@@ -137,7 +138,7 @@ struct TimelineMinimapColumn: View, Equatable {
     var body: some View {
         MinimapSelection(
             entries: entriesMemo.entries(for: blocks, resizing: liveResize.isActive),
-            outline: blocks.map { MinimapOutlineBlock(id: $0.id, hasUserMessage: $0.hasUserMessage) },
+            outline: outline,
             tracking: tracking,
             centerHeight: centerHeight,
             onNavigate: onNavigate
@@ -146,7 +147,7 @@ struct TimelineMinimapColumn: View, Equatable {
 }
 
 /// A block's place in the outline: its id and whether it earns a tick.
-private struct MinimapOutlineBlock: Equatable {
+struct MinimapOutlineBlock: Equatable {
     let id: String
     let hasUserMessage: Bool
 }
@@ -197,6 +198,7 @@ struct TimelineMinimapRail: View, Equatable {
         lhs.entries == rhs.entries && lhs.centerHeight == rhs.centerHeight && lhs.selectedID == rhs.selectedID
     }
 
+    @Environment(\.chatColumnVisibility) private var columnVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(WindowLiveResize.self) private var liveResize
 
@@ -279,7 +281,7 @@ struct TimelineMinimapRail: View, Equatable {
         }
         .animation(hoverAnimation, value: hoveredID)
         .animation(hoverAnimation, value: isPressing)
-        .animation(ScrollActivity.shared.isScrolling ? nil : hoverAnimation, value: selectedID)
+        .animation((!columnVisibility.isShown || ScrollActivity.shared.isScrolling) ? nil : hoverAnimation, value: selectedID)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Conversation outline")
     }

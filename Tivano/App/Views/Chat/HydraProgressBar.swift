@@ -145,7 +145,9 @@ struct HydraProgressBar: View {
                 isColumnShown: isShown
             )
             .frame(height: Self.height)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGFloat.self) { ($0.size.width * 2).rounded() / 2 } action: { newWidth in
+                if width != newWidth { width = newWidth }
+            }
             // The pointer picks the stave whose slot it is over; the slots past the
             // filled ones name nothing.
             .onContinuousHover(coordinateSpace: .local) { phase in

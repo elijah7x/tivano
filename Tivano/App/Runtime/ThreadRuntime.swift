@@ -1196,16 +1196,7 @@ final class ThreadRuntime {
 
     func canBranch(at point: ThreadBranchPoint) -> Bool {
         guard !isRunning, !isReverting else { return false }
-        let targetID: UUID = switch point {
-        case .before(let turnID), .through(let turnID): turnID
-        }
-        guard turns.contains(where: { $0.id == targetID }) else { return false }
-        var document = ThreadDocument(threadID: threadID)
-        document.items = entries.map(\.item)
-        document.turns = turns
-        document.continuation = continuation
-        document.forwardedContinuation = forwardedContinuation
-        return ThreadBranch.slice(document, at: point) != nil
+        return ThreadBranch.canSlice(turns: turns, items: entries.lazy.map(\.unobservedItem), at: point)
     }
 
     func forkCodexSession(through turn: TurnRecord) async throws -> String {

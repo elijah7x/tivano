@@ -20,6 +20,8 @@ Kimi's native form elicitation maps to Tivano's question UI, including multiple 
 
 Model/mode configuration errors propagate instead of optimistically updating local selection state. Resume uses `session/load` and suppresses the replayed history because Tivano already owns its visible transcript.
 
+Kimi Code 2.8+ detaches background shell commands and sub-agent notifications into follow-up `notify` turns after settling the active `session/prompt` RPC, and queues user prompts submitted during those turns as `prompt_only` or immediate empty `end_turn` replies without forwarding `session/update` events. `ACPSession` tails `<sessionDir>/agents/main/wire.jsonl` for the active session so running background tasks, chained `continuation: "turn"` output, spontaneous `background` wakeups, queued prompts and turn failures all reach Tivano in order without re-sending prompts, and interrupting a detached turn retires the CLI process cleanly.
+
 Rewind and subscription-limit reporting are not exposed. `/compact` is forwarded as a CLI command rather than invoking a separate Tivano compaction method.
 
 ## Icon provenance

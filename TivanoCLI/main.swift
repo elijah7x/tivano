@@ -34,7 +34,7 @@ private enum CLIText {
     static let agentUsage = """
     Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):
       agent models [--json]
-      agent run [--json] --cwd DIR [--model ID] [--session SID]   (prompt from stdin, NDJSON events on stdout)
+      agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)
     """
 }
 
@@ -251,6 +251,10 @@ private enum CLI {
         let cwd: String
         let model: String?
         let session: String?
+        let systemPrompt: String?
+        let addDirs: [String]
+        let allowShell: Bool
+        let strictSession: Bool
     }
 
     private struct AgentModelsErrorEnvelope: Encodable {
@@ -382,8 +386,18 @@ private enum CLI {
                 throw AgentCLIError(code: .app_unavailable, message: "This Tivano version has no agent bridge; update Tivano.")
             }
             var terminalExit: Int32?
+            let runRequest = ControlAgentRun(
+                cwd: options.cwd,
+                model: options.model,
+                session: options.session,
+                prompt: prompt,
+                systemPrompt: options.systemPrompt,
+                addDirs: options.addDirs.isEmpty ? nil : options.addDirs,
+                allowShell: options.allowShell ? true : nil,
+                strictSession: options.strictSession ? true : nil
+            )
             do {
-                try client.stream(.agentRun(ControlAgentRun(cwd: options.cwd, model: options.model, session: options.session, prompt: prompt))) { response in
+                try client.stream(.agentRun(runRequest)) { response in
                     if let failure = response.error {
                         let (code, message) = mapAgentError(failure)
                         writeAgentEvent(.error(code, message))
@@ -423,11 +437,20 @@ private enum CLI {
         }
     }
 
+    private static let agentRunKnownFlags: Set<String> = [
+        "--json", "--cwd", "--model", "--session",
+        "--system-prompt", "--add-dir", "--allow-shell", "--strict-session",
+    ]
+
     private static func parseAgentRunOptions(_ args: [String]) throws -> AgentRunOptions {
         var sawJSON = false
         var rawCwd: String?
         var model: String?
         var session: String?
+        var systemPrompt: String?
+        var rawAddDirs: [String] = []
+        var allowShell = false
+        var strictSession = false
         var index = 0
         while index < args.count {
             let token = args[index]
@@ -457,6 +480,29 @@ private enum CLI {
                 guard !value.isEmpty, !value.hasPrefix("--") else { throw AgentCLIError(code: .bad_request, message: "Invalid value for '--session'.") }
                 session = value
                 index += 2
+            case "--system-prompt":
+                guard systemPrompt == nil else { throw AgentCLIError(code: .bad_request, message: "Duplicate flag '--system-prompt'.") }
+                guard index + 1 < args.count else { throw AgentCLIError(code: .bad_request, message: "Missing value for '--system-prompt'.") }
+                let value = args[index + 1]
+                guard !value.isEmpty, !agentRunKnownFlags.contains(value) else {
+                    throw AgentCLIError(code: .bad_request, message: "Invalid value for '--system-prompt'.")
+                }
+                systemPrompt = value
+                index += 2
+            case "--add-dir":
+                guard index + 1 < args.count else { throw AgentCLIError(code: .bad_request, message: "Missing value for '--add-dir'.") }
+                let value = args[index + 1]
+                guard !value.isEmpty, !value.hasPrefix("--") else { throw AgentCLIError(code: .bad_request, message: "Invalid value for '--add-dir'.") }
+                rawAddDirs.append(value)
+                index += 2
+            case "--allow-shell":
+                guard !allowShell else { throw AgentCLIError(code: .bad_request, message: "Duplicate flag '--allow-shell'.") }
+                allowShell = true
+                index += 1
+            case "--strict-session":
+                guard !strictSession else { throw AgentCLIError(code: .bad_request, message: "Duplicate flag '--strict-session'.") }
+                strictSession = true
+                index += 1
             default:
                 throw AgentCLIError(code: .bad_request, message: "Unexpected argument '\(token)'.")
             }
@@ -465,10 +511,21 @@ private enum CLI {
             throw AgentCLIError(code: .bad_request, message: "Missing required '--cwd' option.")
         }
         let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        let cwdURL = rawCwd.hasPrefix("/")
-            ? URL(fileURLWithPath: rawCwd).standardizedFileURL
-            : URL(fileURLWithPath: rawCwd, relativeTo: base).standardizedFileURL
-        return AgentRunOptions(cwd: cwdURL.path, model: model, session: session)
+        let resolveDirectory: (String) -> String = { raw in
+            let url = raw.hasPrefix("/")
+                ? URL(fileURLWithPath: raw).standardizedFileURL
+                : URL(fileURLWithPath: raw, relativeTo: base).standardizedFileURL
+            return url.path
+        }
+        return AgentRunOptions(
+            cwd: resolveDirectory(rawCwd),
+            model: model,
+            session: session,
+            systemPrompt: systemPrompt,
+            addDirs: rawAddDirs.map(resolveDirectory),
+            allowShell: allowShell,
+            strictSession: strictSession
+        )
     }
 
     private static func readAgentStdin() throws -> String {

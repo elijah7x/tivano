@@ -149,7 +149,7 @@ def main():
         assert agent_usage == textwrap.dedent("""\
             Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):
               agent models [--json]
-              agent run [--json] --cwd DIR [--model ID] [--session SID]   (prompt from stdin, NDJSON events on stdout)""")
+              agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)""")
         for locale in ("zh-Hans", "zh-Hant", "ja", "ko", "fr"):
             unit = catalog["strings"][agent_usage]["localizations"][locale]["stringUnit"]
             assert unit["state"] == "translated" and unit["value"].strip(), ("agentUsage", locale)

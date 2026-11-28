@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// Builds Tivano's windows the way the app builds its settings window: a plain titled AppKit window
@@ -294,6 +295,54 @@ final class FrameHostingView: NSHostingView<AnyView> {
 
     override var acceptsFirstResponder: Bool { acceptsInteraction }
 
+    override var canBecomeKeyView: Bool { false }
+
+    /// A chat column in the main window's pane (see `ThreadColumns`), rather than a window's root.
+    var isChatColumn = false
+
+    /// How many chat columns are inside their own `layout()` right now.
+    private(set) static var columnLayoutDepth = 0
+    /// Counts the outermost chat column passes, so the sentinel records one nesting once.
+    private(set) static var columnPass = 0
+
+    #if DEBUG
+    static private(set) var debugNestedOrReentrantLayoutCount = 0
+
+    static func resetDebugLayoutReentryCount() {
+        debugNestedOrReentrantLayoutCount = 0
+    }
+
+    private static let debugReentryLog = os.Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "Tivano",
+        category: "layout-reentry"
+    )
+    private var selfLayoutDepth = 0
+    #endif
+
+    override func layout() {
+        #if DEBUG
+        if selfLayoutDepth > 0 {
+            Self.debugNestedOrReentrantLayoutCount += 1
+            if Self.debugNestedOrReentrantLayoutCount <= 5 {
+                let count = Self.debugNestedOrReentrantLayoutCount
+                let depth = selfLayoutDepth
+                Self.debugReentryLog.error(
+                    "Reentrant FrameHostingView.layout() (#\(count, privacy: .public)): selfLayoutDepth=\(depth, privacy: .public)"
+                )
+            }
+        }
+        selfLayoutDepth += 1
+        defer { selfLayoutDepth -= 1 }
+        #endif
+        let isColumn = isChatColumn
+        if isColumn {
+            if Self.columnLayoutDepth == 0 { Self.columnPass &+= 1 }
+            Self.columnLayoutDepth += 1
+        }
+        defer { if isColumn { Self.columnLayoutDepth -= 1 } }
+        super.layout()
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         acceptsInteraction ? super.hitTest(point) : nil
     }
@@ -303,5 +352,59 @@ final class FrameHostingView: NSHostingView<AnyView> {
     /// one behind it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         acceptsInteraction && !isHiddenOrHasHiddenAncestor && super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Records the window sizing the chat pane while a chat column is laying out: the step that
+/// used to reach the column re-entrantly, so SwiftUI skipped the column's pass and replies
+/// went blank (see docs/performance/text-display-structure.md). `ThreadColumns` answers its
+/// own size now, which keeps the step out of the columns, but whatever forced the window's
+/// pass is still worth knowing. Release builds keep it on: the check is a counter, and only
+/// an occurrence costs a stack walk. Each line carries image offsets only, never content, so
+/// `atos` against the same build names the call that forced the pass;
+/// `log show --predicate 'category == "host-nesting"'` lists them.
+@MainActor
+enum HostNestingSentinel {
+    private static let log = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "Tivano", category: "host-nesting")
+    /// Occurrences this process; the first few carry their call stack, later ones a count.
+    private static var occurrences = 0
+    /// The column pass recorded last: SwiftUI sizes the pane more than once in one pass.
+    private static var recordedPass = -1
+    private static let stackLimit = 3
+    /// Occurrences past this one go unrecorded.
+    private static let occurrenceLimit = 40
+    private static let framesPerLine = 24
+
+    static func notePaneSizedInsideColumn() {
+        let pass = FrameHostingView.columnPass
+        guard pass != recordedPass else { return }
+        recordedPass = pass
+        occurrences += 1
+        let number = occurrences
+        guard number <= occurrenceLimit else { return }
+        guard number <= stackLimit else {
+            log.fault("chat pane sized inside a chat column's layout #\(number, privacy: .public)")
+            return
+        }
+        let frames = Thread.callStackReturnAddresses.map { describe($0.uintValue) }
+        let parts = stride(from: 0, to: frames.count, by: framesPerLine).map {
+            frames[$0..<min($0 + framesPerLine, frames.count)].joined(separator: " ")
+        }
+        for (index, part) in parts.enumerated() {
+            log.fault("chat pane sized inside a chat column's layout #\(number, privacy: .public) stack \(index + 1, privacy: .public)/\(parts.count, privacy: .public): \(part, privacy: .public)")
+        }
+    }
+
+    /// `Image+0xoffset`, the offset from the image's load address, as `atos -l` takes it.
+    private static func describe(_ address: UInt) -> String {
+        var info = Dl_info()
+        guard let pointer = UnsafeRawPointer(bitPattern: address),
+              dladdr(pointer, &info) != 0,
+              let base = info.dli_fbase,
+              let path = info.dli_fname else {
+            return "0x" + String(address, radix: 16)
+        }
+        let image = (String(cString: path) as NSString).lastPathComponent
+        return image + "+0x" + String(address - UInt(bitPattern: base), radix: 16)
     }
 }

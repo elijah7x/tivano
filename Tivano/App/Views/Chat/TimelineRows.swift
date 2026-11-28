@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// A Hydra merge stage's words in the app language. With several projects the stage reads
@@ -760,7 +761,9 @@ private struct HydraShimmer: ViewModifier {
             // there: masking the band alone would cut the text to the band's own width.
             let band = max(24, width / 3)
             content
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .onGeometryChange(for: CGFloat.self) { ($0.size.width * 2).rounded() / 2 } action: { newWidth in
+                    if width != newWidth { width = newWidth }
+                }
                 .overlay {
                     // Thirty frames a second is enough for a band this soft, a quarter of the
                     // display's rate; and it holds still while the reader scrolls anywhere, so
@@ -1587,13 +1590,95 @@ extension View {
 }
 
 private struct FoldedAnswerView: View {
+    private static let auditLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "Tivano",
+        category: "FoldedAnswerAudit"
+    )
+
+    @MainActor
+    private final class HeightProbe {
+        var lastMeasuredHeight: CGFloat?
+    }
+
+    private struct VisibilityReaction: ViewModifier {
+        let visibility: ChatColumnVisibility
+        let onChange: (Bool) -> Void
+
+        func body(content: Content) -> some View {
+            content.onChange(of: visibility.isShown) { _, shown in
+                onChange(shown)
+            }
+        }
+    }
+
+    @Environment(\.chatColumnVisibility) private var columnVisibility
     let parts: [String]
     let turnID: UUID?
     let runtime: ThreadRuntime
+    @State private var rebuildGeneration = 0
+    @State private var consecutiveZeroRebuilds = 0
+    @State private var zeroHeightCheckTask: Task<Void, Never>?
+    @State private var heightProbe = HeightProbe()
+
+    private func cancelZeroHeightCheck() {
+        if let task = zeroHeightCheckTask {
+            task.cancel()
+            zeroHeightCheckTask = nil
+        }
+    }
+
+    private func scheduleZeroHeightCheckIfNeeded(text: String) {
+        guard columnVisibility.isShown else {
+            cancelZeroHeightCheck()
+            return
+        }
+        #if DEBUG
+        if LinkTextView.debugHeightHealDisabled { return }
+        #endif
+        guard consecutiveZeroRebuilds < 2,
+              zeroHeightCheckTask == nil,
+              text.contains(where: { !$0.isWhitespace }) else { return }
+        let attempt = consecutiveZeroRebuilds
+        let charCount = text.count
+        let turnLabel = turnID?.uuidString ?? "nil"
+        zeroHeightCheckTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            zeroHeightCheckTask = nil
+            guard columnVisibility.isShown else { return }
+            Self.auditLog.fault("FoldedAnswerView zero-height: turnID=\(turnLabel, privacy: .public) chars=\(charCount, privacy: .public) attempt=\(attempt, privacy: .public)")
+            consecutiveZeroRebuilds += 1
+            rebuildGeneration &+= 1
+        }
+    }
 
     var body: some View {
         let text = parts.joined(separator: "\n\n")
         MarkdownView(text: text, parts: parts.count > 1 ? parts : nil).equatable()
+            .onGeometryChange(for: CGFloat.self, of: { ($0.size.height * 2).rounded() / 2 }) { height in
+                heightProbe.lastMeasuredHeight = height
+                if height > 0.5 {
+                    cancelZeroHeightCheck()
+                    if consecutiveZeroRebuilds != 0 {
+                        consecutiveZeroRebuilds = 0
+                    }
+                    return
+                }
+                scheduleZeroHeightCheckIfNeeded(text: text)
+            }
+            .id(rebuildGeneration)
+            .modifier(VisibilityReaction(visibility: columnVisibility) { shown in
+                if shown {
+                    if let height = heightProbe.lastMeasuredHeight, height <= 0.5 {
+                        scheduleZeroHeightCheckIfNeeded(text: text)
+                    }
+                } else {
+                    cancelZeroHeightCheck()
+                }
+            })
+            .onDisappear {
+                cancelZeroHeightCheck()
+            }
             .messageMenu(text: text, runtime: runtime, turnID: turnID)
     }
 }
