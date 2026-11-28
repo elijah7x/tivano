@@ -204,7 +204,7 @@ struct ModelEffortButton: View {
 private struct ModelEffortPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.closePopover) private var closePopover
+    @Environment(\.closePopoverBox) private var closePopoverBox
     let threadID: UUID
     let hasHistory: Bool
 
@@ -215,8 +215,8 @@ private struct ModelEffortPanel: View {
     @State private var page: Page = .slider
 
     private func close() {
-        if let closePopover {
-            closePopover()
+        if let close = closePopoverBox?.close {
+            close()
         } else {
             dismiss()
         }

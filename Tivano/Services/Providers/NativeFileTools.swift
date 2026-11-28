@@ -3,6 +3,12 @@ import Darwin
 
 struct NativeFileTools: Sendable {
     let workingDirectory: String
+    let additionalDirectories: [String]
+
+    init(workingDirectory: String, additionalDirectories: [String] = []) {
+        self.workingDirectory = workingDirectory
+        self.additionalDirectories = additionalDirectories
+    }
 
     private static let readLimit = 1_000_000
     private static let mutations = Mutations()
@@ -32,17 +38,35 @@ struct NativeFileTools: Sendable {
         try realURL(URL(fileURLWithPath: workingDirectory).standardizedFileURL)
     }
 
+    private func allowedRoots() throws -> [URL] {
+        let primary = try projectRoot()
+        var roots: [URL] = [primary]
+        var seen: Set<String> = [primary.path]
+        for directory in additionalDirectories where !directory.isEmpty {
+            let candidate = URL(fileURLWithPath: directory).standardizedFileURL
+            if let resolved = try? realURL(candidate), seen.insert(resolved.path).inserted {
+                roots.append(resolved)
+            }
+        }
+        return roots
+    }
+
     private func contains(_ url: URL, in root: URL) -> Bool {
         url.pathComponents.starts(with: root.pathComponents)
+    }
+
+    private func matchingRoot(for url: URL, in roots: [URL]) -> URL? {
+        roots.sorted { $0.pathComponents.count > $1.pathComponents.count }
+            .first { contains(url, in: $0) }
     }
 
     /// Canonicalize existing ancestors too, so a new nested file cannot escape
     /// through a symlink. Actual I/O subsequently walks only canonical components.
     func resolveURL(_ path: String) throws -> URL {
-        try resolveURL(path, root: projectRoot())
+        try resolveTarget(path, roots: allowedRoots()).url
     }
 
-    private func resolveURL(_ path: String, root: URL) throws -> URL {
+    private func resolveTarget(_ path: String, roots: [URL]) throws -> (url: URL, root: URL) {
         let trimmed = path.trimmed
         guard !trimmed.isEmpty else { throw ProviderError.failed("A file path is required.") }
         guard !trimmed.utf8.contains(0) else {
@@ -61,10 +85,14 @@ struct NativeFileTools: Sendable {
         }
         // realpath rejects dangling/cyclic links instead of treating them as absent.
         let realAncestor = try realURL(ancestor)
-        guard contains(realAncestor, in: root) else { throw outsideProject() }
+        guard let root = matchingRoot(for: realAncestor, in: roots) else { throw outsideProject() }
         let target = suffix.reduce(realAncestor) { $0.appendingPathComponent($1) }
         guard contains(target, in: root) else { throw outsideProject() }
-        return target
+        return (target, root)
+    }
+
+    private func resolveURL(_ path: String, root: URL) throws -> URL {
+        try resolveTarget(path, roots: [root]).url
     }
 
     // Apple XNU open(2)/rename(2): relative openat/renameat use the directory fd;
@@ -92,14 +120,14 @@ struct NativeFileTools: Sendable {
         }
     }
 
-    private func withRoot<T>(_ body: (URL, Int32) throws -> T) throws -> T {
-        let root = try projectRoot()
+    private func withRoot<T>(for path: String, _ body: (URL, URL, Int32) throws -> T) throws -> T {
+        let (target, root) = try resolveTarget(path, roots: allowedRoots())
         let slash = Darwin.open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard slash >= 0 else { throw systemError() }
         defer { Darwin.close(slash) }
         let fd = try openDirectories(Array(root.pathComponents.dropFirst()), from: slash)
         defer { Darwin.close(fd) }
-        return try body(root, fd)
+        return try body(target, root, fd)
     }
 
     private func relativeComponents(_ url: URL, root: URL) throws -> [String] {
@@ -228,9 +256,8 @@ struct NativeFileTools: Sendable {
 
     @concurrent func readFile(_ path: String, startLine: Int? = nil, lineCount: Int? = nil) async throws -> String {
         try Task.checkCancellation()
-        let data = try withRoot { root, rootFD in
-            let url = try resolveURL(path, root: root)
-            return try withParent(url, root: root, rootFD: rootFD) { parent, name in
+        let data = try withRoot(for: path) { url, root, rootFD in
+            try withParent(url, root: root, rootFD: rootFD) { parent, name in
                 try withFile(parent: parent, name: name) { try readData($0, limit: Self.readLimit) }
             }
         }
@@ -258,8 +285,7 @@ struct NativeFileTools: Sendable {
         try await Self.mutations.run {
             try Task.checkCancellation()
             guard let data = content.data(using: .utf8) else { throw ProviderError.failed("Could not encode that content.") }
-            try withRoot { root, rootFD in
-                let url = try resolveURL(path, root: root)
+            try withRoot(for: path) { url, root, rootFD in
                 try withParent(url, root: root, rootFD: rootFD, create: true) { parent, name in
                     try replaceFile(parent: parent, name: name, data: data)
                 }
@@ -272,8 +298,7 @@ struct NativeFileTools: Sendable {
         try await Self.mutations.run {
             try Task.checkCancellation()
             guard !old.isEmpty else { throw ProviderError.failed("old_string must not be empty. Read the file first, then edit an exact block.") }
-            try withRoot { root, rootFD in
-                let url = try resolveURL(path, root: root)
+            try withRoot(for: path) { url, root, rootFD in
                 try withParent(url, root: root, rootFD: rootFD) { parent, name in
                     let data = try withFile(parent: parent, name: name) { try readData($0) }
                     guard let text = String(data: data, encoding: .utf8) else {
@@ -343,8 +368,7 @@ struct NativeFileTools: Sendable {
             try Task.checkCancellation()
             guard Date() < deadline else { throw ProviderError.failed(AppText.localized("Search failed.")) }
         }
-        return try withRoot { root, rootFD in
-            let base = try resolveURL(path.trimmed.isEmpty ? "." : path, root: root)
+        return try withRoot(for: path.trimmed.isEmpty ? "." : path) { base, root, rootFD in
             var output: [String] = []
             var outputBytes = 0
             var matchCount = 0
@@ -441,8 +465,7 @@ struct NativeFileTools: Sendable {
 
     @concurrent func listFiles(_ path: String, recursive: Bool) async throws -> String {
         try Task.checkCancellation()
-        return try withRoot { root, rootFD in
-            let base = try resolveURL(path.trimmed.isEmpty ? "." : path, root: root)
+        return try withRoot(for: path.trimmed.isEmpty ? "." : path) { base, root, rootFD in
             let fd = try openDirectories(relativeComponents(base, root: root), from: rootFD)
             defer { Darwin.close(fd) }
             var results: [String] = []

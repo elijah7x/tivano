@@ -90,6 +90,7 @@ struct ChatView: View {
         let currentPaneSize = effectivePaneSize
         let currentColumnHeight = effectiveColumnHeight
         let scene = PanelScene(members: members, runtime: runtime, model: model, paneSize: currentPaneSize, composerAreaHeight: composerAreaHeight, holdsHydra: hydraLingers, preferredSize: livePreferredSize)
+        let initialTimelineWidth = max(0, currentPaneSize.width - scene.reserve.leading - scene.reserve.trailing)
         // The team's panel as the model has it, before the linger below: what decides
         // whether the panel is held on a beat after its heads leave.
         let hydraPresent = !members.heads.isEmpty && scene.isMeasured
@@ -111,6 +112,7 @@ struct ChatView: View {
                 usesTimelineTopFade: true
             )
             .equatable()
+            .environment(\.chatColumnInitialTimelineWidth, initialTimelineWidth)
             // Hover costs a responder walk and a render of this whole tree; a panel being
             // dragged sends one per pointer move and needs none of them (see
             // `isMovingAPanel`).
@@ -313,14 +315,7 @@ struct ChatView: View {
         .environment(\.mergeRequestTarget, MergeRequestTarget(chatID: runtime.threadID) { link in
             model.spawnSubagent(from: runtime.threadID, title: link.title, prompt: link.prompt)
         })
-        .task(id: directory) {
-            guard let directory else { return }
-            await git.refresh(directory, force: false)
-        }
-        .onChange(of: runtime.diffRevision) {
-            guard let directory else { return }
-            Task { await git.refresh(directory) }
-        }
+        .modifier(ColumnGitRefreshReaction(visibility: columnVisibility, runtime: runtime, directory: directory, git: git))
         // The column is not rebuilt on a thread switch, so what belonged to the previous
         // thread's timeline and panels starts fresh here. The measured sizes
         // (`columnHeight`, `paneSize`, `composerAreaHeight`) are the pane's, not the
@@ -766,6 +761,53 @@ private struct ReserveSlide: ViewModifier {
 }
 
 extension ChatView {
+    private struct ColumnGitRefreshReaction: ViewModifier {
+        let visibility: ChatColumnVisibility
+        let runtime: ThreadRuntime
+        let directory: String?
+        let git: GitStatusModel
+
+        @State private var needsGitRefresh = false
+        @State private var needsForcedGitRefresh = false
+
+        func body(content: Content) -> some View {
+            content
+                .task(id: directory) {
+                    guard let directory else {
+                        needsGitRefresh = false
+                        needsForcedGitRefresh = false
+                        return
+                    }
+                    guard visibility.isShown else {
+                        needsGitRefresh = true
+                        needsForcedGitRefresh = false
+                        return
+                    }
+                    needsGitRefresh = false
+                    needsForcedGitRefresh = false
+                    await git.refresh(directory, force: false)
+                }
+                .onChange(of: runtime.diffRevision) {
+                    guard let directory else { return }
+                    guard visibility.isShown else {
+                        needsGitRefresh = true
+                        needsForcedGitRefresh = true
+                        return
+                    }
+                    needsGitRefresh = false
+                    needsForcedGitRefresh = false
+                    Task { await git.refresh(directory) }
+                }
+                .onChange(of: visibility.isShown) { _, shown in
+                    guard shown, needsGitRefresh, let directory else { return }
+                    let force = needsForcedGitRefresh
+                    needsGitRefresh = false
+                    needsForcedGitRefresh = false
+                    Task { await git.refresh(directory, force: force) }
+                }
+        }
+    }
+
     private struct ColumnSettleReaction: ViewModifier {
         let visibility: ChatColumnVisibility
         let reveal: ColumnRevealState
@@ -1209,24 +1251,36 @@ private struct ChatChromeRow: View {
                 ThreadsButton()
                     .transition(.softAppear)
             }
-            ChatChromeTitle(runtime: runtime, title: title)
-                // The thread's title cuts on a switch; it must never crossfade.
-                // Animated, the old and new titles ghost over each other
-                // mid-flight. Scroll progress still drives it per frame.
-                .animation(nil, value: title)
-                .padding(.leading, titleInset(sidebarVisible: sidebarVisible))
+            HStack(alignment: .center, spacing: 8) {
+                ChatChromeTitle(runtime: runtime, title: title)
+                    // The thread's title cuts on a switch; it must never crossfade.
+                    // Animated, the old and new titles ghost over each other
+                    // mid-flight. Scroll progress still drives it per frame.
+                    .animation(nil, value: title)
+                if let directory, git.directory == directory, git.isRepository {
+                    ChatChromeBranchTag(runtime: runtime, directory: directory, git: git)
+                        .layoutPriority(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, titleInset(sidebarVisible: sidebarVisible))
             // Keep one unconditional path so Creation switches preserve top-controls identity.
             ChromeGlassEffectContainer(spacing: 2) {
                 topControls
             }
+            .fixedSize()
         }
     }
 
     private var topControls: some View {
         HStack(spacing: 8) {
             agentControls
-            if let directory, git.directory == directory, git.isRepository {
-                BranchMenu(runtime: runtime, directory: directory, git: git)
+            ChromeCapsule {
+                ChromeIconButton(symbol: "square.grid.2x2", isActive: runtime.isChestOpen, help: "Toolbox") {
+                    withAnimation(Chrome.panelSlide) {
+                        runtime.toggleToolbox()
+                    }
+                }
             }
             ChromeCapsule {
                 ChromeIconButton(symbol: "gearshape", help: "Settings") {
@@ -1236,13 +1290,6 @@ private struct ChatChromeRow: View {
                     if UpdateChecker.shared.updateAvailable {
                         UpdateAvailableDot()
                             .allowsHitTesting(false)
-                    }
-                }
-            }
-            ChromeCapsule {
-                ChromeIconButton(symbol: "square.grid.2x2", isActive: runtime.isChestOpen, help: "Toolbox") {
-                    withAnimation(Chrome.panelSlide) {
-                        runtime.toggleToolbox()
                     }
                 }
             }
@@ -1287,7 +1334,7 @@ private struct ChatChromeRow: View {
     }
 }
 
-/// The thread title in the chrome row, next to the branch picker. A real Button so the
+/// The thread title in the chrome row, next to the branch tag. A real Button so the
 /// extended title bar (which drags the window from this row's gaps) never swallows the
 /// click: buttons take their presses while the gaps around them still move the window.
 /// Always visible; the scroll-faded compact title it replaces stayed invisible and
@@ -1319,8 +1366,7 @@ private struct ChatChromeTitle: View {
         .accessibilityLabel(Text("Thread title"))
         .accessibilityAddTraits(.isButton)
         // The popover hangs off the title's own width, so it opens under the words;
-        // the row's leftover width (below) is not the button's, or a short title
-        // opened its menu far off to the right, over the middle of the chat.
+        // the row's leftover width stays outside the button in the enclosing HStack.
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             PopoverMenu {
                 PopoverSectionHeader("Thread title")
@@ -1341,7 +1387,6 @@ private struct ChatChromeTitle: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1389,15 +1434,28 @@ final class GitStatusModel {
 
     /// The last read per directory, shared by every chat. Switching threads shows the branch at
     /// once and only runs git again when the read is stale, a turn changed files, or forced.
-    private static var snapshots: [String: Snapshot] = [:]
+    private static var snapshots = RecentCache<String, Snapshot>(limit: 64)
+    private static var memoryPressureObserver: (any NSObjectProtocol)?
     private static let freshness: TimeInterval = 30
 
+    private static func installMemoryPressureObserverIfNeeded() {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                snapshots = RecentCache(limit: 64)
+            }
+        }
+    }
+
     func refresh(_ directory: String, force: Bool = true) async {
+        Self.installMemoryPressureObserverIfNeeded()
         if self.directory != directory {
             self.directory = directory
             apply(Snapshot())
         }
-        if let cached = Self.snapshots[directory] {
+        if let cached = Self.snapshots.value(for: directory) {
             apply(cached)
             if !force, Date.now.timeIntervalSince(cached.fetchedAt) < Self.freshness { return }
         }
@@ -1412,7 +1470,7 @@ final class GitStatusModel {
             snapshot.remoteURL = await remoteURL
         }
         snapshot.fetchedAt = .now
-        Self.snapshots[directory] = snapshot
+        Self.snapshots.insert(snapshot, for: directory)
         guard self.directory == directory, !Task.isCancelled else { return }
         apply(snapshot)
     }
@@ -1436,155 +1494,77 @@ final class GitStatusModel {
     }
 }
 
-private struct BranchMenu: View {
-    @Environment(AppModel.self) private var model
+private struct ChatChromeBranchTag: View {
+    @Environment(\.colorScheme) private var colorScheme
     let runtime: ThreadRuntime
     let directory: String
     let git: GitStatusModel
 
-    @State private var isNamingBranch = false
-    @State private var isNamingWorktree = false
-    @State private var isRenamingBranch = false
-    @State private var pushedRename: (name: String, upstream: String)?
-    @State private var branchName = ""
+    @State private var isHovering = false
 
     var body: some View {
-        ChromeTextMenu(
-            symbol: runtime.thread?.worktreePath != nil ? "square.stack.3d.up" : "arrow.triangle.branch",
-            title: git.activity ?? git.status?.branch ?? "Detached",
-            help: "Branch"
-        ) {
-            menuContent
-        }
-        .alert("New branch", isPresented: $isNamingBranch) {
-            TextField("Branch name", text: $branchName)
-            Button("Create") { createBranch() }
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("New worktree", isPresented: $isNamingWorktree) {
-            TextField("Branch name", text: $branchName)
-            Button("Create") { createWorktree() }
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("Rename branch", isPresented: $isRenamingBranch) {
-            TextField("Branch name", text: $branchName)
-            Button("Rename") { renameBranch() }
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("Rename a pushed branch?", isPresented: Binding(
-            get: { pushedRename != nil },
-            set: { if !$0 { pushedRename = nil } }
-        ), presenting: pushedRename) { rename in
-            Button("Rename") {
-                let threadID = runtime.threadID
-                Task {
-                    await model.renameWorktreeBranch(threadID, to: rename.name)
-                    await git.refresh(directory)
+        let isWorktree = runtime.thread?.worktreePath != nil
+        let symbol = isWorktree ? "square.stack.3d.up" : "arrow.triangle.branch"
+        let rawTitle = git.activity ?? git.status?.branch ?? "Detached"
+        let displayTitle = Chrome.localized(rawTitle)
+        let isChangesOpen = runtime.isChestOpen && runtime.chestTab == .changes
+        let isHighlighted = isHovering || isChangesOpen
+        let fillOpacity = isHighlighted
+            ? (colorScheme == .dark ? 0.10 : 0.085)
+            : (colorScheme == .dark ? 0.06 : 0.05)
+        let pathText = runtime.thread?.worktreePath ?? directory
+        let helpText = String(format: Chrome.localized("%@ - click to open Changes · Git"), "\(displayTitle) · \(pathText)")
+
+        BranchTagWidthCap(maxWidth: 200) {
+            Button {
+                withAnimation(Chrome.panelSlide) {
+                    if runtime.isChestOpen, runtime.chestTab == .changes, !runtime.isChestPinned {
+                        runtime.isChestOpen = false
+                    } else {
+                        runtime.openGeneralChanges()
+                    }
                 }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { rename in
-            Text(verbatim: String(format: Chrome.localized("This branch is pushed as %@. Only the local name changes: the remote branch and any pull request keep the old name, and pushing may need its upstream set again."), rename.upstream))
-        }
-        .transformPreference(ChromePresentationPreference.self) {
-            $0 = $0 || isNamingBranch || isNamingWorktree || isRenamingBranch || pushedRename != nil
-        }
-    }
-
-    @ViewBuilder
-    private var menuContent: some View {
-        PopoverSectionHeader("Switch branch")
-        ForEach(git.branches.prefix(25)) { branch in
-            PopoverItem(
-                branch.name,
-                isChecked: branch.isCurrent,
-                isEnabled: !branch.isCurrent && !runtime.isRunning
-            ) {
-                switchBranch(branch.name)
-            }
-        }
-        PopoverDivider()
-        PopoverItem("New branch…", symbol: "plus") {
-            branchName = ""
-            isNamingBranch = true
-        }
-        if let thread = runtime.thread, thread.worktreePath != nil, let branch = thread.branch {
-            PopoverItem("Rename branch…", symbol: "pencil", isEnabled: !runtime.isHydraMerging) {
-                branchName = branch
-                isRenamingBranch = true
-            }
-        }
-        if let worktreePath = runtime.thread?.worktreePath {
-            PopoverItem("Show worktree in Finder", symbol: "folder") {
-                Workspace.revealInFinder(worktreePath)
-            }
-        }
-        if model.project(runtime.thread?.projectID) != nil, runtime.thread?.worktreePath == nil, runtime.turns.isEmpty {
-            PopoverItem("Use a new worktree for this thread", symbol: "square.stack.3d.up") {
-                branchName = AppModel.suggestedBranchName(title: runtime.thread?.title ?? ChatThread.untitled,
-                                                        threadID: runtime.threadID)
-                isNamingWorktree = true
-            }
-        }
-    }
-
-    private func createWorktree() {
-        let typed = branchName
-        let threadID = runtime.threadID
-        Task {
-            guard let project = model.project(runtime.thread?.projectID) else { return }
-            var branch: String?
-            if !AppModel.normalizedBranchName(typed).isEmpty {
-                switch await model.checkBranchName(typed, in: project.path, renaming: nil) {
-                case .accepted(let name), .pushed(let name, _):
-                    branch = name
-                case .rejected(let message):
-                    model.alert = AppAlert(title: "Could not create a worktree", message: message)
-                    return
+            } label: {
+                HStack(spacing: 4) {
+                    Image.themed(symbol)
+                        .font(.ui(size: 10.5, weight: .regular))
+                    Text(verbatim: displayTitle)
+                        .font(.ui(size: 11.5, weight: .regular))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
+                .foregroundStyle(Chrome.primaryText.opacity(isHighlighted ? 0.80 : 0.52))
+                .padding(.horizontal, 7)
+                .frame(height: 20)
+                .background(Capsule(style: .continuous).fill(Chrome.overlay(fillOpacity)))
+                .contentShape(Capsule(style: .continuous))
             }
-            await model.createWorktree(for: threadID, branch: branch)
-            await git.refresh(model.thread(threadID)?.worktreePath ?? directory)
+            .buttonStyle(.plain)
+            .pointerStyle(.default)
+            .background { NoWindowDragArea() }
+            .onHover { hovering in
+                guard isHovering != hovering else { return }
+                withAnimation(Chrome.hover) { isHovering = hovering }
+            }
+            .help(Text(verbatim: helpText))
+            .accessibilityLabel(Text(verbatim: displayTitle))
         }
     }
+}
 
-    private func renameBranch() {
-        let typed = branchName
-        let threadID = runtime.threadID
-        Task {
-            guard let old = model.thread(threadID)?.branch else { return }
-            switch await model.checkBranchName(typed, in: directory, renaming: old) {
-            case .accepted(let name):
-                await model.renameWorktreeBranch(threadID, to: name)
-                await git.refresh(directory)
-            case .pushed(let name, let upstream):
-                pushedRename = (name, upstream)
-            case .rejected(let message):
-                // An empty or unchanged name is no error; the alert just closes.
-                if !message.isEmpty { model.alert = AppAlert(title: "Could not rename branch", message: message) }
-            }
-        }
+private struct BranchTagWidthCap: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let cappedWidth = min(proposal.width ?? maxWidth, maxWidth)
+        let cappedProposal = ProposedViewSize(width: cappedWidth, height: proposal.height)
+        return subview.sizeThatFits(cappedProposal)
     }
 
-    private func switchBranch(_ name: String) {
-        Task {
-            let repository = Git(directory)
-            if let error = await git.perform("Switching", { try await repository.switchBranch(name) }) {
-                model.alert = AppAlert(title: "Could not switch branch", message: error.localizedDescription)
-            }
-            await git.refresh(directory)
-        }
-    }
-
-    private func createBranch() {
-        let name = branchName.trimmed.replacingOccurrences(of: " ", with: "-")
-        guard !name.isEmpty else { return }
-        Task {
-            let repository = Git(directory)
-            if let error = await git.perform("Creating", { try await repository.createBranch(name) }) {
-                model.alert = AppAlert(title: "Could not create branch", message: error.localizedDescription)
-            }
-            await git.refresh(directory)
-        }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let cappedProposal = ProposedViewSize(width: min(bounds.width, maxWidth), height: bounds.height)
+        subview.place(at: bounds.origin, anchor: .topLeading, proposal: cappedProposal)
     }
 }

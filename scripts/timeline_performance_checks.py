@@ -314,6 +314,24 @@ require_source(
 )
 print("PASS: frozen estimates and synchronous above-viewport compensation guards verified")
 
+build_tail = declaration("    private func buildTail(")
+for marker in (
+    "built.blocks[..<built.stableCount]",
+    ".headsWorking",
+    ".turn(_, _, _, nil, _)",
+    "return nil",
+):
+    require_source(
+        marker in build_tail,
+        f"buildTail must guard kept prefix against synthetic or unfinished blocks ({marker!r})",
+    )
+require_source(
+    build_tail.index(".headsWorking") < build_tail.index("DisplayBlock.build(")
+    and build_tail.index(".turn(_, _, _, nil, _)") < build_tail.index("DisplayBlock.build("),
+    "buildTail must reject .headsWorking and unfinished .turn in kept prefix before calling DisplayBlock.build",
+)
+print("PASS: buildTail guards kept prefix against .headsWorking and unfinished .turn")
+
 
 # Only unrelated dependencies are stubbed. The measured-height implementation and
 # asynchronous visibility/repair methods below are the actual production code.

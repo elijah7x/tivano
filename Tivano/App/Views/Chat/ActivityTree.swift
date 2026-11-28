@@ -199,7 +199,9 @@ private struct ActivityShimmer: ViewModifier {
             content
         } else {
             content
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .onGeometryChange(for: CGFloat.self) { ($0.size.width * 2).rounded() / 2 } action: { newWidth in
+                    if width != newWidth { width = newWidth }
+                }
                 .overlay {
                     TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !FrontMonitor.shared.isVisible)) { context in
                         let centre = Self.bandCentre(at: context.date)

@@ -113,7 +113,10 @@ private struct AnchoredPopoverModifier<PopoverContent: View>: ViewModifier {
 
     private func present() {
         coordinator.scheduleShow {
-            guard isPresented else { return }
+            guard isPresented else {
+                coordinator.onDidClose?()
+                return
+            }
             coordinator.show(
                 root: makeRootContent(),
                 sizing: sizing,
@@ -164,14 +167,14 @@ private struct AnchorRepresentable: NSViewRepresentable {
 
 @MainActor
 private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
-    private let popover = NSPopover()
-    private let host = NSHostingController(rootView: AnyView(EmptyView()))
+    private var popover: NSPopover?
+    private var host: NSHostingController<AnyView>?
     private var activeSizing: AnchoredPopoverSizing = .fixed
     private var fixedSize: NSSize?
     private var appearanceObservation: NSKeyValueObservation?
     /// The press on this popover's own button that closed it, kept until the button's
     /// click either asks to reopen (and is swallowed) or something else happens.
-    private var closingPress: (window: NSWindow, timestamp: TimeInterval)?
+    private var closingPress: (windowID: ObjectIdentifier, timestamp: TimeInterval)?
     private var fixedScrolls = false
     private var needsDismiss = false
     private var pendingShow: (() -> Void)?
@@ -187,16 +190,21 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
     /// invalidate rows reading `closePopoverBox`.
     private(set) lazy var closeBox = PopoverCloseBox { [weak self] in self?.close() }
 
-    var isShown: Bool { popover.isShown }
+    var isShown: Bool { popover?.isShown == true }
     var hasWindow: Bool { anchorView?.window != nil }
 
-    override init() {
-        super.init()
+    private func ensurePopover() -> (popover: NSPopover, host: NSHostingController<AnyView>) {
+        if let popover, let host { return (popover, host) }
+        let host = NSHostingController(rootView: AnyView(EmptyView()))
         host.sizingOptions = []
+        let popover = NSPopover()
         popover.contentViewController = host
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+        self.host = host
+        self.popover = popover
+        return (popover, host)
     }
 
     /// Whether the event asking to open is the same click whose press on the button just
@@ -207,7 +215,7 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
         closingPress = nil
         guard let event = NSApp.currentEvent,
               event.type == .leftMouseDown || event.type == .leftMouseUp,
-              event.window === press.window,
+              event.window.map(ObjectIdentifier.init) == press.windowID,
               event.timestamp >= press.timestamp,
               event.timestamp - press.timestamp < 1,
               let lastAnchorRect else { return false }
@@ -241,16 +249,18 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
         arrowEdge: Edge,
         anchor: ((CGRect) -> CGRect)?
     ) {
-        guard !popover.isShown else { return }
+        guard !isShown else { return }
         guard let view = anchorView, let window = view.window else {
             onDismiss?()
+            onDidClose?()
             return
         }
 
+        let (popover, host) = ensurePopover()
         popover.appearance = window.effectiveAppearance
         appearanceObservation = window.observe(\.effectiveAppearance, options: [.new]) { [weak self] window, _ in
             MainActor.assumeIsolated {
-                self?.popover.appearance = window.effectiveAppearance
+                self?.popover?.appearance = window.effectiveAppearance
             }
         }
 
@@ -275,14 +285,16 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
     }
 
     func update(_ root: AnyView) {
-        guard popover.isShown else { return }
+        guard let popover, popover.isShown, let host else { return }
         host.rootView = wrapped(root, sizing: activeSizing, fixedSize: fixedSize)
     }
 
     func close() {
         pendingShow = nil
-        if popover.isShown {
+        if let popover, popover.isShown {
             popover.performClose(nil)
+        } else {
+            onDidClose?()
         }
     }
 
@@ -292,7 +304,7 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
         if let event = NSApp.currentEvent, event.type == .leftMouseDown,
            let lastWindow, event.window === lastWindow,
            let lastAnchorRect, lastAnchorRect.contains(event.locationInWindow) {
-            closingPress = (lastWindow, event.timestamp)
+            closingPress = (ObjectIdentifier(lastWindow), event.timestamp)
         } else {
             closingPress = nil
         }
@@ -300,8 +312,8 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         appearanceObservation = nil
-        if !popover.isShown {
-            host.rootView = AnyView(EmptyView())
+        if popover?.isShown != true {
+            host?.rootView = AnyView(EmptyView())
         }
         if needsDismiss {
             needsDismiss = false
@@ -313,7 +325,7 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
     private func wrapped(_ root: AnyView, sizing: AnchoredPopoverSizing, fixedSize: NSSize?) -> AnyView {
         switch sizing {
         case .fixed:
-            let size = fixedSize ?? popover.contentSize
+            let size = fixedSize ?? popover?.contentSize ?? .zero
             // Content taller than the cap scrolls instead of losing its lower rows.
             if fixedScrolls {
                 return AnyView(
@@ -340,12 +352,15 @@ private final class AnchoredPopoverCoordinator: NSObject, NSPopoverDelegate {
     }
 
     private func contentSizeChanged(_ newSize: CGSize) {
-        guard popover.isShown, activeSizing == .tracksContent,
+        guard let popover, popover.isShown, activeSizing == .tracksContent,
               newSize.width > 0, newSize.height > 0 else { return }
         let target = clampedSize(for: newSize, in: anchorView?.window)
         let current = popover.contentSize
         guard abs(target.width - current.width) > 0.5 || abs(target.height - current.height) > 0.5 else { return }
+        let animates = popover.animates
+        popover.animates = false
         popover.contentSize = target
+        popover.animates = animates
     }
 
     private func clampedSize(for raw: CGSize, in window: NSWindow?) -> NSSize {

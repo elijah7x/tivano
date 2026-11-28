@@ -49,6 +49,7 @@ enum InteractionMode {
 struct SessionConfiguration {
     var provider: ProviderKind = .antigravity
     var runtimeMode: RuntimeMode
+    var additionalDirectories: [String] = []
 }
 
 struct LaunchHarness {
@@ -99,6 +100,19 @@ func expectMode(_ actual: String, _ expected: String, _ label: String) {
                    baseWithLog + ["--dangerously-skip-permissions"], "fullAccess + log")
         expectArgs(fullAccessHarness.launchArguments(logFileURL: nil),
                    baseWithoutLog + ["--dangerously-skip-permissions"], "fullAccess + no log")
+
+        let extraDirsHarness = LaunchHarness(
+            configuration: SessionConfiguration(
+                runtimeMode: .autoAcceptEdits,
+                additionalDirectories: ["/tmp/extra-a", cwd, "/tmp/extra-a", "/tmp/extra-b"]
+            ),
+            workingDirectory: cwd
+        )
+        expectArgs(
+            extraDirsHarness.launchArguments(logFileURL: logURL),
+            ["acp", "--add-dir", cwd, "--add-dir", "/tmp/extra-a", "--add-dir", "/tmp/extra-b", "--log-file", logURL.path],
+            "additionalDirectories deduplicated + log"
+        )
 
         let modeHarness = ModeHarness()
         expectMode(modeHarness.wantedMode(runtimeMode: .supervised, interaction: .build), "default", "supervised + build")

@@ -232,6 +232,84 @@ Returning to Liquid Glass with Reduce Motion off restores that preferred
 visibility. Text-generation effectiveness is the App's no-preferred-provider
 choice; individual threads can prefer a different engine.
 
+## Agent bridge (headless CLI protocol v1.1)
+
+The `agent` subcommands run ephemeral headless sessions without creating or
+persisting any `ChatThread`, do not require the Local control switch, and can
+start Tivano hidden if it is not already running.
+
+```sh
+tivano-dev agent models [--json]
+printf '%s' 'Summarize the workspace.' | tivano-dev agent run [--json] \
+  --cwd DIR \
+  [--model ID] \
+  [--session SID] \
+  [--system-prompt TEXT] \
+  [--add-dir DIR]... \
+  [--allow-shell] \
+  [--strict-session]
+```
+
+### `agent models`
+
+Returns a single JSON object containing `version` (`1`), `models` (each with
+opaque `id`, `label`, `providerName`, `isDefault`), and `capabilities`:
+
+```json
+{
+  "version": 1,
+  "capabilities": {
+    "addDir": true,
+    "allowShell": true,
+    "strictSession": true,
+    "systemPrompt": true
+  },
+  "models": [...]
+}
+```
+
+### `agent run` options
+
+- `--cwd DIR` (required): working directory for the run (resolved to an absolute
+  existing directory).
+- `--model ID`: opaque `id` from `agent models`; omitted uses Tivano's default
+  model (or the reused session's model when `--session` hits).
+- `--session SID`: reuse an existing in-memory ephemeral session when provider,
+  model, `cwd`, `systemPrompt`, canonicalized `addDirs`, and `allowShell` match.
+- `--system-prompt TEXT`: optional caller-supplied system instructions. Forwarded
+  natively where supported and prepended in `<system_instructions>` on the first
+  turn of a fresh session for providers without a native append-system-prompt hook.
+- `--add-dir DIR` (repeatable): additional existing directories allowed alongside
+  `--cwd`. Invalid or missing directories fail with `bad_request`.
+- `--allow-shell`: permits shell command execution in the headless session. By
+  default shell execution and interactive prompts are disabled.
+- `--strict-session`: when `--session` is given and expired, unknown, or has a
+  changed configuration, fail with `error` (`code: "session_expired"`) instead of
+  starting a fresh session.
+
+### NDJSON event stream
+
+Every event on stdout is one JSON object per line. Protocol v1.1 is strictly
+additive over v1.0:
+
+- `{"type":"session","session":"<id>","resumed":true|false}` — emitted on valid
+  reuse (`resumed: true`) or after a new provider session starts (`resumed: false`).
+- `{"type":"text","delta":"..."}` / `{"type":"thinking","delta":"..."}`
+- `{"type":"tool_start","id":"...","name":"...","input":{...}}`
+- `{"type":"tool_end","id":"...","ok":true|false,"status":"completed"|"failed"|"declined","summary":"..."}`
+  — `status` and trimmed `summary` (capped at 500 characters) are included when available.
+- `{"type":"file","path":"/abs/path"}`
+- `{"type":"done","stopReason":"end_turn"}` — terminal success event (`stopReason` optional).
+- `{"type":"error","code":"...","message":"..."}` — terminal error event. Error
+  codes: `app_unavailable`, `model_unavailable`, `bad_request`, `internal`,
+  `session_expired`, `policy_denied`, `interrupted`.
+
+When a headless policy auto-declines a tool call and the provider aborts or ends
+with no emitted text and no touched files, Tivano performs at most one automatic
+recovery turn on the same session explaining the policy constraint. If the run
+still ends aborted or empty due to policy denial, it emits `error` with
+`code: "policy_denied"` rather than a false `done`.
+
 ## Transport and shutdown contract
 
 The endpoint is under `/private/tmp/tivano-control-<uid>/<release|dev>/control.sock`.

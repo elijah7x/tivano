@@ -282,7 +282,7 @@ struct SubagentPanel: View {
                     projectName: projectName,
                     workingDirectory: workingDirectory,
                     supportsRewind: false,
-                    columnHeight: size.height,
+                    columnHeight: 0,
                     // A panel's transcript needs no rail, and the rail's hover tracking
                     // and geometry reader are per-frame work under the pointer.
                     showsMinimap: false,

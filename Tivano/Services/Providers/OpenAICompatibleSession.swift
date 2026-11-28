@@ -230,7 +230,10 @@ class OpenAICompatibleSession: ProviderSession {
     init(config: Config, configuration: SessionConfiguration) {
         self.config = config
         self.configuration = configuration
-        fileTools = NativeFileTools(workingDirectory: configuration.workingDirectory.path)
+        fileTools = NativeFileTools(
+            workingDirectory: configuration.workingDirectory.path,
+            additionalDirectories: configuration.additionalDirectories
+        )
         guidance = ProjectGuidance(workingDirectory: configuration.workingDirectory.path)
         runtimeMode = configuration.runtimeMode
         interactionMode = configuration.interactionMode
@@ -574,6 +577,13 @@ class OpenAICompatibleSession: ProviderSession {
         return reason.isEmpty ? base : "\(base) (\(reason))"
     }
 
+    private var activeToolDefinitions: [JSONValue] {
+        if configuration.deniesShell {
+            return Self.toolDefinitions.filter { $0["function"]?["name"]?.string != "run_command" }
+        }
+        return Self.toolDefinitions
+    }
+
     private func requestPayload(model: String, effort: String?, withTools: Bool = true) -> [String: JSONValue] {
         var payload: [String: JSONValue] = [
             "model": .string(model),
@@ -581,7 +591,7 @@ class OpenAICompatibleSession: ProviderSession {
             "stream": true,
         ]
         if withTools {
-            payload["tools"] = .array(Self.toolDefinitions + mcpToolDefinitions)
+            payload["tools"] = .array(activeToolDefinitions + mcpToolDefinitions)
             payload["tool_choice"] = "auto"
         }
         applyProviderPayload(&payload, model: model, effort: effort, withTools: withTools)
@@ -1089,6 +1099,11 @@ class OpenAICompatibleSession: ProviderSession {
             let command = ToolTitles.unwrapShell(args["command"]?.string ?? "")
             let call = ToolCall(kind: .command, title: command.isEmpty ? "Run command" : command)
             onEvent?(.toolStarted(id: callID, call: call))
+            if configuration.deniesShell {
+                let message = "Shell command execution is disabled in this session."
+                onEvent?(.toolUpdated(id: callID, update: ToolUpdate(output: message, status: .declined)))
+                return "Error: \(message)"
+            }
             guard await approveIfNeeded(kind: .command, title: command, detail: nil, toolItemID: nil) else {
                 return declined(callID)
             }
@@ -1220,14 +1235,20 @@ class OpenAICompatibleSession: ProviderSession {
         case (.build, .supervised):
             "You are in BUILD mode with supervised permissions: use tools freely but the user approves each one in Tivano."
         case (.build, .autoAcceptEdits), (.build, .auto):
-            "You are in BUILD mode: read and edit files freely; the user approves shell commands in Tivano."
+            configuration.deniesShell
+                ? "You are in BUILD mode: read and edit files freely; shell commands are disabled in this session."
+                : "You are in BUILD mode: read and edit files freely; the user approves shell commands in Tivano."
         case (.build, .fullAccess):
-            "You are in BUILD mode with full access: use tools freely without asking."
+            configuration.deniesShell
+                ? "You are in BUILD mode: read and edit files freely; shell commands are disabled in this session."
+                : "You are in BUILD mode with full access: use tools freely without asking."
         }
-        // The optional Hydra policy and Tivano's built-in anti-slop guidance go in once
-        // each, since Tivano is the harness for these API providers.
+        // The optional Hydra policy, caller system instructions, and Tivano's built-in
+        // anti-slop guidance go in once each, since Tivano is the harness for these API providers.
+        let extraSystemPrompt = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
         let policy = [
             configuration.hydra.map(HydraPrompts.fallbackPolicy),
+            extraSystemPrompt?.isEmpty == false ? extraSystemPrompt : nil,
             AntiSlopPolicy.instructions,
         ]
         .compactMap { $0 }
@@ -1237,12 +1258,15 @@ class OpenAICompatibleSession: ProviderSession {
         let appendedPolicy = [policy.isEmpty ? nil : policy, guidance.systemPromptBlock()]
             .compactMap { $0 }
             .joined(separator: "\n\n")
+        let pathRule = configuration.additionalDirectories.isEmpty
+            ? "- Keep file paths relative to the project root and never touch paths outside it."
+            : "- Keep file paths inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))) and never touch paths outside them."
         return """
         You are Tivano's \(config.agentIdentity(currentModel)), working inside \(workingDirectory) on macOS.
         \(modeLine)
         Rules:
         - Prefer the provided tools over asking the user to run things. Read files before editing them.
-        - Keep file paths relative to the project root and never touch paths outside it.
+        \(pathRule)
         - Report the result and material limitations when the task is complete.
         - Never hard-wrap prose at a fixed column: write each paragraph of a reply as one unbroken
           line, however long, so a copied reply keeps its full line length wherever it is pasted.

@@ -577,9 +577,17 @@ final class LinkTextVeil {
         }
         if veil.isFading(at: now), NSApp.isActive {
             tickTarget = view
-            // A hidden column records its arrivals but paints nothing and arms no
-            // link: the scope repaints at the real time the moment it shows again.
-            guard self.scope?.isVisible != false else { return }
+            // A hidden column or unattached/hidden view records its arrivals but paints
+            // nothing and arms no link: visibility reconciliation repaints at the real time
+            // the moment it shows again.
+            guard self.scope?.isVisible != false,
+                  view.window != nil,
+                  !view.isHiddenOrHasHiddenAncestor else {
+                displayLink?.invalidate()
+                displayLink = nil
+                clear(view)
+                return
+            }
             paint(view, at: now)
             if displayLink == nil { arm() }
         } else {
@@ -626,27 +634,46 @@ final class LinkTextVeil {
         if newScope?.isVisible == false { scopeDidChangeVisibility(false) }
     }
 
+    @MainActor
+    func reconcileVisibility(_ view: NSTextView) {
+        if scope?.isVisible != false,
+           view.window != nil,
+           !view.isHiddenOrHasHiddenAncestor,
+           NSApp.isActive {
+            let now = Date.now
+            if veil.isFading(at: now) {
+                tickTarget = view
+                paint(view, at: now)
+                if displayLink == nil { arm() }
+            } else if painted.length > 0 || displayLink != nil {
+                settle(view, keepText: isActive)
+            }
+        } else if view.window == nil || view.isHiddenOrHasHiddenAncestor {
+            displayLink?.invalidate()
+            displayLink = nil
+            clear(view)
+        }
+    }
+
     /// From the scope: the column's pane hid, or is about to show again. Hiding tears
     /// the link down; showing repaints at the real time before the pane can display, so
     /// no stale alpha is ever seen — and a fade that settled while hidden, whose paint
     /// was skipped, is cleared rather than left half-faded.
     func scopeDidChangeVisibility(_ visible: Bool) {
         if visible {
-            guard let view = tickTarget else { return }
-            if veil.isFading(at: .now) {
-                paint(view, at: .now)
-                if displayLink == nil { arm() }
-            } else if painted.length > 0 {
-                clear(view)
-            }
+            if let view = tickTarget { reconcileVisibility(view) }
         } else {
             displayLink?.invalidate()
             displayLink = nil
+            if let view = tickTarget { clear(view) }
         }
     }
 
     private func arm() {
-        guard scope?.isVisible != false, let view = tickTarget else { return }
+        guard scope?.isVisible != false,
+              let view = tickTarget,
+              view.window != nil,
+              !view.isHiddenOrHasHiddenAncestor else { return }
         let link = view.displayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 24, preferred: 18)
         link.add(to: .main, forMode: .common)

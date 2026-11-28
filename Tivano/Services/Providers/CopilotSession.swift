@@ -139,12 +139,29 @@ final class CopilotSession: ProviderSession {
         // once. The heads are Tivano-run: the lead asks for them with the delegation
         // block, no agents of the CLI's own are defined, and its task tool goes, since a
         // head started with it would run inside this session instead of the app.
+        var systemParts: [String] = []
+        var excluded: [String] = []
         if let hydra = configuration.hydra {
+            systemParts.append(HydraPrompts.fallbackPolicy(hydra))
+            excluded.append("task")
+        }
+        if let extraPrompt = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !extraPrompt.isEmpty {
+            systemParts.append(extraPrompt)
+        }
+        if configuration.deniesShell {
+            for tool in ["bash", "powershell", "shell", "read_bash", "write_bash", "stop_bash", "list_bash", "task"] where !excluded.contains(tool) {
+                excluded.append(tool)
+            }
+        }
+        if !systemParts.isEmpty {
             params["systemMessage"] = [
                 "mode": "append",
-                "content": .string(HydraPrompts.fallbackPolicy(hydra)),
+                "content": .string(systemParts.joined(separator: "\n\n")),
             ]
-            params["excludedTools"] = ["task"]
+        }
+        if !excluded.isEmpty {
+            params["excludedTools"] = .array(excluded.map(JSONValue.string))
         }
         return params
     }

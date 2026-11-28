@@ -172,6 +172,8 @@ final class SpinnerLayerView: NSView {
     private var theme: AppTheme?
     private var cellLayers: [CALayer] = []
     private weak var observedWindow: NSWindow?
+    private var lastInvalidatedSize: CGSize = .zero
+    private var intrinsicInvalidationQueued = false
 
     private static let animationKey = "pulse"
     /// Samples per period. The curve has one soft edge and one sharp one; forty points
@@ -216,6 +218,10 @@ final class SpinnerLayerView: NSView {
 
     override var intrinsicContentSize: NSSize { contentSize }
 
+    override var acceptsFirstResponder: Bool { false }
+
+    override var canBecomeKeyView: Bool { false }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func configure(cells: [SpinnerCell], columns: Int, cellSize: CGFloat, animated: Bool, theme: AppTheme) {
@@ -241,7 +247,18 @@ final class SpinnerLayerView: NSView {
         if retint { applyTints() }
         placeCells()
         syncAnimations(force: true)
-        invalidateIntrinsicContentSize()
+        let newSize = contentSize
+        if newSize != lastInvalidatedSize {
+            lastInvalidatedSize = newSize
+            if !intrinsicInvalidationQueued {
+                intrinsicInvalidationQueued = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.intrinsicInvalidationQueued = false
+                    self.invalidateIntrinsicContentSize()
+                }
+            }
+        }
     }
 
     override func viewDidMoveToWindow() {

@@ -49,34 +49,33 @@ final class AppIconManager {
         guard lastApplied != state else { return }
         lastApplied = state
 
-        if let cached = renderedCache[state] {
-            NSApp.applicationIconImage = cached
-            image = cached
-            scheduleBundleIconWrite(state: state, image: cached)
-            return
-        }
-
-        guard resolved != .texture,
-              let base = NSImage(named: AppIconChoice.assetName(for: resolved)) else {
-            NSApp.applicationIconImage = nil
-            image = NSApp.applicationIconImage
-            scheduleBundleIconWrite(state: state, image: nil)
-            return
-        }
-
         let rendered: NSImage
-        switch edition {
-        case .preview:
-            rendered = Self.badgedIcon(from: base, text: "PRE", color: NSColor(srgbRed: 0.16, green: 0.48, blue: 0.96, alpha: 1))
-        case .dev:
-            rendered = Self.badgedIcon(from: base, text: "DEV", color: NSColor(srgbRed: 0.97, green: 0.54, blue: 0.12, alpha: 1))
-        case .release:
-            rendered = base
+        if let cached = renderedCache[state] {
+            rendered = cached
+        } else {
+            guard let base = NSImage(named: AppIconChoice.assetName(for: resolved)) else {
+                NSApp.applicationIconImage = nil
+                NSApp.dockTile.display()
+                image = NSApp.applicationIconImage
+                scheduleBundleIconWrite(state: state, image: nil)
+                return
+            }
+
+            switch edition {
+            case .preview:
+                rendered = Self.badgedIcon(from: base, text: "PRE", color: NSColor(srgbRed: 0.16, green: 0.48, blue: 0.96, alpha: 1))
+            case .dev:
+                rendered = Self.badgedIcon(from: base, text: "DEV", color: NSColor(srgbRed: 0.97, green: 0.54, blue: 0.12, alpha: 1))
+            case .release:
+                rendered = base
+            }
+            renderedCache[state] = rendered
         }
-        renderedCache[state] = rendered
+
         NSApp.applicationIconImage = rendered
+        NSApp.dockTile.display()
         image = rendered
-        scheduleBundleIconWrite(state: state, image: rendered)
+        scheduleBundleIconWrite(state: state, image: resolved == .texture ? nil : rendered)
     }
 
     private static func bundleIconSignature(state: AppliedState, bundlePath: String) -> String {
@@ -125,6 +124,13 @@ final class AppIconManager {
             } else {
                 await MainActor.run {
                     if self?.lastWrittenBundleState == state { self?.lastWrittenBundleState = nil }
+                }
+            }
+            if icon == nil, let self {
+                await MainActor.run { [weak self] in
+                    guard let self, self.lastApplied == state, let active = self.renderedCache[state] else { return }
+                    NSApp.applicationIconImage = active
+                    NSApp.dockTile.display()
                 }
             }
         }

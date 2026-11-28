@@ -576,7 +576,7 @@ private struct HydraHeadTranscript: View {
                 projectName: resolvedProjectName,
                 workingDirectory: directory,
                 supportsRewind: false,
-                columnHeight: height,
+                columnHeight: 0,
                 // A panel's transcript needs no rail, and the rail's hover tracking
                 // and geometry reader are per-frame work under the pointer.
                 showsMinimap: false
@@ -584,7 +584,7 @@ private struct HydraHeadTranscript: View {
             .equatable()
             .id(head.id)
             .environment(\.chatColumnInitialFrame, settledHeadID != head.id)
-            .environment(\.chatColumnInitialPaneHeight, height)
+            .environment(\.chatColumnInitialPaneHeight, 0)
         } else {
             // The task and the progress bar stand in for the steps, which the
             // sidebar shows; the chat box below still steers the head.

@@ -18,16 +18,44 @@ struct LinkParagraphView: NSViewRepresentable {
     var streaming: Bool = false
     /// Bumped when favicons finish loading, so the icons appear.
     var revision: Int = 0
+    var layoutRevision: Int = 0
     var mentions: [HydraPersona] = []
     var targets: [String: HydraMentionTarget] = [:]
     var linkBase: String? = nil
     var hugsContent: Bool = false
     var onOpenHead: ((URL) -> Void)?
+    var onInvalidateLayout: (() -> Void)? = nil
 
     /// Receives the text view, so the hover that sets the cursor can ask it what is under
     /// the pointer. The closure lives as long as the representable: capture only a weak
     /// box in it, never the paragraph's view value, or the text view keeps its row alive.
     var onHost: ((LinkTextView) -> Void)?
+
+    private func syncContent(_ view: LinkTextView, context: Context) {
+        let coordinator = context.coordinator
+        let mentionNames = mentions.map(\.name)
+        let effectiveLineSpacing = lineSpacingOverride ?? TypeScale.proseLineSpacing(pointSize)
+        guard coordinator.lastSource != source || coordinator.lastPointSize != pointSize
+            || coordinator.lastCodePointSize != codePointSize || coordinator.lastSerif != serif
+            || coordinator.lastLineSpacing != effectiveLineSpacing
+            || coordinator.lastDimmed != dimmed || coordinator.lastStreaming != streaming
+            || coordinator.lastRevision != revision
+            || coordinator.lastMentions != mentionNames || coordinator.lastTargets != targets else {
+            return
+        }
+        coordinator.lastSource = source
+        coordinator.lastPointSize = pointSize
+        coordinator.lastCodePointSize = codePointSize
+        coordinator.lastSerif = serif
+        coordinator.lastLineSpacing = effectiveLineSpacing
+        coordinator.lastDimmed = dimmed
+        coordinator.lastStreaming = streaming
+        coordinator.lastRevision = revision
+        coordinator.lastMentions = mentionNames
+        coordinator.lastTargets = targets
+        view.render(Self.attributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: streaming, mentions: mentions, targets: targets, lineSpacingOverride: lineSpacingOverride))
+        coordinator.needsVeilSync = true
+    }
 
     func makeNSView(context: Context) -> LinkTextView {
         let view = LinkTextView()
@@ -39,6 +67,8 @@ struct LinkParagraphView: NSViewRepresentable {
         view.selectionOwner = context.environment.markdownSelectionOwner
         view.passesProseThrough = !context.environment.markdownBlockSelection
         view.onOpenHead = onOpenHead
+        view.onInvalidateLayout = onInvalidateLayout
+        syncContent(view, context: context)
         onHost?(view)
         return view
     }
@@ -50,34 +80,16 @@ struct LinkParagraphView: NSViewRepresentable {
         view.selectionOwner = context.environment.markdownSelectionOwner
         view.passesProseThrough = !context.environment.markdownBlockSelection
         view.onOpenHead = onOpenHead
-        // Read so a favicon-load bump rebuilds the string with icons.
+        view.onInvalidateLayout = onInvalidateLayout
+        // Read so favicon-load and layout-invalidation bumps rebuild or re-measure as needed.
         _ = revision
+        _ = layoutRevision
         let coordinator = context.coordinator
         let veiled = context.environment.markdownVeiled
         let scope = context.environment.veilRenderScope
-        let mentionNames = mentions.map(\.name)
-        let effectiveLineSpacing = lineSpacingOverride ?? TypeScale.proseLineSpacing(pointSize)
-        var rendered = false
-        if coordinator.lastSource != source || coordinator.lastPointSize != pointSize
-            || coordinator.lastCodePointSize != codePointSize || coordinator.lastSerif != serif
-            || coordinator.lastLineSpacing != effectiveLineSpacing
-            || coordinator.lastDimmed != dimmed || coordinator.lastStreaming != streaming
-            || coordinator.lastRevision != revision
-            || coordinator.lastMentions != mentionNames || coordinator.lastTargets != targets {
-            coordinator.lastSource = source
-            coordinator.lastPointSize = pointSize
-            coordinator.lastCodePointSize = codePointSize
-            coordinator.lastSerif = serif
-            coordinator.lastLineSpacing = effectiveLineSpacing
-            coordinator.lastDimmed = dimmed
-            coordinator.lastStreaming = streaming
-            coordinator.lastRevision = revision
-            coordinator.lastMentions = mentionNames
-            coordinator.lastTargets = targets
-            view.render(Self.attributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: streaming, mentions: mentions, targets: targets, lineSpacingOverride: lineSpacingOverride))
-            rendered = true
-        }
-        if rendered || coordinator.lastVeiled != veiled || coordinator.lastRenderScope !== scope {
+        syncContent(view, context: context)
+        if coordinator.needsVeilSync || coordinator.lastVeiled != veiled || coordinator.lastRenderScope !== scope {
+            coordinator.needsVeilSync = false
             coordinator.lastVeiled = veiled
             coordinator.lastRenderScope = scope
             view.streamVeil.update(view, active: veiled, scope: scope)
@@ -86,12 +98,22 @@ struct LinkParagraphView: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: LinkTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width else { return nil }
-        guard width > 0 else { return .zero }
-        if !hugsContent, !width.isFinite {
-            return CGSize(width: width, height: nsView.cachedHeightHint)
+        _ = layoutRevision
+        syncContent(nsView, context: context)
+        if let width = proposal.width {
+            guard width > 0 else { return .zero }
+            if !hugsContent, !width.isFinite {
+                let resolved = TextDisplayAudit.resolveAuditWidth(for: nsView)
+                let w: CGFloat = resolved > 0 ? resolved : 680
+                return CGSize(width: w, height: nsView.measureForFallbackWidth(w))
+            }
+            return CGSize(width: width, height: nsView.height(forWidth: width))
         }
-        return CGSize(width: width, height: nsView.height(forWidth: width))
+        if hugsContent { return nil }
+        guard (nsView.textStorage?.length ?? 0) > 0 else { return nil }
+        let resolved = TextDisplayAudit.resolveAuditWidth(for: nsView)
+        let w: CGFloat = resolved > 0 ? resolved : 680
+        return CGSize(width: w, height: nsView.measureForFallbackWidth(w))
     }
 
     func makeCoordinator() -> Coordinator {
@@ -102,6 +124,8 @@ struct LinkParagraphView: NSViewRepresentable {
     /// hand-off, which holds the thread's runtime: drop both when it goes away.
     static func dismantleNSView(_ view: LinkTextView, coordinator: Coordinator) {
         view.delegate = nil
+        view.onOpenHead = nil
+        view.onInvalidateLayout = nil
         view.linkBase = nil
         view.mergeTarget = nil
         view.selectionOwner = nil
@@ -121,6 +145,7 @@ struct LinkParagraphView: NSViewRepresentable {
         var lastStreaming = false
         var lastRevision: Int = 0
         var lastVeiled = false
+        var needsVeilSync = false
         var lastMentions: [String] = []
         var lastTargets: [String: HydraMentionTarget] = [:]
         var lastHeads: [String: URL] = [:]
@@ -279,6 +304,9 @@ struct LinkParagraphView: NSViewRepresentable {
         }
         let style = paragraphStyle ?? sharedParagraphStyle(lineSpacing: TypeScale.proseLineSpacing(pointSize))
         out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
+        if out.length > 0 {
+            out.fixAttributes(in: NSRange(location: 0, length: out.length))
+        }
         return out
     }
 
@@ -475,6 +503,43 @@ final class LinkTextView: NSTextView {
 
     private var lastMeasuredHeight: CGFloat = 0
 
+    /// Selectability asked for while the view is still editable (before `init`'s deferred
+    /// turn): turning selection off on an editable text view turns editing off too, which
+    /// syncs the input method in the middle of the SwiftUI pass that made the view.
+    private var pendingSelectable: Bool?
+
+    override var isSelectable: Bool {
+        get { pendingSelectable ?? super.isSelectable }
+        set {
+            if super.isEditable {
+                pendingSelectable = newValue
+            } else {
+                pendingSelectable = nil
+                super.isSelectable = newValue
+            }
+        }
+    }
+
+    override var isEditable: Bool {
+        get { super.isEditable }
+        set {
+            super.isEditable = newValue
+            if !newValue, let pending = pendingSelectable {
+                pendingSelectable = nil
+                super.isSelectable = pending
+            }
+        }
+    }
+
+    /// None, ever. AppKit gives a read-only text view no input context, but this view stays
+    /// editable until `init`'s deferred turn, and an editable text view's context syncs the
+    /// input method with the first responder on every text or selection change. `render`
+    /// writes a new reply's first text in that window, inside the chat column's layout, and
+    /// the sync deactivated the input method there and waited for its reply in a nested run
+    /// loop (blank replies). With no context those writes sync nothing; the view never takes
+    /// text input, so the context had nothing to do.
+    override var inputContext: NSTextInputContext? { nil }
+
     /// Receives a merge or pull request link when its popover's Merge row is chosen. Nil
     /// leaves Merge off every link's popover.
     var mergeTarget: MergeRequestTarget?
@@ -489,6 +554,7 @@ final class LinkTextView: NSTextView {
     var passesProseThrough = false
 
     var onOpenHead: ((URL) -> Void)?
+    var onInvalidateLayout: (() -> Void)?
 
     /// Fades streamed characters in over the laid-out text (see `StreamVeil`).
     let streamVeil = LinkTextVeil()
@@ -522,7 +588,18 @@ final class LinkTextView: NSTextView {
         // resizing the view or applying autoresizing adjustments behind SwiftUI's back.
         minSize = .zero
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        isEditable = false
+        // Read-only from the next main-queue turn rather than here. Turning editing off makes
+        // AppKit sync the input contexts with the first responder, and when focus moved since
+        // the last sync (a click, a column switch) that deactivates the input method and waits
+        // for its reply in a nested run loop. These views are made while a chat column lays
+        // out, so SwiftUI's transaction observers ran inside the column's own pass: the window
+        // re-laid out and the column's graph was re-entered ("Cycle detected"), leaving the
+        // reply blank until the column was rebuilt. A new view takes no key or mouse event
+        // before that turn. Until that turn `inputContext` (nil) keeps the text written by
+        // `render` from syncing as well.
+        DispatchQueue.main.async { [weak self] in
+            self?.isEditable = false
+        }
         isSelectable = true
         drawsBackground = false
         importsGraphics = true
@@ -734,6 +811,12 @@ final class LinkTextView: NSTextView {
         }
     }
 
+    // Keep 0x0 / collapsed mounts out of key-view-loop recalculations during render while
+    // keeping laid-out non-empty paragraphs in the Tab loop for keyboard selection and Copy.
+    override var canBecomeKeyView: Bool {
+        super.canBecomeKeyView && bounds.width > 0 && bounds.height > 0 && (textStorage?.length ?? 0) > 0
+    }
+
     // Half-point line spacing leaves active selection pixels on resign; keep selection for Copy.
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
@@ -758,6 +841,8 @@ final class LinkTextView: NSTextView {
     private var measuredHeights: [CGFloat: CGFloat] = [:]
     private var measuredWidthOrder: [CGFloat] = []
     private var intrinsicInvalidationQueued = false
+    private var lastLinkAccentColor: NSColor?
+    private var renderedSource: NSAttributedString?
     var cachedHeightHint: CGFloat {
         lastMeasuredHeight > 0 ? lastMeasuredHeight : (measuredHeights.values.first ?? 20)
     }
@@ -766,8 +851,11 @@ final class LinkTextView: NSTextView {
         // Links wear the theme's accent with no underline, like the rest of
         // the chrome; the system accent for System/Light/Dark. Set per render
         // so a theme change recolours links already on screen.
+        let accent = Chrome.accentNSColor
+        guard lastLinkAccentColor != accent else { return }
+        lastLinkAccentColor = accent
         linkTextAttributes = [
-            .foregroundColor: Chrome.accentNSColor,
+            .foregroundColor: accent,
             .underlineStyle: 0,
             .cursor: NSCursor.pointingHand,
         ]
@@ -785,9 +873,19 @@ final class LinkTextView: NSTextView {
         queueIntrinsicContentSizeInvalidation()
     }
 
+    func matchesRendered(_ text: NSAttributedString) -> Bool {
+        guard let storage = textStorage, storage.length == text.length else { return false }
+        if let renderedSource, renderedSource === text { return true }
+        return storage.isEqual(to: text)
+    }
+
     /// New content; skips the layout pass when nothing changed (favicons and
     /// streaming rebuilds both funnel through here).
     func render(_ text: NSAttributedString) {
+        if let renderedSource, renderedSource === text, let storage = textStorage, storage.length == renderedSource.length {
+            updateLinkTextAttributes()
+            return
+        }
         updateLinkTextAttributes()
         if let storage = textStorage, !storage.isEqual(to: text) {
             let count = storage.length
@@ -804,6 +902,7 @@ final class LinkTextView: NSTextView {
             if !selection.isEmpty { selectedRanges = selection }
             invalidateMeasuredText()
         }
+        renderedSource = (text.copy() as? NSAttributedString) ?? NSAttributedString(attributedString: text)
     }
 
     /// A literal tail extension follows `render`'s selection rule; anything else needs its full path.
@@ -827,6 +926,7 @@ final class LinkTextView: NSTextView {
         } else {
             storage.replaceCharacters(in: range, with: tail)
         }
+        renderedSource = nil
         if !selection.isEmpty { selectedRanges = selection }
         invalidateMeasuredText()
         return true
@@ -874,9 +974,14 @@ final class LinkTextView: NSTextView {
         }
     }
 
+    func measureForFallbackWidth(_ width: CGFloat) -> CGFloat {
+        bounds.width > 0 ? height(forWidth: width) : heightMeasurer.measure(width: width)
+    }
+
     override var intrinsicContentSize: NSSize {
-        guard bounds.width > 0 else { return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
-        return NSSize(width: NSView.noIntrinsicMetric, height: height(forWidth: bounds.width))
+        let width = TextDisplayAudit.resolveAuditWidth(for: self)
+        guard width > 0 else { return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+        return NSSize(width: NSView.noIntrinsicMetric, height: measureForFallbackWidth(width))
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -915,6 +1020,10 @@ final class LinkTextView: NSTextView {
 
     override func viewWillDraw() {
         matchContainerToBounds()
+        if needsViewportReconcile {
+            needsViewportReconcile = false
+            scheduleReconcile(reason: "viewport", repaint: false)
+        }
         super.viewWillDraw()
     }
 
@@ -932,25 +1041,31 @@ final class LinkTextView: NSTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         cancelPendingRecheck()
-        guard let window else { return }
+        guard let window else {
+            streamVeil.reconcileVisibility(self)
+            return
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(windowDidChangeOcclusionState(_:)),
             name: NSWindow.didChangeOcclusionStateNotification,
             object: window
         )
+        streamVeil.reconcileVisibility(self)
         scheduleReconcile(reason: "window")
     }
 
     @objc private func windowDidChangeOcclusionState(_ notification: Notification) {
         // Kept hidden columns share the window; they wake on their own unhide.
         if !isHiddenOrHasHiddenAncestor, window?.occlusionState.contains(.visible) == true {
+            streamVeil.reconcileVisibility(self)
             scheduleReconcile(reason: "occlusion")
         }
     }
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        streamVeil.reconcileVisibility(self)
         scheduleReconcile(reason: "unhide")
     }
 
@@ -967,6 +1082,7 @@ final class LinkTextView: NSTextView {
 
     private var pendingReconcileReason: StaticString?
     private var pendingRepaint = false
+    private var needsViewportReconcile = false
     private var recheckWorkItem: DispatchWorkItem?
     /// Delays of the rechecks after a height mismatch: one soon, one after a transient
     /// SwiftUI answer has had time to clear, then the audit's record takes over.
@@ -1011,45 +1127,101 @@ final class LinkTextView: NSTextView {
         matchContainerToBounds()
         guard window != nil,
               !isHiddenOrHasHiddenAncestor,
-              bounds.width > 0,
               let textStorage, textStorage.length > 0 else { return }
-        if repaint, !visibleRect.isEmpty {
+        if !isRecheck,
+           recheckWorkItem == nil,
+           bounds.width > 0,
+           bounds.height > 0,
+           let scroll = enclosingScrollView,
+           visibleRect.intersection(bounds).isEmpty,
+           TextDisplayAudit.firstZeroHeightAncestor(of: self) == nil {
+            let rectInScroll = convert(bounds, to: scroll.documentView ?? scroll.contentView)
+            if !rectInScroll.intersects(scroll.documentVisibleRect.insetBy(dx: 0, dy: -256)) {
+                needsViewportReconcile = true
+                return
+            }
+        }
+        needsViewportReconcile = false
+        let effectiveWidth = TextDisplayAudit.resolveAuditWidth(for: self)
+        if effectiveWidth <= 0 {
+            if !isRecheck {
+                recheckAttempt = 0
+                scheduleRecheck()
+            } else if recheckAttempt + 1 < Self.recheckDelays.count {
+                recheckAttempt += 1
+                scheduleRecheck()
+            }
+            return
+        }
+        if repaint, bounds.width > 0, bounds.height > 0, !visibleRect.intersection(bounds).isEmpty {
             needsDisplay = true
         }
         var checkHeight = true
         #if DEBUG
         if Self.debugHeightHealDisabled { checkHeight = false }
         #endif
+        let transparentAncestor = TextDisplayAudit.hasHiddenOrTransparentAncestor(self)
+        var heightMismatch = false
+        var hostClipped = false
+        var actualHeight: Double = 0
+        var expectedHeight: Double = 0
         if checkHeight {
-            let expected = height(forWidth: bounds.width)
+            let expected = bounds.width > 0
+                ? height(forWidth: bounds.width)
+                : heightMeasurer.measure(width: effectiveWidth)
             let actual = bounds.height
-            if abs(actual - expected) > 0.5 {
-                let width = Double(bounds.width)
-                let actualHeight = Double(actual)
-                let expectedHeight = Double(expected)
-                let reasonName = "\(reason)"
+            hostClipped = expected > 0.5 && TextDisplayAudit.firstZeroHeightAncestor(of: self) != nil
+            heightMismatch = bounds.width <= 0 || abs(actual - expected) > 0.5 || hostClipped
+            actualHeight = Double(actual)
+            expectedHeight = Double(expected)
+        }
+        if heightMismatch || transparentAncestor {
+            let width = Double(effectiveWidth)
+            let reasonName = "\(reason)"
+            if heightMismatch {
                 // Ask SwiftUI again for the size; each recheck asks once more, and after
                 // the last one any lasting mismatch is left to the audit's record.
                 invalidateIntrinsicContentSize()
                 superview?.needsLayout = true
-                if !isRecheck {
-                    recheckAttempt = 0
+                if bounds.width <= 0 || hostClipped {
+                    TextDisplayAudit.firstSizedAncestor(of: self)?.needsLayout = true
+                }
+                TextDisplayAudit.firstZeroHeightAncestor(of: self)?.needsLayout = true
+                onInvalidateLayout?()
+            }
+            if !isRecheck {
+                recheckAttempt = 0
+                if heightMismatch {
                     Self.displayLog.info("height reconcile (\(reasonName, privacy: .public)): width \(width) bounds \(actualHeight) expected \(expectedHeight)")
-                    scheduleRecheck()
-                } else if recheckAttempt + 1 < Self.recheckDelays.count {
-                    recheckAttempt += 1
-                    scheduleRecheck()
-                } else {
+                }
+                scheduleRecheck()
+                return
+            } else if recheckAttempt + 1 < Self.recheckDelays.count {
+                recheckAttempt += 1
+                scheduleRecheck()
+                return
+            } else {
+                if heightMismatch {
                     Self.displayLog.error("height reconcile failed after rechecks: width \(width) bounds \(actualHeight) expected \(expectedHeight)")
                 }
-            } else {
-                cancelPendingRecheck()
             }
+        } else {
+            cancelPendingRecheck()
         }
-        // Streamed text is still dissolving in; the check after it settles is the one that counts.
-        if !streamVeil.isDissolving, TextDisplayAudit.audit(self, reason: reason) {
+        // Streamed text is still dissolving in; pass `textFading` so transparency is skipped
+        // while structural height/clip anomalies are still audited and healed.
+        if TextDisplayAudit.audit(self, reason: reason, textFading: streamVeil.isDissolving) {
             needsDisplay = true
             superview?.needsLayout = true
+            if bounds.width <= 0 || bounds.height <= 0 || TextDisplayAudit.firstZeroHeightAncestor(of: self) != nil {
+                var allowHeal = true
+                #if DEBUG
+                if Self.debugHeightHealDisabled { allowHeal = false }
+                #endif
+                if allowHeal {
+                    onInvalidateLayout?()
+                }
+            }
         }
     }
 }

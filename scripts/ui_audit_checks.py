@@ -91,6 +91,7 @@ def generated_source():
         raise ValueError("Interrupted-draft reset moved; update fixture deliberately")
     parts = [
         "import AppKit\nimport SwiftUI\nimport Foundation\nimport Observation\nimport Darwin\nimport AVFoundation\n",
+        read("Tivano/Core/Support/MemoryPressure.swift"),
         read("Tivano/Core/Support/RecentCache.swift"), cache,
         read("Tivano/UI/Markdown/MarkdownParser.swift"),
         read("Tivano/Core/Models/Requests.swift"),
@@ -156,6 +157,13 @@ def main():
         if output.exists() or output.is_symlink() or any(output.resolve().is_relative_to(root) for root in source_roots()):
             parser.error("--render must be a new directory outside all source checkouts")
         output.mkdir(parents=True, mode=0o700)
+    anchored = read("Tivano/UI/Chrome/AnchoredPopover.swift")
+    anchored_masked = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"',
+                             lambda match: " " * len(match[0]), anchored)
+    if "private var popover: NSPopover?" not in anchored_masked or "private var host: NSHostingController<AnyView>?" not in anchored_masked:
+        raise SystemExit("FAIL: AnchoredPopoverCoordinator must keep NSPopover and NSHostingController lazy/optional while idle")
+    if "NSHostingView(rootView: root).fittingSize" not in anchored_masked:
+        raise SystemExit("FAIL: AnchoredPopoverCoordinator.show must measure unconstrained ideal size via NSHostingView(rootView: root).fittingSize")
     swift = generated_source()
     with tempfile.TemporaryDirectory(prefix="tivano-ui-audit-") as directory:
         work = Path(directory)

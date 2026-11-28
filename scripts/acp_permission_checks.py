@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Offline guard: ACP automatic permission approval and ephemeral runner approval policy.
+"""Offline guard: ACP automatic permission approval, option validation, tool kind inference, and ephemeral runner approval policy.
 
-`ACPSession.automaticOption(for:options:)` auto-approves read-only tools (`.read`, `.search`)
-alongside `.edit` under `.autoAcceptEdits`, while keeping `.command`, `.web`, `.mcp`, `.agent`
-and `.other` gated for explicit approval, honoring `configuration.deniesShell` for `.command`
-even under `.fullAccess`, and denying automatic approval under `.supervised`.
+`ACPSession.automaticOption(for:toolCall:options:)` auto-approves read-only tools (`.read`, `.search`)
+alongside `.edit` under `.autoAcceptEdits` when targeted paths stay within `workingDirectory` +
+`additionalDirectories`, while keeping `.command`, `.web`, `.mcp`, `.agent` and `.other` gated for
+explicit approval, honoring `configuration.deniesShell` for `.command` even under `.fullAccess`,
+and denying automatic approval under `.supervised`.
+`ACPSession.permissionOutcome(for:advertised:)` validates `optionID` against advertised options,
+prefers `reject_once` over `reject_always` when declining, and sends `outcome="cancelled"` ONLY
+when declining a request that advertised no reject option.
+`ACPSession.inferredToolKind(_:)` broadens standard read/search/edit/command/web tool classification
+beyond `.dsh`.
 `EphemeralAgentRunner.approvalOptionID(for:)` continues to approve only `.fileChange` and
 decline/cancel `.command`, `.tool`, `.permissions`, and `.plan`.
 
-Both functions are extracted verbatim from their Swift sources (failing loudly on missing
+Functions are extracted verbatim from their Swift sources (failing loudly on missing
 markers or parse errors) and compiled into a minimal Swift test program to verify behavior.
 """
 from pathlib import Path
@@ -21,7 +27,16 @@ ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
 EPHEMERAL = ROOT / 'Tivano/App/Control/EphemeralAgentRunner.swift'
 
 HANDLE_REQUEST_MARKER = 'private func handleRequest(_ id: RPCID, _ method: String, _ params: JSONValue)'
-AUTOMATIC_OPTION_MARKER = 'private func automaticOption(for kind: ToolCall.Kind, options: [JSONValue]) -> String?'
+RESOLVE_APPROVAL_MARKER = 'func resolveApproval(_ requestID: String, optionID: String, delivered: @escaping @MainActor (Bool) -> Void)'
+PENDING_OPTIONS_MARKER = 'private struct PendingPermissionOptions'
+IS_DECLINE_SENTINEL_MARKER = 'private static func isDeclineSentinel(_ optionID: String) -> Bool'
+PERMISSION_OUTCOME_MARKER = 'private static func permissionOutcome('
+CANONICAL_PATH_MARKER = 'private static func canonicalPathURL(for rawPath: String, baseDirectory: String) -> URL'
+TOOL_CALL_PATHS_MARKER = 'private func toolCallPaths(in toolCall: JSONValue?) -> [String]'
+ARE_PATHS_ALLOWED_MARKER = 'private func areToolPathsAllowed(_ toolCall: JSONValue?) -> Bool'
+AUTOMATIC_OPTION_MARKER = 'private func automaticOption(for kind: ToolCall.Kind, toolCall: JSONValue? = nil, options: [JSONValue]) -> String?'
+CLEAN_TITLE_MARKER = 'private static func cleanTitle(_ title: String?) -> String'
+INFERRED_KIND_MARKER = 'private static func inferredToolKind(_ title: String?) -> ToolCall.Kind'
 DSH_KIND_MARKER = 'private static func dshKind(_ title: String?) -> ToolCall.Kind'
 APPROVAL_OPTION_MARKER = 'private static func approvalOptionID(for request: ApprovalRequest) -> String'
 
@@ -47,9 +62,16 @@ enum RuntimeMode {
     case fullAccess
 }
 
-enum JSONValue: Equatable {
+enum JSONValue: Equatable, ExpressibleByStringLiteral, ExpressibleByDictionaryLiteral, ExpressibleByArrayLiteral {
     case string(String)
+    case array([JSONValue])
     case object([String: JSONValue])
+
+    init(stringLiteral value: String) { self = .string(value) }
+    init(dictionaryLiteral elements: (String, JSONValue)...) {
+        self = .object(Dictionary(uniqueKeysWithValues: elements))
+    }
+    init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
 
     subscript(key: String) -> JSONValue? {
         guard case .object(let values) = self else { return nil }
@@ -60,22 +82,67 @@ enum JSONValue: Equatable {
         guard case .string(let value) = self else { return nil }
         return value
     }
+
+    var array: [JSONValue]? {
+        guard case .array(let value) = self else { return nil }
+        return value
+    }
 }
 
 struct SessionConfiguration {
     var deniesShell: Bool
+    var additionalDirectories: [String] = []
 }
 
 struct PermissionHarness {
     var configuration: SessionConfiguration
     var runtimeMode: RuntimeMode
+    var workingDirectory: String = "/tmp/work"
+
+__PENDING_OPTIONS_STRUCT__
+
+__IS_DECLINE_SENTINEL_FN__
+
+__PERMISSION_OUTCOME_FN__
+
+__PERMISSION_PATH_KEYS__
+
+__CANONICAL_PATH_FN__
+
+__TOOL_CALL_PATHS_FN__
+
+__ARE_PATHS_ALLOWED_FN__
 
 __AUTOMATIC_OPTION_FN__
 
+__CLEAN_TITLE_FN__
+
+__INFERRED_KIND_FN__
+
 __DSH_KIND_FN__
 
-    func evaluate(for kind: ToolCall.Kind, options: [JSONValue]) -> String? {
-        automaticOption(for: kind, options: options)
+    func evaluate(for kind: ToolCall.Kind, toolCall: JSONValue? = nil, options: [JSONValue]) -> String? {
+        automaticOption(for: kind, toolCall: toolCall, options: options)
+    }
+
+    static func evaluateOutcome(
+        optionID: String,
+        validIDs: Set<String>,
+        rejectOnceID: String?,
+        rejectAlwaysID: String?
+    ) -> JSONValue? {
+        permissionOutcome(
+            for: optionID,
+            advertised: PendingPermissionOptions(
+                validIDs: validIDs,
+                rejectOnceID: rejectOnceID,
+                rejectAlwaysID: rejectAlwaysID
+            )
+        )
+    }
+
+    static func inferredKind(_ title: String?) -> ToolCall.Kind {
+        inferredToolKind(title)
     }
 
     static func inferredDshKind(_ title: String?) -> ToolCall.Kind {
@@ -316,27 +383,84 @@ func expectString(_ actual: String, _ expected: String, _ label: String) {
             )
         }
 
-        // (f) dshKind classifies web_search as .web so autoAcceptEdits does not auto-approve network search
-        precondition(
-            PermissionHarness.inferredDshKind("web_search") == .web,
-            "dshKind(web_search) must be .web"
-        )
-        precondition(
-            PermissionHarness.inferredDshKind("web_fetch") == .web,
-            "dshKind(web_fetch) must be .web"
-        )
-        precondition(
-            PermissionHarness.inferredDshKind("glob") == .search
-                && PermissionHarness.inferredDshKind("grep") == .search,
-            "dshKind(glob/grep) must remain .search"
-        )
+        // (f) dshKind and broadened inferredToolKind classification
+        precondition(PermissionHarness.inferredDshKind("web_search") == .web, "dshKind(web_search) must be .web")
+        precondition(PermissionHarness.inferredDshKind("web_fetch") == .web, "dshKind(web_fetch) must be .web")
+        precondition(PermissionHarness.inferredDshKind("glob") == .search && PermissionHarness.inferredDshKind("grep") == .search, "dshKind(glob/grep) must remain .search")
+        precondition(PermissionHarness.inferredKind("read_file") == .read, "inferredKind(read_file)")
+        precondition(PermissionHarness.inferredKind("view_file") == .read, "inferredKind(view_file)")
+        precondition(PermissionHarness.inferredKind("Reading src/main.swift") == .read, "inferredKind(Reading ...)")
+        precondition(PermissionHarness.inferredKind("grep_search") == .search, "inferredKind(grep_search)")
+        precondition(PermissionHarness.inferredKind("find_by_name") == .search, "inferredKind(find_by_name)")
+        precondition(PermissionHarness.inferredKind("list_dir") == .search, "inferredKind(list_dir)")
+        precondition(PermissionHarness.inferredKind("write_file") == .edit, "inferredKind(write_file)")
+        precondition(PermissionHarness.inferredKind("replace_file_content") == .edit, "inferredKind(replace_file_content)")
+        precondition(PermissionHarness.inferredKind("run_command") == .command, "inferredKind(run_command)")
+        precondition(PermissionHarness.inferredKind("read_url_content") == .web, "inferredKind(read_url_content)")
+        precondition(PermissionHarness.inferredKind("custom_mcp_tool") == .other, "inferredKind(custom_mcp_tool)")
         expectOptional(
             autoAcceptDenyShell.evaluate(for: PermissionHarness.inferredDshKind("web_search"), options: bothAllowOptions),
             nil,
             "autoAcceptEdits must not auto-approve dsh web_search"
         )
 
-        print("PASS: ACP automaticOption and EphemeralAgentRunner approvalOptionID match permission contracts.")
+        // (g) automaticOption path scoping across workingDirectory + additionalDirectories
+        let scopedHarness = PermissionHarness(
+            configuration: SessionConfiguration(deniesShell: true, additionalDirectories: ["/tmp/extra"]),
+            runtimeMode: .autoAcceptEdits,
+            workingDirectory: "/tmp/work"
+        )
+        let inCwdCall: JSONValue = ["rawInput": ["file_path": "/tmp/work/notes.md"]]
+        let inExtraCall: JSONValue = ["locations": [["path": "/tmp/extra/ref.md"]]]
+        let outsideCall: JSONValue = ["rawInput": ["file_path": "/etc/passwd"]]
+        let traversalCall: JSONValue = ["rawInput": ["path": "../secret.txt"]]
+        expectOptional(scopedHarness.evaluate(for: .read, toolCall: inCwdCall, options: bothAllowOptions), "allow-once", "read inside cwd allowed")
+        expectOptional(scopedHarness.evaluate(for: .search, toolCall: inExtraCall, options: bothAllowOptions), "allow-once", "search inside additionalDirectories allowed")
+        expectOptional(scopedHarness.evaluate(for: .read, toolCall: outsideCall, options: bothAllowOptions), nil, "read outside allowed dirs blocked")
+        expectOptional(scopedHarness.evaluate(for: .search, toolCall: traversalCall, options: bothAllowOptions), nil, "path traversal outside cwd blocked")
+
+        // (h) permissionOutcome validates advertised options, prefers reject_once, and cancels only when no reject option exists
+        let selectedValid = PermissionHarness.evaluateOutcome(
+            optionID: "allow-once",
+            validIDs: ["allow-once", "reject-once", "reject-always"],
+            rejectOnceID: "reject-once",
+            rejectAlwaysID: "reject-always"
+        )
+        precondition(selectedValid?["outcome"]?["outcome"]?.string == "selected" && selectedValid?["outcome"]?["optionId"]?.string == "allow-once", "valid optionID sends selected")
+
+        let sentinelPrefersOnce = PermissionHarness.evaluateOutcome(
+            optionID: "decline",
+            validIDs: ["allow-once", "reject-once", "reject-always"],
+            rejectOnceID: "reject-once",
+            rejectAlwaysID: "reject-always"
+        )
+        precondition(sentinelPrefersOnce?["outcome"]?["outcome"]?.string == "selected" && sentinelPrefersOnce?["outcome"]?["optionId"]?.string == "reject-once", "decline sentinel prefers reject_once over reject_always")
+
+        let sentinelFallsBackAlways = PermissionHarness.evaluateOutcome(
+            optionID: "decline",
+            validIDs: ["allow-once", "reject-always"],
+            rejectOnceID: nil,
+            rejectAlwaysID: "reject-always"
+        )
+        precondition(sentinelFallsBackAlways?["outcome"]?["outcome"]?.string == "selected" && sentinelFallsBackAlways?["outcome"]?["optionId"]?.string == "reject-always", "decline sentinel uses reject_always when no reject_once advertised")
+
+        let sentinelCancelsWhenNoReject = PermissionHarness.evaluateOutcome(
+            optionID: "decline",
+            validIDs: ["allow-once"],
+            rejectOnceID: nil,
+            rejectAlwaysID: nil
+        )
+        precondition(sentinelCancelsWhenNoReject?["outcome"]?["outcome"]?.string == "cancelled", "decline sentinel sends cancelled ONLY when no reject option advertised")
+
+        let unknownOption = PermissionHarness.evaluateOutcome(
+            optionID: "unadvertised-id",
+            validIDs: ["allow-once", "reject-once"],
+            rejectOnceID: "reject-once",
+            rejectAlwaysID: nil
+        )
+        precondition(unknownOption == nil, "unadvertised non-decline optionID must be rejected")
+
+        print("PASS: ACP automaticOption, option validation, toolKind inference, and EphemeralAgentRunner approvalOptionID match permission contracts.")
     }
 }
 '''
@@ -351,6 +475,18 @@ def source(path):
     if not path.is_file():
         fail(f'{path.relative_to(ROOT)} is missing')
     return path.read_text(encoding='utf-8')
+
+
+def between(text, start, end, path):
+    for marker in (start, end):
+        count = text.count(marker)
+        if count != 1:
+            fail(f'{path.relative_to(ROOT)}: marker {marker!r} found {count} times, expected 1')
+    start_index = text.index(start)
+    end_index = text.index(end)
+    if end_index <= start_index:
+        fail(f'{path.relative_to(ROOT)}: marker {end!r} appears before {start!r}')
+    return text[start_index:end_index]
 
 
 def extract_block(text, marker, path):
@@ -429,34 +565,70 @@ def check_sources():
     handle_request_fn = extract_block(acp, HANDLE_REQUEST_MARKER, ACP)
     require(
         handle_request_fn,
-        ['if !isPlan, !isQuestion, let optionID = automaticOption(for: call.kind, options: options)'],
+        [
+            'if !isPlan, !isQuestion, let optionID = automaticOption(for: call.kind, toolCall: toolCall, options: options)',
+            'case "reject_once":',
+            'case "reject_always":',
+            'let mapped = otherOptions + rejectOnceOptions + rejectAlwaysOptions',
+            'pendingPermissionOptions[key] = PendingPermissionOptions(',
+        ],
         'handleRequest()',
         ACP,
     )
+
+    resolve_approval_fn = extract_block(acp, RESOLVE_APPROVAL_MARKER, ACP)
+    require(
+        resolve_approval_fn,
+        [
+            'Self.permissionOutcome(for: optionID, advertised: advertised)',
+            'pendingPermissionOptions.removeValue(forKey: requestID)',
+        ],
+        'resolveApproval()',
+        ACP,
+    )
+
+    pending_options_struct = extract_block(acp, PENDING_OPTIONS_MARKER, ACP)
+    is_decline_sentinel_fn = extract_block(acp, IS_DECLINE_SENTINEL_MARKER, ACP)
+    permission_outcome_fn = extract_block(acp, PERMISSION_OUTCOME_MARKER, ACP)
+
+    permission_path_keys = between(
+        acp,
+        'private static let permissionPathKeys = [',
+        CANONICAL_PATH_MARKER,
+        ACP,
+    )
+    canonical_path_fn = extract_block(acp, CANONICAL_PATH_MARKER, ACP)
+    tool_call_paths_fn = extract_block(acp, TOOL_CALL_PATHS_MARKER, ACP)
+    are_paths_allowed_fn = extract_block(acp, ARE_PATHS_ALLOWED_MARKER, ACP)
 
     automatic_option_fn = extract_block(acp, AUTOMATIC_OPTION_MARKER, ACP)
     require(
         automatic_option_fn,
         [
             'if configuration.deniesShell, kind == .command { return nil }',
-            'case .fullAccess: true',
-            'case .autoAcceptEdits: kind == .edit || kind == .read || kind == .search',
-            'default: false',
+            'case .fullAccess:',
+            'case .autoAcceptEdits:',
+            '(kind == .edit || kind == .read || kind == .search) && areToolPathsAllowed(toolCall)',
             '$0["kind"]?.string == "allow_once"',
             '$0["kind"]?.string == "allow_always"',
         ],
-        'automaticOption(for:options:)',
+        'automaticOption(for:toolCall:options:)',
         ACP,
     )
 
+    clean_title_fn = extract_block(acp, CLEAN_TITLE_MARKER, ACP)
+    inferred_kind_fn = extract_block(acp, INFERRED_KIND_MARKER, ACP)
     dsh_kind_fn = extract_block(acp, DSH_KIND_MARKER, ACP)
     require(
-        dsh_kind_fn,
+        inferred_kind_fn,
         [
-            'case "glob", "grep": .search',
-            'case "web_fetch", "web_search": .web',
+            '"web_fetch"',
+            '"web_search"',
+            '"read_file"',
+            '"grep_search"',
+            '"write_file"',
         ],
-        'dshKind(_:)',
+        'inferredToolKind(_:)',
         ACP,
     )
 
@@ -475,19 +647,28 @@ def check_sources():
         EPHEMERAL,
     )
 
-    return automatic_option_fn, dsh_kind_fn, approval_option_fn
+    return {
+        '__PENDING_OPTIONS_STRUCT__': pending_options_struct,
+        '__IS_DECLINE_SENTINEL_FN__': is_decline_sentinel_fn,
+        '__PERMISSION_OUTCOME_FN__': permission_outcome_fn,
+        '__PERMISSION_PATH_KEYS__': permission_path_keys,
+        '__CANONICAL_PATH_FN__': canonical_path_fn,
+        '__TOOL_CALL_PATHS_FN__': tool_call_paths_fn,
+        '__ARE_PATHS_ALLOWED_FN__': are_paths_allowed_fn,
+        '__AUTOMATIC_OPTION_FN__': automatic_option_fn,
+        '__CLEAN_TITLE_FN__': clean_title_fn,
+        '__INFERRED_KIND_FN__': inferred_kind_fn,
+        '__DSH_KIND_FN__': dsh_kind_fn,
+        '__APPROVAL_OPTION_ID_FN__': approval_option_fn,
+    }
 
 
-def check_behaviour(automatic_option_fn, dsh_kind_fn, approval_option_fn):
-    for placeholder in ('__AUTOMATIC_OPTION_FN__', '__DSH_KIND_FN__', '__APPROVAL_OPTION_ID_FN__'):
-        if placeholder not in SWIFT_TEMPLATE:
+def check_behaviour(replacements):
+    swift_source = SWIFT_TEMPLATE
+    for placeholder, snippet in replacements.items():
+        if placeholder not in swift_source:
             fail(f'SWIFT_TEMPLATE is missing {placeholder} placeholder')
-    swift_source = (
-        SWIFT_TEMPLATE
-        .replace('__AUTOMATIC_OPTION_FN__', automatic_option_fn)
-        .replace('__DSH_KIND_FN__', dsh_kind_fn)
-        .replace('__APPROVAL_OPTION_ID_FN__', approval_option_fn)
-    )
+        swift_source = swift_source.replace(placeholder, snippet)
     with tempfile.TemporaryDirectory(prefix='tivano-acp-permission-') as temp:
         directory = Path(temp)
         swift, binary = directory / 'Checks.swift', directory / 'checks'
@@ -506,8 +687,8 @@ def check_behaviour(automatic_option_fn, dsh_kind_fn, approval_option_fn):
 
 
 def main():
-    automatic_option_fn, dsh_kind_fn, approval_option_fn = check_sources()
-    check_behaviour(automatic_option_fn, dsh_kind_fn, approval_option_fn)
+    replacements = check_sources()
+    check_behaviour(replacements)
 
 
 if __name__ == '__main__':

@@ -294,7 +294,9 @@ enum CursorRepro {
 
             if FileManager.default.fileExists(atPath: output.appendingPathComponent("reset").path) {
                 try? FileManager.default.removeItem(at: output.appendingPathComponent("reset"))
+                await ensureActive(window)
                 select(threadA.id, model: model, source: "reset")
+                try? await Task.sleep(for: .milliseconds(100))
                 do {
                     let ready = try await resolveReady(
                         window: window,
@@ -609,10 +611,10 @@ enum CursorRepro {
             layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { _, usedRect, _, _, stop in
                 if usedRect.width > 8, usedRect.height > 4 { firstLine = usedRect; stop.pointee = true }
             }
-            if let firstLine, !view.visibleRect.contains(firstLine) {
-                view.scrollToVisible(firstLine.insetBy(dx: 0, dy: -40))
-                view.window?.displayIfNeeded()
-            }
+            // Once continuous streaming scrolls the marker reply out of the unobstructed
+            // viewport, calling scrollToVisible fights the 150ms pinned bottom stream; fall
+            // through to a visible reply line near the bottom instead.
+            guard let firstLine, view.visibleRect.insetBy(dx: 0, dy: 20).contains(firstLine) else { continue }
             var lines: [NSRect] = []
             layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { _, usedRect, _, _, _ in
                 if usedRect.width > 8, usedRect.height > 4, view.visibleRect.intersects(usedRect) {
@@ -624,8 +626,8 @@ enum CursorRepro {
                 guard view.isOverText(at: local) else { continue }
                 let windowRect = view.convert(line, to: nil)
                 guard let content = window.contentView else { continue }
-                let contentBounds = content.convert(content.bounds, to: nil)
-                guard contentBounds.intersects(windowRect) else { continue }
+                let unobstructedBounds = content.convert(content.bounds, to: nil).insetBy(dx: 0, dy: 80)
+                guard unobstructedBounds.contains(NSPoint(x: windowRect.midX, y: windowRect.midY)) else { continue }
                 return cgPoint(NSPoint(x: windowRect.midX, y: windowRect.midY), window: window)
             }
         }
@@ -637,19 +639,24 @@ enum CursorRepro {
         }
         for view in fallback {
             guard let layoutManager = view.layoutManager, let textContainer = view.textContainer,
+                  let content = window.contentView,
                   (view.textStorage?.length ?? 0) > 0 else { continue }
+            let unobstructedBounds = content.convert(content.bounds, to: nil).insetBy(dx: 0, dy: 80)
             layoutManager.ensureLayout(for: textContainer)
             var found: NSRect?
             let all = layoutManager.glyphRange(for: textContainer)
             layoutManager.enumerateLineFragments(forGlyphRange: all) { _, usedRect, _, _, stop in
-                if usedRect.width > 60, usedRect.height > 4, view.visibleRect.insetBy(dx: 0, dy: 10).contains(usedRect),
-                   view.isOverText(at: NSPoint(x: usedRect.minX + 30, y: usedRect.midY)) {
-                    found = usedRect; stop.pointee = true
+                guard usedRect.width > 60, usedRect.height > 4,
+                      view.visibleRect.insetBy(dx: 0, dy: 10).contains(usedRect) else { return }
+                let probeLocal = NSPoint(x: usedRect.minX + 30, y: usedRect.midY)
+                let probeWindow = view.convert(probeLocal, to: nil)
+                if unobstructedBounds.contains(probeWindow), view.isOverText(at: probeLocal) {
+                    found = usedRect
+                    stop.pointee = true
                 }
             }
-            guard let line = found, let content = window.contentView else { continue }
+            guard let line = found else { continue }
             let windowRect = view.convert(line, to: nil)
-            guard content.convert(content.bounds, to: nil).intersects(windowRect) else { continue }
             WebsiteCaptures.log("cursor-repro text-point: marker line not visible; using a visible reply line")
             return cgPoint(NSPoint(x: windowRect.minX + 30, y: windowRect.midY), window: window)
         }

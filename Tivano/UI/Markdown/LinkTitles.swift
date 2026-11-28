@@ -85,11 +85,13 @@ enum LinkTitles {
     /// a streaming row restarts its task on every token, and the same video is asked once.
     private final class Store: Sendable {
         static let shared = Store()
+        private static let limit = 400
 
         private struct State {
             var titles: [String: String] = [:]
             var claimed = Set<String>()
             var finished = Set<String>()
+            var finishedOrder: [String] = []
         }
 
         private let state = Mutex(State())
@@ -110,12 +112,19 @@ enum LinkTitles {
         /// The answer, title or none.
         func finish(_ id: String, title: String?) {
             state.withLock { state in
+                if state.finished.insert(id).inserted {
+                    while state.finishedOrder.count >= Self.limit {
+                        let evicted = state.finishedOrder.removeFirst()
+                        state.finished.remove(evicted)
+                        state.claimed.remove(evicted)
+                        state.titles.removeValue(forKey: evicted)
+                    }
+                    state.finishedOrder.append(id)
+                }
                 if let title {
-                    if state.titles.count >= 400 { state.titles.removeAll(keepingCapacity: true) }
                     state.titles[id] = title
                 }
                 state.claimed.insert(id)
-                state.finished.insert(id)
             }
         }
     }

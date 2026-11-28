@@ -315,7 +315,16 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     var currentModel: String?
     var antigravityLogTailer: AntigravityLogTailer?
     var antigravityEmittedRetryAttempts: Set<Int> = []
+    var kimiSuppressEmptyTurnFailure = false
     static func antigravityErrorText(_ error: Error, tail: String = "") -> String { error.localizedDescription }
+    func beginKimiPrompt() {}
+    func deferKimiPromptCompletion(stopReason: String?, generation: UUID) async -> Bool { false }
+    func noteKimiPromptError() {}
+    func interruptKimiDetachedTurn(generation: UUID?) -> Bool { false }
+    func shutDownKimiWire(clearBackgroundTasks: Bool) {}
+    func resetKimiTurnTracking() {}
+    func kimiTurnFailureOutcome() -> String? { nil }
+    func kimiEmptyOrFailedTurnMessage() -> String { "" }
     func applySelection(model: String?, effort: String?, fastMode: Bool, interaction: InteractionMode, generation: UUID?) async throws {
         _ = try await connection?.request("fixture/selection", [:])
     }

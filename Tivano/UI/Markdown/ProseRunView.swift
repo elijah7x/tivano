@@ -13,6 +13,7 @@ struct ProseRunView: View, Equatable {
     @State private var showsHand = false
     @State private var hoveredHeadID: UUID?
     @State private var faviconRevision = 0
+    @State private var layoutRevision = 0
 
     nonisolated static func == (lhs: ProseRunView, rhs: ProseRunView) -> Bool {
         lhs.blocks == rhs.blocks
@@ -30,18 +31,28 @@ struct ProseRunView: View, Equatable {
         )
         let linkBox = linkView
         let targets = hydraMentionTargets
-        ProseRunRepresentable(
-            blocks: blocks,
-            pointSize: scaled,
-            dimmed: dimmed,
-            revision: faviconRevision,
-            mentions: hydraMentionPersonas,
-            targets: hydraMentionTargets,
-            linkBase: markdownLinkBase,
-            preparedAttributed: prepared.attributed,
-            onOpenHead: { url in openURL(url) },
-            onHost: { [weak linkBox] view in linkBox?.value = view }
-        )
+        let layoutRev = $layoutRevision
+        ProseTextLayout(
+            attributed: prepared.attributed,
+            fallbackWidth: 680,
+            linkView: linkBox,
+            layoutRevision: layoutRevision
+        ) {
+            ProseRunRepresentable(
+                blocks: blocks,
+                pointSize: scaled,
+                dimmed: dimmed,
+                revision: faviconRevision,
+                layoutRevision: layoutRevision,
+                mentions: hydraMentionPersonas,
+                targets: hydraMentionTargets,
+                linkBase: markdownLinkBase,
+                preparedAttributed: prepared.attributed,
+                onOpenHead: { url in openURL(url) },
+                onInvalidateLayout: { layoutRev.wrappedValue &+= 1 },
+                onHost: { [weak linkBox] view in linkBox?.value = view }
+            )
+        }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkHoverModifier(linkView: linkBox, showsHand: $showsHand, hoveredHeadID: $hoveredHeadID, personas: hydraMentionPersonas, targets: targets))
             .task(id: prepared.needsAssetFetch ? prepared.linkKey : "") { [blocks, needsFetch = prepared.needsAssetFetch, revision = $faviconRevision] in
@@ -49,6 +60,177 @@ struct ProseRunView: View, Equatable {
                 let sources = ProseRunRepresentable.inlineSources(blocks)
                 await InlineText.fetchLinkAssets(sources: sources, streamingLast: false, revision: revision)
             }
+    }
+}
+
+struct ProseTextLayout: Layout, @unchecked Sendable {
+    let attributed: NSAttributedString
+    let fallbackWidth: CGFloat
+    let linkView: WeakView
+    let layoutRevision: Int
+
+    final class Cache: @unchecked Sendable {
+        var attributedID: ObjectIdentifier?
+        var attributedLength: Int = -1
+        var storage: NSTextStorage?
+        var measurer: TextHeightMeasurer?
+        var heights: [CGFloat: CGFloat] = [:]
+        var order: [CGFloat] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        let box = cache
+        MainActor.assumeIsolated {
+            let id = ObjectIdentifier(attributed)
+            if box.attributedID != id || box.attributedLength != attributed.length {
+                box.measurer?.clear()
+                box.measurer = nil
+                box.storage = nil
+                box.heights.removeAll(keepingCapacity: true)
+                box.order.removeAll(keepingCapacity: true)
+                box.attributedID = nil
+                box.attributedLength = -1
+            }
+        }
+    }
+
+    #if DEBUG
+    @MainActor
+    private var isDebugZeroHeightInjected: Bool {
+        guard let marker = ProseRunRepresentable.debugZeroHeightMarker,
+              Date.now < ProseRunRepresentable.debugZeroHeightUntil else {
+            return false
+        }
+        return attributed.string.contains(marker)
+    }
+    #endif
+
+    @MainActor
+    private func resolvedFallbackWidth() -> CGFloat {
+        let safeFallback = max(120, min(820, fallbackWidth.isFinite && fallbackWidth > 0 ? fallbackWidth : 680))
+        if let view = linkView.value as? NSTextView {
+            let r = TextDisplayAudit.resolveAuditWidth(for: view)
+            if r.isFinite, r > 0 {
+                return max(120, min(820, r))
+            }
+        }
+        return safeFallback
+    }
+
+    @MainActor
+    private func measureHeight(_ width: CGFloat, cache: Cache) -> CGFloat {
+        guard width.isFinite, width > 0, attributed.length > 0 else { return 0 }
+        let w = width
+        if let view = linkView.value as? LinkTextView,
+           view.matchesRendered(attributed) {
+            if cache.measurer != nil || cache.storage != nil {
+                cache.measurer?.clear()
+                cache.measurer = nil
+                cache.storage = nil
+            }
+            return view.height(forWidth: w)
+        }
+        let id = ObjectIdentifier(attributed)
+        if cache.attributedID != id || cache.attributedLength != attributed.length {
+            cache.measurer?.clear()
+            cache.measurer = nil
+            cache.storage = nil
+            cache.heights.removeAll(keepingCapacity: true)
+            cache.order.removeAll(keepingCapacity: true)
+            cache.attributedID = id
+            cache.attributedLength = attributed.length
+        }
+        if let cached = cache.heights[w] {
+            if let index = cache.order.firstIndex(of: w), index != cache.order.count - 1 {
+                cache.order.remove(at: index)
+                cache.order.append(w)
+            }
+            return cached
+        }
+        let measurer: TextHeightMeasurer
+        if let existing = cache.measurer {
+            measurer = existing
+        } else {
+            let storage = NSTextStorage(attributedString: attributed)
+            let created = TextHeightMeasurer(storage: storage)
+            cache.storage = storage
+            cache.measurer = created
+            measurer = created
+        }
+        let height = measurer.measure(width: w)
+        if cache.order.count == 4 {
+            let evicted = cache.order.removeFirst()
+            cache.heights.removeValue(forKey: evicted)
+        }
+        cache.order.append(w)
+        cache.heights[w] = height
+        return height
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let box = cache
+        return MainActor.assumeIsolated {
+            _ = layoutRevision
+            guard attributed.length > 0 else { return .zero }
+            #if DEBUG
+            if isDebugZeroHeightInjected {
+                return .zero
+            }
+            #endif
+            if let pw = proposal.width {
+                if pw <= 0 {
+                    let fallback = resolvedFallbackWidth()
+                    return CGSize(width: 0, height: max(1, measureHeight(fallback, cache: box)))
+                }
+                if !pw.isFinite {
+                    let fallback = resolvedFallbackWidth()
+                    return CGSize(width: fallback, height: max(1, measureHeight(fallback, cache: box)))
+                }
+                return CGSize(width: pw, height: max(1, measureHeight(pw, cache: box)))
+            }
+            let fallback = resolvedFallbackWidth()
+            return CGSize(width: fallback, height: max(1, measureHeight(fallback, cache: box)))
+        }
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let box = cache
+        MainActor.assumeIsolated {
+            guard let child = subviews.first else { return }
+            guard attributed.length > 0 else {
+                child.place(at: bounds.origin, anchor: .topLeading, proposal: .zero)
+                return
+            }
+            #if DEBUG
+            if isDebugZeroHeightInjected {
+                child.place(at: bounds.origin, anchor: .topLeading, proposal: .zero)
+                return
+            }
+            #endif
+            let w: CGFloat
+            if bounds.width.isFinite, bounds.width > 0 {
+                w = bounds.width
+            } else if let pw = proposal.width, pw.isFinite, pw > 0 {
+                w = pw
+            } else {
+                w = resolvedFallbackWidth()
+            }
+            let h: CGFloat
+            if bounds.height.isFinite, bounds.height > 0 {
+                h = bounds.height
+            } else {
+                h = max(1, measureHeight(w, cache: box))
+            }
+            child.place(
+                at: bounds.origin,
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: w, height: h)
+            )
+        }
     }
 }
 
@@ -100,32 +282,20 @@ struct ProseRunRepresentable: NSViewRepresentable {
     var serif: Bool = TypeScale.shared.serif
     var dimmed: Bool = false
     var revision: Int = 0
+    var layoutRevision: Int = 0
     var mentions: [HydraPersona] = []
     var targets: [String: HydraMentionTarget] = [:]
     var linkBase: String? = nil
     var preparedAttributed: NSAttributedString? = nil
     var onOpenHead: ((URL) -> Void)?
+    var onInvalidateLayout: (() -> Void)? = nil
     var onHost: ((LinkTextView) -> Void)?
 
     func makeCoordinator() -> LinkParagraphView.Coordinator {
         LinkParagraphView.Coordinator()
     }
 
-    func makeNSView(context: Context) -> LinkTextView {
-        let view = LinkTextView()
-        let base = linkBase ?? context.environment.markdownLinkBase
-        context.coordinator.linkBase = base
-        view.delegate = context.coordinator
-        view.passesProseThrough = false
-        onHost?(view)
-        view.linkBase = base
-        view.mergeTarget = context.environment.mergeRequestTarget
-        view.selectionOwner = context.environment.markdownSelectionOwner
-        return view
-    }
-
-    func updateNSView(_ view: LinkTextView, context: Context) {
-        _ = revision
+    private func syncContent(_ view: LinkTextView, context: Context) {
         let coordinator = context.coordinator
         let mentionNames = mentions.map(\.name)
         let headLinks = targets.mapValues(\.url)
@@ -143,34 +313,69 @@ struct ProseRunRepresentable: NSViewRepresentable {
             coordinator.lastHeads = headLinks
             view.render(preparedAttributed ?? Self.attributed(blocks: blocks, pointSize: pointSize, dimmed: dimmed, mentions: mentions, targets: targets))
         }
+    }
+
+    func makeNSView(context: Context) -> LinkTextView {
+        let view = LinkTextView()
+        let base = linkBase ?? context.environment.markdownLinkBase
+        context.coordinator.linkBase = base
+        view.delegate = context.coordinator
+        view.passesProseThrough = false
+        view.onOpenHead = onOpenHead
+        view.onInvalidateLayout = onInvalidateLayout
+        onHost?(view)
+        view.linkBase = base
+        view.mergeTarget = context.environment.mergeRequestTarget
+        view.selectionOwner = context.environment.markdownSelectionOwner
+        syncContent(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: LinkTextView, context: Context) {
+        _ = revision
+        _ = layoutRevision
+        syncContent(view, context: context)
         // Outside the render check: handlers and selection ownership must land even
         // on an update that drew nothing.
         let base = linkBase ?? context.environment.markdownLinkBase
-        coordinator.linkBase = base
+        context.coordinator.linkBase = base
         view.linkBase = base
         view.onOpenHead = onOpenHead
+        view.onInvalidateLayout = onInvalidateLayout
         view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: LinkTextView, context: Context) -> CGSize? {
+        _ = layoutRevision
+        syncContent(nsView, context: context)
         #if DEBUG
         // Models SwiftUI receiving a zero height during the fold and not being asked again.
         if let marker = Self.debugZeroHeightMarker,
            Date.now < Self.debugZeroHeightUntil,
            nsView.textStorage?.string.contains(marker) == true {
-            return CGSize(width: proposal.width ?? 0, height: 0)
+            return .zero
         }
         #endif
-        guard let width = proposal.width else { return nil }
-        guard width > 0 else { return .zero }
-        guard width.isFinite else { return CGSize(width: width, height: nsView.cachedHeightHint) }
-        return CGSize(width: width, height: nsView.height(forWidth: width))
+        if let width = proposal.width {
+            guard width > 0 else { return .zero }
+            guard width.isFinite else {
+                let resolved = TextDisplayAudit.resolveAuditWidth(for: nsView)
+                let w: CGFloat = resolved > 0 ? resolved : 680
+                return CGSize(width: w, height: nsView.measureForFallbackWidth(w))
+            }
+            return CGSize(width: width, height: nsView.height(forWidth: width))
+        }
+        guard (nsView.textStorage?.length ?? 0) > 0 else { return nil }
+        let resolved = TextDisplayAudit.resolveAuditWidth(for: nsView)
+        let w: CGFloat = resolved > 0 ? resolved : 680
+        return CGSize(width: w, height: nsView.measureForFallbackWidth(w))
     }
 
     static func dismantleNSView(_ view: LinkTextView, coordinator: LinkParagraphView.Coordinator) {
         view.delegate = nil
         view.onOpenHead = nil
+        view.onInvalidateLayout = nil
         view.linkBase = nil
         view.mergeTarget = nil
         view.selectionOwner = nil
@@ -235,6 +440,9 @@ struct ProseRunRepresentable: NSViewRepresentable {
         let built = NSMutableAttributedString()
         for block in blocks {
             Self.append(block, depth: 0, indent: 0, dimmed: dimmed, afterSpacing: TypeScale.proseParagraphSpacing(pointSize), pointSize: pointSize, mentions: mentions, targets: targets, to: built)
+        }
+        if built.length > 0 {
+            built.fixAttributes(in: NSRange(location: 0, length: built.length))
         }
         let frozen = NSAttributedString(attributedString: built)
         let prepared = PreparedProseRun(
@@ -392,6 +600,7 @@ struct StreamingProseRunView: View, Equatable {
     @State private var showsHand = false
     @State private var hoveredHeadID: UUID?
     @State private var faviconRevision = 0
+    @State private var layoutRevision = 0
 
     /// Caches hosts and video IDs for completed prefix paragraphs so streaming flushes
     /// only scan the actively growing tail paragraph.
@@ -475,6 +684,7 @@ struct StreamingProseRunView: View, Equatable {
         let linkKey = linkAssetCache.plan(for: paragraphs, streamingLast: isStreamingTail)
         let linkBox = linkView
         let targets = hydraMentionTargets
+        let layoutRev = $layoutRevision
         StreamingProseRunRepresentable(
             paragraphs: paragraphs,
             isStreamingTail: isStreamingTail,
@@ -482,10 +692,12 @@ struct StreamingProseRunView: View, Equatable {
             codePointSize: codeSize,
             dimmed: dimmed,
             revision: faviconRevision,
+            layoutRevision: layoutRevision,
             mentions: hydraMentionPersonas,
             targets: hydraMentionTargets,
             linkBase: markdownLinkBase,
             onOpenHead: { url in openURL(url) },
+            onInvalidateLayout: { layoutRev.wrappedValue &+= 1 },
             onHost: { [weak linkBox] view in linkBox?.value = view }
         )
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -505,39 +717,31 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
     var serif: Bool = TypeScale.shared.serif
     var dimmed: Bool = false
     var revision: Int = 0
+    var layoutRevision: Int = 0
     var mentions: [HydraPersona] = []
     var targets: [String: HydraMentionTarget] = [:]
     var linkBase: String? = nil
     var onOpenHead: ((URL) -> Void)?
+    var onInvalidateLayout: (() -> Void)? = nil
     var onHost: ((LinkTextView) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
-    func makeNSView(context: Context) -> LinkTextView {
-        let view = LinkTextView()
-        let base = linkBase ?? context.environment.markdownLinkBase
-        let selectable = context.environment.markdownBlockSelection
-        context.coordinator.linkBase = base
-        view.delegate = context.coordinator
-        view.isSelectable = selectable
-        view.passesProseThrough = !selectable
-        onHost?(view)
-        view.linkBase = base
-        view.mergeTarget = context.environment.mergeRequestTarget
-        view.selectionOwner = context.environment.markdownSelectionOwner
-        return view
+    private static func sameParagraphsBuffer(_ lhs: [String], _ rhs: [String]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        if lhs.isEmpty { return true }
+        return lhs.withUnsafeBufferPointer { a in
+            guard let aBase = a.baseAddress else { return false }
+            return rhs.withUnsafeBufferPointer { b in
+                aBase == b.baseAddress
+            }
+        }
     }
 
-    func updateNSView(_ view: LinkTextView, context: Context) {
-        _ = revision
+    private func syncContent(_ view: LinkTextView, widthHint: CGFloat, context: Context) {
         let coordinator = context.coordinator
-        let selectable = context.environment.markdownBlockSelection
-        view.isSelectable = selectable
-        view.passesProseThrough = !selectable
-        let veiled = context.environment.markdownVeiled
-        let scope = context.environment.veilRenderScope
         let mentionNames: [String]
         if mentions == coordinator.lastRawMentions {
             mentionNames = coordinator.lastMentions
@@ -552,10 +756,15 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             headLinks = targets.mapValues(\.url)
             coordinator.lastRawTargets = targets
         }
-        var rendered = false
-        if coordinator.lastParagraphs.count != paragraphs.count
-            || coordinator.lastParagraphs.last != paragraphs.last
-            || coordinator.lastParagraphs != paragraphs
+        let paragraphsChanged: Bool
+        if Self.sameParagraphsBuffer(coordinator.lastParagraphs, paragraphs) {
+            paragraphsChanged = false
+        } else {
+            paragraphsChanged = coordinator.lastParagraphs.count != paragraphs.count
+                || coordinator.lastParagraphs.last != paragraphs.last
+                || coordinator.lastParagraphs != paragraphs
+        }
+        if paragraphsChanged
             || coordinator.lastStreamingTail != isStreamingTail
             || coordinator.lastPointSize != pointSize || coordinator.lastCodePointSize != codePointSize
             || coordinator.lastSerif != serif
@@ -570,6 +779,7 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             coordinator.lastRevision = revision
             coordinator.lastMentions = mentionNames
             coordinator.lastHeads = headLinks
+            let width = (widthHint > 0 && widthHint.isFinite) ? widthHint : view.bounds.width
             var renderedTail = false
             if let (offset, tail) = coordinator.buildStreamingTail(
                 paragraphs: paragraphs,
@@ -582,7 +792,7 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                 mentionNames: mentionNames,
                 targets: targets,
                 headLinks: headLinks,
-                width: view.bounds.width
+                width: width
             ) {
                 Self.preserveExistingAttachments(in: tail, from: view.textStorage, at: offset)
                 renderedTail = view.replaceStreamingTail(from: offset, with: tail)
@@ -599,14 +809,45 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                     mentionNames: mentionNames,
                     targets: targets,
                     headLinks: headLinks,
-                    width: view.bounds.width
+                    width: width
                 )
                 Self.preserveExistingAttachments(in: built, from: view.textStorage, after: coordinator.reusedPrefixLength)
                 view.render(built)
             }
-            rendered = true
+            coordinator.needsVeilSync = true
         }
-        if rendered || coordinator.lastVeiled != veiled || coordinator.lastRenderScope !== scope {
+    }
+
+    func makeNSView(context: Context) -> LinkTextView {
+        let view = LinkTextView()
+        let base = linkBase ?? context.environment.markdownLinkBase
+        let selectable = context.environment.markdownBlockSelection
+        context.coordinator.linkBase = base
+        view.delegate = context.coordinator
+        view.isSelectable = selectable
+        view.passesProseThrough = !selectable
+        view.onOpenHead = onOpenHead
+        view.onInvalidateLayout = onInvalidateLayout
+        onHost?(view)
+        view.linkBase = base
+        view.mergeTarget = context.environment.mergeRequestTarget
+        view.selectionOwner = context.environment.markdownSelectionOwner
+        syncContent(view, widthHint: view.bounds.width, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: LinkTextView, context: Context) {
+        _ = revision
+        _ = layoutRevision
+        let coordinator = context.coordinator
+        let selectable = context.environment.markdownBlockSelection
+        view.isSelectable = selectable
+        view.passesProseThrough = !selectable
+        let veiled = context.environment.markdownVeiled
+        let scope = context.environment.veilRenderScope
+        syncContent(view, widthHint: view.bounds.width, context: context)
+        if coordinator.needsVeilSync || coordinator.lastVeiled != veiled || coordinator.lastRenderScope !== scope {
+            coordinator.needsVeilSync = false
             coordinator.lastVeiled = veiled
             coordinator.lastRenderScope = scope
             view.streamVeil.update(view, active: veiled, scope: scope)
@@ -615,20 +856,38 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         coordinator.linkBase = base
         view.linkBase = base
         view.onOpenHead = onOpenHead
+        view.onInvalidateLayout = onInvalidateLayout
         view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: LinkTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width else { return nil }
-        guard width > 0 else { return .zero }
-        guard width.isFinite else { return CGSize(width: width, height: nsView.cachedHeightHint) }
-        return CGSize(width: width, height: nsView.height(forWidth: width))
+        _ = layoutRevision
+        let resolved = TextDisplayAudit.resolveAuditWidth(for: nsView)
+        let widthHint: CGFloat
+        if let proposed = proposal.width, proposed.isFinite, proposed > 0 {
+            widthHint = proposed
+        } else {
+            widthHint = resolved
+        }
+        syncContent(nsView, widthHint: widthHint, context: context)
+        if let width = proposal.width {
+            guard width > 0 else { return .zero }
+            guard width.isFinite else {
+                let w: CGFloat = resolved > 0 ? resolved : 680
+                return CGSize(width: w, height: nsView.measureForFallbackWidth(w))
+            }
+            return CGSize(width: width, height: nsView.height(forWidth: width))
+        }
+        guard (nsView.textStorage?.length ?? 0) > 0 else { return nil }
+        let w: CGFloat = resolved > 0 ? resolved : 680
+        return CGSize(width: w, height: nsView.measureForFallbackWidth(w))
     }
 
     static func dismantleNSView(_ view: LinkTextView, coordinator: Coordinator) {
         view.delegate = nil
         view.onOpenHead = nil
+        view.onInvalidateLayout = nil
         view.linkBase = nil
         view.mergeTarget = nil
         view.selectionOwner = nil
@@ -686,6 +945,7 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         var lastDimmed = false
         var lastRevision = 0
         var lastVeiled = false
+        var needsVeilSync = false
         var lastMentions: [String] = []
         var lastHeads: [String: URL] = [:]
         var lastRawMentions: [HydraPersona] = []

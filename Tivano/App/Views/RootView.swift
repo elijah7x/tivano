@@ -419,6 +419,21 @@ private struct ThreadColumns: NSViewRepresentable {
         columns.prebuild(candidates, in: pane, model: model, liveResize: liveResize)
     }
 
+    /// The pane takes whatever room the detail area offers. Answering here keeps the window's
+    /// layout out of the columns: left unanswered, SwiftUI sizes the pane from its layout
+    /// traits, and getting those runs AppKit's constraint pass over every column host in it.
+    /// A window pass that starts while a column is still rendering (something in the column's
+    /// own update can force one) then reaches that column re-entrantly: SwiftUI skips its pass
+    /// ("laid out reentrantly"), the hosts inside it update against a half-updated graph, and a
+    /// reply was left as a blank gap until the column was next rebuilt. A window pass that
+    /// still sizes the pane from inside a column's layout is recorded with its call stack.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        if FrameHostingView.columnLayoutDepth > 0 {
+            HostNestingSentinel.notePaneSizedInsideColumn()
+        }
+        return proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -532,15 +547,18 @@ private struct ThreadColumns: NSViewRepresentable {
                 let wasCovering = covering != nil
                 covering?.cancel()
                 covering = nil
-                if wasCovered || wasCovering || pane.isHidden, let shown {
+                let shouldRestore = wasCovered || wasCovering || pane.isHidden
+                if shouldRestore, let shown {
                     states[shown]?.paneSize = pane.bounds.size
                     states[shown]?.isShown = true
                     // The column's veils resume — repainting at the real time — before the
                     // pane can show a stale frame.
                     scopes[shown]?.setVisible(true)
-                    columns[shown]?.layoutSubtreeIfNeeded()
                 }
                 pane.isHidden = false
+                if shouldRestore, let shown {
+                    columns[shown]?.needsLayout = true
+                }
                 return
             }
             if pane.isHidden {
@@ -606,11 +624,11 @@ private struct ThreadColumns: NSViewRepresentable {
                     state.initialFrame = false
                     state.isShown = !isCovered
                 }
-                // In view before the column shows, so its first frame carries the real
-                // alpha; under a cover that has hidden the pane it stays paused.
-                scopes[id]?.setVisible(!isCovered && !pane.isHidden)
-                kept.layoutSubtreeIfNeeded()
                 kept.isHidden = false
+                // In view once unhidden, so veil visibility reconciliation sees the live
+                // column; under a cover that has hidden the pane it stays paused.
+                scopes[id]?.setVisible(!isCovered && !pane.isHidden)
+                kept.needsLayout = true
                 if let started {
                     columnBranch = "cached"
                     columnElapsed = started.duration(to: .now)
@@ -639,8 +657,7 @@ private struct ThreadColumns: NSViewRepresentable {
                 scheduleInitialExpansion(for: id, column: column)
             }
             if SwitchLatency.isActive, let columnElapsed {
-                let title = model.thread(id)?.title.prefix(24) ?? "?"
-                SwitchLatency.note("column \(title): \(columnBranch) in \(SwitchLatency.ms(columnElapsed)) ms")
+                SwitchLatency.noteColumn(id, title: model.thread(id)?.title, branch: columnBranch, elapsed: columnElapsed)
             }
             shown = id
             order.removeAll { $0 == id }
@@ -708,7 +725,9 @@ private struct ThreadColumns: NSViewRepresentable {
         func prebuild(_ ids: [UUID], in pane: NSView, model: AppModel, liveResize: WindowLiveResize) {
             guard !isCovered,
                   !SettingsNavigation.shared.isPresented,
-                  !model.voice.stageOpen else { return }
+                  !model.voice.stageOpen,
+                  pane.bounds.width > 0,
+                  pane.bounds.height > 0 else { return }
             for id in ids where !requested.contains(id) && columns[id] == nil {
                 // Room first, from the oldest visited column: trimming the front after the
                 // insert would drop the column just built once all kept slots are full.
@@ -716,8 +735,12 @@ private struct ThreadColumns: NSViewRepresentable {
                     drop(victim)
                 }
                 let started = ContinuousClock.now
-                make(id, isShown: false, initialFrame: false, in: pane, model: model, liveResize: liveResize).layoutSubtreeIfNeeded()
-                SwitchLatency.note("prebuilt \(model.thread(id)?.title.prefix(24) ?? "?") in \(started.duration(to: .now))")
+                let column = make(id, isShown: false, initialFrame: false, in: pane, model: model, liveResize: liveResize)
+                DispatchQueue.main.async { [weak self, weak column, weak model] in
+                    guard let self, let column, self.columns[id] === column, self.shown != id, column.window != nil else { return }
+                    column.layoutSubtreeIfNeeded()
+                    SwitchLatency.notePrebuilt(id, title: model?.thread(id)?.title, elapsed: started.duration(to: .now))
+                }
                 order.insert(id, at: 0)
                 while order.count > Self.keptLimit + 1 { drop(order[0]) }
             }
@@ -733,7 +756,6 @@ private struct ThreadColumns: NSViewRepresentable {
                   let scope = scopes.removeValue(forKey: victimID) else {
                 return make(id, isShown: true, initialFrame: true, in: pane, model: model, liveResize: liveResize)
             }
-            scope.setVisible(!isCovered && !pane.isHidden)
             state.runtime = model.runtime(for: id)
             state.paneSize = pane.bounds.size
             state.initialFrame = true
@@ -744,8 +766,9 @@ private struct ThreadColumns: NSViewRepresentable {
             column.acceptsInteraction = !isCovered
             column.frame = pane.bounds
             column.autoresizingMask = isCovered ? [] : [.width, .height]
-            column.layoutSubtreeIfNeeded()
             column.isHidden = false
+            scope.setVisible(!isCovered && !pane.isHidden)
+            column.needsLayout = true
             return column
         }
 
@@ -771,6 +794,7 @@ private struct ThreadColumns: NSViewRepresentable {
                     scope: scope
                 )
             ))
+            column.isChatColumn = true
             column.acceptsInteraction = isShown && !isCovered
             column.frame = pane.bounds
             column.isHidden = !isShown
@@ -1189,6 +1213,8 @@ extension EnvironmentValues {
     @Entry var chatColumnInitialFrame = false
     /// The hosting pane's size when a column is created or shown, before SwiftUI geometry settles.
     @Entry var chatColumnInitialPaneSize: CGSize = .zero
+    /// The timeline's initial width after panel reserves, before geometry callbacks fire.
+    @Entry var chatColumnInitialTimelineWidth: CGFloat = 0
     /// The hosting pane's height when a column is created, before SwiftUI geometry settles.
     @Entry var chatColumnInitialPaneHeight: CGFloat = 0
 }

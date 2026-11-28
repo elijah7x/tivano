@@ -21,6 +21,54 @@ struct ThreadBranchSlice: Equatable, Sendable {
 }
 
 enum ThreadBranch {
+    static func canSlice<Items: Collection>(turns: [TurnRecord], items: Items, at point: ThreadBranchPoint) -> Bool where Items.Element == TimelineItem {
+        let targetTurnID: UUID
+        let includeTarget: Bool
+        switch point {
+        case .before(let turnID):
+            targetTurnID = turnID
+            includeTarget = false
+        case .through(let turnID):
+            targetTurnID = turnID
+            includeTarget = true
+        }
+
+        guard let targetIndex = turns.firstIndex(where: { $0.id == targetTurnID }) else {
+            return false
+        }
+        let splitIndex = includeTarget ? targetIndex + 1 : targetIndex
+
+        // A turn still in flight is no place to split from, in either direction.
+        guard turns[targetIndex].status != .running,
+              !turns[..<splitIndex].contains(where: { $0.status == .running }) else {
+            return false
+        }
+
+        let keptTurnIDs = Set(turns[..<splitIndex].lazy.map(\.id))
+        let droppedTurnIDs = Set(turns[splitIndex...].lazy.map(\.id))
+        var seenDroppedTurnItem = false
+        for item in items {
+            if let turnID = item.turnID {
+                if droppedTurnIDs.contains(turnID) {
+                    seenDroppedTurnItem = true
+                }
+                if turnID == targetTurnID && isStreaming(item) {
+                    return false
+                }
+                if keptTurnIDs.contains(turnID) && isStreaming(item) {
+                    return false
+                }
+            } else if !seenDroppedTurnItem && isStreaming(item) {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func canSlice(_ document: ThreadDocument, at point: ThreadBranchPoint) -> Bool {
+        canSlice(turns: document.turns, items: document.items, at: point)
+    }
+
     static func slice(_ document: ThreadDocument, at point: ThreadBranchPoint) -> ThreadBranchSlice? {
         let targetTurnID: UUID
         let includeTarget: Bool

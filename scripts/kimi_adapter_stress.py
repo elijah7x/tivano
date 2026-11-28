@@ -17,19 +17,47 @@ import tempfile
 
 # Case -> number of session/prompt requests the harness sends.
 CASES = {'reply': 1, 'empty-end-turn': 1, 'thought-only': 1, 'tool-only': 1,
-         'empty-after-reply': 2, 'prompt-auth': 1, 'start-auth': 0}
+         'empty-after-reply': 2, 'prompt-auth': 1, 'start-auth': 0,
+         'continuation-turn': 1, 'queued-during-notify': 2,
+         'background-wakeup': 1, 'interrupt-detached': 1, 'detached-failed': 1}
 
 PEER = r'''
-import json, os, pathlib, sys
+import json, os, pathlib, sys, threading, time
 case = os.environ['DSH_TEST_CASE']
 root = pathlib.Path(os.environ['DSH_TEST_ROOT'])
+home = pathlib.Path(os.environ['HOME'])
 (root / 'peer.pid').write_text(str(os.getpid()))
 auth = {'code': -32000, 'message': 'Authentication required: token expired'}
 prompts = 0
+
+kimi_home = home / '.kimi-code'
+session_dir = kimi_home / 'sessions' / 'wd_fixture_0123456789ab' / 'fixture-session'
+kimi_wire = session_dir / 'agents' / 'main' / 'wire.jsonl'
+wire_lock = threading.Lock()
+
+def init_kimi_wire():
+    (session_dir / 'agents' / 'main').mkdir(parents=True, exist_ok=True)
+    with (kimi_home / 'session_index.jsonl').open('a') as idx:
+        idx.write(json.dumps({
+            'sessionId': 'fixture-session',
+            'sessionDir': str(session_dir),
+            'workDir': str(root),
+        }) + '\n')
+    kimi_wire.touch()
+
+def append_wire(record):
+    with wire_lock:
+        with kimi_wire.open('a') as wf:
+            wf.write(json.dumps(record) + '\n')
+
 def send(value):
     print(json.dumps({'jsonrpc': '2.0', **value}), flush=True)
 def update(body):
     send({'method': 'session/update', 'params': {'sessionId': 'fixture-session', 'update': body}})
+
+WIRE_CASES = {'continuation-turn', 'queued-during-notify', 'background-wakeup',
+              'interrupt-detached', 'detached-failed'}
+
 for line in sys.stdin:
     message = json.loads(line)
     with (root / 'wire.jsonl').open('a') as log:
@@ -47,14 +75,129 @@ for line in sys.stdin:
         if case == 'start-auth':
             send({'id': ident, 'error': auth})
         else:
+            if case in WIRE_CASES:
+                init_kimi_wire()
             # Supervised + build asks Kimi for its `default` mode; it must be advertised.
             send({'id': ident, 'result': {'sessionId': 'fixture-session', 'modes': {
                 'currentModeId': 'default',
                 'availableModes': [{'id': v, 'name': v} for v in ['default', 'auto', 'yolo', 'plan']]}}})
+    elif method == 'session/cancel':
+        # Kimi 2.8.1 ignores session/cancel when `this.driver` is undefined (detached turns).
+        continue
     elif method == 'session/prompt':
         prompts += 1
         if case == 'prompt-auth':
             send({'id': ident, 'error': auth})
+            continue
+        if case == 'continuation-turn':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            append_wire({'type': 'task.started', 'agentId': 'main',
+                         'info': {'taskId': 'bash-1', 'description': 'Build fixture target', 'detached': True}})
+            update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'starting build; '}})
+            append_wire({'type': 'task.terminated', 'agentId': 'main',
+                         'info': {'taskId': 'bash-1', 'status': 'completed'}})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'turn'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            def run_notify():
+                time.sleep(0.12)
+                append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'step.begin', 'turnId': '1', 'step': 1}})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'content.part', 'turnId': '1', 'step': 1,
+                                       'part': {'type': 'think', 'think': 'inspecting build log'}}})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'tool.call', 'turnId': '1', 'step': 1,
+                                       'toolCallId': 'tool_1', 'name': 'Edit',
+                                       'args': {'path': str(root / 'fixture.txt')},
+                                       'display': {'kind': 'file_io', 'path': str(root / 'fixture.txt'),
+                                                   'before': 'old', 'after': 'new'}}})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'tool.result', 'toolCallId': 'tool_1',
+                                       'result': {'output': 'Edited fixture.txt', 'isError': False}}})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'step.begin', 'turnId': '1', 'step': 2}})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'content.part', 'turnId': '1', 'step': 2,
+                                       'part': {'type': 'text', 'text': 'continued reply'}}})
+                append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                             'reason': 'completed', 'continuation': 'none'})
+            threading.Thread(target=run_notify, daemon=True).start()
+            continue
+        if case == 'queued-during-notify':
+            if prompts == 1:
+                append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+                update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'turn0; '}})
+                append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                             'reason': 'completed', 'continuation': 'background'})
+                send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            else:
+                # Simulate a notify turn beating the user's prompt to Kimi's loop so
+                # session/prompt queues the user message and returns an empty end_turn after 0.4s
+                # (longer than 0.25s, proving no brittle time threshold is used).
+                append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})
+                time.sleep(0.4)
+                send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+                def drain_queue():
+                    time.sleep(0.1)
+                    append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                                 'event': {'type': 'content.part', 'turnId': '1', 'step': 1,
+                                           'part': {'type': 'text', 'text': 'notify; '}}})
+                    append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                                 'reason': 'completed', 'continuation': 'turn'})
+                    append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 2, 'trigger': 'normal'})
+                    append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 2,
+                                 'reason': 'completed', 'stopReason': 'prompt_only', 'continuation': 'turn'})
+                    append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 3, 'trigger': 'notify'})
+                    append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                                 'event': {'type': 'content.part', 'turnId': '3', 'step': 1,
+                                           'part': {'type': 'text', 'text': 'queued reply'}}})
+                    append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 3,
+                                 'reason': 'completed', 'continuation': 'none'})
+                threading.Thread(target=drain_queue, daemon=True).start()
+            continue
+        if case == 'background-wakeup':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            append_wire({'type': 'task.started', 'agentId': 'main',
+                         'info': {'taskId': 'bash-bg', 'description': 'Long verify', 'detached': True}})
+            update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'initial; '}})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'background'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            def finish_bg():
+                time.sleep(0.25)
+                append_wire({'type': 'task.terminated', 'agentId': 'main',
+                             'info': {'taskId': 'bash-bg', 'status': 'completed'}})
+                append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})
+                append_wire({'type': 'context.append_loop_event', 'agentId': 'main',
+                             'event': {'type': 'content.part', 'turnId': '1', 'step': 1,
+                                       'part': {'type': 'text', 'text': 'wakeup reply'}}})
+                append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                             'reason': 'completed', 'continuation': 'none'})
+            threading.Thread(target=finish_bg, daemon=True).start()
+            continue
+        if case == 'interrupt-detached':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'turn'})
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            continue
+        if case == 'detached-failed':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'partial; '}})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'turn'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            def fail_notify():
+                time.sleep(0.1)
+                append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})
+                append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                             'reason': 'failed',
+                             'error': {'code': 'provider.rate_limit', 'message': 'Quota exhausted on notify'},
+                             'continuation': 'none'})
+            threading.Thread(target=fail_notify, daemon=True).start()
             continue
         if case == 'reply' or (case == 'empty-after-reply' and prompts == 1):
             update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'fixture reply'}})
@@ -81,16 +224,24 @@ struct Failure: Error { let message: String }
             executable: URL(fileURLWithPath: CommandLine.arguments[1]), workingDirectory: root,
             environment: environment, runtimeMode: .supervised, interactionMode: .build)
         let session = ACPSession(configuration: configuration)
+        var starts = 0
         var ends: [(status: String, error: String?)] = []
         var text = ""
+        var thoughts = ""
+        var completedTools: [String] = []
+        var bgTaskHistory: [[String]] = []
         var failed = false
         func require(_ condition: Bool, _ message: String) throws {
             if !condition { throw Failure(message: message) }
         }
         session.onEvent = { event in
             switch event {
+            case .turnStarted: starts += 1
             case .turnCompleted(let status, let error): ends.append((String(describing: status), error))
             case .messageDelta(_, let value): text += value
+            case .reasoningDelta(_, let value): thoughts += value
+            case .toolUpdated(let id, let update) where update.status == .completed: completedTools.append(id)
+            case .backgroundTasks(let list): bgTaskHistory.append(list)
             default: break
             }
         }
@@ -98,7 +249,16 @@ struct Failure: Error { let message: String }
             // Per turn: expected status and a substring its error must contain (nil = no error).
             let turns: [(status: String, error: String?)]
             switch name {
-            case "reply", "thought-only", "tool-only": turns = [("completed", nil)]
+            case "reply", "thought-only", "tool-only", "continuation-turn":
+                turns = [("completed", nil)]
+            case "queued-during-notify":
+                turns = [("completed", nil), ("completed", nil)]
+            case "background-wakeup":
+                turns = [("completed", nil)]
+            case "interrupt-detached":
+                turns = [("interrupted", nil)]
+            case "detached-failed":
+                turns = [("failed", "Quota exhausted on notify")]
             case "empty-end-turn": turns = [("failed", "without a reply")]
             case "empty-after-reply": turns = [("completed", nil), ("failed", "without a reply")]
             case "prompt-auth": turns = [("failed", "kimi login")]
@@ -119,6 +279,10 @@ struct Failure: Error { let message: String }
                     let turn = index + 1
                     try await session.send(TurnInput(text: "offline fixture", images: [], model: nil,
                         effort: nil, runtimeMode: .supervised, interactionMode: .build))
+                    if name == "interrupt-detached" {
+                        try await Task.sleep(for: .milliseconds(180))
+                        await session.interrupt()
+                    }
                     let deadline = Date.now.addingTimeInterval(8)
                     while ends.count < turn, Date.now < deadline {
                         try await Task.sleep(for: .milliseconds(20))
@@ -132,7 +296,30 @@ struct Failure: Error { let message: String }
                         try require(end.error == nil, "Turn \(turn): unexpected error \(end.error ?? "")")
                     }
                 }
-                let expectedText = name == "reply" || name == "empty-after-reply" ? "fixture reply" : ""
+                if name == "background-wakeup" {
+                    let deadline = Date.now.addingTimeInterval(8)
+                    while ends.count < 2, Date.now < deadline {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    try require(starts == 2 && ends.count == 2, "Expected spontaneous background wakeup turn (starts=\(starts), ends=\(ends.count))")
+                    try require(ends[1].status == "completed" && ends[1].error == nil, "Background wakeup turn failed: \(ends[1])")
+                    try require(bgTaskHistory == [["Long verify"], []], "Unexpected background task transitions: \(bgTaskHistory)")
+                } else {
+                    try require(starts == turns.count, "Turn starts \(starts), expected \(turns.count)")
+                }
+                if name == "continuation-turn" {
+                    try require(thoughts == "inspecting build log", "Detached thought missing: '\(thoughts)'")
+                    try require(completedTools == ["1:tool_1"], "Detached tool missing: \(completedTools)")
+                    try require(bgTaskHistory == [["Build fixture target"], []], "Background tasks missing: \(bgTaskHistory)")
+                }
+                let expectedText: String = switch name {
+                case "reply", "empty-after-reply": "fixture reply"
+                case "continuation-turn": "starting build; continued reply"
+                case "queued-during-notify": "turn0; notify; queued reply"
+                case "background-wakeup": "initial; wakeup reply"
+                case "detached-failed": "partial; "
+                default: ""
+                }
                 try require(text == expectedText, "Message text '\(text)', expected '\(expectedText)'")
             }
         } catch {

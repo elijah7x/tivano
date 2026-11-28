@@ -74,6 +74,55 @@ extension CLI {
         #else
         try check(edition == .release, "Release CLI edition is compiled, not selected by an external flag")
         #endif
+
+        // Agent run v1.1 CLI option parsing.
+        func rejectsAgent(_ values: [String], _ label: String) throws {
+            do {
+                _ = try parseAgentRunOptions(values)
+            } catch let error as AgentCLIError where error.code == .bad_request {
+                count += 1; print("PASS \(label)"); return
+            }
+            throw ControlFailure(code: .internalError, detail: label)
+        }
+        let minimalAgent = try parseAgentRunOptions(["--cwd", "/tmp/work"])
+        try check(
+            minimalAgent.cwd == "/tmp/work"
+                && minimalAgent.model == nil
+                && minimalAgent.session == nil
+                && minimalAgent.systemPrompt == nil
+                && minimalAgent.addDirs.isEmpty
+                && !minimalAgent.allowShell
+                && !minimalAgent.strictSession,
+            "agent run defaults keep v1.1 flags off"
+        )
+        let fullAgent = try parseAgentRunOptions([
+            "--json",
+            "--cwd", "/tmp/work",
+            "--model", "claude/sonnet",
+            "--session", "sess-1",
+            "--system-prompt", "Follow workspace conventions.",
+            "--add-dir", "/tmp/dir-a",
+            "--add-dir", "/tmp/dir-b",
+            "--allow-shell",
+            "--strict-session",
+        ])
+        try check(
+            fullAgent.cwd == "/tmp/work"
+                && fullAgent.model == "claude/sonnet"
+                && fullAgent.session == "sess-1"
+                && fullAgent.systemPrompt == "Follow workspace conventions."
+                && fullAgent.addDirs == ["/tmp/dir-a", "/tmp/dir-b"]
+                && fullAgent.allowShell
+                && fullAgent.strictSession,
+            "agent run parses --system-prompt, repeatable --add-dir, --allow-shell, and --strict-session"
+        )
+        try rejectsAgent(["--cwd", "/tmp/work", "--system-prompt"], "agent run rejects missing --system-prompt value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--system-prompt", "--allow-shell"], "agent run rejects flag token as --system-prompt value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--system-prompt", "a", "--system-prompt", "b"], "agent run rejects duplicate --system-prompt")
+        try rejectsAgent(["--cwd", "/tmp/work", "--add-dir"], "agent run rejects missing --add-dir value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--add-dir", "--strict-session"], "agent run rejects flag token as --add-dir value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--allow-shell", "--allow-shell"], "agent run rejects duplicate --allow-shell")
+        try rejectsAgent(["--cwd", "/tmp/work", "--strict-session", "--strict-session"], "agent run rejects duplicate --strict-session")
         print("CLI PARSER CHECKS COMPLETE: \(count)")
     }
 }

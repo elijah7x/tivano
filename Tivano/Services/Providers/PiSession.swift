@@ -99,7 +99,8 @@ final class PiSession: PiRPCSession {
     }
 
     override func extraGateFields(finalReport: Bool) -> [String: JSONValue] {
-        ["systemPrompt": ""]
+        let extra = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ["systemPrompt": .string(extra)]
     }
 
     // MARK: - Stream Hooks

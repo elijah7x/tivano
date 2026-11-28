@@ -477,6 +477,41 @@ private final class RawClient {
                 && unavailableObject?["message"] as? String == "model missing",
             "error event encodes model_unavailable raw value"
         )
+        for (code, raw) in [
+            (ControlAgentErrorCode.sessionExpired, "session_expired"),
+            (.policyDenied, "policy_denied"),
+            (.interrupted, "interrupted"),
+        ] {
+            let line = ControlAgentEvent.error(code, "msg").line
+            let obj = try JSONSerialization.jsonObject(with: Data(line.json.utf8)) as? [String: Any]
+            try Checks.check(obj?["code"] as? String == raw, "error event encodes \(raw)")
+        }
+        let sessionV1 = try JSONSerialization.jsonObject(with: Data(ControlAgentEvent.session("s-0").line.json.utf8)) as? [String: Any]
+        try Checks.check(Set(sessionV1?.keys.map { $0 } ?? []) == Set(["type", "session"]), "session without resumed omits resumed key")
+        let sessionResumed = try JSONSerialization.jsonObject(with: Data(ControlAgentEvent.session("s-1", resumed: true).line.json.utf8)) as? [String: Any]
+        try Checks.check(sessionResumed?["resumed"] as? Bool == true, "session with resumed=true encodes resumed")
+        let toolEndV1 = try JSONSerialization.jsonObject(with: Data(ControlAgentEvent.toolEnd(id: "t1", ok: true).line.json.utf8)) as? [String: Any]
+        try Checks.check(Set(toolEndV1?.keys.map { $0 } ?? []) == Set(["type", "id", "ok"]), "toolEnd without v1.1 fields omits status and summary")
+        let longSummary = "  " + String(repeating: "a", count: 600) + "  "
+        let toolEndV11 = try JSONSerialization.jsonObject(with: Data(ControlAgentEvent.toolEnd(id: "t2", ok: false, status: "declined", summary: longSummary).line.json.utf8)) as? [String: Any]
+        try Checks.check(
+            toolEndV11?["status"] as? String == "declined"
+                && (toolEndV11?["summary"] as? String)?.count == ControlAgentEvent.maxToolSummaryLength,
+            "toolEnd encodes status and trims/caps summary at 500 chars"
+        )
+        let doneV1 = try JSONSerialization.jsonObject(with: Data(ControlAgentEvent.done().line.json.utf8)) as? [String: Any]
+        try Checks.check(Set(doneV1?.keys.map { $0 } ?? []) == Set(["type"]), "done without stopReason omits stopReason")
+        let doneV11 = try JSONSerialization.jsonObject(with: Data(ControlAgentEvent.done(stopReason: "end_turn").line.json.utf8)) as? [String: Any]
+        try Checks.check(doneV11?["stopReason"] as? String == "end_turn", "done with stopReason encodes stopReason")
+        let modelsPayload = ControlAgentModels(models: [], capabilities: .current)
+        let decodedModels = try LocalControl.decoder().decode(ControlAgentModels.self, from: LocalControl.encoder().encode(modelsPayload))
+        try Checks.check(decodedModels.capabilities == .current, "ControlAgentModels round-trips capabilities")
+        let runV11 = ControlAgentRun(cwd: "/tmp", model: "claude/sonnet", session: "s-1", prompt: "hi", systemPrompt: "sys", addDirs: ["/tmp/a"], allowShell: true, strictSession: true)
+        let decodedRun = try LocalControl.decoder().decode(ControlAgentRun.self, from: LocalControl.encoder().encode(runV11))
+        try Checks.check(
+            decodedRun.systemPrompt == "sys" && decodedRun.addDirs == ["/tmp/a"] && decodedRun.allowShell == true && decodedRun.strictSession == true,
+            "ControlAgentRun round-trips v1.1 options"
+        )
 
         let directory = root.appendingPathComponent("a", isDirectory: true)
         let instance = UUID()
@@ -494,11 +529,11 @@ private final class RawClient {
                     state.withLock { $0.threeFramesRequestID = requestID }
                     stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.session("s-1").line)))
                     stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.text("hello").line)))
-                    stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.done.line)))
+                    stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.done().line)))
                 case "large-prompt":
                     let byteCount = run.prompt.utf8.count
                     state.withLock { $0.largePromptLength = byteCount }
-                    stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.done.line)))
+                    stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.done().line)))
                 case "cancel-interrupt":
                     stream.onCancel {
                         state.withLock { $0.interruptCancelCount += 1 }
@@ -525,7 +560,7 @@ private final class RawClient {
                     }
                     try? await Task.sleep(for: .milliseconds(1_150))
                     stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.text("still-open").line)))
-                    stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.done.line)))
+                    stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.done().line)))
                 default:
                     stream.send(ControlResponse(id: requestID, result: .agentEvent(ControlAgentEvent.error(.bad_request, "unknown mode").line)))
                 }
