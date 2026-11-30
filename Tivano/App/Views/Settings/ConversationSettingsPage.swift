@@ -67,6 +67,18 @@ struct ConversationSettingsPage: View {
                 .opacity(textGenOff ? 0.5 : 1)
                 ChromeRowDivider()
                 ChromeRow(
+                    title: "Thread cues",
+                    detail: textGenOff
+                        ? "Turn on a background model in Settings › Model selection to use thread cues."
+                        : "Shows a brief, objective note of what a thread is doing and where it stands when you hover it in the sidebar or open its header badge."
+                ) {
+                    SettingsSwitch(isOn: $settings.threadCuesEnabled)
+                        .accessibilityLabel(Text("Thread cues"))
+                }
+                .disabled(textGenOff)
+                .opacity(textGenOff ? 0.5 : 1)
+                ChromeRowDivider()
+                ChromeRow(
                     title: "Prevent sleep while tasks are running",
                     detail: "While tasks run, your Mac won't doze off. Keep Mac awake lets the screen turn off on its own; Keep Mac and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work."
                 ) {

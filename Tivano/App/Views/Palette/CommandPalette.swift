@@ -11,7 +11,17 @@ struct CommandPalette: View {
     /// every arrow key or selection change.
     @State private var items: [Item] = []
     @State private var threadCandidates: [(thread: ChatThread, searchTitle: String)] = []
+    @State private var activeCandidatesByID: [UUID: ChatThread] = [:]
+    @State private var activeScopeIDs: Set<UUID> = []
+    @State private var archivedCandidates: [(thread: ChatThread, searchTitle: String)] = []
+    @State private var archivedCandidatesByID: [UUID: ChatThread] = [:]
+    @State private var allArchivedThreads: [ChatThread] = []
+    @State private var allArchivedIDs: Set<UUID> = []
     @State private var projectCandidates: [(project: Project, searchName: String)] = []
+    @State private var activeSearch: ThreadSearchResult = .empty
+    @State private var archivedSearch: ThreadSearchResult = .empty
+    @State private var searchResultsQuery = ""
+    @State private var indexRevision: UInt64 = ThreadSearchIndex.shared.revision
     @FocusState private var isFocused: Bool
     @State private var worktreeProjectID: UUID?
     @State private var changesDirectory: String?
@@ -31,6 +41,16 @@ struct CommandPalette: View {
     private struct LibraryKey: Equatable {
         var threadsRevision: UInt64
         var projectsRevision: UInt64
+    }
+
+    private struct SearchTaskKey: Equatable {
+        var threadsRevision: UInt64
+        var indexRevision: UInt64
+        var trimmedQuery: String
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private struct Item: Identifiable {
@@ -116,7 +136,7 @@ struct CommandPalette: View {
             let context = repositoryContext
             worktreeProjectID = nil
             changesDirectory = nil
-            items = results
+            refreshItems(preservingSelection: true)
             if let path = context.projectPath, !path.isEmpty, await Git(path).isRepository(), !Task.isCancelled {
                 worktreeProjectID = context.projectID
             }
@@ -124,23 +144,96 @@ struct CommandPalette: View {
                 changesDirectory = directory
             }
             guard !Task.isCancelled else { return }
-            items = results
+            refreshItems(preservingSelection: true)
+        }
+        .task(id: SearchTaskKey(
+            threadsRevision: model.threadsRevision,
+            indexRevision: trimmedQuery.isEmpty ? 0 : indexRevision,
+            trimmedQuery: trimmedQuery
+        )) {
+            let queryText = trimmedQuery
+            guard !queryText.isEmpty else {
+                let hadResults = !activeSearch.orderedIDs.isEmpty
+                    || !activeSearch.snippets.isEmpty
+                    || activeSearch.totalCount > 0
+                    || !archivedSearch.orderedIDs.isEmpty
+                    || !archivedSearch.snippets.isEmpty
+                    || archivedSearch.totalCount > 0
+                    || !searchResultsQuery.isEmpty
+                activeSearch = .empty
+                archivedSearch = .empty
+                searchResultsQuery = ""
+                if hadResults {
+                    refreshItems(preservingSelection: true)
+                }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let activeScope = activeScopeIDs
+            let archivedScope = allArchivedIDs
+            async let activeResult = ThreadSearchIndex.shared.search(
+                query: queryText,
+                scopeIDs: activeScope,
+                limit: 12,
+                snippetLimit: 10
+            )
+            async let archivedResult = ThreadSearchIndex.shared.search(
+                query: queryText,
+                scopeIDs: archivedScope,
+                limit: max(archivedScope.count, 1),
+                snippetLimit: 4
+            )
+            let (nextActive, nextArchived) = await (activeResult, archivedResult)
+            guard !Task.isCancelled else { return }
+            activeSearch = nextActive
+            archivedSearch = nextArchived
+            searchResultsQuery = queryText
+            refreshItems(preservingSelection: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ThreadSearchIndex.didUpdateNotification)) { _ in
+            guard !trimmedQuery.isEmpty else { return }
+            indexRevision = ThreadSearchIndex.shared.revision
         }
         .onChange(of: query) {
             selection = 0
+            indexRevision = ThreadSearchIndex.shared.revision
+            if searchResultsQuery != trimmedQuery {
+                activeSearch = .empty
+                archivedSearch = .empty
+                searchResultsQuery = ""
+            }
             items = results
         }
-        .onChange(of: model.selectedThreadID) { items = results }
+        .onChange(of: model.selectedThreadID) { refreshItems(preservingSelection: true) }
         .onChange(of: LibraryKey(
             threadsRevision: model.threadsRevision,
             projectsRevision: model.projectsRevision
         ), initial: true) { _, _ in
-            threadCandidates = model.threads
+            let active = model.threads
                 .filter { $0.isStandaloneListCandidate }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .map { (thread: $0, searchTitle: $0.displayTitle.lowercased()) }
+            let allArchived = model.threads.filter(\.isArchived)
+            let archived = allArchived
+                .filter { !$0.isInPanel && !$0.isHydraHead }
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .map { (thread: $0, searchTitle: $0.displayTitle.lowercased()) }
+            threadCandidates = active
+            activeCandidatesByID = Dictionary(
+                active.map { ($0.thread.id, $0.thread) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            activeScopeIDs = Set(active.map { $0.thread.id })
+            archivedCandidates = archived
+            archivedCandidatesByID = Dictionary(
+                archived.map { ($0.thread.id, $0.thread) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            allArchivedThreads = allArchived
+            allArchivedIDs = Set(allArchived.map(\.id))
             projectCandidates = model.projects.map { (project: $0, searchName: $0.name.lowercased()) }
-            items = results
+            refreshItems(preservingSelection: true)
         }
     }
 
@@ -183,8 +276,22 @@ struct CommandPalette: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
+    private func refreshItems(preservingSelection: Bool) {
+        let selectedID = preservingSelection && items.indices.contains(selection) ? items[selection].id : nil
+        let next = results
+        items = next
+        if let selectedID, let newIndex = next.firstIndex(where: { $0.id == selectedID }) {
+            selection = newIndex
+        } else if next.isEmpty {
+            selection = 0
+        } else if selection >= next.count {
+            selection = next.count - 1
+        }
+    }
+
     private var results: [Item] {
-        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let queryText = trimmedQuery
+        let needle = queryText.lowercased()
         // Chords come from the shortcut store, so the column never shows a key the user
         // has remapped away, and shows nothing at all once a chord is cleared.
         var actions = [
@@ -224,20 +331,30 @@ struct CommandPalette: View {
             WindowManager.shared.showSettings()
         })
 
-        let matchingActions = needle.isEmpty ? actions : actions.filter { $0.title.lowercased().contains(needle) }
-        let threads = threadCandidates.lazy
-            .filter { needle.isEmpty || $0.searchTitle.contains(needle) }
-            .prefix(needle.isEmpty ? 6 : 10)
-            .map { candidate in
+        let maxTotalRows = 12
+        if needle.isEmpty {
+            let threads = threadCandidates.prefix(6).map { candidate in
                 let thread = candidate.thread
-                return Item(id: thread.id.uuidString, title: thread.displayTitle, subtitle: model.project(thread.projectID)?.name ?? (thread.affiliation == .standalone ? Chrome.localized("Task") : nil), symbol: "bubble.left") {
+                return Item(
+                    id: thread.id.uuidString,
+                    title: thread.displayTitle,
+                    subtitle: model.project(thread.projectID)?.name ?? (thread.affiliation == .standalone ? Chrome.localized("Task") : nil),
+                    symbol: "bubble.left"
+                ) {
                     WindowManager.shared.hideSettings()
                     model.openThread(thread.id)
                 }
             }
-        let projects: [Item] = needle.isEmpty ? [] : projectCandidates
+            return Array((Array(threads) + actions).prefix(maxTotalRows))
+        }
+
+        let effectiveActiveSearch = searchResultsQuery == queryText ? activeSearch : .empty
+        let effectiveArchivedSearch = searchResultsQuery == queryText ? archivedSearch : .empty
+
+        let matchingActions = actions.filter { $0.title.lowercased().contains(needle) }
+        let projects: [Item] = projectCandidates
             .filter { $0.searchName.contains(needle) }
-            .prefix(12)
+            .prefix(maxTotalRows)
             .map { candidate in
                 let project = candidate.project
                 return Item(id: project.id.uuidString, title: String(format: Chrome.localized("New thread in %@"), project.name), subtitle: project.path, icon: project.icon, symbol: "folder") {
@@ -245,8 +362,133 @@ struct CommandPalette: View {
                     model.newThread(in: project)
                 }
             }
-        let ordered = needle.isEmpty ? Array(threads) + matchingActions : matchingActions + Array(threads) + projects
-        return Array(ordered.prefix(12))
+
+        let titleMatchedActive = threadCandidates.filter { $0.searchTitle.contains(needle) }
+        var seenActiveIDs = Set(titleMatchedActive.map { $0.thread.id })
+        var activeThreadItems: [Item] = titleMatchedActive.map { candidate in
+            let thread = candidate.thread
+            return Item(
+                id: thread.id.uuidString,
+                title: thread.displayTitle,
+                subtitle: model.project(thread.projectID)?.name ?? (thread.affiliation == .standalone ? Chrome.localized("Task") : nil),
+                symbol: "bubble.left"
+            ) {
+                WindowManager.shared.hideSettings()
+                model.openThread(thread.id)
+            }
+        }
+        for id in effectiveActiveSearch.orderedIDs {
+            guard seenActiveIDs.insert(id).inserted, let thread = activeCandidatesByID[id] else { continue }
+            let projectName = model.project(thread.projectID)?.name
+            let subtitle: String?
+            if let snippet = effectiveActiveSearch.snippets[thread.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !snippet.isEmpty {
+                subtitle = projectName.map { "\($0) · \(snippet)" } ?? snippet
+            } else {
+                subtitle = projectName ?? (thread.affiliation == .standalone ? Chrome.localized("Task") : nil)
+            }
+            activeThreadItems.append(Item(
+                id: thread.id.uuidString,
+                title: thread.displayTitle,
+                subtitle: subtitle,
+                symbol: "bubble.left"
+            ) {
+                WindowManager.shared.hideSettings()
+                model.openThread(thread.id)
+            })
+        }
+        let activeThreadLimit = projects.isEmpty ? maxTotalRows : 10
+        if activeThreadItems.count > activeThreadLimit {
+            activeThreadItems = Array(activeThreadItems.prefix(activeThreadLimit))
+        }
+
+        let primaryItems = matchingActions + activeThreadItems + projects
+
+        let titleMatchedArchived = archivedCandidates.filter { $0.searchTitle.contains(needle) }.map { $0.thread }
+        var seenArchivedIDs = Set(titleMatchedArchived.map(\.id))
+        var matchedArchivedThreads = titleMatchedArchived
+        for id in effectiveArchivedSearch.orderedIDs {
+            guard seenArchivedIDs.insert(id).inserted, let thread = archivedCandidatesByID[id] else { continue }
+            matchedArchivedThreads.append(thread)
+        }
+
+        let archiveFilter = ArchiveFilter(query: queryText)
+        var allMatchedArchivedIDs = Set(effectiveArchivedSearch.orderedIDs)
+        allMatchedArchivedIDs.formUnion(seenArchivedIDs)
+        for thread in allArchivedThreads where archiveFilter.matchesSearch(thread) {
+            allMatchedArchivedIDs.insert(thread.id)
+        }
+        let totalArchivedMatches = allMatchedArchivedIDs.count
+
+        let maxDirectArchived = 3
+        let maxArchivedAreaWhenCrowded = 3
+        let candidateDirectCount = min(matchedArchivedThreads.count, maxDirectArchived)
+        let desiredArchivedRows: Int
+        if totalArchivedMatches == 0 {
+            desiredArchivedRows = 0
+        } else if totalArchivedMatches > candidateDirectCount {
+            desiredArchivedRows = candidateDirectCount + 1
+        } else {
+            desiredArchivedRows = candidateDirectCount
+        }
+
+        let archivedBudget: Int
+        if primaryItems.count + desiredArchivedRows <= maxTotalRows {
+            archivedBudget = desiredArchivedRows
+        } else {
+            archivedBudget = min(desiredArchivedRows, maxArchivedAreaWhenCrowded)
+        }
+        let shownPrimary = Array(primaryItems.prefix(maxTotalRows - archivedBudget))
+        let remainingForArchived = maxTotalRows - shownPrimary.count
+
+        let shownArchivedThreads: [ChatThread]
+        let needsFoldRow: Bool
+        if totalArchivedMatches == 0 || remainingForArchived == 0 {
+            shownArchivedThreads = []
+            needsFoldRow = false
+        } else if totalArchivedMatches <= min(matchedArchivedThreads.count, min(maxDirectArchived, remainingForArchived)) {
+            shownArchivedThreads = Array(matchedArchivedThreads.prefix(totalArchivedMatches))
+            needsFoldRow = false
+        } else {
+            let directLimit = min(maxDirectArchived, max(0, remainingForArchived - 1))
+            shownArchivedThreads = Array(matchedArchivedThreads.prefix(directLimit))
+            needsFoldRow = totalArchivedMatches > shownArchivedThreads.count
+        }
+
+        let archivedLabel = Chrome.localized("Archived")
+        let archivedItems = shownArchivedThreads.map { thread in
+            let subtitle: String
+            if let snippet = effectiveArchivedSearch.snippets[thread.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !snippet.isEmpty {
+                subtitle = "\(archivedLabel) · \(snippet)"
+            } else if let projectName = model.project(thread.projectID)?.name {
+                subtitle = "\(archivedLabel) · \(projectName)"
+            } else {
+                subtitle = archivedLabel
+            }
+            return Item(
+                id: thread.id.uuidString,
+                title: thread.displayTitle,
+                subtitle: subtitle,
+                symbol: "archivebox"
+            ) {
+                WindowManager.shared.hideSettings()
+                model.unarchive(thread.id)
+                model.openThread(thread.id)
+            }
+        }
+
+        var finalItems = shownPrimary + archivedItems
+        if needsFoldRow {
+            finalItems.append(Item(
+                id: "show-all-archived-matches",
+                title: String(format: Chrome.localized("Show all %lld archived matches"), Int64(totalArchivedMatches)),
+                symbol: "archivebox"
+            ) {
+                SettingsNavigation.shared.openArchivedChatsSearch(query: queryText)
+            })
+        }
+        return finalItems
     }
 
     private func run(_ items: [Item]) {

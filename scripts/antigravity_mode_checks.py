@@ -12,20 +12,24 @@ loudly if markers drift or stream-json mode probes return, and the extracted
 launch-argument and mode-mapping blocks are compiled and executed against every
 `(RuntimeMode, InteractionMode)` combination.
 """
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('TIVANO_CHECK_ROOT') or Path(__file__).resolve().parents[1]).resolve()
 ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
+ACP_AGY = ROOT / 'Tivano/Services/Providers/ACPSession+Antigravity.swift'
+ACP_CAP = ROOT / 'Tivano/Services/Providers/ACPCapabilities.swift'
 SESSION = ROOT / 'Tivano/Services/Providers/AntigravitySession.swift'
 
-LAUNCH_MARKER = 'private func launchArguments(logFileURL: URL?) -> [String]'
-AGY_LAUNCH_MARKER = 'private func antigravityLaunchArguments(logFileURL: URL?) -> [String]'
-START_MARKER = 'private func start(applyingSelection: Bool) async throws -> String'
-UPDATE_SELECTION_MARKER = 'private func updateSelection('
-AGY_SELECTION_MARKER = 'private func updateAntigravitySelection('
+LAUNCH_SIG = 'launchArguments(logFileURL: URL?) -> [String]'
+AGY_LAUNCH_SIG = 'antigravityLaunchArguments(logFileURL: URL?) -> [String]'
+START_SIG = 'start(applyingSelection: Bool) async throws -> String'
+UPDATE_SELECTION_SIG = 'updateSelection('
+AGY_SELECTION_SIG = 'updateAntigravitySelection('
 
 SWIFT_TEMPLATE = r'''import Foundation
 
@@ -141,26 +145,26 @@ def source(path):
     return path.read_text(encoding='utf-8')
 
 
+def label_for(path):
+    return str(path.relative_to(ROOT)) if isinstance(path, Path) else str(path)
+
+
 def between(text, start, end, path=ACP):
     for marker in (start, end):
         count = text.count(marker)
         if count != 1:
-            fail(f'{path.relative_to(ROOT)}: marker {marker!r} found {count} times, expected 1')
+            fail(f'{label_for(path)}: marker {marker!r} found {count} times, expected 1')
     start_index = text.index(start)
     end_index = text.index(end)
     if end_index <= start_index:
-        fail(f'{path.relative_to(ROOT)}: marker {end!r} appears before {start!r}')
+        fail(f'{label_for(path)}: marker {end!r} appears before {start!r}')
     return text[start_index:end_index]
 
 
-def extract_block(text, marker, path=ACP):
-    count = text.count(marker)
-    if count != 1:
-        fail(f'{path.relative_to(ROOT)}: marker {marker!r} found {count} times, expected 1')
-    start = text.index(marker)
-    opening = text.find('{', start + len(marker))
+def extract_block_at(text, start, search_from, marker, path=ACP):
+    opening = text.find('{', search_from)
     if opening < 0:
-        fail(f'{path.relative_to(ROOT)}: no opening brace for {marker!r}')
+        fail(f'{label_for(path)}: no opening brace for {marker!r}')
     depth = 0
     in_string = False
     in_line_comment = False
@@ -213,20 +217,42 @@ def extract_block(text, marker, path=ACP):
             if depth == 0:
                 return text[start:index + 1]
         index += 1
-    fail(f'{path.relative_to(ROOT)}: no closing brace for {marker!r}')
+    fail(f'{label_for(path)}: no closing brace for {marker!r}')
+
+
+def extract_block(text, marker, path=ACP):
+    count = text.count(marker)
+    if count != 1:
+        fail(f'{label_for(path)}: marker {marker!r} found {count} times, expected 1')
+    start = text.index(marker)
+    search_from = start + len(marker) - (1 if marker.endswith('{') else 0)
+    return extract_block_at(text, start, search_from, marker, path=path)
+
+
+def extract_func(text, signature, path=ACP, static=False):
+    prefix = r'(?:(?:private|fileprivate|internal)\s+)?' + (r'static\s+' if static else '') + r'func\s+'
+    pattern = re.compile(r'(?m)^[ \t]*' + prefix + re.escape(signature))
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        fail(f'{label_for(path)}: function {signature!r} found {len(matches)} times, expected 1')
+    match = matches[0]
+    search_from = match.end() - (1 if signature.endswith('{') else 0)
+    return extract_block_at(text, match.start(), search_from, signature, path=path)
 
 
 def require(snippet, tokens, label, path=ACP):
     for token in tokens:
         if token not in snippet:
-            fail(f'{path.relative_to(ROOT)}: {label} is missing {token!r}')
+            fail(f'{label_for(path)}: {label} is missing {token!r}')
 
 
 def check_sources():
     acp = source(ACP)
+    acp_agy = source(ACP_AGY) if ACP_AGY.is_file() else ''
+    acp_all = acp + ('\n' + acp_agy if acp_agy else '')
     session = source(SESSION)
 
-    start_fn = extract_block(acp, START_MARKER)
+    start_fn = extract_func(acp, START_SIG, ACP)
     require(
         start_fn,
         [
@@ -238,11 +264,19 @@ def check_sources():
         'start(applyingSelection:)',
     )
 
-    launch_fn = extract_block(acp, LAUNCH_MARKER)
-    launch_branch = between(launch_fn, 'case .antigravity:', 'case .cursor:')
+    launch_fn = extract_func(acp, LAUNCH_SIG, ACP)
+    case_matches = list(re.finditer(r'(?m)^[ \t]*(?:case\b[^:]*:|default\s*:)', launch_fn))
+    launch_branch = None
+    for idx, match in enumerate(case_matches):
+        if match.group(0).strip() == 'case .antigravity:':
+            end = case_matches[idx + 1].start() if idx + 1 < len(case_matches) else launch_fn.rfind('}')
+            launch_branch = launch_fn[match.start():end]
+            break
+    if launch_branch is None:
+        fail(f'{ACP.relative_to(ROOT)}: launchArguments() is missing case .antigravity:')
     if 'antigravityLaunchArguments(logFileURL: logFileURL)' not in launch_branch:
         fail(f'{ACP.relative_to(ROOT)}: launchArguments() .antigravity branch must delegate to antigravityLaunchArguments(logFileURL:)')
-    agy_launch_fn = extract_block(acp, AGY_LAUNCH_MARKER)
+    agy_launch_fn = extract_func(acp_all, AGY_LAUNCH_SIG, 'ACPSession(+Antigravity)')
     require(
         agy_launch_fn,
         [
@@ -255,12 +289,13 @@ def check_sources():
             '"--dangerously-skip-permissions"',
         ],
         'antigravityLaunchArguments()',
+        path='ACPSession(+Antigravity)',
     )
     for forbidden in ('"--settings"', '"--mode"', 'agentMode'):
         if forbidden in agy_launch_fn:
-            fail(f'{ACP.relative_to(ROOT)}: antigravityLaunchArguments must not carry stream-json flag {forbidden!r}')
+            fail(f'antigravityLaunchArguments must not carry stream-json flag {forbidden!r}')
 
-    update_selection_fn = extract_block(acp, UPDATE_SELECTION_MARKER)
+    update_selection_fn = extract_func(acp, UPDATE_SELECTION_SIG, ACP)
     require(
         update_selection_fn,
         [
@@ -270,7 +305,7 @@ def check_sources():
         'updateSelection()',
     )
 
-    agy_selection_fn = extract_block(acp, AGY_SELECTION_MARKER)
+    agy_selection_fn = extract_func(acp_all, AGY_SELECTION_SIG, 'ACPSession(+Antigravity)')
     require(
         agy_selection_fn,
         [
@@ -288,12 +323,14 @@ def check_sources():
             'try checkSelectionActive(generation)',
         ],
         'updateAntigravitySelection()',
+        path='ACPSession(+Antigravity)',
     )
 
     wanted_mode_block = between(
         agy_selection_fn,
         'let wantedMode: String',
         '// A missing mode would leave the turn',
+        path='ACPSession(+Antigravity)',
     )
 
     for removed in ('supportsSettingsFlag', 'AntigravitySettingsFlagCache', 'modeArguments'):

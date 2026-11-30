@@ -25,7 +25,7 @@ actor Gate {
     var isWaitingForLimit = false, hasWorkingHelpers = false
     enum Phase { case idle, running }
     var phase = Phase.idle
-    var externalSubmission: Int?, session: Int?, providerHistoryOperation: Int?, pendingSend: Int?, followUpEdit: Int?, messageEdit: Int?, hydraLanding: Int?, headBudget: Int?
+    var externalSubmission: Int?, session: Int?, providerHistoryOperation: Int?, pendingSend: Int?, followUpEdit: Int?, messageEdit: Int?, hydraLanding: Int?, headBudget: Int?, cueGenerationTask: Int?
     var isReverting = false, isLoadingHistory = false, hydraFlushScheduled = false
     var controlInterrupts: [Int] = [], draft: [Int] = [], approvals: [Int] = [], questions: [Int] = []
     var hydraPendingReports: [Int] = [], hydraBatches: [Int] = [], hydraWaiting: [Int] = [], commandTrees: [Int] = [], foreignCommandBases: [Int] = [], commandSettles: [Int] = []
@@ -119,6 +119,10 @@ swift += r'''
         app.updateTaskSleepPrevention()
         precondition(app.hasActiveTurns && !app.activeWorkIsLimitWait)
         runtime.hydraReviewRunning = nil
+        precondition(runtime.holdsOnlyPersistedState)
+        runtime.cueGenerationTask = 1
+        precondition(!runtime.holdsOnlyPersistedState)
+        runtime.cueGenerationTask = nil
         precondition(runtime.holdsOnlyPersistedState)
         runtime.isWaitingForLimit = false
         app.updateTaskSleepPrevention()

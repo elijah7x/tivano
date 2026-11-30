@@ -8,7 +8,7 @@ enum MCPKeychain {
     }
 
     static func value(server: String, field: String) -> String? {
-        guard !CaptureRun.isEnabled else { return nil }
+        guard !CaptureRun.isIsolated else { return nil }
         return APIKeychain.read(account(server: server, field: field))
     }
 

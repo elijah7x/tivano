@@ -105,7 +105,7 @@ struct ModelsSettingsPage: View {
                     ChromeCard {
                         TextGenerationModelRows()
                     }
-                    Text("Used for thread titles, composer predictions, commit messages and other background work.")
+                    Text("Used for thread titles, thread cues, composer predictions, commit messages and other background work.")
                         .font(.ui(.subheadline))
                         .foregroundStyle(Chrome.secondaryText)
                         .padding(.horizontal, 4)

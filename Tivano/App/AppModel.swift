@@ -203,6 +203,10 @@ final class AppModel {
                 }
             }
             if oldValue != selectedThreadID {
+                SidebarCuePeekController.shared.interruptAndHide()
+                if let oldValue {
+                    existingRuntime(for: oldValue)?.flushPendingThreadCueDebounce()
+                }
                 scheduleIdleSessionStop(leaving: oldValue)
                 if let id = selectedThreadID {
                     Task { @MainActor [weak self] in self?.warmNeighbors(of: id) }
@@ -236,7 +240,10 @@ final class AppModel {
     private(set) var activeWorkIsLimitWait = false
 
     @ObservationIgnored private let taskSleepPrevention = TaskSleepPrevention()
-    @ObservationIgnored private var runtimes: [UUID: ThreadRuntime] = [:]
+    @ObservationIgnored private(set) var runtimes: [UUID: ThreadRuntime] = [:]
+    var cueSnapshots: [UUID: ThreadCueSnapshot] = [:]
+    @ObservationIgnored var cueWarmTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored let cueGate = CueGenerationGate()
     /// Composer drafts and queued prompts live only in memory: a relaunch would lose them.
     var hasUnsentInput: Bool {
         runtimes.values.contains { !$0.draft.isEmpty || !$0.followUps.isEmpty || $0.hasPendingSendForUpdate }
@@ -300,7 +307,11 @@ final class AppModel {
             guard let self, !self.settings.hydraAutoOpensPanels else { return }
             self.hideFloatingSubagentPanels()
         }
+        settings.onThreadCuesChanged = { [weak self] enabled in
+            if !enabled { self?.cancelAllThreadCueTasks() }
+        }
         observeHydraEnabled()
+        observeThreadCuesEnabled()
         MemoryPressureMonitor.start()
         memoryPressureObserver = NotificationCenter.default.addObserver(
             forName: .memoryPressure, object: nil, queue: .main
@@ -591,20 +602,28 @@ final class AppModel {
         }
         var library: Library
         var didRecoverLibrary = false
-        switch await load.value {
+        let loadResult = await load.value
+        switch loadResult {
         case .loaded(let loaded): library = loaded
-        case .recovered(let recovered, let skipped, let quarantine, let backup, let fromPrevious):
+        case .recovered(let recovered, let skipped, _, _, let fromPrevious, _, _):
             library = recovered
             didRecoverLibrary = true
-            let message: String
+            let backups = loadResult.recoveryBackups
+            let quarantines = loadResult.recoveryQuarantines
+            let backupPaths = backups.map(\.path).joined(separator: ", ")
+            let quarantinePaths = (quarantines.isEmpty ? backups : quarantines).map(\.path).joined(separator: ", ")
+            var parts: [String] = []
             if fromPrevious {
-                message = String(format: Chrome.localized("Tivano's library file was damaged, so it loaded the copy saved at the last launch. Chats created since then may be missing from the sidebar; their documents are still on disk. The damaged file is kept at %@."), backup.path)
-            } else if skipped == 0, quarantine != nil {
-                message = String(format: Chrome.localized("Tivano repaired damaged workspace records and kept all chats. Affected workspaces cannot run. The original file is kept at %@ and the damaged records at %@."), backup.path, quarantine?.path ?? backup.path)
-            } else {
-                message = String(format: Chrome.localized("Tivano couldn't read %lld items in its library and loaded the rest. The original file is kept at %@ and the unreadable items at %@."), Int64(skipped), backup.path, quarantine?.path ?? backup.path)
+                parts.append(String(format: Chrome.localized("Tivano's library file was damaged, so it loaded the copy saved at the last launch. Chats created since then may be missing from the sidebar; their documents are still on disk. The damaged file is kept at %@."), backupPaths))
             }
-            alert = AppAlert(title: "Some of your library was repaired", message: message)
+            if !fromPrevious || skipped > 0 || !quarantines.isEmpty {
+                if skipped == 0, !quarantines.isEmpty {
+                    parts.append(String(format: Chrome.localized("Tivano repaired damaged workspace records and kept all chats. Affected workspaces cannot run. The original file is kept at %@ and the damaged records at %@."), backupPaths, quarantinePaths))
+                } else {
+                    parts.append(String(format: Chrome.localized("Tivano couldn't read %lld items in its library and loaded the rest. The original file is kept at %@ and the unreadable items at %@."), Int64(skipped), backupPaths, quarantinePaths))
+                }
+            }
+            alert = AppAlert(title: "Some of your library was repaired", message: parts.joined(separator: "\n\n"))
         case .failed(let error):
             library = Library()
             libraryWritesBlocked = true
@@ -657,7 +676,9 @@ final class AppModel {
         // instead of recovering, alerting and quarantining the same damage again.
         let libraryChanged = didMutateLibraryThreads || !addedThreads.isEmpty || !addedProjects.isEmpty
             || threadsRevision != threadsRevisionAtLoad || projectsRevision != projectsRevisionAtLoad
-        if didRecoverLibrary || permissionsLowered || libraryChanged { scheduleSave() }
+        let partitionNeedsSync = !CaptureRun.isEnabled && !libraryWritesBlocked
+            && LibraryPartitionStore.shared.needsLaunchSync(for: Storage.root)
+        if didRecoverLibrary || permissionsLowered || libraryChanged || partitionNeedsSync { scheduleSave() }
         // Capture seeds retain their staged statuses and never start account or merge services.
         if CaptureRun.isEnabled { return }
         if restoreSelectionAfterLoad { openThreadOnLaunch() }
@@ -968,6 +989,11 @@ final class AppModel {
     private func handleMemoryPressure(critical: Bool) {
         for thread in threadStorage {
             DocumentPrefetch.shared.forget(thread.id)
+        }
+        if let selectedThreadID, let activeSnapshot = cueSnapshots[selectedThreadID] {
+            cueSnapshots = [selectedThreadID: activeSnapshot]
+        } else {
+            cueSnapshots.removeAll()
         }
         localControl.handleMemoryPressure(critical: critical)
         releaseExcessIdleRuntimes(keeping: critical ? 2 : 4)
@@ -2020,7 +2046,9 @@ final class AppModel {
                     $0.controlWorkspace?.failure = ControlFailure(code: .workspaceFailed, detail: "archived_during_preparation")
                 }
             }
+            existingRuntime(for: threadID)?.cancelPendingThreadCue()
             existingRuntime(for: threadID)?.stopSession()
+            clearThreadCueSnapshot(threadID)
             autoContinue.dismiss(threadID)
             releaseHydraCopy(of: threadID)
         }
@@ -2362,6 +2390,7 @@ final class AppModel {
         hydraHeadRetries[thread.id] = nil
         runtimeLastAccess[thread.id] = nil
         idleSessionStops.removeValue(forKey: thread.id)?.cancel()
+        clearThreadCueSnapshot(thread.id)
         autoContinue.dismiss(thread.id)
         runtimes[thread.id]?.cancelPersistence()
         runtimes[thread.id]?.failExternalControl(ControlFailure(code: .notFound))
@@ -2775,6 +2804,14 @@ final class AppModel {
         let isHead = thread(id)?.isHydraHead == true
         autoContinue.turnFinished(id, turnID: turnID, status: status, continues: continues, userStopped: userStopped)
         let runtime = existingRuntime(for: id)
+        if let runtime, !runtime.isLoadingHistory, thread(id)?.isHelper != true {
+            noteThreadCueSnapshot(
+                id,
+                cue: runtime.validThreadCue,
+                finishedTurnCount: runtime.finishedTurnCountForCue,
+                lastTurnStatus: status != .completed ? status : (runtime.turns.last?.status ?? status)
+            )
+        }
         let stillWorking = continues || runtime?.isWaitingForLimit == true || runtime?.isRunning == true
             || runtime?.isHydraMerging == true || runtime?.hasWorkingHelpers == true
             || !(runtime?.backgroundTasks.isEmpty ?? true)
@@ -2800,6 +2837,9 @@ final class AppModel {
             return
         }
         guard !stillWorking, !userStopped else { return }
+        if status == .completed && openHydraJob(of: id) == nil {
+            existingRuntime(for: id)?.scheduleThreadCueIfDue(immediately: !isVisible)
+        }
         let chimed = settings.chimeWhenFinished && status != .interrupted
         if chimed { FinishChime.play() }
         guard !isVisible, let thread = thread(id) else { return }
@@ -3120,7 +3160,7 @@ final class AppModel {
     private func saveLibrary() {
         guard isLibraryLoaded, persistenceEnabled, !libraryWritesBlocked else { return }
         lastLibrarySave = .now
-        DiskWriter.shared.encodeAndWrite(currentLibrary(), to: Storage.libraryURL) { [weak self] success in
+        LibraryPartitionStore.shared.encodeAndWrite(currentLibrary(), root: Storage.root) { [weak self] success in
             Task { @MainActor [weak self] in
                 guard let self, self.persistenceEnabled else { return }
                 if success { self.librarySaveFailureShown = false }
@@ -3140,7 +3180,7 @@ final class AppModel {
         guard isLibraryLoaded, duringShutdown || persistenceEnabled, !libraryWritesBlocked else { return false }
         saveTask?.cancel()
         saveTask = nil
-        guard DiskWriter.shared.writeSynchronously(library, to: Storage.libraryURL) else {
+        guard LibraryPartitionStore.shared.writeSynchronously(library, root: Storage.root) else {
             if !silently { showLibrarySaveFailure() }
             scheduleSave()
             return false
@@ -3155,7 +3195,7 @@ final class AppModel {
         saveTask?.cancel()
         saveTask = nil
         do {
-            try await DiskWriter.shared.writeOrThrow(library, to: Storage.libraryURL)
+            try await LibraryPartitionStore.shared.writeOrThrow(library, root: Storage.root)
         } catch {
             showLibrarySaveFailure()
             scheduleSave()
@@ -3175,7 +3215,7 @@ final class AppModel {
         var library = Library()
         library.projects = projects
         library.threads = threads
-        try await DiskWriter.shared.writeOrThrow(library, to: Storage.libraryURL)
+        try await LibraryPartitionStore.shared.writeOrThrow(library, root: Storage.root)
         lastLibrarySave = .now
     }
 

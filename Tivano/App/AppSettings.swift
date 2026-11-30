@@ -179,6 +179,7 @@ final class AppSettings {
         static let alphaEnabled = "alphaEnabled"
         static let alphaVoiceEnabled = "alphaVoiceEnabled"
         static let promptPredictionsEnabled = "promptPredictionsEnabled"
+        static let threadCuesEnabled = "threadCuesEnabled"
         static let alphaChimeraEnabled = "alphaChimeraEnabled"
         static let chimeraLeftAlpha = "chimeraLeftAlpha"
         static let externalControlEnabled = "externalControlEnabled"
@@ -247,12 +248,14 @@ final class AppSettings {
         static let hydraTempersHeadEffort = "hydraTempersHeadEffort"
         static let hydraMaxHeads = "hydraMaxHeads"
         static let chimeraPresets = "chimeraPresets"
+        static let chimeraCatalogVersion = "chimeraCatalogVersion"
         static let chimeraAutoDispatch = "chimeraAutoDispatch"
         static let hydraPairs = "hydraPairs"
         static let hasSeenHydraIntro = "hasSeenHydraIntro"
     }
 
     static let modelListLimit = 30
+    static let currentChimeraCatalogVersion = 2
 
     @ObservationIgnored private let defaults = CaptureRun.defaults ?? .standard
 
@@ -301,6 +304,7 @@ final class AppSettings {
     @ObservationIgnored var onExternalControlChanged: (() -> Void)?
     @ObservationIgnored var onKeychainLoaded: (() -> Void)?
     @ObservationIgnored var onHydraAutoOpensPanelsChanged: (() -> Void)?
+    @ObservationIgnored var onThreadCuesChanged: ((Bool) -> Void)?
 
     var taskSleepMode: TaskSleepMode {
         didSet {
@@ -432,6 +436,15 @@ final class AppSettings {
     }
 
     var isPromptPredictionsEnabled: Bool { promptPredictionsEnabled && textGeneration != .off }
+
+    var threadCuesEnabled: Bool {
+        didSet {
+            defaults.set(threadCuesEnabled, forKey: Key.threadCuesEnabled)
+            onThreadCuesChanged?(threadCuesEnabled)
+        }
+    }
+
+    var isThreadCuesEnabled: Bool { threadCuesEnabled && textGeneration != .off }
 
     /// Dedicated, default-false permission. Installing the command never changes it.
     var externalControlEnabled: Bool {
@@ -1131,6 +1144,7 @@ final class AppSettings {
             voiceEnabled = defaults.bool(forKey: Key.voiceEnabled)
         }
         promptPredictionsEnabled = defaults.object(forKey: Key.promptPredictionsEnabled) as? Bool ?? true
+        threadCuesEnabled = defaults.object(forKey: Key.threadCuesEnabled) as? Bool ?? false
         // Chimera used to need Alpha too; keep what was in effect when leaving Labs.
         var storedChimera = defaults.bool(forKey: Key.alphaChimeraEnabled)
         if !defaults.bool(forKey: Key.chimeraLeftAlpha) {
@@ -1288,13 +1302,22 @@ final class AppSettings {
         hydraAutoOpensPanels = defaults.object(forKey: Key.hydraAutoOpensPanels) as? Bool ?? true
         hydraTempersHeadEffort = defaults.object(forKey: Key.hydraTempersHeadEffort) as? Bool ?? true
         var loadedPresets = Self.load([Lenient<ChimeraPreset>].self, forKey: Key.chimeraPresets)?.compactMap(\.value) ?? []
-        let presentBuiltins = Set(loadedPresets.compactMap(\.builtin))
-        let missingBuiltins = ChimeraBuiltin.allCases.filter { !presentBuiltins.contains($0) }
-        if !missingBuiltins.isEmpty {
-            loadedPresets.append(contentsOf: missingBuiltins.map(ChimeraPreset.init(builtin:)))
+        let storedCatalogVersion = defaults.integer(forKey: Key.chimeraCatalogVersion)
+        let needsCatalogMigration = storedCatalogVersion < Self.currentChimeraCatalogVersion
+            || defaults.object(forKey: Key.chimeraPresets) == nil
+        if needsCatalogMigration {
+            let presentBuiltins = Set(loadedPresets.compactMap(\.builtin))
+            let missingCore = ChimeraBuiltin.defaultCoreCases.filter { !presentBuiltins.contains($0) }
+            if !missingCore.isEmpty {
+                loadedPresets.append(contentsOf: missingCore.map(ChimeraPreset.init(builtin:)))
+            }
+            loadedPresets = ChimeraPreset.ordered(loadedPresets)
             if let data = try? JSONEncoder().encode(loadedPresets) {
                 defaults.set(data, forKey: Key.chimeraPresets)
             }
+            defaults.set(Self.currentChimeraCatalogVersion, forKey: Key.chimeraCatalogVersion)
+        } else {
+            loadedPresets = ChimeraPreset.ordered(loadedPresets)
         }
         chimeraPresets = loadedPresets
         hydraPairs = Self.load([Lenient<HydraPair>].self, forKey: Key.hydraPairs)?.compactMap(\.value) ?? []
@@ -1363,6 +1386,17 @@ final class AppSettings {
         reordered.insert(moved, at: dest)
         chimeraPresets = reordered
         return true
+    }
+
+    func addLibraryChimeraRole(_ builtin: ChimeraBuiltin, pick: ChimeraPick? = nil) {
+        guard !chimeraPresets.contains(where: { $0.builtin == builtin }) else { return }
+        var updated = chimeraPresets
+        updated.append(ChimeraPreset(specialty: "", pick: pick, builtin: builtin, enabled: true))
+        chimeraPresets = ChimeraPreset.ordered(updated)
+    }
+
+    func removeChimeraPreset(_ id: UUID) {
+        chimeraPresets.removeAll { $0.id == id }
     }
 
     func hydraPair(_ id: UUID?) -> HydraPair? {

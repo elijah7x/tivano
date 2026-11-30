@@ -217,6 +217,14 @@ private enum CLI {
                 value = .bool(values[2] == "true")
             }
             return .settingsSet(ControlSettingsWrite(ticket: ticket, key: key, value: value))
+        #if DEBUG
+        case "replay-putback":
+            let threadID = try id()
+            guard let text = args.take("--text"), text.utf8.count <= LocalControl.maxText else {
+                throw ControlFailure(code: .invalidRequest)
+            }
+            return .replayPutBack(ControlReplayPutBack(ticket: ticket, threadID: threadID, text: text))
+        #endif
         default: throw ControlFailure(code: .invalidRequest)
         }
     }

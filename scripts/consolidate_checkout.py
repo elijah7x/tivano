@@ -417,7 +417,11 @@ def restore_worktree_metadata(root, expected, *, create_directories=False, resto
 
 def library_paths(plan):
     support = Path(plan["home"]) / "Library/Application Support"
-    return [support / edition / "library.json" for edition in ("Tivano", "Tivano Dev", "Tivano Preview")]
+    paths = []
+    for edition in ("Tivano", "Tivano Dev", "Tivano Preview"):
+        paths.append(support / edition / "library.json")
+        paths.append(support / edition / "library-cold.json")
+    return paths
 
 
 def mapped(value, plan):
@@ -439,11 +443,18 @@ def staged_libraries(plan):
             staged.append({"path": str(path), "exists": False})
             continue
         original = read_json(path)
-        require(isinstance(original, dict) and isinstance(original.get("projects"), list) and
-                isinstance(original.get("threads"), list), f"Unrecognized library schema: {path}")
+        is_cold = path.name == "library-cold.json"
+        if is_cold:
+            require(isinstance(original, dict) and isinstance(original.get("threads"), list),
+                    f"Unrecognized library schema: {path}")
+            collections = ("threads",)
+        else:
+            require(isinstance(original, dict) and isinstance(original.get("projects"), list) and
+                    isinstance(original.get("threads"), list), f"Unrecognized library schema: {path}")
+            collections = ("projects", "threads")
         updated = copy.deepcopy(original)
         allowed = set()
-        for collection in ("projects", "threads"):
+        for collection in collections:
             for index, item in enumerate(updated[collection]):
                 require(isinstance(item, dict), f"Invalid library record: {path}")
                 key = "path" if collection == "projects" else "worktreePath"
@@ -531,7 +542,9 @@ def backup(plan, libraries):
         atomic_json(state / "backup-manifest.json", {"version": 1, "entries": manifest})
     for item in libraries:
         if item["exists"]:
-            staged = state / ("staged-" + Path(item["path"]).parent.name + ".json")
+            item_path = Path(item["path"])
+            suffix = "-cold.json" if item_path.name == "library-cold.json" else ".json"
+            staged = state / ("staged-" + item_path.parent.name + suffix)
             atomic_bytes(staged, item["payload"], item["mode"])
             require(hashlib.sha256(staged.read_bytes()).hexdigest() == item["after"], "Staged JSON changed")
             item["staged"] = str(staged)

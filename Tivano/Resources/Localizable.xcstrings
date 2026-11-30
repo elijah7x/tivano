@@ -21813,37 +21813,37 @@
         }
       }
     },
-    "Claude chats use %@; other chats use %@ at low effort. For thread titles, commit messages and composer predictions." : {
+    "Claude chats use %@; other chats use %@ at low effort. For thread titles, thread cues, commit messages and composer predictions." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les discussions Claude utilisent %1$@ ; les autres utilisent %2$@ (intensité faible). Pour les titres de conversation, messages de commit et suggestions de saisie."
+            "value" : "Les discussions Claude utilisent %1$@ ; les autres utilisent %2$@ (intensité faible). Pour les titres et repères de conversation, messages de commit et suggestions de saisie."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude チャットでは %1$@、その他のチャットでは %2$@（低推論レベル）を使用します。スレッドのタイトル、コミットメッセージ、入力欄の予測に使われます。"
+            "value" : "Claude チャットでは %1$@、その他のチャットでは %2$@（低推論レベル）を使用します。スレッドのタイトル、スレッドの文脈、コミットメッセージ、入力欄の予測に使われます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude 대화: %1$@, 다른 대화: %2$@ (낮은 추론 강도). 스레드 제목, 커밋 메시지 및 입력창 예측에 사용됩니다."
+            "value" : "Claude 대화: %1$@, 다른 대화: %2$@ (낮은 추론 강도). 스레드 제목, 스레드 맥락, 커밋 메시지 및 입력창 예측에 사용됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude 对话用 %1$@，其他对话用 %2$@（低推理强度）。用于对话标题、提交信息和输入框预测。"
+            "value" : "Claude 对话用 %1$@，其他对话用 %2$@（低推理强度）。用于对话标题、会话脉络、提交信息和输入框预测。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude 對話使用 %1$@；其他對話使用 %2$@（低推理強度）。用於對話標題、提交訊息與輸入框預測。"
+            "value" : "Claude 對話使用 %1$@；其他對話使用 %2$@（低推理強度）。用於對話標題、對話脈絡、提交訊息與輸入框預測。"
           }
         }
       }
@@ -30033,6 +30033,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "建立檔案"
+          }
+        }
+      }
+    },
+    "Create here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此创建"
           }
         }
       }
@@ -55942,37 +55953,37 @@
         }
       }
     },
-    "No thread titles, commit messages or composer predictions are generated." : {
+    "No thread titles, thread cues, commit messages or composer predictions are generated." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucun titre de conversation, message de commit ou suggestion de saisie n’est généré."
+            "value" : "Aucun titre ou repère de conversation, message de commit ou suggestion de saisie n’est généré."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スレッドタイトル、コミットメッセージ、入力欄の予測は生成されません。"
+            "value" : "スレッドタイトル、スレッドの文脈、コミットメッセージ、入力欄の予測は生成されません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "스레드 제목, 커밋 메시지, 입력창 예측을 생성하지 않습니다."
+            "value" : "스레드 제목, 스레드 맥락, 커밋 메시지, 입력창 예측을 생성하지 않습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不生成对话标题、提交信息和输入框预测。"
+            "value" : "不生成对话标题、会话脉络、提交信息和输入框预测。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不會產生對話標題、提交訊息或輸入框預測。"
+            "value" : "不會產生對話標題、對話脈絡、提交訊息或輸入框預測。"
           }
         }
       }
@@ -73949,6 +73960,41 @@
         }
       }
     },
+    "Show all %lld archived matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les %lld résultats archivés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一致するアーカイブ済みチャット %lld 件をすべて表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일치하는 보관된 대화 %lld개 모두 보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示全部 %lld 个已归档匹配结果"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示全部 %lld 個已封存符合項目"
+          }
+        }
+      }
+    },
     "Show all %lld lines" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -80645,6 +80691,17 @@
         }
       }
     },
+    "Switch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换"
+          }
+        }
+      }
+    },
     "Switch Hydra on to set up its heads." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -80816,6 +80873,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前回合結束後再切換供應商"
+          }
+        }
+      }
+    },
+    "Switch the project folder?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换项目文件夹的分支？"
           }
         }
       }
@@ -89498,6 +89566,28 @@
         }
       }
     },
+    "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此对话直接在项目文件夹中运行。在此创建分支会让项目文件夹切到新分支；改用 worktree 可保持项目文件夹留在当前分支。"
+          }
+        }
+      }
+    },
+    "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此对话直接在项目文件夹中运行。切换分支会让项目文件夹切到另一个分支，之后新建的对话和 worktree 也会从该分支开始。若想在其他分支上工作而不变动项目文件夹，请改用新建 worktree。"
+          }
+        }
+      }
+    },
     "This chat's Claude account is unavailable. Restore the account to continue." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -96988,37 +97078,37 @@
         }
       }
     },
-    "Used for thread titles, composer predictions, commit messages and other background work." : {
+    "Used for thread titles, thread cues, composer predictions, commit messages and other background work." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Utilisé pour les titres de conversation, les suggestions de saisie, les messages de commit et d’autres tâches en arrière-plan."
+            "value" : "Utilisé pour les titres et repères de conversation, les suggestions de saisie, les messages de commit et d’autres tâches en arrière-plan."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スレッドタイトル、入力欄の予測、コミットメッセージなどのバックグラウンド処理に使用されます。"
+            "value" : "スレッドタイトル、スレッドの文脈、入力欄の予測、コミットメッセージなどのバックグラウンド処理に使用されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "스레드 제목, 입력창 예측, 커밋 메시지 및 기타 백그라운드 작업에 사용됩니다."
+            "value" : "스레드 제목, 스레드 맥락, 입력창 예측, 커밋 메시지 및 기타 백그라운드 작업에 사용됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于对话标题、输入框预测、提交信息以及其他后台任务。"
+            "value" : "用于对话标题、会话脉络、输入框预测、提交信息以及其他后台任务。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用於對話標題、輸入框預測、提交訊息及其他背景工作。"
+            "value" : "用於對話標題、對話脈絡、輸入框預測、提交訊息及其他背景工作。"
           }
         }
       }
@@ -101013,37 +101103,37 @@
         }
       }
     },
-    "Writes thread titles, commit messages and composer predictions. Fast, inexpensive models are usually enough." : {
+    "Writes thread titles, thread cues, commit messages and composer predictions. Fast, inexpensive models are usually enough." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rédige les titres de conversation, les messages de commit et les suggestions de saisie. Des modèles rapides et économiques suffisent généralement."
+            "value" : "Rédige les titres et repères de conversation, les messages de commit et les suggestions de saisie. Des modèles rapides et économiques suffisent généralement."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スレッドのタイトル、コミットメッセージ、入力欄の予測を生成します。高速で低コストなモデルで通常は十分です。"
+            "value" : "スレッドのタイトル、スレッドの文脈、コミットメッセージ、入力欄の予測を生成します。高速で低コストなモデルで通常は十分です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "스레드 제목, 커밋 메시지, 입력창 예측을 작성합니다. 빠르고 저렴한 모델이면 보통 충분합니다."
+            "value" : "스레드 제목, 스레드 맥락, 커밋 메시지, 입력창 예측을 작성합니다. 빠르고 저렴한 모델이면 보통 충분합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于生成对话标题、提交信息和输入框预测。快速、便宜的模型通常就够用。"
+            "value" : "用于生成对话标题、会话脉络、提交信息和输入框预测。快速、便宜的模型通常就够用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用於產生對話標題、提交訊息與輸入框預測。快速、經濟的模型通常就已足夠。"
+            "value" : "用於產生對話標題、對話脈絡、提交訊息與輸入框預測。快速、經濟的模型通常就已足夠。"
           }
         }
       }
@@ -110297,6 +110387,1007 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ - 点击打开「变更 · Git」"
+          }
+        }
+      }
+    },
+    "Thread cues" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话脉络"
+          }
+        }
+      }
+    },
+    "Turn on a background model in Settings › Model selection to use thread cues." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“设置 › 模型选择 › 后台模型”中开启模型以使用会话脉络。"
+          }
+        }
+      }
+    },
+    "Shows a brief, objective note of what a thread is doing and where it stands when you hover it in the sidebar or open its header badge." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "悬停左侧会话或点击顶栏微签时，简短客观地展示该对话正在做什么以及当前所处阶段。"
+          }
+        }
+      }
+    },
+    "Cue" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "脉络"
+          }
+        }
+      }
+    },
+    "Thread cue - click to view or refresh" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话脉络 - 点击查看或刷新"
+          }
+        }
+      }
+    },
+    "Goal" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主线"
+          }
+        }
+      }
+    },
+    "Stage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阶段"
+          }
+        }
+      }
+    },
+    "Based on turn %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基于第 %lld 轮"
+          }
+        }
+      }
+    },
+    "Turn %lld · 1 turn behind" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 轮 · 滞后 1 轮"
+          }
+        }
+      }
+    },
+    "Turn %1$lld · %2$lld turns behind" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %1$lld 轮 · 滞后 %2$lld 轮"
+          }
+        }
+      }
+    },
+    "No cue generated for this thread yet." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未为这条对话生成脉络。"
+          }
+        }
+      }
+    },
+    "Generate cue" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成脉络"
+          }
+        }
+      }
+    },
+    "Refresh cue" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新脉络"
+          }
+        }
+      }
+    },
+    "Waiting for your approval" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待你审批操作"
+          }
+        }
+      }
+    },
+    "Waiting for your answer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待你回答问题"
+          }
+        }
+      }
+    },
+    "Sub-agents running (%1$lld/%2$lld finished)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子代理并发运行中（已完成 %1$lld/%2$lld）"
+          }
+        }
+      }
+    },
+    "Independent review in progress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在进行独立审查"
+          }
+        }
+      }
+    },
+    "Merging sub-agent changes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在合并子代理改动"
+          }
+        }
+      }
+    },
+    "Running current turn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在执行当前回合"
+          }
+        }
+      }
+    },
+    "1 background task running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 个后台任务运行中"
+          }
+        }
+      }
+    },
+    "%lld background tasks running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个后台任务运行中"
+          }
+        }
+      }
+    },
+    "Paused for usage limit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "因额度限制暂停等待恢复"
+          }
+        }
+      }
+    },
+    "Latest turn was stopped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新一轮已中断"
+          }
+        }
+      }
+    },
+    "Latest turn stopped with an error" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新一轮异常中止"
+          }
+        }
+      }
+    },
+    "No background model is available. Check Settings › Model selection." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前没有可用的后台模型，请在“设置 › 模型选择”中检查。"
+          }
+        }
+      }
+    },
+    "Couldn't generate a cue right now. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法生成会话脉络，请稍后重试。"
+          }
+        }
+      }
+    },
+    "Light · Explore & organize" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻量 · 探路与整理"
+          }
+        }
+      }
+    },
+    "Standard · Build & verify" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标准 · 实现与验证"
+          }
+        }
+      }
+    },
+    "Deep · Review & solve" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高阶 · 把关与攻坚"
+          }
+        }
+      }
+    },
+    "Light tier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻量级"
+          }
+        }
+      }
+    },
+    "Standard tier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主力级"
+          }
+        }
+      }
+    },
+    "Deep tier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高阶级"
+          }
+        }
+      }
+    },
+    "Fast models save quota on frequent work" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适合极速模型，高频省额度"
+          }
+        }
+      }
+    },
+    "Daily coding and UI workhorse models" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适合日常编码与前端主力模型"
+          }
+        }
+      }
+    },
+    "Top reasoning models for hard problems" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适合高推理模型，好钢用在刀刃上"
+          }
+        }
+      }
+    },
+    "Engineering specialists" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工程专项"
+          }
+        }
+      }
+    },
+    "Multimodal & creative" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多模态与创意"
+          }
+        }
+      }
+    },
+    "Product & strategy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "产品与策略"
+          }
+        }
+      }
+    },
+    "Tester" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试"
+          }
+        }
+      }
+    },
+    "Solver" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "攻坚"
+          }
+        }
+      }
+    },
+    "SecOps" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全运维"
+          }
+        }
+      }
+    },
+    "Data & SQL" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数据与 SQL"
+          }
+        }
+      }
+    },
+    "Performance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "性能优化"
+          }
+        }
+      }
+    },
+    "Migration" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨端迁移"
+          }
+        }
+      }
+    },
+    "3D & Graphics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建模与图形"
+          }
+        }
+      }
+    },
+    "Localization" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多语本地化"
+          }
+        }
+      }
+    },
+    "Product" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "产品策划"
+          }
+        }
+      }
+    },
+    "Red Team" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "方案红队"
+          }
+        }
+      }
+    },
+    "You write regression checks, edge-case tests and mock fixtures. Add or update verification code only; leave production logic untouched." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责编写回归检查脚本、边界用例与模拟数据。只新增或更新验证代码，不改业务主逻辑。"
+          }
+        }
+      }
+    },
+    "You tackle ambiguous root-cause bugs, concurrency or performance bottlenecks, and cross-module architecture decisions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责根因不明的疑难排障、并发或性能瓶颈定位，以及跨模块架构方案收口。"
+          }
+        }
+      }
+    },
+    "You handle network diagnostics, SSH or container deployment scripts, and security or permission audits. Redact local secrets first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责网络连通性排障、SSH 或容器部署脚本，以及安全与权限核查。敏感信息先本机脱敏。"
+          }
+        }
+      }
+    },
+    "You write and optimize SQL queries, data migration or cleaning scripts, and metrics checks. Inspect sample data read-only before mutating." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责编写和优化 SQL 查询、数据迁移清洗脚本与统计口径核验。动数据前先只读探查样本。"
+          }
+        }
+      }
+    },
+    "You profile latency, memory and rendering bottlenecks. Measure baselines first and make minimal optimizations without visual or behavioral regression." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责耗时剖析、内存与渲染瓶颈定位。先量化基线指标，再做不伤外观和语义的最小优化。"
+          }
+        }
+      }
+    },
+    "You port features across platforms or perform structured batch API upgrades, matching behavior and edge cases against the source implementation." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你对照源端已有实现做跨平台移植或批量接口升级，逐项对齐行为与边界情况。"
+          }
+        }
+      }
+    },
+    "You build 3D scene scripts, shaders, vector graphics and media rendering pipelines." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责 3D 场景脚本、着色器、矢量图形与媒体渲染管线。"
+          }
+        }
+      }
+    },
+    "You translate UI strings and check terminology consistency across languages, preserving product names, technical terms and format placeholders." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责多语言词条翻译与术语一致性校对，保留产品名、技术专有名词和格式占位符。"
+          }
+        }
+      }
+    },
+    "You surface unverified assumptions, real user flows, failure states and acceptance boundaries in product specs." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你负责梳理产品文档中未验证的假设、真实用户路径、失败状态与验收边界。"
+          }
+        }
+      }
+    },
+    "You stress-test technical designs and migration plans before implementation. Read only; expose fatal assumptions and rollback blind spots." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在动手前对技术选型与迁移方案做压力测试。只读不改，挑出致命前提与回滚盲区。"
+          }
+        }
+      }
+    },
+    "Adaptive roles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自适应角色"
+          }
+        }
+      }
+    },
+    "The lead splits work across specialized roles, running each on its assigned model in parallel." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主代理把任务拆成不同工种，按下方角色班底各自绑定的模型并行执行。"
+          }
+        }
+      }
+    },
+    "Enable adaptive roles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用自适应角色"
+          }
+        }
+      }
+    },
+    "Not sure how to assign models? Let an agent analyze your chats" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不确定怎么配模型？让 AI 分析近期对话帮你配好"
+          }
+        }
+      }
+    },
+    "Summarizes your 30-day task mix and sub-agent run history to match models and suggest custom roles." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "汇总近 30 天任务偏好与子代理运行记录，自动匹配角色模型，并为你补充专属自定义角色。"
+          }
+        }
+      }
+    },
+    "Analyze & configure" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "去对话分析配置"
+          }
+        }
+      }
+    },
+    "Ordered from light to deep tasks · Click any role to view or edit its prompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色按任务难易度从轻到重排列 · 点击任意角色可查看或微调提示词"
+          }
+        }
+      }
+    },
+    "Role library (%lld)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色库（%lld 个可添加）"
+          }
+        }
+      }
+    },
+    "Role library" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色库"
+          }
+        }
+      }
+    },
+    "Custom role" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义角色"
+          }
+        }
+      }
+    },
+    "Custom specialties" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义专长"
+          }
+        }
+      }
+    },
+    "Add roles and prompts for your own workflow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按个人工作流补充专属角色与提示词"
+          }
+        }
+      }
+    },
+    "Return to library" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移回角色库"
+          }
+        }
+      }
+    },
+    "Delete role" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除角色"
+          }
+        }
+      }
+    },
+    "Prompts are tuned for lead routing. Pick a model to add a role to your roster." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示词已针对主代理路由调优，选好模型即可加入你的角色班底。"
+          }
+        }
+      }
+    },
+    "In roster" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在清单中"
+          }
+        }
+      }
+    },
+    "Pick model to add" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选模型添加"
+          }
+        }
+      }
+    },
+    "Add role" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认添加该角色"
+          }
+        }
+      }
+    },
+    "Preparing role recommendations…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在整理角色配置建议…"
+          }
+        }
+      }
+    },
+    "Recommended role setup" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐角色配置方案"
+          }
+        }
+      }
+    },
+    "Selected %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已勾选 %lld 项"
+          }
+        }
+      }
+    },
+    "Core" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内置"
+          }
+        }
+      }
+    },
+    "Updated your adaptive roles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已写入自适应角色清单，新会话立即生效"
+          }
+        }
+      }
+    },
+    "Adjust models or switches before applying" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不会在后台静默改动，点击右侧按钮后写入设置"
+          }
+        }
+      }
+    },
+    "Applied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已应用"
+          }
+        }
+      }
+    },
+    "Apply role setup (%lld)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用这套角色配置（%lld 项）"
+          }
+        }
+      }
+    },
+    "No ready providers detected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前未检测到已就绪的服务商。"
+          }
+        }
+      }
+    },
+    "No chats recorded in the last 30 days." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近 30 天没有对话记录。"
+          }
+        }
+      }
+    },
+    "Standalone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立会话"
+          }
+        }
+      }
+    },
+    "No sub-agent runs recorded in the last 30 days." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近 30 天没有子代理运行记录。"
+          }
+        }
+      }
+    },
+    "None configured yet." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未配置。"
+          }
+        }
+      }
+    },
+    "%lld invalid role entry skipped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已忽略 %lld 条无效角色建议"
+          }
+        }
+      }
+    },
+    "## Goal\nAnalyze my last 30 days of Tivano usage and sub-agent telemetry below, then recommend an Adaptive Roles setup tailored to my workflows. Read-only analysis: do not edit files, create commits, or run destructive commands.\n\n## 30-day usage digest (%1$@)\n%2$@\n\n## Instructions\n1. Summarize 2-4 concise observations about my recent task habits and actual model completion or continuation patterns, replying in my preferred language.\n2. Recommend model and reasoning-effort assignments ordered from light to deep roles. Cover fitting core roles, optionally enable matching roles from the Role Library, and add 0-2 tailored custom roles (each with a concise, routable prompt of at most 200 characters) only if clear recurring workflows are missing.\n3. Only use provider and model IDs listed in \"Ready providers & models on this Mac\" (or use null for provider to follow the lead model, and null for model or effort when using defaults). Only choose effort values supported by that model.\n4. End your reply with ONE fenced code block opening with %3$@chimera-roles and closing with %3$@ containing a valid JSON array (no comments or trailing commas):\n- Built-in or Role Library role: {\"builtin\": \"scout\", \"provider\": \"...\", \"model\": \"...\", \"effort\": \"...\", \"reason\": \"...\"}\n- Custom role: {\"name\": \"...\", \"prompt\": \"...\", \"provider\": \"...\", \"model\": \"...\", \"effort\": \"...\", \"reason\": \"...\"}\n\n## Do not\nDo not edit files, run destructive commands, or invent provider or model IDs not listed above." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "## 目标\n分析下方我最近 30 天的 Tivano 使用摘要与子代理遥测数据，为我推荐贴合日常工作流的「自适应角色」模型配置。本次仅作只读分析：不要编辑文件、不要提交代码，也不要执行破坏性命令。\n\n## 最近 30 天使用摘要（%1$@）\n%2$@\n\n## 要求\n1. 用我偏好的语言，简明总结 2–4 条观察：涵盖我近期的任务习惯，以及各模型在子代理实测中的完成与续派情况。\n2. 按难易度从轻到重推荐各角色的模型与推理强度（effort）：覆盖合适的内置角色，按需启用角色库中契合的角色；仅在存在明显高频缺口时新增 0–2 个自定义角色（每条提示词简洁且便于主代理路由，不超过 200 字符）。\n3. 只使用「Ready providers & models on this Mac」中列出的 provider 与 model ID（推荐跟随主代理时将 provider 设为 null；使用默认值时将 model 或 effort 设为 null），且仅选用该模型支持的 effort 档位。\n4. 在回复末尾附上且仅附上一个代码块，以 %3$@chimera-roles 开头、以 %3$@ 结尾，内部为合法 JSON 数组（不要包含注释或尾随逗号）：\n- 内置或角色库角色：{\"builtin\": \"scout\", \"provider\": \"...\", \"model\": \"...\", \"effort\": \"...\", \"reason\": \"...\"}\n- 自定义角色：{\"name\": \"...\", \"prompt\": \"...\", \"provider\": \"...\", \"model\": \"...\", \"effort\": \"...\", \"reason\": \"...\"}\n\n## 禁止事项\n不要编辑文件、不要执行破坏性命令，也不要编造上方未列出的 provider 或 model ID。"
           }
         }
       }

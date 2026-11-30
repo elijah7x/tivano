@@ -4,12 +4,12 @@
 # syncs/deletes libraries or advances another edition's version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-case "${1:---both}" in
+case "${1-}" in
   --dev) EDITIONS=(dev) ;;
   --release) EDITIONS=(release) ;;
   --preview) EDITIONS=(preview) ;;
   --both) EDITIONS=(release dev) ;;
-  *) echo 'Usage: package_local.sh [--dev|--release|--preview|--both]' >&2; exit 1 ;;
+  *) echo 'Usage: package_local.sh --release|--preview|--dev|--both' >&2; exit 1 ;;
 esac
 ROOT=$(pwd -P)
 COMMON_DIR=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)

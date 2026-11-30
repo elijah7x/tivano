@@ -588,13 +588,16 @@ struct MarkdownBlockView: View, Equatable {
             case .code(let language, let code):
                 // The lead's delegation block (info string `hydra`) is a brief for the team, not
                 // code: it reads as a card while it streams and whenever it stays in the reply.
-                if let info = language?.lowercased(), MarkdownView.isDelegationInfo(info), let delegationRenderer = MarkdownDelegationCard.render {
+                let info = language?.lowercased()
+                if let info, MarkdownView.isDelegationInfo(info), let delegationRenderer = MarkdownDelegationCard.render {
                     // `hydra-leaving`: the card fades where it stands, still taking up its room,
                     // before the block leaves the reply and the text below closes up.
                     delegationRenderer(code, info != "hydra")
                         .opacity(info == "hydra-leaving" ? 0 : 1)
                         .scaleEffect(info == "hydra-leaving" ? 0.98 : 1, anchor: .top)
                         .allowsHitTesting(info != "hydra-leaving")
+                } else if info == "chimera-roles", let roleRenderer = MarkdownRoleProposalCard.render {
+                    roleRenderer(code, streaming)
                 } else {
                     CodeBlock(language: language, code: code)
                 }
@@ -842,6 +845,12 @@ private struct MarkdownListDepthKey: EnvironmentKey {
 /// Draws a `hydra` delegation block. The card is an App view that UI can't name, so the
 /// app sets this at launch; until then the block reads as code.
 enum MarkdownDelegationCard {
+    @MainActor static var render: ((String, Bool) -> AnyView)?
+}
+
+/// Draws a `chimera-roles` role proposal block. The card is an App view that UI can't name, so
+/// the app sets this at launch; until then the block reads as code.
+enum MarkdownRoleProposalCard {
     @MainActor static var render: ((String, Bool) -> AnyView)?
 }
 

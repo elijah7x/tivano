@@ -14,15 +14,18 @@ model/effort values. The source assertions below fail loudly if a caller drops
 the catalog, and the extracted production functions are compiled so the
 resolution itself is exercised, not just its shape.
 """
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('TIVANO_CHECK_ROOT') or Path(__file__).resolve().parents[1]).resolve()
 SESSION = ROOT / 'Tivano/Services/Providers/AntigravitySession.swift'
 ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
+ACP_AGY = ROOT / 'Tivano/Services/Providers/ACPSession+Antigravity.swift'
+ACP_CAP = ROOT / 'Tivano/Services/Providers/ACPCapabilities.swift'
 RUNTIME = ROOT / 'Tivano/App/Runtime/ThreadRuntime.swift'
 REGISTRY = ROOT / 'Tivano/Services/Providers/ProviderRegistry.swift'
 
@@ -58,21 +61,92 @@ def section(text, start, end, path=SESSION):
     return text[start_idx:end_idx]
 
 
+def label_for(path):
+    return str(path.relative_to(ROOT)) if isinstance(path, Path) else str(path)
+
+
+def extract_block_at(text, start, search_from, marker, path):
+    opening = text.find('{', search_from)
+    if opening < 0:
+        fail(f'{label_for(path)}: no opening brace for {marker!r}')
+    depth = 0
+    in_string = False
+    in_line_comment = False
+    block_comment_depth = 0
+    index = opening
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        nxt = text[index + 1] if index + 1 < length else ''
+        if in_line_comment:
+            if ch == '\n':
+                in_line_comment = False
+            index += 1
+            continue
+        if block_comment_depth > 0:
+            if ch == '/' and nxt == '*':
+                block_comment_depth += 1
+                index += 2
+                continue
+            if ch == '*' and nxt == '/':
+                block_comment_depth -= 1
+                index += 2
+                continue
+            index += 1
+            continue
+        if in_string:
+            if ch == '\\':
+                index += 2
+                continue
+            if ch == '"':
+                in_string = False
+            index += 1
+            continue
+        if ch == '/' and nxt == '/':
+            in_line_comment = True
+            index += 2
+            continue
+        if ch == '/' and nxt == '*':
+            block_comment_depth = 1
+            index += 2
+            continue
+        if ch == '"':
+            in_string = True
+            index += 1
+            continue
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+        index += 1
+    fail(f'{label_for(path)}: no closing brace for {marker!r}')
+
+
+def extract_func(text, signature, path, static=False):
+    prefix = r'(?:(?:private|fileprivate|internal)\s+)?' + (r'static\s+' if static else '') + r'func\s+'
+    pattern = re.compile(r'(?m)^[ \t]*' + prefix + re.escape(signature))
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        fail(f'{label_for(path)}: function {signature!r} found {len(matches)} times, expected 1')
+    match = matches[0]
+    search_from = match.end() - (1 if signature.endswith('{') else 0)
+    return extract_block_at(text, match.start(), search_from, signature, path)
+
+
 def check_sources():
     session = source(SESSION)
     acp = source(ACP)
+    acp_agy = source(ACP_AGY) if ACP_AGY.is_file() else ''
+    acp_all = acp + ('\n' + acp_agy if acp_agy else '')
     if SIGNATURE not in session:
         fail(f'normalize does not take the catalog: expected {SIGNATURE!r}')
     if OLD_DEFAULT in session:
         fail('normalize still resolves every unknown model to an invented default '
              f'({OLD_DEFAULT!r}); unknown models must only send what was requested')
 
-    selection = section(
-        acp,
-        'private func updateAntigravitySelection(',
-        'private func applyMiniMaxPermissions(',
-        path=ACP,
-    )
+    selection = extract_func(acp_all, 'updateAntigravitySelection(', 'ACPSession(+Antigravity)')
     seed_merge = 'AntigravitySession.addingSeedRows(configuration.modelCatalog, seed: ProviderRegistry.antigravitySeed)'
     if seed_merge not in selection:
         fail('ACPSession.updateAntigravitySelection() does not merge antigravitySeed into the restored '
@@ -80,28 +154,36 @@ def check_sources():
     for marker in (
         'AntigravitySession.normalize(model: model, effort: effort, catalog: catalog)',
         'AntigravitySession.efforts.sorted(by: { $0.count > $1.count })',
-        'antigravityModelValues.contains(targetModel)',
         'let effortCandidates = [targetEffort, effort, modelRow?.defaultEffort]',
-        'effortCandidates.first(where: antigravityEffortValues.contains)',
     ):
         if marker not in selection:
-            fail(f'{ACP.relative_to(ROOT)}: updateAntigravitySelection() is missing {marker!r}')
+            fail(f'updateAntigravitySelection() is missing {marker!r}')
+    if not any(m in selection for m in ('antigravityModelValues.contains(targetModel)',
+                                        'antigravityState.modelValues.contains(targetModel)')):
+        fail('updateAntigravitySelection() is missing antigravityModelValues / antigravityState.modelValues check')
+    if not any(m in selection for m in ('effortCandidates.first(where: antigravityEffortValues.contains)',
+                                        'effortCandidates.first(where: antigravityState.effortValues.contains)')):
+        fail('updateAntigravitySelection() is missing antigravityEffortValues / antigravityState.effortValues check')
     # A default effort that normalizing leaves out must still reach a live session, or the
     # previous model's level carries over (seen on agy 1.5.14: Flash low -> Sonnet stayed low).
     effort_set = selection.find('setConfigOption(effortConfigID, value: wantedEffort)')
-    if effort_set < 0 or 'if targetEffort == nil' in selection[effort_set - 200:effort_set]:
-        fail(f'{ACP.relative_to(ROOT)}: updateAntigravitySelection() must send the model default effort when normalizing drops it')
+    if effort_set < 0 or 'if targetEffort == nil' in selection[max(0, effort_set - 200):effort_set]:
+        fail('updateAntigravitySelection() must send the model default effort when normalizing drops it')
 
     total_calls = 0
-    for path, text in ((SESSION, session), (ACP, acp)):
+    scan_targets = [(SESSION, session), (ACP, acp)]
+    if ACP_AGY.is_file():
+        scan_targets.append((ACP_AGY, acp_agy))
+    for path, text in scan_targets:
         for match in re.finditer(r'(?<!func )normalize\(', text):
             total_calls += 1
             start = match.end()
-            line = text[text.rfind('\n', 0, start):text.find('\n', start)]
+            line_end = text.find('\n', start)
+            line = text[text.rfind('\n', 0, start): line_end if line_end >= 0 else len(text)]
             if 'catalog:' not in line:
                 fail(f'{path.relative_to(ROOT)}: normalize call site does not pass the catalog: {line.strip()!r}')
     if total_calls == 0:
-        fail('no normalize call site found in AntigravitySession.swift or ACPSession.swift; '
+        fail('no normalize call site found in AntigravitySession.swift or ACPSession(+Antigravity).swift; '
              'the caller guard would pass silently')
 
     efforts_match = re.search(r'static\s+let\s+efforts\s*=\s*\[([^\]]+)\]', session)

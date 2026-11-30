@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // response: a third of the app's disk writes while a team ran. Memory only.
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0)
         MarkdownDelegationCard.render = { AnyView(HydraDelegationBlock(json: $0, sent: $1)) }
+        MarkdownRoleProposalCard.render = { AnyView(ChimeraRoleProposalCard(json: $0, isStreaming: $1)) }
         UNUserNotificationCenter.current().delegate = self
         let windows = WindowManager.shared
         model = windows.model
@@ -21,6 +22,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if CaptureRun.isEnabled {
             AppIconManager.shared.apply(choice: windows.model.settings.appIconChoice, style: windows.model.settings.themeStyle)
             Task { await WebsiteCaptures.run(model: windows.model) }
+            return
+        }
+        if CaptureRun.isControlReplay {
+            _ = NSApp.setActivationPolicy(.accessory)
+            Task {
+                await windows.model.bootstrap()
+                for provider in ProviderKind.allCases where windows.model.providers.status(provider).isInstalled {
+                    await windows.model.providers.loadCatalog(provider)
+                }
+            }
             return
         }
         #endif

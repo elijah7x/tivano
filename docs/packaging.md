@@ -2,31 +2,45 @@
 
 An owner-requested build/package produces a package **and updates the corresponding
 installed app**, unless explicitly requested as build-only. Agent-initiated
-verification builds remain build-only. An explicit Dev package request also
-authorizes quitting Dev before replacing its bundle; verify it has exited first.
-Release packaging requires separate authorization to quit a running Release app.
-Packaging never authorizes launching or publishing.
+verification builds remain build-only. The owner host does not keep a permanent
+`Tivano Dev.app` installed: for visual checks, run `scripts/quick_run.sh` (only
+on an explicit owner request), which builds Debug in `build.noindex` and
+launches a temporary isolated `--website-captures` instance (default
+`--blank-home`, with demo arguments forwarded) without installing or touching
+Release data or Keychain; see [product captures](operations/product-captures.md).
+
+An explicit request to package Tivano Preview (or to show a change in it)
+authorizes quitting a running Preview app before replacing its bundle (do the
+quit-wait-package sequence in one detached job when the session runs inside
+Preview, and verify it has exited first). Release packaging requires separate
+authorization to quit a running Release app. Packaging never authorizes
+launching or publishing.
+
+An edition flag is required; running `scripts/package_local.sh` with no
+arguments does not default to `--both`.
 
 ```bash
-scripts/package_local.sh --both     # current request: install both editions
-scripts/package_local.sh --dev      # only the requested Dev build
-scripts/package_local.sh --release  # only the requested Release build
+scripts/package_local.sh --release  # build and install Release (/Applications/Tivano.app)
+scripts/package_local.sh --preview  # build and install local Preview (/Applications/Tivano Preview.app)
+scripts/package_local.sh --dev      # build and install Dev (/Applications/Tivano Dev.app), only when explicitly requested
+scripts/package_local.sh --both     # build and install both Release and Dev
 ```
 
 The script verifies all requested builds before installing any; keeps prior apps
 under `<artifact-root>/private-artifacts/install-backups/<timestamp>-<pid>/<App name>.app`;
 stages each verified bundle under `/Applications` before a swap;
 and refuses to replace a running target. It never copies or deletes live session
-data. Both local editions use the same Developer ID Application team, with
+data. All local editions use the same Developer ID Application team, with
 separate stable bundle IDs and install paths:
 
 | Edition | Installed app | Bundle ID | Initial display version |
 | --- | --- | --- | --- |
 | Release | `/Applications/Tivano.app` | `dev.tivano.Tivano` | `0.0.1` |
+| Preview | `/Applications/Tivano Preview.app` | `dev.tivano.Tivano.preview` | `X.Y.Z-preview.N` |
 | Dev | `/Applications/Tivano Dev.app` | `dev.tivano.Tivano.dev` | `dev-0.0.1` |
 
 Local ZIPs are in `<artifact-root>/local-packages/<edition>/`, where `<edition>`
-is `dev` or `release`; filenames and ZIP contents are unchanged. DerivedData and
+is `dev`, `preview`, or `release`; filenames and ZIP contents are unchanged. DerivedData and
 build logs remain in the project's `build.noindex/<edition>/`. Long-lived local
 packages and rollback bundles stay outside the source checkouts; old backups are
 not automatically removed.
@@ -46,7 +60,7 @@ Backups are copied and verified before the original app is moved into staging,
 so rollback stays on the `/Applications` volume even if the artifact root is on
 another volume. If rollback fails, the original staged app is preserved for recovery.
 
-Both editions retain hardened runtime and secure timestamps. Local packaging does not submit to Apple
+All editions retain hardened runtime and secure timestamps. Local packaging does not submit to Apple
 notarization or upload publicly; public distribution uses the release pipeline.
 The public `release.sh` pipeline builds and notarizes Release without installing,
 quitting or launching it, and keeps its temporary outputs separate from local app backups.
@@ -116,12 +130,24 @@ Stable builds never offer previews. Preview builds update in-app to any strictly
 newer SemVer preview or stable release. There is no in-app rollback; users who
 want an older stable release reinstall its stable DMG manually.
 
+Local `Tivano Preview` is a separate local edition built from the current
+`preview` branch when one exists (distinct from public prereleases, which use
+the Release identity so testers update in-app): bundle ID
+`dev.tivano.Tivano.preview`, data at
+`~/Library/Application Support/Tivano Preview` and `~/.tivano-preview`, Keychain
+service `Tivano Preview`, a blue PRE icon
+(`swift scripts/generate_dev_icon.swift preview`), and no in-app updates. It
+uses `config/preview.xcconfig` with version `X.Y.Z-preview.N` and is packaged
+with `scripts/package_local.sh --preview`; every commit landing on `preview`
+advances `N` in the same commit (`scripts/set_version.py preview next`), while
+packaging never changes it.
+
 ## Edition data
 
-See [independent edition libraries](shared-library.md). Release and Dev each own
-their library and never read the other's, so Dev experiments cannot modify
-production conversations. Project folders and provider CLI configuration remain
-shared; keep backups before risky experiments on them.
+See [independent edition libraries](shared-library.md). Release, Preview, and
+Dev each own their library and never read another edition's, so Dev or Preview
+experiments cannot modify production conversations. Project folders and provider
+CLI configuration remain shared; keep backups before risky experiments on them.
 
 Source: [Apple CFBundleShortVersionString](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring)
 requires three period-separated integers, so `dev-` is intentionally not stored

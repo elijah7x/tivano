@@ -239,7 +239,7 @@ struct HydraProgressBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(width: Self.cardWidth, alignment: .leading)
-        .modifier(ProgressCardSurface(isOnGlassPanel: isOnGlassPanel, isDark: colorScheme == .dark))
+        .floatingCardSurface(isOnGlassPanel: isOnGlassPanel)
         // Hung from a zero-height frame at the bar's top edge, so the card's bottom sits 8
         // points above the bar whatever its height: an alignment guide on the overlay
         // was not honoured and left the card over the staves.
@@ -1112,41 +1112,6 @@ struct HydraElapsedTime: View {
         .font(.ui(.subheadline))
         .monospacedDigit()
         .foregroundStyle(Chrome.secondaryText)
-    }
-}
-
-/// The card's surface: glass, unless it floats inside a glass panel already, where a
-/// second glass over the first would sample the same pixels twice; there it is a flat
-/// fill of the panel's control colour.
-private struct ProgressCardSurface: ViewModifier {
-    let isOnGlassPanel: Bool
-    let isDark: Bool
-    @Environment(\.solidSurfaces) private var solid
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Chrome.cardCornerRadius, style: .continuous)
-        let useGlass = !isOnGlassPanel && solid == nil
-        // Keep content on one unconditional path so Creation switches preserve card identity.
-        content
-            .chromeGlassEffect(useGlass ? .regular : .identity, in: shape)
-            .background {
-                if isOnGlassPanel {
-                    shape.fill(Chrome.panelControlFill(isDark: isDark))
-                } else if let solid {
-                    shape.fill(solid.elevated)
-                        .shadow(color: SolidSurfaces.shadow, radius: 12, y: 3)
-                } else {
-                    shape
-                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))
-                        .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
-                }
-            }
-            .clipShape(SwitchableClip(shape: shape, isOn: !isOnGlassPanel))
-            .overlay {
-                if !isOnGlassPanel, let solid {
-                    shape.strokeBorder(solid.hairline, lineWidth: 1)
-                }
-            }
     }
 }
 

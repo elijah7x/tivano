@@ -44,7 +44,16 @@ final class AppControlService {
 
     deinit { server?.stop() }
 
-    var welcome: ControlWelcome { ControlWelcome(edition: edition, instance: instance) }
+    var welcome: ControlWelcome {
+        var info = ControlWelcome(edition: edition, instance: instance)
+        #if DEBUG
+        if CaptureRun.isControlReplay {
+            info.controlReplay = true
+            info.storageRoot = StoragePaths.root.standardizedFileURL.path
+        }
+        #endif
+        return info
+    }
     var hasPendingMutations: Bool { ledger.hasPending }
 
     func refreshListening() {
@@ -117,6 +126,9 @@ final class AppControlService {
                 if request.command.isAgent { throw ControlFailure(code: .permission) }
                 if case .settingsSet = request.command { throw ControlFailure(code: .permission) }
                 if case .branch = request.command { throw ControlFailure(code: .permission) }
+                #if DEBUG
+                if case .replayPutBack = request.command { throw ControlFailure(code: .permission) }
+                #endif
             }
             guard !isShuttingDown else { throw ControlFailure(code: .shutdown) }
             guard request.instance == instance else { throw ControlFailure(code: .instanceMismatch) }
@@ -138,7 +150,11 @@ final class AppControlService {
             case .operation(let ticket): result = .operation(ledger.outcome(ticket))
             case .settingsGet: result = .settings(settingsSnapshot(app))
             case .create, .branch, .submit, .interrupt, .settingsSet:
-                result = .operation(try performWrite(request.command, app: app, source: source))
+                result = .operation(try await performWrite(request.command, app: app, source: source))
+            #if DEBUG
+            case .replayPutBack:
+                result = .operation(try await performWrite(request.command, app: app, source: source))
+            #endif
             case .agentModels:
                 var response = await agentRunner.models()
                 if response.capabilities == nil { response.capabilities = .current }
@@ -171,7 +187,7 @@ final class AppControlService {
         await task.value
     }
 
-    private func performWrite(_ command: ControlCommand, app: AppModel, source: ControlSource) throws -> ControlOutcome {
+    private func performWrite(_ command: ControlCommand, app: AppModel, source: ControlSource) async throws -> ControlOutcome {
         try app.requireExternalPersistence()
         let accepted = try ledger.accept(command)
         guard accepted.isNew, let ticket = command.ticket else { return accepted.outcome }
@@ -244,6 +260,14 @@ final class AppControlService {
                 try applySetting(request, app: app)
                 let setting = settingsSnapshot(app).first { $0.key == request.key }
                 ledger.update(ticket) { $0.state = .ready; $0.setting = setting }
+            #if DEBUG
+            case .replayPutBack(let request):
+                guard CaptureRun.isControlReplay else { throw ControlFailure(code: .invalidRequest) }
+                let thread = try requireOrdinaryThread(request.threadID, app: app, requireReady: false)
+                let runtime = app.runtime(for: thread.id)
+                ledger.update(ticket) { $0.threadID = thread.id; $0.state = .ready }
+                await runtime.replayTriggerInternalTurn(text: request.text)
+            #endif
             default: throw ControlFailure(code: .invalidRequest)
             }
         } catch { fail(ticket, error) }

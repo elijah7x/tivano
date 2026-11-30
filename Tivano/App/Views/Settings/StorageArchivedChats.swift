@@ -1,5 +1,11 @@
 import SwiftUI
 
+private struct ArchiveSearchTaskKey: Equatable {
+    let threadsRevision: UInt64
+    let indexRevision: UInt64
+    let query: String
+}
+
 // MARK: - Quick find section
 
 struct StorageFindChatSection: View {
@@ -8,6 +14,9 @@ struct StorageFindChatSection: View {
     let onShowAll: () -> Void
 
     @State private var debouncedQuery: String
+    @State private var ftsResult: ThreadSearchResult = .empty
+    @State private var ftsQuery = ""
+    @State private var indexRevision: UInt64 = ThreadSearchIndex.shared.revision
     @State private var pendingDeletion: ArchivePendingDeletion?
     @State private var listModel = ArchiveListModel()
 
@@ -20,8 +29,16 @@ struct StorageFindChatSection: View {
     var body: some View {
         let archived = listModel.archived(for: model)
         let queryFilter = ArchiveFilter(query: debouncedQuery)
-        let hasQuery = !queryFilter.trimmedQuery.isEmpty
-        let result = listModel.quickSelection(for: model, queryFilter: queryFilter, hasQuery: hasQuery)
+        let trimmedQuery = queryFilter.trimmedQuery
+        let hasQuery = !trimmedQuery.isEmpty
+        let ftsReady = hasQuery && ftsQuery == trimmedQuery
+        let activeFTSResult = ftsReady ? ftsResult : .empty
+        let result = listModel.quickSelection(
+            for: model,
+            queryFilter: queryFilter,
+            hasQuery: hasQuery,
+            ftsResult: activeFTSResult
+        )
 
         ChromeSection(title: "Find a chat") {
             if archived.isEmpty {
@@ -39,6 +56,10 @@ struct StorageFindChatSection: View {
                             ArchiveChatRow(
                                 title: title,
                                 detail: ArchiveFormatting.projectDetail(for: thread, projectsByID: projectsByID),
+                                searchQuery: ftsReady ? trimmedQuery : "",
+                                threadID: thread.id,
+                                indexRevision: indexRevision,
+                                prefetchedSnippet: ftsReady ? activeFTSResult.snippets[thread.id] : nil,
                                 onRestore: { model.unarchive(thread.id) },
                                 onDelete: {
                                     ArchiveDeletionHelper.request(
@@ -72,6 +93,36 @@ struct StorageFindChatSection: View {
         }
         .archiveDebouncedQuery(filter.query, into: $debouncedQuery)
         .archiveDeletionConfirmation(pendingDeletion: $pendingDeletion)
+        .onReceive(NotificationCenter.default.publisher(for: ThreadSearchIndex.didUpdateNotification)) { _ in
+            guard !trimmedQuery.isEmpty else { return }
+            indexRevision = ThreadSearchIndex.shared.revision
+        }
+        .task(id: ArchiveSearchTaskKey(
+            threadsRevision: model.threadsRevision,
+            indexRevision: trimmedQuery.isEmpty ? 0 : indexRevision,
+            query: trimmedQuery
+        )) {
+            guard !trimmedQuery.isEmpty else {
+                ftsResult = .empty
+                ftsQuery = ""
+                return
+            }
+            let scopeIDs = Set(archived.map(\.id))
+            guard !scopeIDs.isEmpty else {
+                ftsResult = .empty
+                ftsQuery = trimmedQuery
+                return
+            }
+            let searched = await ThreadSearchIndex.shared.search(
+                query: trimmedQuery,
+                scopeIDs: scopeIDs,
+                limit: max(archived.count, 1),
+                snippetLimit: 12
+            )
+            guard !Task.isCancelled else { return }
+            ftsResult = searched
+            ftsQuery = trimmedQuery
+        }
     }
 }
 
@@ -83,6 +134,9 @@ struct ArchivedChatsPage: View {
     let onBack: () -> Void
 
     @State private var debouncedQuery: String
+    @State private var bodyMatchedIDs: Set<UUID> = []
+    @State private var bodyMatchedQuery = ""
+    @State private var indexRevision: UInt64 = ThreadSearchIndex.shared.revision
     @State private var pendingDeletion: ArchivePendingDeletion?
     @State private var listModel = ArchiveListModel()
 
@@ -97,7 +151,9 @@ struct ArchivedChatsPage: View {
         let optionScopes = data.options.map(\.value)
         let effectiveProject = (filter.project == .all || optionScopes.contains(filter.project)) ? filter.project : .all
         let effectiveFilter = ArchiveFilter(query: debouncedQuery, chatType: filter.chatType, project: effectiveProject)
-        let (groups, shownIDs) = listModel.filtered(data, by: effectiveFilter)
+        let trimmedQuery = effectiveFilter.trimmedQuery
+        let activeBodyMatchedIDs: Set<UUID> = (!trimmedQuery.isEmpty && bodyMatchedQuery == trimmedQuery) ? bodyMatchedIDs : []
+        let (groups, shownIDs) = listModel.filtered(data, by: effectiveFilter, bodyMatchedIDs: activeBodyMatchedIDs)
 
         VStack(alignment: .leading, spacing: Chrome.sectionSpacing) {
             ChromeTextButton(symbol: "chevron.left", title: "Storage", help: "Storage", action: onBack)
@@ -138,6 +194,9 @@ struct ArchivedChatsPage: View {
                                     ArchiveChatRow(
                                         title: row.title,
                                         detail: row.dateDetail,
+                                        searchQuery: trimmedQuery,
+                                        threadID: row.id,
+                                        indexRevision: indexRevision,
                                         onRestore: { model.unarchive(row.id) },
                                         onDelete: {
                                             ArchiveDeletionHelper.request(
@@ -158,6 +217,30 @@ struct ArchivedChatsPage: View {
         }
         .archiveDebouncedQuery(filter.query, into: $debouncedQuery)
         .archiveDeletionConfirmation(pendingDeletion: $pendingDeletion)
+        .onReceive(NotificationCenter.default.publisher(for: ThreadSearchIndex.didUpdateNotification)) { _ in
+            guard !trimmedQuery.isEmpty else { return }
+            indexRevision = ThreadSearchIndex.shared.revision
+        }
+        .task(id: ArchiveSearchTaskKey(
+            threadsRevision: model.threadsRevision,
+            indexRevision: trimmedQuery.isEmpty ? 0 : indexRevision,
+            query: trimmedQuery
+        )) {
+            guard !trimmedQuery.isEmpty, !data.allIDs.isEmpty else {
+                bodyMatchedIDs = []
+                bodyMatchedQuery = ""
+                return
+            }
+            let result = await ThreadSearchIndex.shared.search(
+                query: trimmedQuery,
+                scopeIDs: data.allIDs,
+                limit: max(data.allIDs.count, 1),
+                snippetLimit: 0
+            )
+            guard !Task.isCancelled else { return }
+            bodyMatchedIDs = Set(result.orderedIDs)
+            bodyMatchedQuery = trimmedQuery
+        }
         .onChange(of: optionScopes, initial: true) { _, scopes in
             if filter.project != .all, !scopes.contains(filter.project) {
                 filter.project = .all
@@ -194,11 +277,13 @@ private final class ArchiveListModel {
     private struct QuickSelectionKey: Equatable {
         let threadsRevision: UInt64
         let trimmedQuery: String
+        let ftsOrderedIDs: [UUID]
     }
 
     private struct FilteredKey: Equatable {
         let dataRevision: UInt64
         let filter: ArchiveFilter
+        let bodyMatchedIDs: Set<UUID>
     }
 
     private weak var source: AppModel?
@@ -255,14 +340,36 @@ private final class ArchiveListModel {
     func quickSelection(
         for model: AppModel,
         queryFilter: ArchiveFilter,
-        hasQuery: Bool
+        hasQuery: Bool,
+        ftsResult: ThreadSearchResult
     ) -> (shown: [ChatThread], totalCount: Int) {
         let archivedThreads = archived(for: model)
-        let key = QuickSelectionKey(threadsRevision: model.threadsRevision, trimmedQuery: queryFilter.trimmedQuery)
+        let orderedIDs = hasQuery ? ftsResult.orderedIDs : []
+        let key = QuickSelectionKey(
+            threadsRevision: model.threadsRevision,
+            trimmedQuery: queryFilter.trimmedQuery,
+            ftsOrderedIDs: orderedIDs
+        )
         if quickSelectionKey == key { return cachedQuickSelection }
         let result: (shown: [ChatThread], totalCount: Int)
         if hasQuery {
-            let matches = archivedThreads.filter { queryFilter.matchesSearch($0) }
+            var matches: [ChatThread] = []
+            var seen = Set<UUID>()
+            for thread in archivedThreads where queryFilter.matchesSearch(thread) {
+                if seen.insert(thread.id).inserted {
+                    matches.append(thread)
+                }
+            }
+            if !orderedIDs.isEmpty {
+                let byID = Dictionary(
+                    archivedThreads.map { ($0.id, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                for id in orderedIDs {
+                    guard seen.insert(id).inserted, let thread = byID[id] else { continue }
+                    matches.append(thread)
+                }
+            }
             result = (Array(matches.prefix(8)), matches.count)
         } else {
             result = (Array(archivedThreads.prefix(5)), archivedThreads.count)
@@ -321,9 +428,18 @@ private final class ArchiveListModel {
         return result
     }
 
-    func filtered(_ data: ArchiveSnapshot, by filter: ArchiveFilter) -> (groups: [ArchiveProjectGroup], shownIDs: Set<UUID>) {
+    func filtered(
+        _ data: ArchiveSnapshot,
+        by filter: ArchiveFilter,
+        bodyMatchedIDs: Set<UUID> = []
+    ) -> (groups: [ArchiveProjectGroup], shownIDs: Set<UUID>) {
         let normalized = ArchiveFilter(query: filter.trimmedQuery, chatType: filter.chatType, project: filter.project)
-        let key = FilteredKey(dataRevision: data.revision, filter: normalized)
+        let effectiveBodyMatchedIDs = normalized.trimmedQuery.isEmpty ? Set<UUID>() : bodyMatchedIDs
+        let key = FilteredKey(
+            dataRevision: data.revision,
+            filter: normalized,
+            bodyMatchedIDs: effectiveBodyMatchedIDs
+        )
         if filteredKey == key { return cachedFiltered }
         let result: (groups: [ArchiveProjectGroup], shownIDs: Set<UUID>)
         if !normalized.isActive {
@@ -336,7 +452,7 @@ private final class ArchiveListModel {
                     let thread = row.thread
                     let matchesType = normalized.chatType == .all
                         || (normalized.chatType == .heads ? thread.isHydraHead : !thread.isHydraHead)
-                    return matchesType && normalized.matchesSearch(thread)
+                    return matchesType && normalized.matchesSearch(thread, bodyMatchedIDs: effectiveBodyMatchedIDs)
                 }
                 guard !matching.isEmpty else { return nil }
                 for row in matching { shownIDs.insert(row.id) }
@@ -394,17 +510,68 @@ private struct ArchiveEmptyMatchesView: View {
 private struct ArchiveChatRow: View {
     let title: String
     let detail: String
+    var searchQuery: String = ""
+    var threadID: UUID? = nil
+    var indexRevision: UInt64 = 0
+    var prefetchedSnippet: String? = nil
     let onRestore: () -> Void
     let onDelete: () -> Void
 
+    @State private var loadedSnippet: String?
+    @State private var loadedQuery = ""
+
+    private var trimmedSearchQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var activeSnippet: String? {
+        guard !trimmedSearchQuery.isEmpty else { return nil }
+        let candidate = prefetchedSnippet ?? (loadedQuery == trimmedSearchQuery ? loadedSnippet : nil)
+        guard let candidate else { return nil }
+        let cleaned = candidate
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private var snippetTaskID: String {
+        let idText = threadID?.uuidString ?? ""
+        let prefetchedFlag = prefetchedSnippet == nil ? "0" : "1"
+        return "\(idText)-\(trimmedSearchQuery)-\(prefetchedFlag)-\(indexRevision)"
+    }
+
     var body: some View {
-        ChromeRow(title: title, detail: detail, localizesDetail: false, localizesTitle: false) {
+        let snippet = activeSnippet
+        let displayedDetail = snippet.map { "\(detail)\n\($0)" } ?? detail
+        ChromeRow(
+            title: title,
+            detail: displayedDetail,
+            localizesDetail: false,
+            localizesTitle: false,
+            detailLineLimit: snippet == nil ? 1 : 2,
+            titleLineLimit: 1
+        ) {
             HStack(spacing: 8) {
                 Button("Restore", action: onRestore)
                     .chromePillButton()
                 Button("Delete", role: .destructive, action: onDelete)
                     .chromePillButton()
             }
+        }
+        .task(id: snippetTaskID) {
+            guard !trimmedSearchQuery.isEmpty else {
+                loadedSnippet = nil
+                loadedQuery = ""
+                return
+            }
+            guard prefetchedSnippet == nil, let id = threadID else { return }
+            let query = trimmedSearchQuery
+            let fetched = await ThreadSearchIndex.shared.snippet(for: id, matching: query)
+            guard !Task.isCancelled else { return }
+            loadedSnippet = fetched
+            loadedQuery = query
         }
     }
 }

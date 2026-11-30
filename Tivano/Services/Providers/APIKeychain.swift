@@ -9,7 +9,7 @@ enum APIKeychain {
     /// touching the user's real credentials.
     static func key(for provider: ProviderKind, fallback: String) -> String {
         guard let account = account(for: provider) else { return fallback }
-        guard !CaptureRun.isEnabled else { return "" }
+        guard !CaptureRun.isIsolated else { return "" }
         if let keychain = read(account), !keychain.isEmpty { return keychain }
         return fallback
     }
@@ -41,7 +41,7 @@ enum APIKeychain {
 
     /// Adds a migrated key only where no item exists: unlike `store`, it never updates one.
     static func insertIfMissing(_ key: String, for provider: ProviderKind) -> InsertResult {
-        guard let account = account(for: provider), !CaptureRun.isEnabled else {
+        guard let account = account(for: provider), !CaptureRun.isIsolated else {
             return .failed(SecCopyErrorMessageString(errSecParam, nil) as String? ?? String(errSecParam))
         }
         let attributes: [String: Any] = [
@@ -82,7 +82,7 @@ enum APIKeychain {
     }
 
     private static func setStatus(_ key: String, account: String, service: String = AppInfo.libraryName) -> OSStatus {
-        guard !CaptureRun.isEnabled else { return errSecInteractionNotAllowed }
+        guard !CaptureRun.isIsolated else { return errSecInteractionNotAllowed }
         let trimmed = key.trimmed
         let data = Data(trimmed.utf8)
         let query: [String: Any] = [
@@ -119,7 +119,7 @@ enum APIKeychain {
     /// Callers doing recovery must distinguish absence from a temporarily locked or
     /// denied item. The optional convenience reader above retains its existing API.
     static func readResult(_ account: String, service: String = AppInfo.libraryName) -> ReadResult {
-        guard !CaptureRun.isEnabled else { return .unavailable(errSecInteractionNotAllowed) }
+        guard !CaptureRun.isIsolated else { return .unavailable(errSecInteractionNotAllowed) }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -138,7 +138,7 @@ enum APIKeychain {
     }
 
     static func delete(_ account: String, service: String = AppInfo.libraryName) {
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

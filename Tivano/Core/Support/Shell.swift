@@ -389,10 +389,20 @@ enum LoginEnvironment {
     }
 
     static var homeDirectory: String {
-        FileManager.default.homeDirectoryForCurrentUser.path
+        #if DEBUG
+        if let replayHome = ProcessInfo.processInfo.environment["TIVANO_REPLAY_HOME"], !replayHome.isEmpty {
+            return replayHome
+        }
+        #endif
+        return FileManager.default.homeDirectoryForCurrentUser.path
     }
 
     static func load(force: Bool = false) async {
+        #if DEBUG
+        if let replayHome = ProcessInfo.processInfo.environment["TIVANO_REPLAY_HOME"], !replayHome.isEmpty {
+            return
+        }
+        #endif
         if force {
             whichCache.withLock { $0.removeAll() }
         }

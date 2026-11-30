@@ -17,6 +17,15 @@ struct SidebarView: View {
     var presentation: SidebarPresentation = .standard
 
     @State private var search = ""
+    @State private var popoverBodyMatchedIDs: Set<UUID> = []
+    @State private var popoverIndexRevision: UInt64 = 0
+
+    private struct PopoverSearchTaskKey: Equatable {
+        var threadsRevision: UInt64 = 0
+        var projectsRevision: UInt64 = 0
+        var indexRevision: UInt64 = 0
+        var query: String = ""
+    }
     @State private var renaming: ChatThread?
     @State private var renameText = ""
     /// The thread whose delete popover is open, by id: the popover's binding compares two
@@ -206,6 +215,7 @@ struct SidebarView: View {
                     .highPriorityGesture(
                         DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.listSpace))
                             .onChanged { (value: DragGesture.Value) in
+                                SidebarCuePeekController.shared.interruptAndHide()
                                 if let id = projectDrag.id {
                                     projectDragChanged(id, translation: value.translation.height)
                                 } else if drag.id == nil, rowFrames.row(at: value.startLocation) == nil,
@@ -308,6 +318,37 @@ struct SidebarView: View {
             guard let request, model.thread(request.threadID) != nil else { return }
             model.archiveRequest = nil
             pendingArchiveID = request.threadID
+        }
+        .task(id: popoverSearchTaskKey) {
+            let trimmed = popoverSearchTaskKey.query
+            guard !trimmed.isEmpty else {
+                if !popoverBodyMatchedIDs.isEmpty {
+                    popoverBodyMatchedIDs = []
+                }
+                return
+            }
+            let scope = popoverSearchScopeIDs(helpers: helpers)
+            guard !scope.isEmpty else {
+                if !popoverBodyMatchedIDs.isEmpty {
+                    popoverBodyMatchedIDs = []
+                }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            let result = await ThreadSearchIndex.shared.search(
+                query: trimmed,
+                scopeIDs: scope,
+                limit: max(scope.count, 1),
+                snippetLimit: 0
+            )
+            guard !Task.isCancelled else { return }
+            popoverBodyMatchedIDs = Set(result.orderedIDs)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ThreadSearchIndex.didUpdateNotification)) { _ in
+            guard inPopover, presentation == .standard,
+                  !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            popoverIndexRevision = ThreadSearchIndex.shared.revision
         }
     }
 
@@ -627,6 +668,7 @@ struct SidebarView: View {
         // this flag re-evaluates, and scroll geometry reports every wheel tick: set it once
         // per scroll, not once per frame of one. The settle task still re-arms on every
         // movement, so the freeze lifts 150 ms after the last one, as before.
+        SidebarCuePeekController.shared.interruptAndHide()
         magnifier.setDisabled(true)
         if !isListScrolling { isListScrolling = true }
         scrollSettle?.cancel()
@@ -1050,26 +1092,67 @@ struct SidebarView: View {
     /// were found in: the field's submit, arrows and list all ask, and only a keystroke or
     /// a thread change looks again. Titles are matched lowercased, from a table the cache
     /// keeps per thread, so a keystroke lowercases the query once and nothing else.
+    private var popoverSearchTaskKey: PopoverSearchTaskKey {
+        guard inPopover, presentation == .standard else { return PopoverSearchTaskKey() }
+        let trimmed = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return PopoverSearchTaskKey() }
+        return PopoverSearchTaskKey(
+            threadsRevision: model.threadsRevision,
+            projectsRevision: model.projectsRevision,
+            indexRevision: popoverIndexRevision == 0 ? ThreadSearchIndex.shared.revision : popoverIndexRevision,
+            query: trimmed
+        )
+    }
+
+    private func popoverSearchScopeIDs(helpers: [UUID: [ChatThread]]) -> Set<UUID> {
+        var ids = Set<UUID>()
+        for project in model.projects {
+            for thread in model.threads(in: project) {
+                ids.insert(thread.id)
+                for child in helpers[thread.id] ?? [] {
+                    ids.insert(child.id)
+                }
+            }
+        }
+        for task in model.standaloneTasks {
+            ids.insert(task.id)
+            for child in helpers[task.id] ?? [] {
+                ids.insert(child.id)
+            }
+        }
+        return ids
+    }
+
     private func searchResults(helpers: [UUID: [ChatThread]]) -> [SidebarSearchResult] {
-        let key = SidebarItemCache.SearchKey(threads: model.threads, projects: model.projects, query: query)
+        let bodyMatchedIDs: Set<UUID> = (inPopover && presentation == .standard) ? popoverBodyMatchedIDs : []
+        let key = SidebarItemCache.SearchKey(
+            threads: model.threads,
+            projects: model.projects,
+            query: query,
+            bodyMatchedIDs: bodyMatchedIDs
+        )
         return itemCache.search(for: key) { titles in
             let needle = query.lowercased()
+            func matchesThread(_ thread: ChatThread) -> Bool {
+                (titles[thread.id]?.contains(needle) ?? thread.displayTitle.lowercased().contains(needle))
+                    || bodyMatchedIDs.contains(thread.id)
+            }
             var results: [SidebarSearchResult] = model.projects.compactMap { project in
                 let topLevel = model.threads(in: project)
                 let all = topLevel.flatMap { [$0] + (helpers[$0.id] ?? []) }
                 let threads = project.name.lowercased().contains(needle)
                     ? all
-                    : all.filter { titles[$0.id]?.contains(needle) ?? $0.displayTitle.lowercased().contains(needle) }
+                    : all.filter { matchesThread($0) }
                 return threads.isEmpty ? nil : SidebarSearchResult(project: project, threads: threads, count: topLevel.count)
             }
             let tasks = model.standaloneTasks
             let matchesSection = "Tasks".lowercased().contains(needle) || Chrome.localized("Tasks").lowercased().contains(needle)
             let matches: [ChatThread] = tasks.flatMap { thread in
                 let own = helpers[thread.id] ?? []
-                if matchesSection || (titles[thread.id]?.contains(needle) ?? thread.displayTitle.lowercased().contains(needle)) {
+                if matchesSection || matchesThread(thread) {
                     return [thread] + own
                 }
-                let children = own.filter { titles[$0.id]?.contains(needle) ?? $0.displayTitle.lowercased().contains(needle) }
+                let children = own.filter { matchesThread($0) }
                 return children.isEmpty ? [] : [thread] + children
             }
             if !matches.isEmpty {
@@ -1280,17 +1363,23 @@ struct SidebarView: View {
             projectName: projectName,
             projectIcon: projectIcon,
             tag: todayTag(for: thread),
+            inPopover: inPopover,
             menuRequests: menuRequests,
             magnifier: magnifier,
             isDragged: isDragged,
-            onToggleFold: hasHelpers ? { fold(thread.id) } : nil,
+            onToggleFold: hasHelpers ? {
+                SidebarCuePeekController.shared.interruptAndHide()
+                fold(thread.id)
+            } : nil,
             onRename: {
+                SidebarCuePeekController.shared.interruptAndHide()
                 // The live record: the item's snapshot does not follow a title change.
                 let live = model.thread(thread.id) ?? thread
                 renameText = live.title
                 renaming = live
             },
             onDelete: {
+                SidebarCuePeekController.shared.interruptAndHide()
                 if model.settings.confirmBeforeDeleting {
                     pendingDeletionID = thread.id
                 } else {
@@ -2367,6 +2456,7 @@ private struct SidebarThreadRow: View, Equatable {
     let projectIcon: ProjectIcon?
     /// Where the thread belongs, in the time's place at the row's end; set in today focus only.
     var tag: String? = nil
+    var inPopover = false
     /// Carries rename/delete intents out of the AppKit menu without retaining row state.
     /// Held strongly: the box is the list's, not the row's, so holding it pins no row
     /// state, and a weak one could go nil under a menu still on screen.
@@ -2389,10 +2479,16 @@ private struct SidebarThreadRow: View, Equatable {
         // of the model, and the runtime's fields are observed per runtime.
         let isSelected = model.isSelected(thread.id)
         let isDetailed = projectName != nil
+        let isThreadCuesEnabled = model.settings.isThreadCuesEnabled
         // Read here, in the body, so the row follows the merge as it moves from stage to stage.
         let mergeStage = Self.mergeStage(of: model.existingRuntime(for: thread.id))
         let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
         SidebarThreadInteraction(
+            threadID: thread.id,
+            title: thread.displayTitle,
+            isHelper: thread.isHelper,
+            inPopover: inPopover,
+            isThreadCuesEnabled: isThreadCuesEnabled,
             isSelected: isSelected,
             isDetailed: isDetailed,
             tag: tag,
@@ -2401,7 +2497,10 @@ private struct SidebarThreadRow: View, Equatable {
             foldsHelpers: thread.foldsHelpers,
             updatedAt: thread.updatedAt,
             windowFrame: windowFrame,
-            onSelect: { model.openThread(thread.id) },
+            onSelect: {
+                SidebarCuePeekController.shared.interruptAndHide()
+                model.openThread(thread.id)
+            },
             onWarm: { model.warmDocuments([thread.id], urgent: true) },
             onArchive: archiveWithGenie,
             onToggleFold: onToggleFold,
@@ -2454,6 +2553,7 @@ private struct SidebarThreadRow: View, Equatable {
             && lhs.snapshot.isPinned == rhs.snapshot.isPinned
             && lhs.projectName == rhs.projectName
             && lhs.tag == rhs.tag
+            && lhs.inPopover == rhs.inPopover
             && lhs.isDragged == rhs.isDragged
             && (lhs.onToggleFold != nil) == (rhs.onToggleFold != nil)
     }
@@ -2472,6 +2572,7 @@ private struct SidebarThreadRow: View, Equatable {
     // MARK: Archiving
 
     private func archiveWithGenie() {
+        SidebarCuePeekController.shared.interruptAndHide()
         let isSelected = model.selectedThreadID == thread.id
         // The ghost mirrors the row's label — same text, badge, padding and
         // translucent fill — so the row hands over to it without a visible change.
@@ -2488,6 +2589,11 @@ private struct SidebarThreadRow: View, Equatable {
 }
 
 private struct SidebarThreadInteraction<Label: View>: View {
+    let threadID: UUID
+    let title: String
+    let isHelper: Bool
+    let inPopover: Bool
+    let isThreadCuesEnabled: Bool
     let isSelected: Bool
     let isDetailed: Bool
     let tag: String?
@@ -2573,6 +2679,16 @@ private struct SidebarThreadInteraction<Label: View>: View {
         }
         // The pointer resting on a row usually means a click is coming: decode its history now.
         .hoverWarm(isHovering: $isHovering, onWarm: onWarm)
+        .sidebarCuePeek(
+            threadID: threadID,
+            title: title,
+            isHelper: isHelper,
+            inPopover: inPopover,
+            isEnabled: isThreadCuesEnabled,
+            isHovering: isHovering,
+            isDragged: isDragged,
+            isMenuPresented: isMenuPresented
+        )
         .background {
             if isDragged || isHovering {
                 Color.clear
@@ -3047,6 +3163,7 @@ private final class SidebarItemCache {
         var threads: [ChatThread]
         var projects: [Project]
         var query: String
+        var bodyMatchedIDs: Set<UUID>
     }
 
     private var key: Key?

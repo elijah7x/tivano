@@ -7,7 +7,10 @@ from pathlib import Path
 
 def prepare(root, kit):
     files = [
+        'Tivano/Services/Providers/ACPCapabilities.swift',
         'Tivano/Services/Providers/ACPSession.swift',
+        'Tivano/Services/Providers/ACPSession+Antigravity.swift',
+        'Tivano/Services/Providers/ACPSession+Kimi.swift',
         'Tivano/Services/Providers/DshCLI.swift',
         'Tivano/Services/Providers/DshPatches.swift',
         'Tivano/Services/Providers/DshReportGuard.swift',

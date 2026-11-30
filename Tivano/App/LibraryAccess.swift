@@ -8,6 +8,16 @@ enum LibraryAccess {
 
     static func prepare() {
         guard !CaptureRun.isEnabled else { return }
+        if CaptureRun.isControlReplay {
+            do {
+                if let root = CaptureRun.storageRoot {
+                    lease = try SharedLibraryLease(at: root.appendingPathComponent(".tivano-replay-library.lock"))
+                }
+            } catch {
+                stop(String(format: Chrome.localized("The Tivano library could not be opened. Quit older Tivano builds and check permissions and available disk space.\n\n%@"), error.localizedDescription))
+            }
+            return
+        }
         do {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             // An exclusive legacy lease also excludes older shared-library editions.

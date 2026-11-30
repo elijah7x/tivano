@@ -22,13 +22,13 @@ struct TextGenerationModelRows: View {
     private var detail: String {
         switch mode {
         case .automatic:
-            String(format: Chrome.localized("Claude chats use %@; other chats use %@ at low effort. For thread titles, commit messages and composer predictions."),
+            String(format: Chrome.localized("Claude chats use %@; other chats use %@ at low effort. For thread titles, thread cues, commit messages and composer predictions."),
                    model.fastTextModel(for: .claude)?.name ?? "Haiku",
                    model.fastTextModel(for: .codex)?.name ?? "Terra")
         case .choose:
-            "Writes thread titles, commit messages and composer predictions. Fast, inexpensive models are usually enough."
+            "Writes thread titles, thread cues, commit messages and composer predictions. Fast, inexpensive models are usually enough."
         case .off:
-            "No thread titles, commit messages or composer predictions are generated."
+            "No thread titles, thread cues, commit messages or composer predictions are generated."
         }
     }
 

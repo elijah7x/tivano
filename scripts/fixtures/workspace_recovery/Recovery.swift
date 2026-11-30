@@ -256,7 +256,7 @@ final class ModelHarness {
         case .loaded(let value):
             try check(!damaged && name != "previous_fallback", "Damaged library silently loaded")
             library = value
-        case .recovered(let value, let skipped, let quarantine, let backup, let fromPrevious):
+        case .recovered(let value, let skipped, let quarantine, let backup, let fromPrevious, _, _):
             try check(damaged || name == "previous_fallback", "Valid library needed recovery")
             try check(skipped == expectedSkipped, "Quarantined records were counted as skipped")
             try check(fromPrevious == (name == "previous_fallback"), "Wrong recovery source")

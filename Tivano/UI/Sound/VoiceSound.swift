@@ -8,7 +8,7 @@ enum VoiceSound {
     static func play(start: Bool, enabled: Bool) {
         sounds[!start]?.stop()
         sounds[start]?.stop()
-        guard enabled, !CaptureRun.isEnabled else { return }
+        guard enabled, !CaptureRun.isIsolated else { return }
         let sound = sounds[start] ?? {
             let name = start ? "voice-start" : "voice-end"
             let made = Bundle.main.url(forResource: name, withExtension: "wav").flatMap { NSSound(contentsOf: $0, byReference: true) }

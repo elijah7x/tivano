@@ -550,7 +550,7 @@ def test_verify_selection(real_verify):
     require_symbols(
         real_verify,
         'scripts/verify.py',
-        ('resolve_default_base', 'resolve_throttle_policy', 'acquire_derived_data', 'low_priority_prefix'),
+        ('resolve_default_base', 'resolve_throttle_policy', 'acquire_derived_data', 'low_priority_prefix', 'clone_built_app'),
     )
     checks_by_name = {item.name: item for item in real_verify.CHECKS}
     for required_check in ('ci_runner_checks', 'standalone_task_checks', 'data_safety_audit_checks'):
@@ -586,6 +586,9 @@ def test_verify_selection(real_verify):
 
     build_scripts, _ = real_verify.build_selection(verify_namespace(), ['scripts/thor_ci.py'])
     expect(build_scripts is False, 'change only under scripts/ must not select build')
+    gui_sel = real_verify.selection(verify_namespace(gui=True), ['scripts/thor_ci.py'])
+    build_gui_bundle, _ = real_verify.build_selection(verify_namespace(gui=True), ['scripts/thor_ci.py'], gui_sel)
+    expect(build_gui_bundle is True, '--gui with built-app check must select build')
     build_tivano, _ = real_verify.build_selection(verify_namespace(), ['Tivano/App/AppModel.swift'])
     expect(build_tivano is True, 'change under Tivano/ must select build')
 
@@ -765,6 +768,19 @@ def test_verify_local_ergonomics(real_verify, temp_root):
             close_fd(fd_ci)
     finally:
         git(r, 'config', '--unset', 'tivano.ci.owned')
+
+    # Immutable per-run app snapshot survives concurrent DerivedData overwrite.
+    fake_source_app = temp_root / 'fake-derived/Build/Products/Debug/Tivano Dev.app'
+    fake_source_bin = fake_source_app / 'Contents/MacOS/Tivano Dev'
+    fake_source_bin.parent.mkdir(parents=True, exist_ok=True)
+    fake_source_bin.write_text('revision-1\n', encoding='utf-8')
+    snapshot_app = temp_root / 'verify-run/app/Tivano Dev.app'
+    real_verify.clone_built_app(fake_source_app, snapshot_app)
+    fake_source_bin.write_text('revision-2-overwritten\n', encoding='utf-8')
+    expect(
+        (snapshot_app / 'Contents/MacOS/Tivano Dev').read_text(encoding='utf-8') == 'revision-1\n',
+        'clone_built_app snapshot must remain immutable when shared DerivedData is overwritten',
+    )
 
 
 def test_pending_wait(thor_ci, ci_gate, results):

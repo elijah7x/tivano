@@ -3,20 +3,6 @@ import Foundation
 import SwiftUI
 import os
 
-/// Composer prediction outcomes, at notice level so `log show` still has them after the
-/// fact; info-level lines are kept only in memory.
-fileprivate enum PredictionLog {
-    private static let log = Logger(subsystem: "dev.tivano.Tivano", category: "prediction")
-
-    static func info(threadID: UUID, event: String, reason: String) {
-        log.notice("prediction \(event, privacy: .public) thread=\(threadID.uuidString, privacy: .public) reason=\(reason, privacy: .public)")
-    }
-
-    static func shown(threadID: UUID) {
-        log.notice("prediction shown thread=\(threadID.uuidString, privacy: .public)")
-    }
-}
-
 @MainActor
 @Observable
 final class QuestionDraft {
@@ -763,7 +749,7 @@ final class ThreadRuntime {
         isDiffVisible.toggle()
     }
 
-    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored weak var app: AppModel?
     @ObservationIgnored private var session: (any ProviderSession)?
     @ObservationIgnored private var sessionsAwaitingReplacement: [any ProviderSession] = []
     @ObservationIgnored private var crashInterruptedTurnIDs: Set<UUID> = []
@@ -832,7 +818,7 @@ final class ThreadRuntime {
     @ObservationIgnored private var pendingFlushBytes = 0
     /// Bumped by anything that changes what `saveNow` writes, so the periodic save
     /// during a quiet stretch finds nothing new and does no work.
-    @ObservationIgnored private var saveRevision = 0
+    @ObservationIgnored var saveRevision = 0
     @ObservationIgnored private var lastSavedRevision = 0
     @ObservationIgnored private var turnRevisions: [UUID: UInt64] = [:]
     @ObservationIgnored private var savedTurnRevisions: [UUID: UInt64] = [:]
@@ -867,9 +853,12 @@ final class ThreadRuntime {
     @ObservationIgnored private var saveNoticeID: String?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var historyLoad: Task<Void, Never>?
-    @ObservationIgnored private var promptPredictionTask: Task<Void, Never>?
-    @ObservationIgnored private var titleRefreshTask: Task<Void, Never>?
-    @ObservationIgnored private var persistenceEnabled = true
+    @ObservationIgnored var promptPredictionTask: Task<Void, Never>?
+    @ObservationIgnored var titleRefreshTask: Task<Void, Never>?
+    var cueState = ThreadCueState()
+    @ObservationIgnored let cueTasks = ThreadCueTasks()
+    @ObservationIgnored var cueGenerationTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var persistenceEnabled = true
     @ObservationIgnored private var currentTurnID: UUID? {
         didSet {
             guard let currentTurnID, currentTurnID != oldValue else { return }
@@ -1051,6 +1040,7 @@ final class ThreadRuntime {
         forwardedContinuation = document.forwardedContinuation ?? forwardedContinuation
         followUps = document.followUps.filter { !$0.isEmpty } + followUps
         hydraMerges = document.hydraMerges + hydraMerges
+        threadCue = threadCue ?? document.cue
         // Thinking with no text is nothing to show or keep: Claude Code redacts its
         // reasoning and streams only empty deltas, which older builds stored as blank
         // entries. They are dropped here and never created below. Threads stored before
@@ -1174,6 +1164,7 @@ final class ThreadRuntime {
            case .user(let message) = entry.item.content {
             hydraJobPacketRequest?.attachments = message.attachments.map(\.path)
         }
+        syncThreadCueAfterLoad()
         if saveRevision != lastSavedRevision { scheduleSave() }
     }
 
@@ -1240,7 +1231,9 @@ final class ThreadRuntime {
         savedTurnRevisions = [:]
         turnRevisions = [:]
         itemPositions = [:]
+        resetCueForBranch(&document)
         install(document, prepared: true)
+        syncThreadCueSnapshot()
         if document.itemPositions != nil {
             entries.sort { (itemPositions[$0.id] ?? .greatestFiniteMagnitude) < (itemPositions[$1.id] ?? .greatestFiniteMagnitude) }
         }
@@ -1398,6 +1391,14 @@ final class ThreadRuntime {
             await startTurn(text: text, attachments: [], externalTurnID: turnID, userInitiated: true)
         } catch { failExternalBeforeTurn(turnID, error: error) }
     }
+
+    #if DEBUG
+    func replayTriggerInternalTurn(text: String) async {
+        guard CaptureRun.isControlReplay else { return }
+        await ensureLoaded()
+        await startTurn(text: text, attachments: [], userInitiated: true)
+    }
+    #endif
 
     private func validateExternalRuntime(idle: Bool) throws {
         guard let app else { throw ControlFailure(code: .unavailable) }
@@ -1672,36 +1673,6 @@ final class ThreadRuntime {
         return merged
     }
 
-    /// The text of a bundle going out as one message. With no attachment among the
-    /// members, their texts one after the other; otherwise each message is numbered and
-    /// names its own pictures (by their order among the images sent, which is the order
-    /// the merged attachments keep) and files (by path) under it, so the model never has
-    /// to guess which picture or file came with which of the messages.
-    static func bundleText(_ members: [FollowUpPrompt]) -> String {
-        let texts = members.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard members.count > 1, members.contains(where: { !$0.attachments.isEmpty }) else {
-            return texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
-        }
-        var imageNumber = 0
-        var sections: [String] = []
-        for (offset, member) in members.enumerated() {
-            let number = offset + 1
-            var lines = ["Message \(number):"]
-            if !texts[offset].isEmpty { lines.append(texts[offset]) }
-            let named = member.attachments.map { attachment -> String in
-                guard attachment.isImage else { return "file \(attachment.path)" }
-                imageNumber += 1
-                return "image \(imageNumber) (\(attachment.name))"
-            }
-            if !named.isEmpty {
-                lines.append("Attached to message \(number): " + named.joined(separator: ", ") + ".")
-            }
-            sections.append(lines.joined(separator: "\n"))
-        }
-        let header = "\(members.count) messages sent together. The pictures and files a message came with are named under it, the pictures numbered in the order they are attached."
-        return ([header] + sections).joined(separator: "\n\n")
-    }
-
     /// Removes the prompt at `index` and every following adjacent prompt with the same
     /// non-nil bundle, returning them as one merged prompt.
     private func takeBundle(startingAt index: Int) -> FollowUpPrompt {
@@ -1968,6 +1939,7 @@ final class ThreadRuntime {
 
     private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
         clearPromptPrediction()
+        cancelPendingThreadCue()
         #if DEBUG
         // The blank-home preview never reaches a provider: every turn, queued ones included, is rehearsed.
         if CaptureRun.rehearsesSends {
@@ -3538,6 +3510,7 @@ final class ThreadRuntime {
             $0.hasUnread = false
             $0.unreadRevision = UUID()
         }
+        invalidateThreadCueAfterRevert()
         app.updateDockBadge()
         if continuation?.isProviderHandoff == true, !continuationSent {
             rebuildProviderHandoff()
@@ -4176,7 +4149,7 @@ final class ThreadRuntime {
         }
     }
 
-    private func userText(of turn: TurnRecord) -> String {
+    func userText(of turn: TurnRecord) -> String {
         guard let itemID = turn.userItemID, let entry = entryIndex[itemID], case .user(let message) = entry.item.content else { return "" }
         return message.text
     }
@@ -6057,146 +6030,6 @@ final class ThreadRuntime {
         saveRevision += 1
     }
 
-    private func clearPromptPrediction() {
-        promptPredictionTask?.cancel()
-        promptPredictionTask = nil
-        if promptPrediction != nil { promptPrediction = nil }
-    }
-
-    private func predictNextPromptIfDue(turnID: UUID) {
-        func skipped(_ reason: String) {
-            PredictionLog.info(threadID: threadID, event: "skipped", reason: reason)
-        }
-        guard let app, app.settings.isPromptPredictionsEnabled else { skipped("disabled"); return }
-        guard let thread = app.thread(threadID) else { skipped("no thread"); return }
-        guard !thread.isHydraHead else { skipped("hydra head"); return }
-        guard draft.isEmpty, draft.quotes.isEmpty else { skipped("draft not empty"); return }
-        guard phase == .idle else { skipped("not idle (\(phase))"); return }
-        guard let engine = app.textEngine(preferring: thread.provider, allowsDefaultModel: false) else {
-            skipped("no engine (textGeneration=\(app.settings.textGeneration.rawValue)) claudeSignedOut=\(app.providers.status(.claude).auth == .signedOut) codexFastModelNil=\(app.fastTextModel(for: .codex) == nil)")
-            return
-        }
-        clearPromptPrediction()
-        let context = promptPredictionContext()
-        promptPredictionTask = Task { [weak self] in
-            let prediction = await TextGeneration.nextPrompt(context: context, engine: engine)
-            guard let self else { return }
-            func discarded(_ reason: String) {
-                PredictionLog.info(threadID: self.threadID, event: "discarded", reason: reason)
-            }
-            guard !Task.isCancelled else { discarded("cancelled"); return }
-            defer { self.promptPredictionTask = nil }
-            guard app.settings.isPromptPredictionsEnabled else { discarded("disabled"); return }
-            guard self.phase == .idle else { discarded("not idle"); return }
-            guard self.turns.last?.id == turnID else { discarded("newer turn"); return }
-            guard self.draft.isEmpty, self.draft.quotes.isEmpty else { discarded("draft not empty"); return }
-            self.promptPrediction = prediction
-            if prediction != nil { PredictionLog.shown(threadID: self.threadID) }
-        }
-    }
-
-    private func promptPredictionContext() -> String {
-        let firstRequest = turns.first.map { TextCleanup.singleLine(userText(of: $0), limit: 600) } ?? ""
-        let firstSection = firstRequest.isEmpty ? [] : ["First request: \(firstRequest)"]
-        var recent: [String] = turns.suffix(6).compactMap { turn in
-            var lines: [String] = []
-            let user = TextCleanup.singleLine(userText(of: turn), limit: 600)
-            if !user.isEmpty { lines.append("User: \(user)") }
-            let assistant = turn.id == turns.last?.id
-                ? String(assistantText(of: turn).prefix(3_000))
-                : TextCleanup.singleLine(assistantText(of: turn), limit: 600)
-            if !assistant.isEmpty { lines.append("Assistant: \(assistant)") }
-            return lines.isEmpty ? nil : lines.joined(separator: "\n")
-        }
-        while (firstSection + recent).joined(separator: "\n").count > 8_000, !recent.isEmpty {
-            recent.removeFirst()
-        }
-        return (firstSection + recent).joined(separator: "\n")
-    }
-
-    private func refreshTitleIfDue() {
-        guard let app, app.settings.threadTitleMode == .continuous,
-              let thread = app.thread(threadID), !thread.hasCustomTitle,
-              thread.title != ChatThread.untitled, !thread.isHydraHead,
-              titleRefreshTask == nil else { return }
-        let done = turns.filter { $0.status == .completed }.count
-        guard done - (thread.titleRefreshTurn ?? 1) >= 6,
-              let engine = app.textEngine(preferring: thread.provider) else { return }
-        let currentTitle = thread.title
-        let context = threadTitleContext()
-        let threadID = threadID
-        app.updateThread(threadID) { $0.titleRefreshTurn = done }
-        titleRefreshTask = Task { [weak self] in
-            let title = await TextGeneration.refreshedThreadTitle(current: currentTitle, context: context, engine: engine)
-            guard let self else { return }
-            defer { self.titleRefreshTask = nil }
-            // The setting may have changed while the model was answering.
-            guard let title, app.settings.threadTitleMode == .continuous,
-                  app.settings.textGeneration != .off else { return }
-            app.updateThread(threadID) { thread in
-                if !thread.hasCustomTitle && thread.title == currentTitle {
-                    thread.title = title
-                }
-            }
-        }
-    }
-
-    private func threadTitleContext() -> String {
-        var sections: [String] = []
-        if let first = turns.first {
-            let text = TextCleanup.singleLine(userText(of: first), limit: 600)
-            if !text.isEmpty { sections.append("First request: \(text)") }
-        }
-        let firstSectionCount = sections.count
-        var length = sections.first?.count ?? 0
-        for turn in turns.suffix(8).reversed() {
-            var lines: [String] = []
-            let user = TextCleanup.singleLine(userText(of: turn), limit: 300)
-            if !user.isEmpty { lines.append("User: \(user)") }
-            let assistant = TextCleanup.singleLine(assistantText(of: turn), limit: 300)
-            if !assistant.isEmpty { lines.append("Assistant: \(assistant)") }
-            guard !lines.isEmpty else { continue }
-            let section = lines.joined(separator: "\n")
-            let separatorLength = sections.isEmpty ? 0 : 1
-            let available = 3_000 - length - separatorLength
-            guard available > 0 else { break }
-            let clipped = String(section.prefix(available))
-            sections.insert(clipped, at: firstSectionCount)
-            length += separatorLength + clipped.count
-            if clipped.count < section.count { break }
-        }
-        return sections.joined(separator: "\n")
-    }
-
-    private func assistantText(of turn: TurnRecord) -> String {
-        for entry in entries.reversed() where entry.item.turnID == turn.id {
-            if case .assistant(let message) = entry.item.content { return message.text }
-        }
-        return ""
-    }
-
-    /// Names the chat the moment its first message goes in, so the row never sits at
-    /// 'New thread' while a session starts. Only a chat with no name of its own is ever
-    /// named here, so a later turn cannot overwrite a title.
-    private func generateTitle(from text: String, attachments: [Attachment]) {
-        guard let app, let thread = app.thread(threadID), !thread.hasCustomTitle else { return }
-        guard turns.count == 1 || thread.title == ChatThread.untitled else { return }
-        let names = attachments.map(\.name)
-        let input = names.isEmpty ? text : text + "\nAttached: " + names.joined(separator: ", ")
-        app.updateThread(threadID) {
-            $0.title = TextCleanup.singleLine(text, limit: 48)
-            $0.titleRefreshTurn = 1
-        }
-        guard let engine = app.textEngine(preferring: thread.provider) else { return }
-        let threadID = threadID
-        Task {
-            guard let title = await TextGeneration.threadTitle(for: input, engine: engine) else { return }
-            app.updateThread(threadID) { thread in
-                if !thread.hasCustomTitle { thread.title = title }
-            }
-        }
-    }
-
     // MARK: - Persistence
 
     func scheduleSave() {
@@ -6298,6 +6131,7 @@ final class ThreadRuntime {
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
             && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !isHydraMerging && headBudget == nil
             && commandTrees.isEmpty && foreignCommandBases.isEmpty && commandSettles.isEmpty
+            && cueGenerationTask == nil
     }
 
     /// `holdsOnlyPersistedState` without the live session: whether stopping the session
@@ -6309,6 +6143,7 @@ final class ThreadRuntime {
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
             && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !isHydraMerging && headBudget == nil
             && commandTrees.isEmpty && foreignCommandBases.isEmpty && commandSettles.isEmpty
+            && cueGenerationTask == nil
     }
 
     func cancelPersistence() {
@@ -6326,6 +6161,7 @@ final class ThreadRuntime {
         warmup = nil
         promptPredictionTask?.cancel()
         promptPredictionTask = nil
+        cancelPendingThreadCue()
     }
 
     private func updateItemPositionsIfNeeded() {
@@ -6384,6 +6220,7 @@ final class ThreadRuntime {
         head.forwardedContinuation = forwardedContinuation
         head.followUps = followUps
         head.hydraMerges = hydraMerges
+        head.cue = threadCue
         return ThreadSave(head: head, dirtyTurns: dirty)
     }
 
@@ -6397,6 +6234,7 @@ final class ThreadRuntime {
         document.forwardedContinuation = forwardedContinuation
         document.followUps = followUps
         document.hydraMerges = hydraMerges
+        document.cue = threadCue
         return document
     }
 }

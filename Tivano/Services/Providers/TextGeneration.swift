@@ -143,6 +143,282 @@ enum TextGeneration {
         return title
     }
 
+    enum ThreadCueResult: Equatable, Sendable {
+        case updated(goal: String, stage: String)
+        case keep
+    }
+
+    static func threadCue(
+        title: String,
+        previous: (goal: String, stage: String)?,
+        context: String,
+        engine: Engine
+    ) async -> ThreadCueResult? {
+        let keepInstruction: String
+        let previousBlock: String
+        if let previous {
+            keepInstruction = """
+            If the recent conversation has not materially changed the overall goal or the current stage compared to the previous cue, reply with {"keep": true}.
+            Otherwise reply with {"keep": false, "goal": "...", "stage": "..."}.
+            """
+            previousBlock = """
+
+            Previous cue:
+            Goal: \(previous.goal)
+            Stage: \(previous.stage)
+            """
+        } else {
+            keepInstruction = """
+            Reply with {"keep": false, "goal": "...", "stage": "..."}.
+            """
+            previousBlock = ""
+        }
+        let titleBlock = title.trimmed.isEmpty ? "" : "\nThread title:\n\(title.trimmed)\n"
+        let prompt = """
+        Summarize the current state of this conversation as a brief, objective cue so the user can tell at a glance what the thread is doing and where it stands.
+        Reply with JSON only.
+        \(keepInstruction)
+        Strict rules:
+        (a) Write in the user's primary language from the conversation (Simplified Chinese for Chinese conversations, English for English). Keep code symbols, file names, branch names, and product names verbatim.
+        (b) "goal": one short, objective sentence explaining what this thread is working on overall (at most 80 Chinese characters or 120 characters). If the overall direction has not changed, keep the wording stable with the previous goal.
+        (c) "stage": one or two objective sentences stating what stage the work currently stands at, what has been completed, or what specific fork or blocker it is stopped on (at most 120 Chinese characters or 180 characters).
+        (d) Never include next-step suggestions or guidance (such as "建议…", "你可以…", "下一步…", "Next, you can…", "Consider…"). Never include conversation meta-state filler (such as "等待你回复", "等待用户确认", "在这条对话中", "用户询问了", "Waiting for your reply", "Let me know", "In this conversation"). No bold text, no newlines, no em dashes, and never end with a question mark.
+        \(titleBlock)\(previousBlock)
+        Conversation:
+        \(context.prefix(8_000))
+        """
+
+        let engineDescription: String
+        switch engine {
+        case .claude(_, _, let model, _): engineDescription = "claude \(model ?? "haiku")"
+        case .codex(_, _, let model, let effort): engineDescription = "codex \(model) \(effort ?? "default")"
+        case .grok(_, _, let model, let effort): engineDescription = "grok \(model ?? "default") \(effort ?? "default")"
+        case .pi(_, _, let model, let effort): engineDescription = "pi \(model ?? "default") \(effort ?? "default")"
+        case .antigravity(_, _, let model, let effort): engineDescription = "antigravity \(model ?? "default") \(effort ?? "default")"
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        let result = await runDetailed(prompt, engine: engine, directory: FileManager.default.temporaryDirectory)
+        let elapsed = started.duration(to: clock.now).components
+        let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+        guard let output = result.text else {
+            log.error("thread cue failed engine=\(engineDescription, privacy: .public) ms=\(milliseconds, privacy: .public) reason=\(result.failure ?? "empty output", privacy: .public)")
+            return nil
+        }
+        guard let parsed = parseThreadCueOutput(output, allowKeep: previous != nil) else {
+            log.notice("thread cue rejected engine=\(engineDescription, privacy: .public) ms=\(milliseconds, privacy: .public)")
+            return nil
+        }
+        switch parsed {
+        case .keep:
+            log.notice("thread cue keep engine=\(engineDescription, privacy: .public) ms=\(milliseconds, privacy: .public)")
+        case .updated(let goal, let stage):
+            log.notice("thread cue ok engine=\(engineDescription, privacy: .public) ms=\(milliseconds, privacy: .public) goalChars=\(goal.count, privacy: .public) stageChars=\(stage.count, privacy: .public)")
+        }
+        return parsed
+    }
+
+    static func parseThreadCueOutput(_ output: String, allowKeep: Bool) -> ThreadCueResult? {
+        let unfenced = stripCueCodeFences(output)
+        let marker = unfenced.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`")))
+        if marker.caseInsensitiveCompare("KEEP") == .orderedSame {
+            return allowKeep ? .keep : nil
+        }
+        guard let start = unfenced.firstIndex(of: "{"),
+              let end = unfenced.lastIndex(of: "}"),
+              start <= end,
+              let object = try? JSONSerialization.jsonObject(with: Data(unfenced[start...end].utf8)),
+              let dictionary = object as? [String: Any] else {
+            return nil
+        }
+        if (dictionary["keep"] as? Bool) == true {
+            return allowKeep ? .keep : nil
+        }
+        guard let rawGoal = dictionary["goal"] as? String,
+              let rawStage = dictionary["stage"] as? String else {
+            return nil
+        }
+        let goal = cleanCueField(rawGoal)
+        let stage = stripTrailingCueFillerClauses(from: cleanCueField(rawStage))
+        guard !goal.isEmpty, goal.count <= 120,
+              !stage.isEmpty, stage.count <= 180 else {
+            return nil
+        }
+        guard !isDisallowedCueText(goal), !isDisallowedCueText(stage) else {
+            return nil
+        }
+        return .updated(goal: goal, stage: stage)
+    }
+
+    private static func stripCueCodeFences(_ output: String) -> String {
+        var text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            text = String(text.dropFirst(3))
+            if let newline = text.firstIndex(where: \.isNewline) {
+                let tag = text[..<newline].trimmingCharacters(in: .whitespaces)
+                if !tag.contains("{") && !tag.contains("}") {
+                    text = String(text[text.index(after: newline)...])
+                }
+            } else {
+                let trimmed = text.trimmingCharacters(in: .whitespaces)
+                if trimmed.lowercased().hasPrefix("json") {
+                    text = String(trimmed.dropFirst(4))
+                }
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasSuffix("```") {
+                text = String(text.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return text
+    }
+
+    private static func cleanCueField(_ raw: String) -> String {
+        let trimChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'*"))
+        let scalars = raw.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+            if CharacterSet.newlines.contains(scalar) || scalar == "\t" {
+                return " "
+            }
+            if CharacterSet.controlCharacters.contains(scalar) {
+                return nil
+            }
+            return scalar
+        }
+        var value = String(String.UnicodeScalarView(scalars))
+            .replacing(#/\s+/#, with: " ")
+            .trimmingCharacters(in: trimChars)
+        value = stripOuterMatchingQuotes(value)
+            .trimmingCharacters(in: trimChars)
+
+        let labelPrefixes = [
+            "主线：", "主线:", "目标：", "目标:",
+            "当前阶段：", "当前阶段:", "阶段：", "阶段:",
+            "Goal:", "Goal：", "Stage:", "Stage：",
+        ]
+        for prefix in labelPrefixes {
+            if let range = value.range(of: prefix, options: [.anchored, .caseInsensitive]) {
+                value.removeSubrange(range)
+                break
+            }
+        }
+        value = value.trimmingCharacters(in: trimChars)
+        value = stripOuterMatchingQuotes(value)
+            .trimmingCharacters(in: trimChars)
+        value = TextCleanup.withoutEmDashes(value)
+            .replacing(#/\s+/#, with: " ")
+            .trimmingCharacters(in: trimChars)
+        return value
+    }
+
+    private static func stripOuterMatchingQuotes(_ text: String) -> String {
+        var value = text
+        let pairs: [(Character, Character)] = [("“", "”"), ("‘", "’")]
+        var changed = true
+        while changed {
+            changed = false
+            for (open, close) in pairs where value.first == open && value.last == close && value.count >= 2 {
+                value = String(value.dropFirst().dropLast())
+                changed = true
+            }
+        }
+        return value
+    }
+
+    private static func stripTrailingCueFillerClauses(from stage: String) -> String {
+        guard !stage.isEmpty else { return "" }
+        var clauseRanges: [Range<String.Index>] = []
+        var start = stage.startIndex
+        var index = stage.startIndex
+        while index < stage.endIndex {
+            let char = stage[index]
+            let next = stage.index(after: index)
+            let isBoundary = char == "。" || char == "；" || char == ";"
+                || (char == "." && (next == stage.endIndex || stage[next].isWhitespace))
+            if isBoundary {
+                clauseRanges.append(start..<next)
+                start = next
+            }
+            index = next
+        }
+        if start < stage.endIndex {
+            clauseRanges.append(start..<stage.endIndex)
+        }
+
+        let fillerPatterns = [
+            "建议你", "建议接下来", "接下来可以", "下一步可以", "下一步建议", "你可以",
+            "等待你回复", "等待您的回复", "等待用户回复", "等待你确认", "待你回复", "请告诉我",
+            "waiting for your reply", "waiting for your response",
+            "next you can", "next, you can", "you can now",
+            "i suggest", "i recommend", "let me know if",
+        ]
+
+        var keptCount = clauseRanges.count
+        while keptCount > 0 {
+            let clause = stage[clauseRanges[keptCount - 1]].trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = clause.lowercased()
+            if clause.isEmpty || fillerPatterns.contains(where: { lower.contains($0) }) {
+                keptCount -= 1
+            } else {
+                break
+            }
+        }
+        if keptCount == 0 {
+            // A single sentence whose trailing comma-clause is filler (e.g. "已完成改动，等待你回复。")
+            // keeps the factual prefix before that comma instead of discarding the whole stage.
+            return stripTrailingCommaFiller(from: stage, fillerPatterns: fillerPatterns)
+        }
+        var result = String(stage[stage.startIndex..<clauseRanges[keptCount - 1].upperBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        result = stripTrailingCommaFiller(from: result, fillerPatterns: fillerPatterns)
+        if keptCount < clauseRanges.count {
+            if result.hasSuffix("；") || result.hasSuffix("，") {
+                result = String(result.dropLast()) + "。"
+            } else if result.hasSuffix(";") || result.hasSuffix(",") {
+                result = String(result.dropLast()) + "."
+            }
+        }
+        return result
+    }
+
+    private static func stripTrailingCommaFiller(from text: String, fillerPatterns: [String]) -> String {
+        var current = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return "" }
+        let trailingPunct: Character? = (current.last == "。" || current.last == "." || current.last == "；" || current.last == ";")
+            ? current.last
+            : nil
+        while let commaIndex = current.lastIndex(where: { $0 == "，" || $0 == "," }) {
+            let tail = current[current.index(after: commaIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerTail = tail.lowercased()
+            guard fillerPatterns.contains(where: { lowerTail.contains($0) }) else { break }
+            let commaChar = current[commaIndex]
+            current = String(current[..<commaIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if current.isEmpty { return "" }
+            if let punct = trailingPunct {
+                if current.last != "。" && current.last != "." {
+                    current.append(commaChar == "，" ? "。" : punct)
+                }
+            }
+        }
+        let lowerWhole = current.lowercased()
+        if fillerPatterns.contains(where: { lowerWhole.contains($0) }) {
+            return ""
+        }
+        return current
+    }
+
+    private static func isDisallowedCueText(_ text: String) -> Bool {
+        if text.hasSuffix("?") || text.hasSuffix("？") {
+            return true
+        }
+        let lower = text.lowercased()
+        let metaPatterns = [
+            "在这条对话中", "本次对话",
+            "in this conversation", "in this chat",
+            "the user asked", "as an ai", "need more context",
+        ]
+        return metaPatterns.contains { lower.contains($0) }
+    }
+
     static func commitMessage(summary: String, patch: String, instructions: String, engine: Engine, directory: URL) async -> String? {
         let extra = instructions.isEmpty ? "" : "\nFollow these instructions too: \(instructions)\n"
         let prompt = """

@@ -125,6 +125,9 @@ extension AppModel {
         }
         await releaseHydraJobCopies(of: leadID, jobID: job.id)
         scheduleSave()
+        if let lead = thread(leadID) {
+            existingRuntime(for: leadID)?.scheduleThreadCueIfDue(immediately: !isOnScreen(lead))
+        }
     }
 
     func endHydraJobsForHydraOff(of leadID: UUID) {

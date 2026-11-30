@@ -101,14 +101,24 @@ struct HydraSettingsPage: View {
                 || (preset.pick?.provider.displayName.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
                 || (preset.pick?.model?.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
         }
-        let showsAdaptive = matchesIdentityItem || shows([
+        let matchesBuiltinCatalog = !trimmedQuery.isEmpty && ChimeraBuiltin.allCases.contains { builtin in
+            builtin.title.localizedCaseInsensitiveContains(trimmedQuery)
+                || Chrome.localized(builtin.title).localizedCaseInsensitiveContains(trimmedQuery)
+                || builtin.defaultPrompt.localizedCaseInsensitiveContains(trimmedQuery)
+                || Chrome.localized(builtin.defaultPrompt).localizedCaseInsensitiveContains(trimmedQuery)
+        }
+        let showsAdaptive = matchesIdentityItem || matchesBuiltinCatalog || shows([
+            "Adaptive roles",
             "Adaptive sub-agents",
-            "The lead splits the work into roles, picks an identity and model for each, and you confirm before they start.",
+            "The lead splits work across specialized roles, running each on its assigned model in parallel.",
+            "Enable adaptive roles",
             "Auto-dispatch",
             "Send sub-agents out as soon as the lead picks them, without waiting for you.",
-            "Built-in identities",
-            "My identities",
-            "Add identity",
+            "Role library",
+            "Custom role",
+            "Custom specialties",
+            "Analyze & configure",
+            "Not sure how to assign models? Let an agent analyze your chats",
         ])
         let showsExecution = shows([
             "Execution & panels",
@@ -184,12 +194,12 @@ struct HydraSettingsPage: View {
                 )
             }
             if showsAdaptive {
-                ChromeSection(title: "Adaptive sub-agents") {
-                    sectionDetail("The lead splits the work into roles, picks an identity and model for each, and you confirm before they start.")
+                ChromeSection(title: "Adaptive roles") {
+                    sectionDetail("The lead splits work across specialized roles, running each on its assigned model in parallel.")
                     ChromeCard {
-                        ChromeRow(title: "Adaptive sub-agents", detail: nil) {
+                        ChromeRow(title: "Enable adaptive roles", detail: nil) {
                             SettingsSwitch(isOn: $settings.alphaChimeraEnabled)
-                                .accessibilityLabel(Text("Adaptive sub-agents"))
+                                .accessibilityLabel(Text("Enable adaptive roles"))
                         }
                         ChromeRowDivider()
                         ChromeRow(

@@ -141,13 +141,23 @@ struct Attachment: Codable, Equatable, Sendable {
 enum MimeType { static func of(_ ext: String) -> String { "application/octet-stream" } }
 // Presentation/provider payloads are leaves, not under test. ThreadDocument's real
 // decoder, turn-index schema, StoredTurn/File, ThreadSave and DiskWriter are retained.
+enum TurnStatus: String, Codable, Equatable, Sendable { case running, completed }
 struct TimelineItem: Codable, Equatable, Sendable { var id: String; var attachment: Attachment? }
-struct TurnRecord: Codable, Equatable, Sendable { var id: UUID }
+struct TurnRecord: Codable, Equatable, Sendable { var id: UUID; var status: TurnStatus = .completed }
 struct FollowUpPrompt: Codable, Equatable, Sendable { var id: UUID }
 struct HydraMergeRecord: Codable, Equatable, Sendable { var id: UUID }
 struct ThreadContinuation: Codable, Equatable, Sendable { var attachments: [Attachment]? }
 struct Library: Codable, Sendable {}
 enum DocumentPrefetch { static let shared = Empty(); struct Empty { func forget(_ id: UUID) {} } }
+enum ThreadSearchIndex {
+    nonisolated static let shared = Empty()
+    struct Empty: Sendable {
+        nonisolated func scheduleBackfill(from _: Library) {}
+        nonisolated func syncLibrary(_: Library) {}
+        nonisolated func noteThreadSaved(_: UUID) {}
+        nonisolated func remove(threadIDs _: [UUID]) {}
+    }
+}
 enum CensusGate {
     static let enabled = Mutex(false)
     static let entered = DispatchSemaphore(value: 0)
@@ -160,6 +170,7 @@ enum CensusGate {
 }
 enum Storage {
     static let root = URL(fileURLWithPath: CommandLine.arguments[2])
+    static var libraryURL: URL { root.appendingPathComponent("library.json") }
     static var threadsDirectory: URL { root.appendingPathComponent("threads") }
     static var attachmentsDirectory: URL { root.appendingPathComponent("attachments") }
     static func threadURL(_ id: UUID) -> URL { threadsDirectory.appendingPathComponent("\(id).json") }
@@ -402,7 +413,7 @@ def build_source():
     models += "\n" + whole("Tivano/Core/Support/ISO8601.swift")
     models += "\n" + whole("Tivano/Services/Git/RevertPreview.swift")
     models += "\n" + "\n".join(decl(TIMELINE, marker) for marker in (
-        "struct ContextUsage:", "struct ThreadTurnReference:", "struct ThreadDocument:"))
+        "struct ContextUsage:", "struct ThreadTurnReference:", "struct ThreadCue:", "struct ThreadDocument:"))
     models += "\n" + "\n".join(decl(STORE, marker) for marker in (
         "private struct StoredContinuation:", "struct StoredTurn:", "private struct StoredTurnFile:", "struct ThreadSave:"))
     models += "\n" + decl(usage, "struct WorktreeUsage:")
