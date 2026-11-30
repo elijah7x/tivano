@@ -121,6 +121,7 @@ enum ThreadBranch {
         sliced.turnIndex = document.turnIndex?.filter { keptTurnIDs.contains($0.id) }
         sliced.itemPositions = document.itemPositions?.filter { keptItemIDs.contains($0.key) }
         sliced.usage = nil
+        sliced.cue = nil
         sliced.followUps = []
         sliced.hydraMerges = []
         sliced.continuation = nil

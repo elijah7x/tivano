@@ -2,9 +2,12 @@
 
 ## Worktrees (mandatory for coding)
 
-- Keep one long-lived source checkout, normally on local `dev`. Never code
-  directly in that checkout, regardless of its branch; every coding task gets
-  its own worktree first.
+- The long-lived source checkout always stays on local `dev`: never switch or
+  create branches in it, never code directly in it, and fast-forward it whenever
+  `dev` moves (`git -C <checkout> merge --ff-only <commit>`). Every coding task
+  gets its own worktree first. Integration worktrees stay detached at `dev`
+  (`git switch --detach dev`); never check out the `dev` branch in any other
+  worktree.
 - Owner-host setup per task:
   1. `git fetch origin --prune`
   2. `git worktree add -b <branch> <worktrees-dir>/<task> dev`
@@ -83,8 +86,7 @@
 - New code goes in the lowest layer whose dependencies it has. A Core file that needs
   the provider registry, the settings or a view is in the wrong layer: split the part
   that needs them into an extension in the layer above (see `App/HydraCookbook+Resolve.swift`).
-- There is no test target. The lead runs the build and checks with
-  `python3 scripts/verify.py` within the owner's authorization; heads never run checks.
+- There is no test target; verification uses `python3 scripts/verify.py` (see Checks).
 
 ## Checks
 
@@ -121,6 +123,30 @@
   record; `TIVANO_SKIP_CI_GATE=1` overrides only on an explicit owner instruction
   for that release.
 
+## Refactoring, provider quirks and fix ledger
+
+- A check used as the acceptance referee for a refactoring must not be modified
+  in the same commit; when a check genuinely must change, prove with a negative
+  control that it still catches the old bug.
+- Every vendor/provider bug fix includes a corresponding fake-peer test case.
+- New vendor-specific ACP logic belongs in `ACPSession+<Vendor>.swift` or
+  provider capability flags; never add new hardcoded vendor-name branches to
+  the shared `ACPSession.swift` core.
+- Hotspot files (such as `ThreadRuntime.swift`, `ThreadTimeline.swift` /
+  `ThreadTimelineView`, `ACPSession.swift`, and `Storage.swift`) must not grow
+  net lines; place new logic in dedicated files or extensions.
+- Any change to library load, partition, or recovery paths
+  (`Storage.loadLibraryRecovering`, `Storage.recoverLibraryElements`, or
+  `LibraryPartitionStore.swift`) must add or extend a
+  `scripts/library_split_checks.py` case in the same commit.
+- Every bug-fix commit on `dev` must carry a `Fix-Class` trailer: leave a blank
+  line after the subject followed by `Fix-Class: <bucket>`, where `<bucket>` is
+  one of `render`, `lifecycle`, `vendor`, `storage`, `checks`, or `other`. Run
+  `python3 scripts/fix_ledger.py` to output monthly bucket counts (and hotspot
+  attribution), and `python3 scripts/fix_ledger.py --check` to validate
+  trailers.
+- Do not start proactive structural refactors; see `docs/architecture/maintenance-triggers.md` for quantitative maintenance-mode triggers, campaign baselines, and rejected proposals.
+
 ## Performance work
 
 - Before a performance pass, an audit of past regressions or a new
@@ -133,64 +159,63 @@
 - After a performance round, add its row to the README's case index and
   update the sections it changed; keep the detailed report as its own file in
   `docs/performance/`.
+- Before changing timeline or text rendering, embedded SwiftUI hosting views,
+  `NSTextView` subclasses or window layout, read
+  `docs/performance/render-path-invariants.md`; it records mechanisms to
+  preserve, not code to freeze.
 
 ## Hydra heads (the chat team)
 
-- A head never builds or otherwise verifies: no `xcodebuild`, no `scripts/quick_run.sh`, no check command. It edits the files the lead briefed it on and reports, nothing more.
-- The lead runs the one build that proves the change, in the checkout, after the heads report.
+- A head never builds or otherwise verifies: no `xcodebuild`, no `scripts/quick_run.sh`, no `scripts/verify.py` or other check command. It edits the files the lead briefed it on and reports, nothing more.
+- The lead runs the build and checks (`python3 scripts/verify.py`) in the checkout after the heads report, within the owner's authorization.
 
 ## Relaunching
 
-- On the owner host, NEVER run `scripts/quick_run.sh` or otherwise relaunch Tivano unless the owner explicitly asks for it in that moment. Remote work on Thor follows the standing quit/launch/relaunch authorization above. Quitting for an explicit Dev package request is preauthorized below.
+- On the owner host, NEVER run `scripts/quick_run.sh` or otherwise launch or relaunch Tivano unless the owner explicitly asks for it in that moment. For visual checks on the owner host, `scripts/quick_run.sh` builds Debug in `build.noindex` and launches a temporary isolated instance (`--website-captures`, default `--blank-home`, demo args passable) without installing or touching Release data or Keychain. Remote work on Thor follows the standing quit/launch/relaunch authorization above.
 - Agent-initiated build-only verification inside the worktree is fine and does not install. An explicit owner request to build/package an app also authorizes updating the requested edition(s) in `/Applications` via `scripts/package_local.sh`, unless the owner explicitly asks for build-only.
-- An explicit request to package Tivano Dev authorizes the agent to quit the running Dev app before packaging, even if it has active work; do not ask again. Verify it has exited before replacing its bundle. This does not authorize launching it afterward.
 - An explicit request to package Tivano Preview (or to show a change in it) authorizes the agent to quit the running Preview app before packaging, even when the agent's own session runs inside it; do not ask again. Do the quit-wait-package(-reopen when showing was asked) in one detached job so it survives the session ending, and verify the old process exited before replacing the bundle.
 - For Release, packaging alone does not authorize quitting or launching. If it is running, request an explicit quit; do not overwrite its running bundle.
 - On the owner host, "finish", "merge", "done" or "test it" do not imply relaunch — only an explicit request to run/relaunch the app does. Thor's standing authorization also covers isolated capture instances used for validation.
 
 ## Local packaging, editions and shared data
 
-- Package locally only on an explicit owner request; a merge or a release never packages or installs. A requested package must update `/Applications/Tivano.app` and/or `/Applications/Tivano Dev.app`; do not leave the new build only in DerivedData. Use `scripts/package_local.sh --release|--dev|--both`. Release is normally updated by the owner through the in-app updater, which keeps that path tested.
-- Local Dev packaging does not require a separate source directory.
-- Release owns production data: `~/Library/Application Support/Tivano`, `~/.tivano` and Keychain service `Tivano`. Dev owns test data: `~/Library/Application Support/Tivano Dev`, `~/.tivano-dev` and Keychain service `Tivano Dev`. Never import production data/preferences/credentials into Dev automatically or share either edition’s store with Droppy Code.
-- Separate old shared installations offline with `scripts/separate_data.py --apply`, after all Tivano/Droppy apps exit. Keep backups; never retain compatibility aliases into a live library. Preserve Git worktree registrations via repair and rewrite stored attachment/state paths. Compatible isolated editions may run together; keep edition leases, the cross-edition repository lock for Hydra merges and isolated capture storage. Each edition is its library's only writer, so stores are written directly, without cross-process merges or polling. Provider CLI credentials and user-owned project folders remain external, not edition-owned.
-- Preview branches are created on demand by the owner, not kept long-lived or limited to major versions. Create `preview` from `dev` only when the owner explicitly asks for a separate preview line; agents must never create, keep long-term, or restore a `preview` branch on their own. When a preview line is mature it ships public `X.Y.Z-preview.N` prereleases (below), and after feedback the final `X.Y.Z` lands in dev as one squashed commit and ships normally. Once landed in dev, delete the local `preview` branch. Delete the remote `preview` only on a separate explicit owner instruction (a merge never authorizes it), after confirming the remote tip is contained in what landed (`git merge-base --is-ancestor <remote preview SHA> <landed local preview tip>`); pass `TIVANO_CLEANUP_REF=refs/heads/preview` and `TIVANO_CLEANUP_SHA=<that exact SHA>` through the pre-push guard. Current tooling (`scripts/ship_preview.sh`, `scripts/package_local.sh --preview`, the pre-push guard, and `scripts/verify.py` base auto-detection) assumes a single active branch named `preview` at a time; supporting multiple preview lines in parallel requires updating those tools first.
+- Package locally only on an explicit owner request; a merge or a release never packages or installs. The owner host does not keep a permanent `Tivano Dev.app` installed; use `scripts/quick_run.sh` for visual checks (only on explicit request). `scripts/package_local.sh` requires an explicit edition flag (`--release`, `--preview`, `--dev`, or `--both`) and updates only the requested edition(s) in `/Applications` (never leave a requested package only in DerivedData). Release is normally updated by the owner through the in-app updater, which keeps that path tested. See `docs/packaging.md` for full local packaging and preview rules.
+- Release owns production data: `~/Library/Application Support/Tivano`, `~/.tivano` and Keychain service `Tivano`. Dev / Debug builds (`dev.tivano.Tivano.dev`) own test data: `~/Library/Application Support/Tivano Dev`, `~/.tivano-dev` and Keychain service `Tivano Dev`. Never import production data/preferences/credentials into Dev or Preview automatically or share any edition’s store with Droppy Code.
+- Compatible isolated editions may run together; keep edition leases, the cross-edition repository lock for Hydra merges and isolated capture storage. Each edition is its library's only writer, so stores are written directly, without cross-process merges or polling. Provider CLI credentials and user-owned project folders remain external, not edition-owned. For one-time offline separation of legacy shared Tivano/Droppy libraries, see `docs/shared-library.md`.
 - Tivano Preview is the local edition built from the current `preview` branch when one exists, separate from the public prereleases (which use the Release identity so testers update in-app): bundle id `dev.tivano.Tivano.preview`, `~/Library/Application Support/Tivano Preview`, `~/.tivano-preview`, Keychain service `Tivano Preview`, a blue PRE icon (`swift scripts/generate_dev_icon.swift preview`), no in-app updates. It uses `config/preview.xcconfig` with version `X.Y.Z-preview.N` and is packaged with `scripts/package_local.sh --preview`. Every commit the owner asks to land in pre advances N in the same commit (`scripts/set_version.py preview next`); packaging never changes it.
 - Release uses `config/release.xcconfig`; Dev uses `config/dev.xcconfig`. Versions are set in their respective xcconfig files; Dev displays a `dev-` prefix. Keep Apple's bundle version numeric; Dev's prefix is presentation metadata.
 - Versions follow dev's code. Every merge into dev advances Dev's patch version in the same commit (`scripts/set_version.py dev x.y.z`), so one Dev version is one dev revision and Dev always leads or equals Release. Packaging never changes a version.
 - Release never chooses its own version: a release takes Dev's (`scripts/ship.sh` runs `set_version.py release catch-up-dev`). If Dev is not newer than the last release, the fix is a missed Dev bump, never a Release-only bump.
 - The DEV badge is a derived icon; never modify the approved v1 original or the release icon.
-- Local Release and Dev packages use the same Developer ID Application team, with stable bundle IDs and hardened runtime. Do not fall back to local/ad-hoc signing. This covers every build an agent launches, including scratch, diagnostic and validation builds outside a worktree: sign with the project's Developer ID Application identity (the default, or an override that selects it, as `scripts/package_local.sh` and `scripts/release.sh` do) and never build ad hoc (`CODE_SIGN_IDENTITY=-`), unsigned or with a local development identity. An ad hoc build gets a new identity on every rebuild, so each launch asks the owner for the edition's Keychain password again. Over SSH the login keychain is locked, so build in the logged-in GUI session (see `docs/operations/product-captures.md`). Public distribution also requires notarization and must not relax the updater's production verification.
+- Local builds and packages across editions use the same Developer ID Application team, with stable bundle IDs and hardened runtime. Do not fall back to local/ad-hoc signing. This covers every build an agent launches, including scratch, diagnostic and validation builds outside a worktree: sign with the project's Developer ID Application identity (the default, or an override that selects it, as `scripts/package_local.sh` and `scripts/release.sh` do) and never build ad hoc (`CODE_SIGN_IDENTITY=-`), unsigned or with a local development identity. An ad hoc build gets a new identity on every rebuild, so each launch asks the owner for the edition's Keychain password again. Over SSH the login keychain is locked, so build in the logged-in GUI session (see `docs/operations/product-captures.md`). Public distribution also requires notarization and must not relax the updater's production verification.
 
 ## Merging (local dev, always squash)
 
-- The history inherited from upstream is already bloated: thousands of tiny
-  Hydra head commits plus one merge commit per MR. Every task integration MUST
-  land as exactly one new commit on the requested target branch.
-- "Merge" and "package" authorize local work only. Pushing, creating a GitHub PR
-  or publishing requires a separate explicit owner instruction; never infer it
-  from a local merge request.
-- `dev` stays local. Squash task changes in an integration worktree based on
-  `dev`, then fast-forward the local `dev` checkout to that single commit.
-- Reuse a clean per-target integration worktree under `.noindex` (such as
-  `<worktrees-dir>.noindex/integrate-dev` reset cleanly to `dev`, or
-  `<worktrees-dir>.noindex/integrate-preview` reset cleanly to `preview`) so a
-  stable Xcode `SRCROOT` lets shared `verify-derived.noindex` reuse incremental
-  Swift object files across merges; pass `--base preview` (or rely on
-  auto-detection) when integrating into `preview`.
+- Daily development has one mainline: local `dev` (`main` is maintained only by
+  `scripts/ship.sh` during releases; `preview` is created only on demand). The
+  history inherited from upstream is already bloated: thousands of tiny Hydra
+  head commits plus one merge commit per MR. Every task integration MUST land as
+  exactly one new commit on the requested target branch.
+- `dev` stays local. Reuse a clean detached per-target integration worktree
+  (`integrate-dev` detached at `dev`, or `integrate-preview` detached at
+  `preview`) so a stable Xcode `SRCROOT` lets shared `verify-derived.noindex`
+  reuse incremental Swift object files across merges. Squash task changes into
+  one commit there, then fast-forward `dev` in the long-lived checkout
+  (`git -C <checkout> merge --ff-only <commit>`).
 - A merge into dev ("合入 dev") is one commit holding the change, its
   `## [Unreleased]` CHANGELOG entry for anything user-facing, and Dev's version
   bump. It does not package. Afterwards ask the owner whether to discard the
   task worktree.
-- Keep the local pre-push guard; do not bypass it. It allows `main`, fast-forward
-  `preview`, and reviewed `v*` tags (`vX.Y.Z` on `origin/main` or preview tags).
-  Do not promote to `main` or push `preview` unless explicitly requested. When
+- "Merge" and "package" authorize local work only: pushing, creating a GitHub
+  PR, promoting to `main`, pushing `preview`, or publishing requires a separate
+  explicit owner instruction; never infer it from a local merge request. When
   GitHub integration is separately authorized, use `gh` and squash; never push
-  straight to `main`.
+  straight to `main`. Keep the local pre-push guard and do not bypass it (it
+  allows `main`, fast-forward `preview`, and reviewed `v*` tags: `vX.Y.Z` on
+  `origin/main` or preview tags).
 - Do not rewrite existing history or force-push unless the owner explicitly
-  authorizes a specific history migration. Squash applies to ordinary task
-  integrations. The public-history migration was explicitly authorized on
-  2026-10-08; that authorization does not apply to future rewrites.
+  authorizes a specific history migration (past migrations never carry forward).
+  Squash applies to ordinary task integrations.
 - Outside pull requests never merge on GitHub: main must stay dev's exact tree.
   Fetch one with `git fetch origin pull/<N>/head:pr-<N>`, test it in a worktree
   based on `dev`, and if accepted squash it into dev like any task integration.
@@ -206,15 +231,13 @@
 - `scripts/ship.sh` does not require a permanent `main` checkout. It may reuse
   an existing clean `main` checkout without claiming ownership or cleaning it;
   otherwise it creates a temporary one. Release worktrees live under
-  `$COMMON_DIR/tivano-worktrees.noindex`, derived from the physical Git
-  common-dir, not Git's `$COMMON_DIR/worktrees` registration directory. This
-  does not change how the app manages ordinary Hydra worktrees. On success,
-  remove only worktrees created by this run that are safe to remove; on failure,
-  preserve remaining worktrees and artifacts. Never auto-clean reused worktrees.
-- Preview versions match `^[0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*$`: tag `v<full-version>`, title `Tivano <full-version>`, DMG `Tivano-<full-version>.dmg`; GitHub prerelease, never latest.
-- While an owner-requested `preview` branch exists, it runs parallel to local `dev`; `dev` is never pushed, while `preview` may be fast-forward pushed to `origin/preview` when the owner explicitly requests it. Bring dev into preview with an ordinary merge commit when wanted; land preview features in dev as one squashed commit when they ship stable. Once the line lands in dev, delete the local `preview` branch. Delete the remote `preview` only on a separate explicit owner instruction (a merge never authorizes it), after confirming the remote tip is contained in what landed (`git merge-base --is-ancestor <remote preview SHA> <landed local preview tip>`); pass `TIVANO_CLEANUP_REF=refs/heads/preview` and `TIVANO_CLEANUP_SHA=<that exact SHA>` through the pre-push guard. On preview, set `config/release.xcconfig` with `scripts/set_version.py release X.Y.Z-preview.N` (`MARKETING_VERSION` stays numeric; `TivanoReleaseVersion` carries the full identity) and write a `## [X.Y.Z-preview.N] - YYYY-MM-DD` CHANGELOG section.
-- An explicit owner request ("发 preview") authorizes `scripts/ship_preview.sh`: publish a GitHub-only prerelease through a fresh `git commit-tree <preview tree> -p <live remote main sha>` commit, push only its tag, never touch main/dev/feeds/mirror, and do not install. Refresh the installed `.git/hooks/pre-push` copy from `.githooks/pre-push`.
-- Stable builds never offer previews; preview builds update in-app to any strictly newer SemVer preview or stable. No in-app rollback: users reinstall a stable DMG manually.
+  `$COMMON_DIR/tivano-worktrees.noindex` (not Git's `$COMMON_DIR/worktrees`
+  registration directory); this does not change how the app manages ordinary
+  Hydra worktrees. On success, remove only worktrees created by this run that
+  are safe to remove; on failure, preserve remaining worktrees and artifacts.
+  Never auto-clean reused worktrees.
+- Preview branches are created on demand from `dev` only on an explicit owner request (never long-lived, never limited to major versions, and never created, kept long-term, or restored unprompted; current tooling assumes a single active `preview` branch at a time). While `preview` exists it runs parallel to local `dev` (`dev` is never pushed; `preview` may be fast-forward pushed to `origin/preview` only on explicit request). Merge `dev` into `preview` with an ordinary merge commit when wanted; land preview features in `dev` as one squashed commit when stable, then delete local `preview`. Delete remote `preview` only on a separate explicit owner instruction (a merge never authorizes it) after confirming ancestry (`git merge-base --is-ancestor <remote preview SHA> <landed local preview tip>`) with `TIVANO_CLEANUP_REF=refs/heads/preview` and `TIVANO_CLEANUP_SHA=<that exact SHA>`.
+- An explicit owner request ("发 preview") authorizes `scripts/ship_preview.sh`: publish a GitHub-only prerelease (`X.Y.Z-preview.N`, tag `v<full-version>`, never latest) via `git commit-tree`, push only its tag, never touch `main`/dev/feeds/mirror, and do not install. Stable builds never offer previews; preview builds update in-app to any strictly newer SemVer preview or stable, with no in-app rollback (reinstall a stable DMG manually). See `docs/packaging.md` for full preview versioning, CHANGELOG, `config/release.xcconfig`, and pre-push hook details.
 - Public GitHub Releases contain exactly one uploaded app installer: the notarized `Tivano-<version>.dmg`. Never upload an App ZIP as a second download, including from one-off completion scripts. Local package ZIPs and notarization submission ZIPs stay local. GitHub's automatic Source code archives are platform-generated; do not delete release tags to remove them.
 
 - Release notes describe what changed since the previous stable release, for its users: merge every change to one feature or problem, even across versions or previews, into one line about its final state; a bug introduced and fixed between two stable releases (including in previews) is not a fix; leave out internal work; write plain, short sentences using the app's current UI names. A stable `X.Y.Z` entry aggregates its preview sections this way, and the preview sections stay below it as history.

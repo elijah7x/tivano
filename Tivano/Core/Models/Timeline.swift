@@ -372,6 +372,14 @@ struct ThreadTurnReference: Codable, Equatable, Sendable {
     var revision: UInt64
 }
 
+struct ThreadCue: Codable, Equatable, Sendable {
+    var goal: String
+    var stage: String
+    var turnID: UUID?
+    var turnCount: Int
+    var updatedAt: Date
+}
+
 struct ThreadDocument: Codable, Equatable, Sendable {
     var threadID: UUID
     /// Nil identifies the legacy, self-contained document format.
@@ -387,6 +395,7 @@ struct ThreadDocument: Codable, Equatable, Sendable {
     var continuation: ThreadContinuation? = nil
     /// The forwarded chat a provider switch's snapshot folded in, restored once the snapshot is sent or dropped.
     var forwardedContinuation: ThreadContinuation? = nil
+    var cue: ThreadCue? = nil
 
     init(threadID: UUID) {
         self.threadID = threadID
@@ -404,5 +413,6 @@ struct ThreadDocument: Codable, Equatable, Sendable {
         hydraMerges = container.value(.hydraMerges, default: [Lenient<HydraMergeRecord>]()).compactMap(\.value)
         continuation = container.value(.continuation, default: nil)
         forwardedContinuation = container.value(.forwardedContinuation, default: nil)
+        cue = container.value(.cue, default: nil)
     }
 }

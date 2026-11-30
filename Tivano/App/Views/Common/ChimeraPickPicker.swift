@@ -6,15 +6,23 @@ struct ChimeraPickPicker: View {
     /// Off by default: the icon names the provider, so the button shows the model itself.
     private let showsProvider: Bool
     private let width: CGFloat?
+    private let maxWidth: CGFloat
     /// Off where a concrete model is required (the casting card).
     private let allowsFollowLead: Bool
     @State private var isPresented = false
 
-    init(pick: Binding<ChimeraPick?>, showsProvider: Bool = false, width: CGFloat? = nil, allowsFollowLead: Bool = true) {
+    init(
+        pick: Binding<ChimeraPick?>,
+        showsProvider: Bool = false,
+        width: CGFloat? = nil,
+        maxWidth: CGFloat = 220,
+        allowsFollowLead: Bool = true
+    ) {
         self.allowsFollowLead = allowsFollowLead
         _pick = pick
         self.showsProvider = showsProvider
         self.width = width
+        self.maxWidth = maxWidth
     }
 
     var body: some View {
@@ -47,6 +55,7 @@ struct ChimeraPickPicker: View {
             iconName: pick?.provider.iconName,
             accessibilityLabel: "Model",
             width: width,
+            maxWidth: maxWidth,
             isPresented: $isPresented
         ) {
             NewThreadModelPicker(

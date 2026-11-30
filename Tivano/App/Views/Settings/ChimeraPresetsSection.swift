@@ -2,113 +2,252 @@ import SwiftUI
 
 struct ChimeraPresetsSection: View {
     @Environment(AppModel.self) private var model
-    @State private var drag = RowDrag<ChimeraPreset.ID>()
-    @State private var rowHeights: [ChimeraPreset.ID: CGFloat] = [:]
-    @State private var editingID: ChimeraPreset.ID?
+    @Environment(\.solidSurfaces) private var solidSurfaces
+    @State private var expandedID: ChimeraPreset.ID?
+    @State private var isLibraryPresented = false
 
-    private static let slide = Animation.spring(response: 0.28, dampingFraction: 0.82)
+    private enum RoleGridRow: Identifiable {
+        case pair(ChimeraPreset, ChimeraPreset?)
+        case expanded(ChimeraPreset)
+
+        var id: String {
+            switch self {
+            case .pair(let left, let right):
+                right.map { "pair:\(left.id.uuidString):\($0.id.uuidString)" } ?? "single:\(left.id.uuidString)"
+            case .expanded(let preset):
+                "expanded:\(preset.id.uuidString)"
+            }
+        }
+    }
+
+    private var availableLibraryCount: Int {
+        let activeBuiltins = Set(model.settings.chimeraPresets.compactMap(\.builtin))
+        return ChimeraCategory.allCases.reduce(0) { total, category in
+            total + ChimeraBuiltin.libraryCases(in: category).filter { !activeBuiltins.contains($0) }.count
+        }
+    }
 
     var body: some View {
-        @Bindable var settings = model.settings
-        let builtins = settings.chimeraPresets.filter { $0.builtin != nil }
-        let customs = settings.chimeraPresets.filter { $0.builtin == nil }
+        let settings = model.settings
+        let customs = settings.chimeraPresets.filter(\.isCustomRole)
+        let availableCount = availableLibraryCount
 
-        VStack(alignment: .leading, spacing: Chrome.sectionSpacing) {
-            if !builtins.isEmpty {
-                ChromeSection(title: "Built-in identities") {
-                    ChromeCard {
-                        VStack(spacing: 0) {
-                            ForEach(builtins) { preset in
-                                if preset.id != builtins.first?.id {
-                                    ChromeRowDivider()
-                                }
-                                ChimeraIdentityRow(
-                                    preset: presetBinding(for: preset),
-                                    isDragged: false,
-                                    onDragChanged: nil,
-                                    onDragEnded: nil,
-                                    onEdit: { editingID = preset.id },
-                                    onRemove: nil
-                                )
-                            }
-                        }
+        VStack(alignment: .leading, spacing: 16) {
+            setupCalloutCard
+
+            rosterToolbar(availableCount: availableCount)
+
+            ForEach(ChimeraDifficulty.allCases, id: \.self) { tier in
+                let tierPresets = settings.chimeraPresets
+                    .filter { !$0.isCustomRole && $0.difficulty == tier }
+                    .sorted { ($0.builtin?.difficultyRank ?? 0) < ($1.builtin?.difficultyRank ?? 0) }
+                if !tierPresets.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        tierHeader(tier)
+                        roleRows(tierPresets)
                     }
                 }
             }
 
-            ChromeSection(title: "My identities") {
-                ChromeCard {
-                    if !customs.isEmpty {
-                        // A plain stack preserves row identity and zIndex while rows change slots.
-                        // Keep the add row outside the reorderable stack.
-                        VStack(spacing: 0) {
-                            ForEach(customs) { preset in
-                                let binding = presetBinding(for: preset)
-                                let isDragged = drag.id == preset.id
-                                VStack(spacing: 0) {
-                                    ChromeRowDivider().opacity(preset.id == customs.first?.id || isDragged ? 0 : 1)
-                                    ChimeraIdentityRow(
-                                        preset: binding,
-                                        isDragged: isDragged,
-                                        onDragChanged: { translation in dragChanged(preset.id, translation: translation) },
-                                        onDragEnded: { dragEnded() },
-                                        onEdit: { editingID = preset.id },
-                                        onRemove: {
-                                            // Reading the element binding inside removeAll overlaps the array's
-                                            // exclusive access and traps, so capture the ID first.
-                                            let id = preset.id
-                                            if editingID == id { editingID = nil }
-                                            withAnimation(Chrome.panelSlide) {
-                                                settings.chimeraPresets.removeAll { $0.id == id }
-                                            }
-                                        }
-                                    )
-                                }
-                                .modifier(ChimeraPresetRowHeightReporter(id: preset.id, heights: $rowHeights))
-                                .offset(y: isDragged ? drag.visualOffset : 0)
-                                .zIndex(isDragged ? 1 : 0)
-                            }
-                        }
-                        .zIndex(drag.id == nil ? 0 : 1)
-                        ChromeRowDivider()
-                    }
-                    ChromeRow(
-                        title: "Add identity",
-                        detail: customs.isEmpty ? "Write your own identity with a short prompt." : nil
-                    ) {
-                        Button {
-                            let added = ChimeraPreset(specialty: "", pick: nil)
-                            withAnimation(Chrome.panelSlide) {
-                                settings.chimeraPresets.append(added)
-                            }
-                            editingID = added.id
-                        } label: {
-                            Label("Add identity", systemImage: "plus")
-                        }
-                        .chromePillButton()
-                    }
+            if !customs.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    customHeader
+                    roleRows(customs)
                 }
             }
         }
-        .sheet(isPresented: Binding(
-            get: { editingID.flatMap { id in settings.chimeraPresets.contains { $0.id == id } } ?? false },
-            set: { if !$0 { editingID = nil } }
-        )) {
-            if let id = editingID, let preset = settings.chimeraPresets.first(where: { $0.id == id }) {
-                ChimeraIdentityEditorSheet(
-                    preset: presetBinding(for: preset),
-                    onDelete: {
-                        editingID = nil
-                        withAnimation(Chrome.panelSlide) {
-                            settings.chimeraPresets.removeAll { $0.id == id }
-                        }
-                    }
-                )
-                .presentedChrome()
-                .presentationBackground { WindowBackdrop(opacity: model.settings.backdropOpacity) }
+        .onChange(of: settings.chimeraPresets.map(\.id)) { _, ids in
+            if let expandedID, !ids.contains(expandedID) {
+                self.expandedID = nil
             }
         }
-        .transformPreference(ChromePresentationPreference.self) { $0 = $0 || editingID != nil }
+    }
+
+    private var setupCalloutCard: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.ui(size: 15, weight: .medium))
+                .foregroundStyle(.tint)
+                .frame(width: 34, height: 34)
+                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: Chrome.localized("Not sure how to assign models? Let an agent analyze your chats"))
+                    .font(.ui(.body, weight: .semibold))
+                    .foregroundStyle(Chrome.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: Chrome.localized("Summarizes your 30-day task mix and sub-agent run history to match models and suggest custom roles."))
+                    .font(.ui(.subheadline))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.startChimeraRoleAnalysis()
+            } label: {
+                Label("Analyze & configure", systemImage: "arrow.up.right")
+            }
+            .chromePillButton(prominent: true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(solidSurfaces?.card ?? Chrome.overlay(0.035))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.05))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5)
+                }
+        )
+    }
+
+    private func rosterToolbar(availableCount: Int) -> some View {
+        let libraryTitle = availableCount > 0
+            ? String(format: Chrome.localized("Role library (%lld)"), Int64(availableCount))
+            : Chrome.localized("Role library")
+
+        return HStack(alignment: .center, spacing: 12) {
+            Text(verbatim: Chrome.localized("Ordered from light to deep tasks · Click any role to view or edit its prompt"))
+                .font(.ui(.subheadline))
+                .foregroundStyle(Chrome.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                Button {
+                    isLibraryPresented.toggle()
+                } label: {
+                    Label {
+                        Text(verbatim: libraryTitle)
+                    } icon: {
+                        Image(systemName: "square.grid.2x2")
+                    }
+                }
+                .chromePillButton()
+                .anchoredPopover(isPresented: $isLibraryPresented, arrowEdge: .bottom) {
+                    ChimeraRoleLibraryPopover()
+                }
+
+                Button {
+                    let added = ChimeraPreset(specialty: "", pick: nil)
+                    withAnimation(Chrome.panelSlide) {
+                        model.settings.chimeraPresets.append(added)
+                        expandedID = added.id
+                    }
+                } label: {
+                    Label("Custom role", systemImage: "plus")
+                }
+                .chromePillButton()
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func tierHeader(_ tier: ChimeraDifficulty) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(Chrome.secondaryText.opacity(index < tier.dotCount ? 0.85 : 0.25))
+                        .frame(width: 5, height: 5)
+                }
+            }
+            .accessibilityHidden(true)
+            Text(verbatim: Chrome.localized(tier.title))
+                .font(.ui(.subheadline, weight: .semibold))
+                .foregroundStyle(Chrome.secondaryText)
+            Spacer(minLength: 8)
+            Text(verbatim: Chrome.localized(tier.hint))
+                .font(.ui(.subheadline))
+                .foregroundStyle(Chrome.secondaryText.opacity(0.75))
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var customHeader: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(verbatim: Chrome.localized("Custom specialties"))
+                .font(.ui(.subheadline, weight: .semibold))
+                .foregroundStyle(Chrome.secondaryText)
+            Spacer(minLength: 8)
+            Text(verbatim: Chrome.localized("Add roles and prompts for your own workflow"))
+                .font(.ui(.subheadline))
+                .foregroundStyle(Chrome.secondaryText.opacity(0.75))
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func roleRows(_ presets: [ChimeraPreset]) -> some View {
+        let rows = makeRows(for: presets)
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(rows) { row in
+                switch row {
+                case .pair(let left, let right):
+                    HStack(alignment: .top, spacing: 10) {
+                        roleCard(for: left, isExpanded: false)
+                        if let right {
+                            roleCard(for: right, isExpanded: false)
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                case .expanded(let preset):
+                    roleCard(for: preset, isExpanded: true)
+                }
+            }
+        }
+    }
+
+    private func makeRows(for presets: [ChimeraPreset]) -> [RoleGridRow] {
+        var rows: [RoleGridRow] = []
+        var pending: ChimeraPreset?
+        for preset in presets {
+            if preset.id == expandedID {
+                if let waiting = pending {
+                    rows.append(.pair(waiting, nil))
+                    pending = nil
+                }
+                rows.append(.expanded(preset))
+            } else if let waiting = pending {
+                rows.append(.pair(waiting, preset))
+                pending = nil
+            } else {
+                pending = preset
+            }
+        }
+        if let waiting = pending {
+            rows.append(.pair(waiting, nil))
+        }
+        return rows
+    }
+
+    private func roleCard(for preset: ChimeraPreset, isExpanded: Bool) -> some View {
+        let id = preset.id
+        return ChimeraRoleCard(
+            preset: presetBinding(for: preset),
+            isExpanded: isExpanded,
+            onToggleExpand: {
+                withAnimation(Chrome.panelSlide) {
+                    expandedID = expandedID == id ? nil : id
+                }
+            },
+            onCollapse: {
+                if expandedID == id {
+                    withAnimation(Chrome.panelSlide) {
+                        expandedID = nil
+                    }
+                }
+            },
+            onRemove: {
+                if expandedID == id { expandedID = nil }
+                withAnimation(Chrome.panelSlide) {
+                    model.settings.removeChimeraPreset(id)
+                }
+            }
+        )
     }
 
     private func presetBinding(for preset: ChimeraPreset) -> Binding<ChimeraPreset> {
@@ -121,57 +260,20 @@ struct ChimeraPresetsSection: View {
             }
         )
     }
-
-    private func dragChanged(_ id: ChimeraPreset.ID, translation: CGFloat) {
-        guard model.settings.chimeraPresets.contains(where: { $0.id == id && $0.builtin == nil }) else {
-            if drag.id == id { drag = RowDrag() }
-            return
-        }
-        if drag.id != id {
-            drag = RowDrag(id: id)
-        }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { drag.translation = translation }
-
-        let order = model.settings.chimeraPresets.filter { $0.builtin == nil }.map(\.id)
-        let moved = withAnimation(Self.slide) {
-            drag.settle(order: order, heights: rowHeights, fallbackHeight: 58) { neighbour, placeAfter in
-                model.settings.moveChimeraPreset(id, to: neighbour, placeAfter: placeAfter)
-            }
-        }
-        if moved {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
-    }
-
-    private func dragEnded() {
-        guard drag.id != nil else { return }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { drag = RowDrag() }
-    }
-
-    private struct ChimeraPresetRowHeightReporter: ViewModifier {
-        let id: ChimeraPreset.ID
-        @Binding var heights: [ChimeraPreset.ID: CGFloat]
-
-        func body(content: Content) -> some View {
-            content.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                if heights[id].map({ abs($0 - height) > 0.5 }) ?? true { heights[id] = height }
-            }
-        }
-    }
 }
 
-private struct ChimeraIdentityRow: View {
-    @Environment(AppModel.self) private var model
+private struct ChimeraRoleCard: View {
+    @Environment(\.solidSurfaces) private var solidSurfaces
     @Binding var preset: ChimeraPreset
-    let isDragged: Bool
-    let onDragChanged: ((CGFloat) -> Void)?
-    let onDragEnded: (() -> Void)?
-    let onEdit: () -> Void
-    let onRemove: (() -> Void)?
+    let isExpanded: Bool
+    let onToggleExpand: () -> Void
+    let onCollapse: () -> Void
+    let onRemove: () -> Void
 
-    private var titleInfo: (text: String, isUnnamedCustom: Bool) {
+    @State private var isCardHovering = false
+    @State private var isRemoveHovering = false
+
+    private var titleInfo: (text: String, isPlaceholder: Bool) {
         let trimmedName = preset.name.trimmed
         if !trimmedName.isEmpty {
             return (trimmedName, false)
@@ -179,11 +281,16 @@ private struct ChimeraIdentityRow: View {
         if let builtin = preset.builtin {
             return (Chrome.localized(builtin.title), false)
         }
-        let modelName = shortModelName(for: preset.pick) ?? Chrome.localized("Follow the lead")
-        return (String(format: Chrome.localized("Unnamed · %@"), modelName), true)
+        return (Chrome.localized("Custom role"), true)
     }
 
-    private var promptLine: String {
+    private var originTag: String? {
+        if preset.isLibraryRole { return Chrome.localized("Role library") }
+        if preset.isCustomRole { return Chrome.localized("Custom") }
+        return nil
+    }
+
+    private var promptSummary: String {
         let raw: String
         if let builtin = preset.builtin, preset.specialty.trimmed.isEmpty {
             raw = Chrome.localized(builtin.defaultPrompt)
@@ -193,88 +300,8 @@ private struct ChimeraIdentityRow: View {
         return raw.replacingOccurrences(of: "\n", with: " ").trimmed
     }
 
-    private func shortModelName(for pick: ChimeraPick?) -> String? {
-        guard let pick else { return nil }
-        let registry = model.providers
-        let known = pick.model.flatMap { registry.model($0, for: pick.provider) }
-        let option = pick.model == nil ? registry.defaultModel(for: pick.provider) : known
-        return option?.shortName ?? pick.model ?? pick.provider.displayName
-    }
-
-    var body: some View {
-        let title = titleInfo
-        let prompt = promptLine
-        HStack(spacing: 10) {
-            if let onDragChanged, let onDragEnded {
-                ChimeraPresetGrip()
-                    .pointerStyle(isDragged ? .grabActive : .grabIdle)
-                    .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .onChanged { value in onDragChanged(value.translation.height) }
-                            .onEnded { _ in onDragEnded() }
-                    )
-                    .help(Text(verbatim: Chrome.localized("Drag to reorder")))
-                    .accessibilityLabel(Text("Drag to reorder"))
-            }
-            Button(action: onEdit) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title.text)
-                        .font(.ui(.body))
-                        .foregroundStyle(title.isUnnamedCustom ? Chrome.secondaryText : Chrome.primaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if !prompt.isEmpty {
-                        Text(verbatim: prompt)
-                            .font(.ui(.subheadline))
-                            .foregroundStyle(Chrome.secondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .opacity(preset.enabled ? 1 : 0.5)
-            ChimeraPickPicker(pick: $preset.pick, width: 170)
-                .opacity(preset.enabled ? 1 : 0.5)
-            SettingsSwitch(isOn: $preset.enabled)
-                .accessibilityLabel(Text(verbatim: title.text))
-            if let onRemove {
-                Button(action: onRemove) {
-                    Image(systemName: "minus.circle")
-                        .font(.ui(.callout, weight: .medium))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .frame(width: 24, height: 24)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .help(Text(verbatim: Chrome.localized("Delete")))
-                .accessibilityLabel(Text("Delete"))
-            }
-        }
-        .padding(.leading, onDragChanged != nil ? 10 : 16)
-        .padding(.trailing, Chrome.rowControlTrailingPadding)
-        .padding(.vertical, 10)
-        .background {
-            if isDragged {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Chrome.overlay(0.12))
-                    .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
-            }
-        }
-        .scaleEffect(isDragged ? 1.02 : 1)
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragged)
-    }
-}
-
-private struct ChimeraIdentityEditorSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Binding var preset: ChimeraPreset
-    let onDelete: () -> Void
-
     private var namePlaceholder: String {
-        preset.builtin.map { Chrome.localized($0.title) } ?? Chrome.localized("Unnamed")
+        preset.builtin.map { Chrome.localized($0.title) } ?? Chrome.localized("Custom role")
     }
 
     private var promptPlaceholder: String {
@@ -285,12 +312,127 @@ private struct ChimeraIdentityEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(verbatim: Chrome.localized("Edit identity"))
-                .font(.ui(.title2, weight: .semibold))
-                .foregroundStyle(Chrome.primaryText)
+        let title = titleInfo
+        let prompt = promptSummary
 
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Button(action: onToggleExpand) {
+                    HStack(alignment: .center, spacing: 9) {
+                        Image(systemName: preset.systemImage)
+                            .font(.ui(size: 13, weight: .medium))
+                            .foregroundStyle(Chrome.primaryText.opacity(0.85))
+                            .frame(width: 28, height: 28)
+                            .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(verbatim: title.text)
+                                .font(.ui(.body, weight: .semibold))
+                                .foregroundStyle(title.isPlaceholder ? Chrome.secondaryText : Chrome.primaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if let originTag {
+                                Text(verbatim: originTag)
+                                    .font(.ui(.subheadline))
+                                    .foregroundStyle(Chrome.secondaryText.opacity(0.75))
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.default)
+                .opacity(preset.enabled ? 1 : 0.5)
+
+                if isCardHovering || isExpanded {
+                    Button(action: onToggleExpand) {
+                        Text(verbatim: Chrome.localized(isExpanded ? "Collapse" : "Prompt"))
+                            .font(.ui(.subheadline, weight: .medium))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Chrome.overlay(0.06), in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.default)
+                }
+
+                SettingsSwitch(isOn: $preset.enabled)
+                    .accessibilityLabel(Text(verbatim: title.text))
+            }
+
+            if !isExpanded {
+                Button(action: onToggleExpand) {
+                    Text(verbatim: prompt.isEmpty ? promptPlaceholder : prompt)
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(prompt.isEmpty ? Chrome.secondaryText.opacity(0.65) : Chrome.secondaryText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.default)
+                .opacity(preset.enabled ? 1 : 0.5)
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                ChimeraPickPicker(pick: $preset.pick, maxWidth: 220)
+                    .opacity(preset.enabled ? 1 : 0.5)
+                Spacer(minLength: 4)
+                if preset.isRemovable && !isExpanded {
+                    Button(role: .destructive, action: onRemove) {
+                        Text(verbatim: Chrome.localized(preset.isLibraryRole ? "Return to library" : "Remove"))
+                            .font(.ui(.subheadline, weight: .medium))
+                            .foregroundStyle(isRemoveHovering ? Color.red : Chrome.secondaryText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.default)
+                    .opacity(isCardHovering ? 1 : 0)
+                    .allowsHitTesting(isCardHovering)
+                    .onHover { hovering in
+                        if isRemoveHovering != hovering {
+                            withAnimation(Chrome.hover) { isRemoveHovering = hovering }
+                        }
+                    }
+                }
+            }
+
+            if isExpanded {
+                inlineEditor
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(solidSurfaces?.elevated ?? Chrome.overlay(0.045))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isExpanded
+                                ? Color.accentColor.opacity(0.26)
+                                : (solidSurfaces?.hairline ?? Chrome.overlay(0.08)),
+                            lineWidth: 0.5
+                        )
+                }
+        )
+        .onHover { hovering in
+            if isCardHovering != hovering {
+                withAnimation(Chrome.hover) { isCardHovering = hovering }
+            }
+        }
+    }
+
+    private var inlineEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().opacity(0.5)
+
+            VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: Chrome.localized("Name"))
                     .font(.ui(.subheadline, weight: .semibold))
                     .foregroundStyle(Chrome.secondaryText)
@@ -301,11 +443,11 @@ private struct ChimeraIdentityEditorSheet: View {
                     .foregroundStyle(Chrome.primaryText)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(Chrome.overlay(0.05), in: .rect(cornerRadius: 9, style: .continuous))
+                    .background(Chrome.overlay(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .accessibilityLabel(Text("Name"))
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: Chrome.localized("Prompt"))
                     .font(.ui(.subheadline, weight: .semibold))
                     .foregroundStyle(Chrome.secondaryText)
@@ -324,19 +466,11 @@ private struct ChimeraIdentityEditorSheet: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(height: 108)
-                .background(Chrome.overlay(0.05), in: .rect(cornerRadius: 10, style: .continuous))
+                .frame(height: 84)
+                .background(Chrome.overlay(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
 
-            HStack(alignment: .center, spacing: 12) {
-                Text(verbatim: Chrome.localized("Model"))
-                    .font(.ui(.subheadline, weight: .semibold))
-                    .foregroundStyle(Chrome.secondaryText)
-                Spacer(minLength: 12)
-                ChimeraPickPicker(pick: $preset.pick)
-            }
-
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if preset.builtin != nil {
                     Button {
                         preset.specialty = ""
@@ -346,38 +480,19 @@ private struct ChimeraIdentityEditorSheet: View {
                     }
                     .chromePillButton()
                     .disabled(preset.specialty.isEmpty && preset.name.isEmpty)
-                } else {
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
-                        Text(verbatim: Chrome.localized("Delete"))
+                }
+                if preset.isRemovable {
+                    Button(role: .destructive, action: onRemove) {
+                        Text(verbatim: Chrome.localized(preset.isLibraryRole ? "Return to library" : "Delete role"))
                     }
                     .chromePillButton()
                 }
                 Spacer()
-                Button {
-                    dismiss()
-                } label: {
+                Button(action: onCollapse) {
                     Text(verbatim: Chrome.localized("Done"))
                 }
                 .chromePillButton(prominent: true)
-                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 440)
-    }
-}
-
-private struct ChimeraPresetGrip: View {
-    @State private var isHovering = false
-
-    var body: some View {
-        Image(systemName: "line.3.horizontal")
-            .font(.ui(size: 11, weight: .medium))
-            .foregroundStyle(Chrome.secondaryText.opacity(isHovering ? 1 : 0.7))
-            .frame(width: 24, height: 24)
-            .contentShape(.rect)
-            .onHover { if isHovering != $0 { isHovering = $0 } }
     }
 }

@@ -7,18 +7,80 @@ struct ChimeraPick: Codable, Hashable, Sendable {
     var briefLabel: String { [model, provider.displayName].compactMap { $0 }.joined(separator: " on ") }
 }
 
+enum ChimeraDifficulty: Int, Codable, CaseIterable, Comparable, Sendable {
+    case light = 1
+    case standard = 2
+    case deep = 3
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    var dotCount: Int { rawValue }
+
+    /// English catalog key; the UI localizes it.
+    var title: String {
+        switch self {
+        case .light: "Light · Explore & organize"
+        case .standard: "Standard · Build & verify"
+        case .deep: "Deep · Review & solve"
+        }
+    }
+
+    /// English catalog key; the UI localizes it.
+    var shortTitle: String {
+        switch self {
+        case .light: "Light tier"
+        case .standard: "Standard tier"
+        case .deep: "Deep tier"
+        }
+    }
+
+    /// English catalog key; the UI localizes it.
+    var hint: String {
+        switch self {
+        case .light: "Fast models save quota on frequent work"
+        case .standard: "Daily coding and UI workhorse models"
+        case .deep: "Top reasoning models for hard problems"
+        }
+    }
+}
+
+enum ChimeraCategory: String, Codable, CaseIterable, Sendable {
+    case engineering
+    case creative
+    case product
+
+    /// English catalog key; the UI localizes it.
+    var title: String {
+        switch self {
+        case .engineering: "Engineering specialists"
+        case .creative: "Multimodal & creative"
+        case .product: "Product & strategy"
+        }
+    }
+}
+
 enum ChimeraBuiltin: String, Codable, CaseIterable, Sendable {
-    case scout, builder, reviewer, designer, researcher, writer
+    case scout, writer, researcher, tester, builder, designer, reviewer, solver, secops, data, performance, migrator, media3D, localizer, product, redTeam
 
     /// English catalog key; the UI localizes it.
     var title: String {
         switch self {
         case .scout: "Scout"
-        case .builder: "Builder"
-        case .reviewer: "Reviewer"
-        case .designer: "Designer"
-        case .researcher: "Researcher"
         case .writer: "Writer"
+        case .researcher: "Researcher"
+        case .tester: "Tester"
+        case .builder: "Builder"
+        case .designer: "Designer"
+        case .reviewer: "Reviewer"
+        case .solver: "Solver"
+        case .secops: "SecOps"
+        case .data: "Data & SQL"
+        case .performance: "Performance"
+        case .migrator: "Migration"
+        case .media3D: "3D & Graphics"
+        case .localizer: "Localization"
+        case .product: "Product"
+        case .redTeam: "Red Team"
         }
     }
 
@@ -26,12 +88,94 @@ enum ChimeraBuiltin: String, Codable, CaseIterable, Sendable {
     var defaultPrompt: String {
         switch self {
         case .scout: "You explore the codebase fast. Read only, edit nothing. Return the relevant files, entry points and a short summary."
-        case .builder: "You implement a clearly specified feature or fix. Keep the change narrow and follow the project's existing patterns."
-        case .reviewer: "You review changes before merge. Read only, edit nothing. List real bugs by severity with file and line."
-        case .designer: "You build and polish UI and interactions. Reuse the project's existing components and styles."
-        case .researcher: "You research libraries and APIs from source code and official docs. Read only. Answer with sources."
         case .writer: "You polish copy, summarize and organize reasoning. Keep it clear and concise."
+        case .researcher: "You research libraries and APIs from source code and official docs. Read only. Answer with sources."
+        case .tester: "You write regression checks, edge-case tests and mock fixtures. Add or update verification code only; leave production logic untouched."
+        case .builder: "You implement a clearly specified feature or fix. Keep the change narrow and follow the project's existing patterns."
+        case .designer: "You build and polish UI and interactions. Reuse the project's existing components and styles."
+        case .reviewer: "You review changes before merge. Read only, edit nothing. List real bugs by severity with file and line."
+        case .solver: "You tackle ambiguous root-cause bugs, concurrency or performance bottlenecks, and cross-module architecture decisions."
+        case .secops: "You handle network diagnostics, SSH or container deployment scripts, and security or permission audits. Redact local secrets first."
+        case .data: "You write and optimize SQL queries, data migration or cleaning scripts, and metrics checks. Inspect sample data read-only before mutating."
+        case .performance: "You profile latency, memory and rendering bottlenecks. Measure baselines first and make minimal optimizations without visual or behavioral regression."
+        case .migrator: "You port features across platforms or perform structured batch API upgrades, matching behavior and edge cases against the source implementation."
+        case .media3D: "You build 3D scene scripts, shaders, vector graphics and media rendering pipelines."
+        case .localizer: "You translate UI strings and check terminology consistency across languages, preserving product names, technical terms and format placeholders."
+        case .product: "You surface unverified assumptions, real user flows, failure states and acceptance boundaries in product specs."
+        case .redTeam: "You stress-test technical designs and migration plans before implementation. Read only; expose fatal assumptions and rollback blind spots."
         }
+    }
+
+    var difficulty: ChimeraDifficulty {
+        switch self {
+        case .scout, .writer, .researcher, .localizer: .light
+        case .tester, .builder, .designer, .secops, .data, .migrator, .media3D, .product: .standard
+        case .reviewer, .solver, .performance, .redTeam: .deep
+        }
+    }
+
+    var isDefaultCore: Bool {
+        switch self {
+        case .scout, .writer, .researcher, .tester, .builder, .designer, .reviewer, .solver: true
+        case .secops, .data, .performance, .migrator, .media3D, .localizer, .product, .redTeam: false
+        }
+    }
+
+    var libraryCategory: ChimeraCategory? {
+        switch self {
+        case .scout, .writer, .researcher, .tester, .builder, .designer, .reviewer, .solver: nil
+        case .secops, .data, .performance, .migrator: .engineering
+        case .media3D, .localizer: .creative
+        case .product, .redTeam: .product
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .scout: "safari"
+        case .writer: "pencil.line"
+        case .researcher: "book"
+        case .tester: "checkmark.shield"
+        case .builder: "chevron.left.forwardslash.chevron.right"
+        case .designer: "uiwindow.split.2x1"
+        case .reviewer: "magnifyingglass"
+        case .solver: "sparkles"
+        case .secops: "lock.shield"
+        case .data: "cylinder.split.1x2"
+        case .performance: "gauge.with.needle"
+        case .migrator: "arrow.left.arrow.right"
+        case .media3D: "cube.transparent"
+        case .localizer: "globe"
+        case .product: "doc.text"
+        case .redTeam: "exclamationmark.triangle"
+        }
+    }
+
+    var difficultyRank: Int {
+        switch self {
+        case .scout: 0
+        case .writer: 1
+        case .researcher: 2
+        case .localizer: 3
+        case .tester: 10
+        case .builder: 11
+        case .designer: 12
+        case .secops: 13
+        case .data: 14
+        case .migrator: 15
+        case .media3D: 16
+        case .product: 17
+        case .reviewer: 20
+        case .solver: 21
+        case .performance: 22
+        case .redTeam: 23
+        }
+    }
+
+    static var defaultCoreCases: [ChimeraBuiltin] { allCases.filter(\.isDefaultCore) }
+    static var libraryCases: [ChimeraBuiltin] { allCases.filter { !$0.isDefaultCore } }
+    static func libraryCases(in category: ChimeraCategory) -> [ChimeraBuiltin] {
+        libraryCases.filter { $0.libraryCategory == category }
     }
 }
 
@@ -64,6 +208,29 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
     var effectivePrompt: String { specialty.trimmed.nilIfEmpty ?? builtin?.defaultPrompt ?? "" }
     var isUsable: Bool { enabled && !effectivePrompt.trimmed.isEmpty }
     var briefName: String { name.trimmed.nilIfEmpty ?? builtin?.title ?? "" }
+    var isLibraryRole: Bool { builtin.map { !$0.isDefaultCore } ?? false }
+    var isDefaultCoreRole: Bool { builtin?.isDefaultCore == true }
+    var isCustomRole: Bool { builtin == nil }
+    var isRemovable: Bool { builtin == nil || isLibraryRole }
+    var difficulty: ChimeraDifficulty? { builtin?.difficulty }
+    var systemImage: String { builtin?.systemImage ?? "plus.square.on.square" }
+
+    static func ordered(_ presets: [ChimeraPreset]) -> [ChimeraPreset] {
+        var seenBuiltins = Set<ChimeraBuiltin>()
+        var builtins: [ChimeraPreset] = []
+        var customs: [ChimeraPreset] = []
+        for preset in presets {
+            if let builtin = preset.builtin {
+                if seenBuiltins.insert(builtin).inserted {
+                    builtins.append(preset)
+                }
+            } else {
+                customs.append(preset)
+            }
+        }
+        builtins.sort { ($0.builtin?.difficultyRank ?? Int.max) < ($1.builtin?.difficultyRank ?? Int.max) }
+        return builtins + customs
+    }
 
     private enum CodingKeys: String, CodingKey { case id, name, specialty, role, pick, builtin, enabled }
 
@@ -87,6 +254,167 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
         try container.encodeIfPresent(pick, forKey: .pick)
         try container.encodeIfPresent(builtin, forKey: .builtin)
         try container.encode(enabled, forKey: .enabled)
+    }
+}
+
+struct ChimeraRoleProposalItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var builtin: ChimeraBuiltin?
+    var name: String
+    var prompt: String
+    var provider: ProviderKind?
+    var model: String?
+    var effort: String?
+    var reason: String
+    var enabled: Bool
+
+    init(
+        id: String = UUID().uuidString,
+        builtin: ChimeraBuiltin? = nil,
+        name: String = "",
+        prompt: String = "",
+        provider: ProviderKind? = nil,
+        model: String? = nil,
+        effort: String? = nil,
+        reason: String = "",
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.builtin = builtin
+        self.name = name
+        self.prompt = prompt
+        self.provider = provider
+        self.model = model
+        self.effort = effort
+        self.reason = reason
+        self.enabled = enabled
+    }
+
+    var isApplicable: Bool {
+        builtin != nil || (!name.trimmed.isEmpty && !prompt.trimmed.isEmpty)
+    }
+
+    var pick: ChimeraPick? {
+        get {
+            provider.map {
+                ChimeraPick(
+                    provider: $0,
+                    model: model?.trimmed.nilIfEmpty,
+                    effort: effort?.trimmed.nilIfEmpty
+                )
+            }
+        }
+        set {
+            provider = newValue?.provider
+            model = newValue?.model
+            effort = newValue?.effort
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, builtin, name, prompt, provider, model, effort, reason, enabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawBuiltin = (try? container.decodeIfPresent(String.self, forKey: .builtin))?.trimmed.nilIfEmpty
+        if let rawBuiltin {
+            guard let matched = ChimeraBuiltin(rawValue: rawBuiltin) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .builtin,
+                    in: container,
+                    debugDescription: "Unrecognized ChimeraBuiltin: \(rawBuiltin)"
+                )
+            }
+            builtin = matched
+        } else {
+            builtin = nil
+        }
+        let decodedID = (try? container.decodeIfPresent(String.self, forKey: .id))?.trimmed.nilIfEmpty
+        id = decodedID ?? builtin?.rawValue ?? UUID().uuidString
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        prompt = (try? container.decodeIfPresent(String.self, forKey: .prompt)) ?? ""
+        if builtin == nil && (name.trimmed.isEmpty || prompt.trimmed.isEmpty) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .name,
+                in: container,
+                debugDescription: "Custom role proposal requires both name and prompt"
+            )
+        }
+        if let decodedProvider = try? container.decodeIfPresent(ProviderKind.self, forKey: .provider) {
+            provider = decodedProvider
+        } else if let rawProvider = (try? container.decodeIfPresent(String.self, forKey: .provider))?.trimmed.nilIfEmpty {
+            provider = ProviderKind(rawValue: rawProvider)
+        } else {
+            provider = nil
+        }
+        model = (try? container.decodeIfPresent(String.self, forKey: .model))?.trimmed.nilIfEmpty
+        effort = (try? container.decodeIfPresent(String.self, forKey: .effort))?.trimmed.nilIfEmpty
+        reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? ""
+        enabled = (try? container.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+    }
+}
+
+private struct LenientProposalItem: Decodable {
+    let value: ChimeraRoleProposalItem?
+
+    init(from decoder: Decoder) throws {
+        value = try? ChimeraRoleProposalItem(from: decoder)
+    }
+}
+
+struct ChimeraRoleProposal: Codable, Hashable, Sendable {
+    static let fenceInfo = "chimera-roles"
+
+    var items: [ChimeraRoleProposalItem]
+    var rejectedCount: Int
+
+    init(items: [ChimeraRoleProposalItem], rejectedCount: Int = 0) {
+        self.items = items
+        self.rejectedCount = rejectedCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case items
+        case roles
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawItems: [LenientProposalItem]
+        if let decoded = try container.decodeIfPresent([LenientProposalItem].self, forKey: .items) {
+            rawItems = decoded
+        } else if let decoded = try container.decodeIfPresent([LenientProposalItem].self, forKey: .roles) {
+            rawItems = decoded
+        } else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.items,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Missing items or roles array")
+            )
+        }
+        let valid = rawItems.compactMap(\.value).filter(\.isApplicable)
+        items = valid
+        rejectedCount = max(0, rawItems.count - valid.count)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(items, forKey: .items)
+    }
+
+    static func parse(json: String) -> ChimeraRoleProposal? {
+        let trimmed = json.trimmed
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return nil }
+        let decoder = JSONDecoder()
+        if let list = try? decoder.decode([LenientProposalItem].self, from: data) {
+            let valid = list.compactMap(\.value).filter(\.isApplicable)
+            guard !valid.isEmpty else { return nil }
+            return ChimeraRoleProposal(items: valid, rejectedCount: max(0, list.count - valid.count))
+        }
+        if let proposal = try? decoder.decode(ChimeraRoleProposal.self, from: data) {
+            return proposal.items.isEmpty ? nil : proposal
+        }
+        return nil
     }
 }
 

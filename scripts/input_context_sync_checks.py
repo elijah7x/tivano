@@ -22,7 +22,9 @@ from pathlib import Path
 import json
 import re
 import subprocess
+import sys
 import tempfile
+import traceback
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +36,12 @@ PENDING_SELECTABLE_MARKER = "private var pendingSelectable: Bool?"
 IS_SELECTABLE_MARKER = "override var isSelectable: Bool {"
 IS_EDITABLE_MARKER = "override var isEditable: Bool {"
 INPUT_CONTEXT_MARKER = "override var inputContext: NSTextInputContext? {"
+HINT = (
+    "HINT: this check guards a render-path invariant behind the blank-reply bug "
+    "(docs/performance/render-path-invariants.md). If your design makes the rule "
+    "obsolete, change the check in the same commit with evidence (control reproduces "
+    "the fault, new code shows zero) instead of working around it."
+)
 
 
 def mask_comments_and_strings(source: str) -> str:
@@ -409,10 +417,17 @@ def main() -> int:
 
     if failures:
         print(f"{len(failures)} input context sync checks failed.")
+        print(HINT)
         return 1
     print("input context sync checks passed.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception:
+        sys.stdout.flush()
+        traceback.print_exc()
+        print(HINT, file=sys.stderr)
+        raise SystemExit(1)

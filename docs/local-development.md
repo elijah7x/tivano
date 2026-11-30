@@ -5,14 +5,18 @@ team. Their bundle IDs remain distinct and stable: `dev.tivano.Tivano.dev`
 and `dev.tivano.Tivano`. See [packaging](packaging.md) for the package-and-install
 contract and independently versioned editions.
 
-Keep one long-lived source checkout, normally on local `dev`; do not code
-directly in it. On the owner host, develop each task in its own worktree based
-on local `dev` or an explicitly agreed base, then squash it into dev as one
-commit with the user-facing `[Unreleased]` entry and Dev version bump. Package
-Dev with `scripts/package_local.sh --dev` only when explicitly requested; it
-does not need a separate source directory. Run `scripts/ship.sh` only for an
-explicit public release request. This source-layout contract does not mean a
-physical directory migration has already been completed.
+Keep one long-lived source checkout; it always stays on local `dev`—never
+switch or create branches in it, never code directly in it, and fast-forward it
+whenever `dev` moves (`git -C <checkout> merge --ff-only <commit>`). On the
+owner host, develop each task in its own worktree based on local `dev` or an
+explicitly agreed base, squash it in a detached integration worktree
+(`git switch --detach dev`) into one commit with the user-facing `[Unreleased]`
+entry and Dev version bump, and fast-forward `dev` in the long-lived checkout.
+The owner host does not keep a permanent `Tivano Dev.app` installed: for visual
+checks, use `scripts/quick_run.sh` (only when explicitly requested) to launch a
+temporary isolated Debug instance. Run `scripts/ship.sh` only for an explicit
+public release request. This source-layout contract does not mean a physical
+directory migration has already been completed.
 
 Offline checkout consolidation keeps its runtime and backups outside every
 registered worktree. The background worker may use a private umask; Git child
@@ -49,21 +53,26 @@ Local signing does not automatically notarize the app. Public distribution
 must use the [public release workflow](public-release.md); keep the updater's
 production signature checks.
 
-## Install and run (only when explicitly requested)
+## Visual check and local packaging (only when explicitly requested)
 
 ```bash
 scripts/quick_run.sh
 ```
 
-This quits Dev if it is running, packages and verifies the new app, then
-installs/relaunches `/Applications/Tivano Dev.app`. It is only for an explicitly
-requested run/relaunch. Packaging alone uses `scripts/package_local.sh` and
-installs only on explicit request, without launching. An explicit Dev package
-request also authorizes quitting Dev first; confirm it has exited before
-replacing its bundle. Release packaging requires explicit quit authorization
-if Release is running. A merge or public release does not authorize local
-packaging or installation. Keep stable install paths and bundle IDs;
-the editions use [independent production and test stores](shared-library.md).
+This builds Debug in `build.noindex` and launches a temporary isolated instance
+with `--website-captures` (defaulting to `--blank-home`, with demo arguments
+forwarded) for visual checks. It does not install to `/Applications` and does
+not touch Release data or Keychain. Run it only on an explicit owner request.
+
+Local packaging into `/Applications` uses `scripts/package_local.sh` with an
+explicit edition flag (`--release`, `--preview`, `--dev`, or `--both`) and
+installs only the requested edition(s), without launching. Release packaging
+requires explicit quit authorization if Release is running; an explicit request
+to package Preview (or show a change in it) authorizes quitting Preview first
+(in a detached job if the session runs inside it; confirm it has exited before
+replacing its bundle). A merge or public release does not authorize local
+packaging or installation. Keep stable install paths and bundle IDs; the
+editions use [independent production and test stores](shared-library.md).
 
 Keychain recognizes updated code by its designated requirement rather than
 its changing content hash. Switching from the old local identity to Developer

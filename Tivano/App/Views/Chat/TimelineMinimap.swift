@@ -371,7 +371,7 @@ struct TimelineMinimapRail: View, Equatable {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(width: Self.cardWidth, alignment: .leading)
-            .modifier(MinimapCardSurface())
+            .floatingCardSurface()
             Spacer(minLength: 0)
         }
         .padding(.leading, 34)
@@ -525,33 +525,5 @@ private struct RailHitArea: Shape {
 
     func path(in _: CGRect) -> Path {
         Path(rect)
-    }
-}
-
-/// The rail's hover card surface.
-private struct MinimapCardSurface: ViewModifier {
-    @Environment(\.solidSurfaces) private var solid
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Chrome.cardCornerRadius, style: .continuous)
-        // Keep content on one unconditional path so Creation switches preserve card identity.
-        content
-            .chromeGlassEffect(solid == nil ? .regular : .identity, in: shape)
-            .background {
-                if let solid {
-                    shape.fill(solid.elevated)
-                        .shadow(color: SolidSurfaces.shadow, radius: 12, y: 3)
-                } else {
-                    shape
-                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))
-                        .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
-                }
-            }
-            .clipShape(shape)
-            .overlay {
-                if let solid {
-                    shape.strokeBorder(solid.hairline, lineWidth: 1)
-                }
-            }
     }
 }

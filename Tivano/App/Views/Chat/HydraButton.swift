@@ -37,8 +37,7 @@ struct HydraButton: View {
         // lead's own timeline, so the badge pulses as soon as delegation starts.
         let isDelegating = model.hydraIsOn(thread) && running == 0 && runtime.isRunning && Self.isLeadDelegating(runtime.entries)
         Button {
-            // Off for this chat, the mark opens its switch: the idle note describes a team that is on.
-            if isDelegating && heads.isEmpty { isExplaining = true } else if !model.settings.hasSeenHydraIntro { isIntroShown = true } else if heads.isEmpty, !isOn { isHydraSwitchShown = true } else if heads.isEmpty { isExplaining = true } else { togglePanel() }
+            handlePrimaryTap(isOn: isOn, isDelegating: isDelegating, headsEmpty: heads.isEmpty)
         } label: {
             ZStack {
                 if isOn {
@@ -49,37 +48,46 @@ struct HydraButton: View {
             }
             .frame(width: Chrome.capsuleHeight, height: Chrome.capsuleHeight)
             .contentShape(Circle())
-            // The badge is part of the glass's own content, which is the one place that
-            // draws above the glass: the chrome row's container composites every glass in
-            // it over everything else in it, so a badge laid over the button after the
-            // glass, as an overlay or a later sibling, came out underneath.
-            .overlay(alignment: .topTrailing) {
+            // Switched on or off for the chat, the charge ring scales and fades rather than popping.
+            .animation(Chrome.panelSlide, value: isOn)
+        }
+        .buttonStyle(.plain)
+        .chromeGlassCircle()
+        // Placed outside .chromeGlassCircle() (with topControls outside ChromeGlassEffectContainer)
+        // so the badge draws above the glass and macOS 26+ interactive glass compositing never
+        // clips the overhanging corner to Circle() when pressing Toolbox, Settings, or Hydra
+        // itself; wrapping it in a Button preserves tapping on the overhanging corner too.
+        .overlay(alignment: .topTrailing) {
+            ZStack {
                 if running > 0 || isSending || isDelegating {
-                    HydraSendWorkingBadge(running: running, isSending: isSending || isDelegating)
-                        .offset(x: 3, y: -3)
-                        .transition(.scale.combined(with: .opacity))
+                    Button {
+                        handlePrimaryTap(isOn: isOn, isDelegating: isDelegating, headsEmpty: heads.isEmpty)
+                    } label: {
+                        HydraSendWorkingBadge(running: running, isSending: isSending || isDelegating)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.default)
+                    .accessibilityHidden(true)
+                    .offset(x: 3, y: -3)
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.7), value: running)
             .animation(Chrome.panelSlide, value: isSending)
             .animation(Chrome.panelSlide, value: isDelegating)
-            // Switched on or off for the chat, the charge ring scales and fades rather than popping.
-            .animation(Chrome.panelSlide, value: isOn)
-            .onChange(of: running) { old, new in
-                guard new > old else { return }
-                isSending = true
-            }
-            .task(id: isSending) {
-                guard isSending else { return }
-                try? await Task.sleep(for: .seconds(0.9))
-                guard !Task.isCancelled else { return }
-                isSending = false
-            }
         }
-        .buttonStyle(.plain)
-        .chromeGlassCircle()
         .background {
             HydraRightTap { isHydraSwitchShown.toggle() }
+        }
+        .onChange(of: running) { old, new in
+            guard new > old else { return }
+            isSending = true
+        }
+        .task(id: isSending) {
+            guard isSending else { return }
+            try? await Task.sleep(for: .seconds(0.9))
+            guard !Task.isCancelled else { return }
+            isSending = false
         }
         .onHover { hovering in
             withAnimation(Chrome.hover) { isHovering = hovering }
@@ -105,6 +113,21 @@ struct HydraButton: View {
         .help(Text(verbatim: help(isOn: isOn, running: running, hasHeads: !heads.isEmpty)))
         .accessibilityLabel(Text(verbatim: panelHelp(running: running, hasHeads: !heads.isEmpty)))
         .accessibilityValue(Text(verbatim: isOn ? Chrome.localized("On") : Chrome.localized("Off")))
+    }
+
+    private func handlePrimaryTap(isOn: Bool, isDelegating: Bool, headsEmpty: Bool) {
+        // Off for this chat, the mark opens its switch: the idle note describes a team that is on.
+        if isDelegating && headsEmpty {
+            isExplaining = true
+        } else if !model.settings.hasSeenHydraIntro {
+            isIntroShown = true
+        } else if headsEmpty, !isOn {
+            isHydraSwitchShown = true
+        } else if headsEmpty {
+            isExplaining = true
+        } else {
+            togglePanel()
+        }
     }
 
     private func togglePanel() { Self.togglePanel(model: model, runtime: runtime) }

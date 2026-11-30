@@ -35,7 +35,7 @@ TASK_SOURCES = (
     'Tivano/Core/Support/Text.swift',
 )
 ACP_SOURCES = (
-    *paths(PROVIDERS, 'ACPSession.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
+    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+Kimi.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
            'DshMarketplace.swift DshMarketplaceBootstrap.swift ACPQuestionForm.swift '
            'ProviderSession.swift SessionSupport.swift ProviderRegistry.swift'),
     *paths(SUPPORT, 'JSONRPC.swift StdioProcess.swift StdioFramer.swift JSONValue.swift '
@@ -117,30 +117,36 @@ CHECKS = (
     check('binding_removal_checks', 'fast', (), 60, (), ('Tivano/',), 'none (read-only)'),
     check('cursor_stack_checks', 'fast', (), 60, (), ('Tivano/',), 'none (read-only)'),
     check('host_nesting_checks', 'fast', (), 60, (), ('Tivano/',), 'none (read-only)'),
+    check('chrome_badge_checks', 'fast', (), 60, (),
+          ('Tivano/App/Views/Chat/ChatView.swift',
+           'Tivano/App/Views/Chat/HydraButton.swift',
+           'Tivano/App/Views/RootView.swift',
+           'Tivano/App/Views/Settings/AboutUpdateViews.swift'),
+          'none (read-only)'),
     check('switch_latency_checks', 'fast', (), 60, (), ('Tivano/',), 'none (read-only)'),
     check('python_compat_checks', 'fast', (), 60, (), ('scripts/',), 'none (read-only)'),
     check('hydra_idle_checks', 'fast', (), 60, (),
-          ('Tivano/Services/Providers/ACPSession.swift',
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift'),
            'Tivano/App/AppModel+Hydra.swift'), 'none (read-only)'),
     check('background_task_checks', 'fast', (), 60, (),
           ('Tivano/App/AppModel.swift', 'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/Services/Providers/ClaudeSession.swift',
            'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('antigravity_effort_checks', 'fast', (), 60, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift AntigravitySession.swift ProviderRegistry.swift'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift AntigravitySession.swift ProviderRegistry.swift'),
            'Tivano/App/Runtime/ThreadRuntime.swift'), 'none (read-only)'),
     check('antigravity_mode_checks', 'fast', (), 60, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift AntigravitySession.swift'),), 'none (read-only)'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift AntigravitySession.swift'),), 'none (read-only)'),
     check('antigravity_result_checks', 'fast', (), 60, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift AntigravitySession.swift'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift AntigravitySession.swift'),
            'Tivano/App/Views/Chat/TimelineRows.swift',
            'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('antigravity_retry_status_checks', 'fast', (), 60, (),
-          (*paths(PROVIDERS, 'ACPSession.swift AntigravitySession.swift'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift AntigravitySession.swift'),
            'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('antigravity_acp_checks', 'fast', (), 60, (),
-          (*paths(PROVIDERS, 'ACPSession.swift AntigravitySession.swift'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift AntigravitySession.swift'),
            'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift',
            'Tivano/Core/Models/Provider.swift',
@@ -239,6 +245,68 @@ CHECKS = (
           'temporary directory'),
     check('thread_branch_checks', 'fast', (), 120, SWIFT,
           (*paths(MODELS, 'ThreadBranch.swift Timeline.swift Library.swift'),)),
+    check('chimera_roles_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/Core/Models/Chimera.swift', 'Tivano/App/AppSettings.swift')),
+    check('thread_search_checks', 'fast', (), 240, SWIFT,
+          ('Tivano/Core/Support/SearchTokenizer.swift',
+           'Tivano/Services/Store/ThreadSearchIndex.swift',
+           'Tivano/Services/Store/Storage.swift',
+           'Tivano/Services/Store/LibraryPartitionStore.swift',
+           'Tivano/Core/Models/Timeline.swift',
+           'Tivano/App/Views/Palette/CommandPalette.swift',
+           'Tivano/App/Views/Settings/StorageArchivedChats.swift')),
+    check('thread_cue_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/Core/Models/Timeline.swift',
+           'Tivano/Core/Models/ThreadBranch.swift',
+           'Tivano/Core/Models/Library.swift',
+           'Tivano/Services/Store/Storage+ThreadCue.swift',
+           'Tivano/Services/Providers/TextGeneration.swift',
+           'Tivano/App/AppSettings.swift',
+           'Tivano/App/Views/Settings/ConversationSettingsPage.swift',
+           'Tivano/App/Views/Settings/SettingsView.swift',
+           'Tivano/App/AppModel.swift',
+           'Tivano/App/AppModel+Hydra2.swift',
+           'Tivano/App/AppModel+ThreadCue.swift',
+           'Tivano/App/Runtime/ThreadRuntime.swift',
+           'Tivano/App/Runtime/ThreadRuntime+TextGeneration.swift',
+           'Tivano/App/Runtime/ThreadRuntime+ThreadCue.swift',
+           'Tivano/UI/Chrome/Chrome.swift',
+           'Tivano/App/Views/Chat/ThreadCueViews.swift',
+           'Tivano/App/Views/Chat/ChatView.swift',
+           'Tivano/App/Views/Sidebar/SidebarView.swift',
+           'Tivano/Resources/Localizable.xcstrings')),
+    check('layer_boundary_checks', 'fast', (), 300, SWIFT,
+          ('Tivano/Core/', 'Tivano/Services/', 'Tivano/UI/', 'project.yml'),
+          'temporary directory'),
+    check('fix_ledger_checks', 'fast', (), 60, ('git',),
+          ('scripts/fix_ledger.py', 'AGENTS.md')),
+    check('library_split_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/Services/Store/Storage.swift',
+           'Tivano/Services/Store/DocumentPrefetch.swift',
+           'Tivano/Services/Store/LibraryPartitionStore.swift',
+           'Tivano/Services/Store/ControlHistoryReader.swift',
+           'Tivano/Services/Store/ThreadSearchIndex.swift',
+           'Tivano/App/AppModel.swift',
+           'Tivano/Core/Models/Library.swift',
+           'Tivano/Core/Models/Hydra.swift',
+           'Tivano/Core/Models/Hydra2.swift',
+           'Tivano/Core/Models/Timeline.swift',
+           'Tivano/Core/Models/ThreadContinuation.swift',
+           *paths(SUPPORT, 'Coding.swift ISO8601.swift StoragePaths.swift CaptureRun.swift SearchTokenizer.swift'))),
+    check('antigravity_check_negatives', 'fast', (), 120, SWIFT,
+          ('scripts/antigravity_acp_checks.py',
+           'scripts/antigravity_effort_checks.py',
+           'scripts/antigravity_mode_checks.py',
+           'scripts/antigravity_result_checks.py',
+           'scripts/antigravity_retry_status_checks.py',
+           'scripts/hydra_idle_checks.py',
+           *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift AntigravitySession.swift ProviderRegistry.swift'),
+           'Tivano/App/Runtime/ThreadRuntime.swift',
+           'Tivano/App/AppModel+Hydra.swift',
+           'Tivano/App/Control/EphemeralAgentRunner.swift',
+           'Tivano/App/Views/Chat/TimelineRows.swift',
+           'Tivano/Core/Models/Provider.swift',
+           'Tivano/Resources/Localizable.xcstrings')),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),
@@ -248,7 +316,9 @@ CHECKS = (
     check('data_safety_audit_checks', 'slow', ('{out}', '--git', '{git}'), 7200,
           (*SWIFT, 'git-cat-file-Z', 'unprivileged'),
           (*DOMAIN, 'Tivano/Services/Git/Git.swift', 'Tivano/Services/Git/TouchedPaths.swift',
-           'Tivano/Services/Store/Storage.swift', 'Tivano/Services/Store/StorageUsage.swift',
+           'Tivano/Services/Store/Storage.swift', 'Tivano/Services/Store/Storage+Attachments.swift',
+           'Tivano/Services/Store/DocumentPrefetch.swift', 'Tivano/Services/Store/LibraryPartitionStore.swift',
+           'Tivano/Services/Store/StorageUsage.swift',
            'Tivano/Core/Models/Timeline.swift', 'Tivano/App/AppModel.swift',
            'Tivano/App/AppModel+Hydra.swift', 'Tivano/App/AppSettings.swift',
            *paths(SUPPORT, 'Coding.swift ISO8601.swift Shell.swift SharedLibraryLease.swift SharedResourceLock.swift CheckoutClaims.swift')),
@@ -300,6 +370,36 @@ CHECKS = (
            'Tivano/UI/Theme/AppTheme.swift', 'Tivano/UI/Theme/ThemeStyle.swift', 'Tivano/UI/Theme/TypeScale.swift',
            *paths(SUPPORT, 'ThumbnailCache.swift RecentCache.swift MemoryPressure.swift Text.swift'),
            'Tivano/Core/Models/Requests.swift', 'Tivano/Services/Providers/ProviderSession.swift')),
+    check('blackbox_replay_checks', 'gui', ('{short}',), 900,
+          (*SWIFT, 'arm64', 'gui-session', 'short-socket-path', 'xcodebuild'),
+          ('scripts/blackbox_replay/',
+           'scripts/fixtures/blackbox_replay/',
+           'Tivano/App/AppModel.swift', 'Tivano/App/AppModel+Hydra.swift',
+           'Tivano/App/AppModel+Hydra2.swift', 'Tivano/App/AppDelegate.swift',
+           'Tivano/App/TivanoApp.swift', 'Tivano/App/LibraryAccess.swift',
+           'Tivano/App/Control/AppControlService.swift',
+           'Tivano/App/Runtime/ThreadRuntime.swift',
+           'Tivano/App/Runtime/ThreadRuntime+FollowUpBundle.swift',
+           'Tivano/Core/Models/LocalControl.swift',
+           'Tivano/Core/Support/CaptureRun.swift', 'Tivano/Core/Support/Shell.swift',
+           'Tivano/Services/Control/ControlSocket.swift',
+           'Tivano/Services/Providers/ACPCapabilities.swift',
+           'Tivano/Services/Providers/ACPSession.swift',
+           'Tivano/Services/Providers/ACPSession+Antigravity.swift',
+           'Tivano/Services/Providers/ACPSession+Kimi.swift',
+           'Tivano/Services/Providers/AntigravitySession.swift',
+           'Tivano/Services/Providers/ClaudeSession.swift',
+           'Tivano/Services/Providers/CodexSession.swift',
+           'Tivano/Services/Providers/PiCLI.swift',
+           'Tivano/Services/Providers/PiCLISupport.swift',
+           'Tivano/Services/Providers/PiRPCSession.swift',
+           'Tivano/Services/Providers/PiSession.swift',
+           'Tivano/Services/Providers/ProviderRegistry.swift',
+           'Tivano/Services/Store/Storage.swift',
+           'Tivano/Services/Store/LibraryPartitionStore.swift',
+           'Tivano/Services/Store/ControlHistoryReader.swift',
+           'TivanoCLI/main.swift', 'TivanoCLI/ControlClient.swift'),
+          'fresh /tmp/tvlc-*/lc directory'),
 )
 
 
@@ -487,7 +587,7 @@ def selection(args, changed):
     return selected
 
 
-def build_selection(args, changed):
+def build_selection(args, changed, selected=None):
     if args.skip_build:
         return False, '--skip-build'
     if args.build:
@@ -497,6 +597,8 @@ def build_selection(args, changed):
     hits = [p for p in changed if any(matches(p, t) for t in APP_BUILD_TRIGGERS)]
     if hits:
         return True, 'trigger: ' + ', '.join(hits)
+    if selected and any(selected[c.name]['selected'] and 'xcodebuild' in c.prerequisites for c in CHECKS):
+        return True, 'selected check requires built app'
     return False, 'no matching app-build input (use --build)'
 
 
@@ -576,7 +678,22 @@ def stop_process(process):
     process.wait()
 
 
-def execute(name, command, timeout, prerequisites, run, git, short=None, low_priority=False):
+def clone_built_app(source_app, destination_app):
+    destination_app.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    cp = subprocess.run(
+        ['/bin/cp', '-cR', str(source_app), str(destination_app)],
+        capture_output=True, text=True, timeout=120,
+    )
+    if cp.returncode == 0:
+        return
+    shutil.rmtree(destination_app, ignore_errors=True)
+    subprocess.run(
+        ['/usr/bin/ditto', str(source_app), str(destination_app)],
+        check=True, capture_output=True, text=True, timeout=300,
+    )
+
+
+def execute(name, command, timeout, prerequisites, run, git, short=None, low_priority=False, built_app=None):
     started = time.monotonic()
     log_path = run / (name + '.log')
     row = {'command': command, 'timeout': timeout, 'log': str(log_path)}
@@ -594,6 +711,8 @@ def execute(name, command, timeout, prerequisites, run, git, short=None, low_pri
         else:
             try:
                 env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+                if built_app is not None:
+                    env['TIVANO_DEV_APP'] = str(built_app)
                 process = subprocess.Popen([*low_priority_prefix(low_priority), *command],
                                            cwd=ROOT, env=env, stdout=log,
                                            stderr=subprocess.STDOUT, start_new_session=True)
@@ -677,7 +796,7 @@ def main():
         print(f'FAIL: cannot inspect repository: {error}', file=sys.stderr)
         return 1
     selected = selection(args, changed)
-    build_selected, build_reason = build_selection(args, changed)
+    build_selected, build_reason = build_selection(args, changed, selected)
     if args.list:
         for item in CHECKS:
             entry = selected[item.name]
@@ -729,6 +848,10 @@ def main():
         save()
         print('Artifacts: ' + str(run))
         return 1
+    built_app_path = None
+    needs_built_app = any(
+        selected[c.name]['selected'] and 'xcodebuild' in c.prerequisites for c in CHECKS
+    )
     if build_selected:
         derived_path, derived_lock_fd, derived_mode = acquire_derived_data(
             root, isolated=args.isolated_derived_data)
@@ -744,6 +867,15 @@ def main():
                                       run, git, low_priority=policy['low_priority'])
             report['build']['derived_data_mode'] = derived_mode
             report['build']['derived_data_path'] = derived_path
+            if report['build']['status'] == 'PASS' and needs_built_app:
+                source_app = Path(derived_path) / 'Build/Products/Debug/Tivano Dev.app'
+                snapshot_app = run / 'app/Tivano Dev.app'
+                try:
+                    clone_built_app(source_app, snapshot_app)
+                    built_app_path = snapshot_app
+                    report['build']['app_snapshot'] = str(snapshot_app)
+                except (OSError, subprocess.SubprocessError) as error:
+                    report['build'].update(status='FAIL', error=f'failed to snapshot built app: {error}')
         finally:
             if derived_lock_fd is not None:
                 os.close(derived_lock_fd)
@@ -774,7 +906,8 @@ def main():
                 short = Path(tempfile.mkdtemp(prefix='tvlc-', dir='/tmp')).resolve() / 'lc'
             result = execute(item.name, item.command(run, git, short),
                              item.timeout, item.prerequisites, run, git, short,
-                             low_priority=(policy['low_priority'] and item.layer != 'gui'))
+                             low_priority=(policy['low_priority'] and item.layer != 'gui'),
+                             built_app=built_app_path)
         except OSError as error:
             log_path = run / (item.name + '.log')
             log_path.write_text(str(error) + '\n')

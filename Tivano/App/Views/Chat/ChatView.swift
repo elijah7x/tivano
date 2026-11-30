@@ -1261,14 +1261,18 @@ private struct ChatChromeRow: View {
                     ChatChromeBranchTag(runtime: runtime, directory: directory, git: git)
                         .layoutPriority(1)
                 }
+                ChatChromeCueTag(runtime: runtime)
+                    .layoutPriority(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, titleInset(sidebarVisible: sidebarVisible))
             // Keep one unconditional path so Creation switches preserve top-controls identity.
-            ChromeGlassEffectContainer(spacing: 2) {
-                topControls
-            }
-            .fixedSize()
+            // macOS 26+ GlassEffectContainer clips overhanging content inside child glass surfaces
+            // when a sibling interactive glass button is pressed and hoists container glass over
+            // post-glass overlays, so each top-right control keeps its own glass surface and badges
+            // sit outside the glass both unclipped and on top.
+            topControls
+                .fixedSize()
         }
     }
 
@@ -1286,11 +1290,11 @@ private struct ChatChromeRow: View {
                 ChromeIconButton(symbol: "gearshape", help: "Settings") {
                     WindowManager.shared.showSettings()
                 }
-                .overlay(alignment: .topTrailing) {
-                    if UpdateChecker.shared.updateAvailable {
-                        UpdateAvailableDot()
-                            .allowsHitTesting(false)
-                    }
+            }
+            .overlay(alignment: .topTrailing) {
+                if UpdateChecker.shared.updateAvailable {
+                    UpdateAvailableDot()
+                        .allowsHitTesting(false)
                 }
             }
         }

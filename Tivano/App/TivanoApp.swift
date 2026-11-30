@@ -12,6 +12,7 @@ struct TivanoApp: App {
         signal(SIGPIPE, SIG_IGN)
         // Before anything reads settings or the library.
         #if DEBUG
+        CaptureRun.prepareControlReplay()
         WebsiteCaptures.prepare()
         #endif
         LibraryAccess.prepare()

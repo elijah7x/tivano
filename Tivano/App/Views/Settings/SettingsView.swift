@@ -79,8 +79,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "apparence", "langue", "langues", "thème", "style", "verre liquide", "texture", "création", "empattements", "transparence", "opacité", "sombre", "clair", "couleur d'accentuation", "vert avocat", "matcha", "émeraude", "glacier", "bleu mer", "bleu ciel", "lavande", "rose", "framboise", "corail", "miel", "fond d'écran", "douceur", "fenêtre météo", "taille du texte", "police",
         ]
         case .conversation: [
-            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "reasoning", "thinking", "working line", "finish", "finished", "sound", "chime", "predictions", "composer", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
-            "对话", "通用", "位置", "权限", "工作区", "最近下载", "思考", "提示音", "预测", "休眠", "标题", "删除", "搁置", "语音", "麦克风", "通话",
+            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "reasoning", "thinking", "working line", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
+            "对话", "通用", "位置", "权限", "工作区", "最近下载", "思考", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "语音", "麦克风", "通话",
             "對話", "一般", "位置", "權限", "工作區", "最近下載", "思考", "提示音", "預測", "睡眠", "標題", "刪除", "封存", "暫存", "語音", "麥克風", "通話",
             "一般", "会話", "場所", "権限", "ワークスペース", "最近のダウンロード", "思考", "チャイム", "予測", "スリープ", "タイトル", "削除", "一時退避", "音声", "マイク", "通話",
             "대화", "일반", "위치", "권한", "작업 공간", "최근 다운로드", "추론", "알림음", "예측", "잠자기", "제목", "삭제", "보관", "보류", "음성", "마이크", "통화",
@@ -95,12 +95,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "fournisseur", "fournisseurs", "gestion", "connexion", "clé api", "utilisation", "limites", "quota", "crédits", "solde", "chemin",
         ]
         case .models: [
-            "model", "models", "effort", "reasoning", "fast", "slider", "picker", "group", "outdated", "text generation", "background model", "commit", "commit message", "instructions",
-            "模型", "后台模型", "文本生成", "提交",
-            "模型", "背景模型", "文字生成", "提交", "群組", "推理強度",
-            "モデル", "バックグラウンドモデル", "テキスト生成", "コミット", "グループ", "推論レベル",
-            "모델", "백그라운드 모델", "텍스트 생성", "커밋", "그룹", "추론 강도",
-            "modèle", "modèles", "modèle en arrière-plan", "génération de texte", "commit", "groupe", "effort", "raisonnement", "rapide",
+            "model", "models", "effort", "reasoning", "fast", "slider", "picker", "group", "outdated", "text generation", "background model", "commit", "commit message", "instructions", "cue", "cues", "thread cue", "thread cues",
+            "模型", "后台模型", "文本生成", "提交", "脉络", "会话脉络", "进度线索",
+            "模型", "背景模型", "文字生成", "提交", "群組", "推理強度", "脈絡", "對話脈絡",
+            "モデル", "バックグラウンドモデル", "テキスト生成", "コミット", "グループ", "推論レベル", "文脈", "スレッドの文脈",
+            "모델", "백그라운드 모델", "텍스트 생성", "커밋", "그룹", "추론 강도", "맥락", "스레드 맥락",
+            "modèle", "modèles", "modèle en arrière-plan", "génération de texte", "commit", "groupe", "effort", "raisonnement", "rapide", "repère", "repères", "repères de conversation",
         ]
         case .hydra: [
             "hydra", "chimera", "heads", "subagents", "sub-agents", "subagent", "agents", "team", "orchestrator", "worker", "casting", "presets", "roles", "parallel", "delegate", "delegation", "review", "queue", "combo", "combos", "pair", "pairs", "same-model", "preset", "adaptive", "strengths", "suggested",
@@ -192,6 +192,9 @@ final class SettingsNavigation {
     static let shared = SettingsNavigation()
     private(set) var isPresented = false
     var page: SettingsPage = .appearance
+    private(set) var archiveSearchRevision: UInt64 = 0
+    @ObservationIgnored private var pendingArchiveSearchQuery: String?
+    @ObservationIgnored private var pendingOpenAllArchivedRevision: UInt64 = 0
 
     private static var transitionAnimation: Animation? {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -207,8 +210,36 @@ final class SettingsNavigation {
     }
 
     func dismiss() {
+        clearPendingArchiveSearch()
         guard isPresented else { return }
         withAnimation(Self.transitionAnimation) { isPresented = false }
+    }
+
+    func openArchivedChatsSearch(query: String) {
+        pendingArchiveSearchQuery = query
+        archiveSearchRevision &+= 1
+        if archiveSearchRevision == 0 { archiveSearchRevision = 1 }
+        pendingOpenAllArchivedRevision = archiveSearchRevision
+        WindowManager.shared.showSettings(page: .archive)
+    }
+
+    func consumePendingArchiveSearchQuery() -> String? {
+        defer { pendingArchiveSearchQuery = nil }
+        return pendingArchiveSearchQuery
+    }
+
+    func consumePendingOpenAllArchived() -> Bool {
+        guard pendingOpenAllArchivedRevision != 0,
+              pendingOpenAllArchivedRevision == archiveSearchRevision else {
+            return false
+        }
+        pendingOpenAllArchivedRevision = 0
+        return true
+    }
+
+    func clearPendingArchiveSearch() {
+        pendingArchiveSearchQuery = nil
+        pendingOpenAllArchivedRevision = 0
     }
 }
 
@@ -512,6 +543,7 @@ private struct SettingsPageScroll: View {
     let page: SettingsPage
     let contentReady: Bool
     @State private var archiveFilter = ArchiveFilter()
+    @State private var appliedArchiveSearchRevision: UInt64 = 0
     @State private var scrollChrome = ChromeScrollModel()
     @State private var stickyContext = SettingsScrollOffset()
     @State private var scrollPosition = ScrollPosition()
@@ -523,7 +555,24 @@ private struct SettingsPageScroll: View {
         .onChange(of: page, initial: true) {
             scrollChrome.update(travel: 0)
             stickyContext.travel = 0
-            archiveFilter = ArchiveFilter()
+            let navigation = SettingsNavigation.shared
+            if page == .archive, let pendingQuery = navigation.consumePendingArchiveSearchQuery() {
+                appliedArchiveSearchRevision = navigation.archiveSearchRevision
+                archiveFilter = ArchiveFilter(query: pendingQuery)
+            } else if page != .archive {
+                navigation.clearPendingArchiveSearch()
+                archiveFilter = ArchiveFilter()
+            } else if appliedArchiveSearchRevision != navigation.archiveSearchRevision {
+                archiveFilter = ArchiveFilter()
+            }
+        }
+        .onChange(of: SettingsNavigation.shared.archiveSearchRevision) { _, revision in
+            guard page == .archive,
+                  let pendingQuery = SettingsNavigation.shared.consumePendingArchiveSearchQuery() else {
+                return
+            }
+            appliedArchiveSearchRevision = revision
+            archiveFilter = ArchiveFilter(query: pendingQuery)
         }
     }
 
@@ -648,6 +697,7 @@ struct ModelChoiceButton<Popover: View>: View {
     let iconName: String?
     let accessibilityLabel: String
     var width: CGFloat? = nil
+    var maxWidth: CGFloat = 190
     @Binding var isPresented: Bool
     @ViewBuilder let popover: () -> Popover
 
@@ -659,9 +709,9 @@ struct ModelChoiceButton<Popover: View>: View {
                     if let width {
                         choiceLabel.frame(width: width, alignment: .leading)
                     } else {
-                        // Caps a long title without claiming 190 points for a short one, so the
+                        // Caps a long title without claiming maxWidth points for a short one, so the
                         // row's detail keeps the width the capsule does not need.
-                        choiceLabel.frame(maxWidth: 190)
+                        choiceLabel.frame(maxWidth: maxWidth)
                     }
                 }
                 .frame(height: Chrome.capsuleContentHeight)
@@ -1716,6 +1766,10 @@ struct ArchiveFilter: Equatable {
             }
         }
         return false
+    }
+
+    func matchesSearch(_ thread: ChatThread, bodyMatchedIDs: Set<UUID>) -> Bool {
+        matchesSearch(thread) || bodyMatchedIDs.contains(thread.id)
     }
 
     func apply(to archived: [ChatThread], known: Set<UUID>) -> [ChatThread] {

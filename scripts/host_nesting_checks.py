@@ -31,12 +31,19 @@ and ComposerNSTextView's must gate `super.inputContext` on `window?.firstRespond
 from pathlib import Path
 import re
 import sys
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "Tivano"
 # Representables known to nest a host; detection must keep finding them.
 KNOWN_NESTING = {"ThreadColumns", "BreathingTitle"}
 HOST_TYPES = r"(?:FrameHostingView|NSHostingView)"
+HINT = (
+    "HINT: this check guards a render-path invariant behind the blank-reply bug "
+    "(docs/performance/render-path-invariants.md). If your design makes the rule "
+    "obsolete, change the check in the same commit with evidence (control reproduces "
+    "the fault, new code shows zero) instead of working around it."
+)
 
 
 def mask_comments_and_strings(source: str) -> str:
@@ -219,6 +226,7 @@ def main() -> int:
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:
+        print(HINT)
         return 1
     subclass_names = ", ".join(sorted(name for _, name, _ in text_views))
     print(f"PASS {len(nesting)} nesting representables answer sizeThatFits ({', '.join(sorted(nesting))}); "
@@ -228,4 +236,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        sys.stdout.flush()
+        traceback.print_exc()
+        print(HINT, file=sys.stderr)
+        sys.exit(1)

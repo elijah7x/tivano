@@ -31,7 +31,7 @@ enum KeepsakeStore {
     private static var fileURL: URL { Storage.root.appendingPathComponent("keepsakes.json") }
 
     static func load(granting ids: [String] = []) -> Snapshot {
-        if CaptureRun.isEnabled {
+        if CaptureRun.isIsolated {
             var snapshot = Snapshot()
             grant(ids, to: &snapshot)
             return snapshot
@@ -59,7 +59,7 @@ enum KeepsakeStore {
     }
 
     static func save(_ snapshot: Snapshot) {
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         queue.async {
             let copies = readCopies()
             let pending = merge(deferred.withLock { $0 } ?? Snapshot(), snapshot)
@@ -128,7 +128,7 @@ enum KeepsakeStore {
 
     @discardableResult
     private static func write(_ snapshot: Snapshot, comparedTo copies: Copies) -> Bool {
-        guard !CaptureRun.isEnabled, copies.resolved != nil, let data = try? JSONEncoder().encode(snapshot) else { return false }
+        guard !CaptureRun.isIsolated, copies.resolved != nil, let data = try? JSONEncoder().encode(snapshot) else { return false }
         do {
             try preserve(copies.file, source: "file")
             try preserve(copies.keychain, source: "keychain")

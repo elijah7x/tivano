@@ -56,6 +56,8 @@ struct ControlWelcome: Codable, Sendable {
     var maxOperations = LocalControl.maxOperations
     /// No write receipt survives an App restart. An old ticket is never replayed.
     var restartSemantics = "unknown_after_restart_no_replay"
+    var controlReplay: Bool? = nil
+    var storageRoot: String? = nil
 }
 
 /// A write ticket is scoped to one App instance, including when copied between clients.
@@ -87,6 +89,14 @@ struct ControlRequest: Codable, Sendable {
     var command: ControlCommand
 }
 
+#if DEBUG
+struct ControlReplayPutBack: Codable, Sendable {
+    var ticket: ControlTicket
+    var threadID: UUID
+    var text: String
+}
+#endif
+
 enum ControlCommand: Codable, Sendable {
     case info
     case providers
@@ -106,6 +116,9 @@ enum ControlCommand: Codable, Sendable {
     /// error event, and a client disconnect cancels the run.
     case agentModels
     case agentRun(ControlAgentRun)
+    #if DEBUG
+    case replayPutBack(ControlReplayPutBack)
+    #endif
 
     var isAgent: Bool {
         switch self {
@@ -121,6 +134,9 @@ enum ControlCommand: Codable, Sendable {
         case .submit(let value): value.ticket
         case .interrupt(let value): value.ticket
         case .settingsSet(let value): value.ticket
+        #if DEBUG
+        case .replayPutBack(let value): value.ticket
+        #endif
         default: nil
         }
     }

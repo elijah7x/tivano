@@ -78,6 +78,15 @@ enum HydraPrompts {
         fatalError("Hydra prompt generation is outside workspace recovery checks")
     }
 }
+enum ThreadSearchIndex {
+    nonisolated static let shared = Empty()
+    struct Empty: Sendable {
+        nonisolated func scheduleBackfill(from _: Library) {}
+        nonisolated func syncLibrary(_: Library) {}
+        nonisolated func noteThreadSaved(_: UUID) {}
+        nonisolated func remove(threadIDs _: [UUID]) {}
+    }
+}
 '''
     replacements = {
         "MODELS_PRODUCTION": "\n".join([

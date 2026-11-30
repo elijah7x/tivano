@@ -67,9 +67,6 @@ path.write_text(
     f"[Download Tivano (.dmg, Apple silicon)]({url})\n\n"
     "Open the DMG and drag Tivano to Applications. "
     "The Source code archives below are for developers, not app installers.\n\n"
-    "If Tivano 1.0.2 or earlier reports HTTP 403 while checking updates, "
-    "install this DMG manually once. Later checks use public static feeds "
-    "and do not require a GitHub login.\n\n"
     + body
 )
 PYNOTES

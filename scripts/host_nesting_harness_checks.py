@@ -21,7 +21,9 @@ from pathlib import Path
 import json
 import re
 import subprocess
+import sys
 import tempfile
+import traceback
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +34,12 @@ SENTINEL_LINE = re.compile(r"chat pane sized inside a chat column's layout #(\d+
 FRAME = re.compile(r"(?:(\S+)\+)?0x([0-9a-f]+)")
 STRUCT_MARKER = "private struct ThreadColumns: NSViewRepresentable {"
 SIZE_MARKER = "func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {"
+HINT = (
+    "HINT: this check guards a render-path invariant behind the blank-reply bug "
+    "(docs/performance/render-path-invariants.md). If your design makes the rule "
+    "obsolete, change the check in the same commit with evidence (control reproduces "
+    "the fault, new code shows zero) instead of working around it."
+)
 
 
 def mask_comments_and_strings(source: str) -> str:
@@ -335,10 +343,17 @@ def main() -> int:
           f"production sizing leaves the pane and column frames unchanged ({production['pane']} vs {control['pane']})")
     if failures:
         print(f"{len(failures)} host nesting checks failed.")
+        print(HINT)
         return 1
     print("host nesting harness checks passed.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception:
+        sys.stdout.flush()
+        traceback.print_exc()
+        print(HINT, file=sys.stderr)
+        raise SystemExit(1)

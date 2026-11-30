@@ -69,61 +69,38 @@ final class ACPSession: ProviderSession {
 
     var onEvent: ((ProviderEvent) -> Void)?
 
-    private let configuration: SessionConfiguration
-    private var process: StdioProcess?
-    private var connection: JSONRPCConnection?
-    private var eventTask: Task<Void, Never>?
+    let configuration: SessionConfiguration
+    var process: StdioProcess?
+    var connection: JSONRPCConnection?
+    var eventTask: Task<Void, Never>?
     private var eventQueue: [(@MainActor () async -> Void)?] = []
     private var eventQueueHead = 0
-    private var antigravityLogURL: URL?
-    private var antigravityLogTailer: AntigravityLogTailer?
-    private var antigravityEmittedRetryAttempts: Set<Int> = []
-    private var antigravityModelValues: Set<String> = []
-    /// Suffixed ids from session/new's `models` (`gemini-4-neon-high`), for session/set_model.
-    private var antigravityModelIDs: Set<String> = []
-    private var antigravityReportedModels: Set<String> = []
-    private var antigravityEffortValues: Set<String> = []
-    private var kimiWireTailer: KimiWireTailer?
-    private var kimiWireTailerActive = false
-    private var kimiWireObserved = false
-    private var kimiActiveTasks: [(id: String, description: String)] = [] {
-        didSet { updateKimiWireTailerActivity() }
+    var antigravityState = AntigravityACPState()
+    var antigravityLogTailer: AntigravityLogTailer? {
+        get { antigravityState.logTailer }
+        set { antigravityState.logTailer = newValue }
     }
-    private var kimiCanAttachNormalTurn = false
-    private var kimiUncommittedUserPrompts = 0
-    private var kimiActiveWireTurnID: Int? {
-        didSet { updateKimiWireTailerActivity() }
+    var antigravityEmittedRetryAttempts: Set<Int> {
+        get { antigravityState.emittedRetryAttempts }
+        set { antigravityState.emittedRetryAttempts = newValue }
     }
-    private var kimiStdioTurnIDs: Set<String> = []
-    private var kimiDetachedTurnIDs: Set<String> = []
-    private var kimiDetachedToolTurns: [String: String] = [:]
-    private var kimiDetachedToolLocations: [String: JSONValue] = [:]
-    private var kimiAwaitingDetachedTurn = false {
-        didSet { updateKimiWireTailerActivity() }
-    }
-    private var kimiSuppressEmptyTurnFailure = false
-    private var kimiLastContinuation: String?
-    private var kimiLastTurnReason: String?
-    private var kimiLastTurnStopReason: String?
-    private var kimiLastTurnErrorCode: String?
-    private var kimiLastTurnError: String?
-    private var kimiStaleUncommittedTask: Task<Void, Never>?
-    private var sessionID: String?
+    var kimiState = KimiWireState()
+    var sessionID: String?
     private var expectedSessionID: String?
     private var isStarting = false
     private var isReady = false
-    private var authMethods: [String] = []
+    var authMethods: [String] = []
     private var canLoadSessions = false
     private var canResumeSessions = false
     private var supportsHTTPMCP = false
     private var isReplaying = false
-    private var isStopping = false
-    private var runtimeMode: RuntimeMode
-    private var messageID: String?
-    private var thoughtID: String?
+    var isStopping = false
+    var runtimeMode: RuntimeMode
+    var messageID: String?
+    var thoughtID: String?
     // Kimi Code answers a failed non-auth turn (quota, rate limit, API or network error)
     // with a bare end_turn and no content, so an empty turn is the only failure signal.
-    private var promptProducedOutput = false
+    var promptProducedOutput = false
     private var counter = 0
     private var pendingPermissions: [String: RPCID] = [:]
     private struct PendingPermissionOptions {
@@ -140,15 +117,15 @@ final class ACPSession: ProviderSession {
     private var pendingQuestions: [String: PendingQuestion] = [:]
     private var toolKinds: [String: ToolCall.Kind] = [:]
     private var toolInputs: [String: (title: String, rawInput: JSONValue)] = [:]
-    private var promptActive = false {
+    var promptActive = false {
         didSet {
             updateKimiWireTailerActivity()
             pruneKimiDetachedToolStateIfIdle()
         }
     }
-    private var promptPreparing = false
-    private var promptGeneration: UUID?
-    private var cancelRequested = false
+    var promptPreparing = false
+    var promptGeneration: UUID?
+    var cancelRequested = false
     private var cancelDeadline: Task<Void, Never>?
     private var miniMaxPermissionConfigID: String?
     private var miniMaxPermissionValues: Set<String> = []
@@ -166,24 +143,24 @@ final class ACPSession: ProviderSession {
     private var todoToolCallIDs: Set<String> = []
 
     private var models: [ModelOption] = []
-    private var modelConfigID: String?
-    private var modeConfigID: String?
-    private var effortConfigID: String?
+    var modelConfigID: String?
+    var modeConfigID: String?
+    var effortConfigID: String?
     /// Cursor's Fast toggle (`model_config` / `fast`), when the parameterized picker is on.
     private var fastConfigID: String?
-    private var hasModeAPI = false
-    private var availableModeIDs: Set<String> = []
+    var hasModeAPI = false
+    var availableModeIDs: Set<String> = []
     private var planMode: String?
     private var buildMode: String?
-    private var currentMode: String?
-    private var currentModel: String?
+    var currentMode: String?
+    var currentModel: String?
     private var initialDSHModel: String?
     private var dshReportGuardReady = false
     private var dshDegradationWarningSent = false
-    private var currentEffort: String?
+    var currentEffort: String?
     private var currentFast: String?
     /// Cursor only exposes effort/fast selectors when the client opts into its parameterized picker.
-    private var usesParameterizedModels: Bool { configuration.provider == .cursor }
+    private var usesParameterizedModels: Bool { configuration.provider.acpCapabilities.usesParameterizedModels }
 
     init(configuration: SessionConfiguration) {
         self.configuration = configuration
@@ -193,8 +170,7 @@ final class ACPSession: ProviderSession {
 
     isolated deinit {
         antigravityLogTailer?.shutDown()
-        kimiWireTailer?.shutDown()
-        kimiStaleUncommittedTask?.cancel()
+        kimiState.shutDownForDeinit()
         eventQueue.removeAll()
         eventQueueHead = 0
         eventTask?.cancel()
@@ -210,7 +186,7 @@ final class ACPSession: ProviderSession {
         configuration.provider == .antigravity ? process?.lastOutputAt : nil
     }
 
-    private var workingDirectory: String { configuration.workingDirectory.path }
+    var workingDirectory: String { configuration.workingDirectory.path }
 
     private func launchArguments(logFileURL: URL?) -> [String] {
         switch configuration.provider {
@@ -261,23 +237,6 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    /// `agy acp` ignores the launch directory without `--add-dir`; Full access is a
-    /// launch flag, every other mode is a session mode set after session/new.
-    private func antigravityLaunchArguments(logFileURL: URL?) -> [String] {
-        var arguments = ["acp", "--add-dir", workingDirectory]
-        var seenDirs: Set<String> = [workingDirectory]
-        for directory in configuration.additionalDirectories where !directory.isEmpty && seenDirs.insert(directory).inserted {
-            arguments += ["--add-dir", directory]
-        }
-        if let logFileURL {
-            arguments += ["--log-file", logFileURL.path]
-        }
-        if configuration.runtimeMode == .fullAccess {
-            arguments.append("--dangerously-skip-permissions")
-        }
-        return arguments
-    }
-
     func start() async throws -> String {
         try await start(applyingSelection: true)
     }
@@ -290,7 +249,7 @@ final class ACPSession: ProviderSession {
         appliesMiniMaxPermission = applyingSelection
         guard var executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
         let logFileURL = configuration.provider == .antigravity ? AntigravitySession.makeLogFileURL() : nil
-        antigravityLogURL = logFileURL
+        antigravityState.logURL = logFileURL
         var arguments = launchArguments(logFileURL: logFileURL)
         var environment = configuration.environment
         var launchPlan: DshLaunchPlan?
@@ -314,9 +273,9 @@ final class ACPSession: ProviderSession {
             arguments: arguments,
             directory: configuration.workingDirectory,
             environment: environment,
-            rejectsInvalidJSON: configuration.provider == .minimaxCode
+            rejectsInvalidJSON: configuration.provider.acpCapabilities.usesStrictJSONRPC
         )
-        let connection = JSONRPCConnection(process: process, sendsVersion: true, strictResponses: configuration.provider == .minimaxCode)
+        let connection = JSONRPCConnection(process: process, sendsVersion: true, strictResponses: configuration.provider.acpCapabilities.usesStrictJSONRPC)
         connection.onNotification = { [weak self] method, params in
             self?.enqueueEvent { [weak self] in
                 await self?.handleNotification(method, params)
@@ -338,8 +297,7 @@ final class ACPSession: ProviderSession {
             if !isReady {
                 antigravityLogTailer?.shutDown()
                 antigravityLogTailer = nil
-                kimiWireTailer?.shutDown()
-                kimiWireTailer = nil
+                shutDownKimiStartFailure()
                 connection.onNotification = nil
                 connection.onRequest = nil
                 connection.onClose = nil
@@ -351,15 +309,7 @@ final class ACPSession: ProviderSession {
         try connection.start()
         processStarted = true
         launchPlan?.releaseAfterExit(of: process)
-        if configuration.provider == .antigravity, let logFileURL {
-            antigravityLogTailer?.shutDown()
-            antigravityLogTailer = AntigravityLogTailer(url: logFileURL) { [weak self] line in
-                guard let retry = AntigravitySession.parseRetryDetails(line) else { return }
-                Task { @MainActor [weak self] in
-                    self?.emitAntigravityRetryNotice(attempt: retry.attempt, reason: retry.reason, labelKey: retry.labelKey)
-                }
-            }
-        }
+        startAntigravityLogTailer(logFileURL: logFileURL)
 
         let initialized: JSONValue
         do {
@@ -403,28 +353,11 @@ final class ACPSession: ProviderSession {
             if configuration.provider == .kimi { throw Self.kimiLoginRequired }
             // Their authenticate opens a browser sign-in: a model probe or warm-up must not
             // pop one up unasked. The user signs in from Settings when they choose to.
-            if configuration.provider == .cursor || configuration.provider == .grok {
+            if configuration.provider.acpCapabilities.suppressesAutoAuthenticate {
                 throw Self.browserLoginRequired(configuration.provider)
             }
             if configuration.provider == .antigravity {
-                let methodID = authMethods.contains("oauth-personal") ? "oauth-personal" : authMethods[0]
-                do {
-                    _ = try await deadlineRequest(connection, "authenticate", ["methodId": .string(methodID)])
-                } catch {
-                    if error is CancellationError { throw error }
-                    // Map startup deadlines to the retryable timeout message while keeping loginHint inline.
-                    if error is SessionDeadlineError {
-                        throw Self.antigravityStartError(error, tail: process.errorTail)
-                    }
-                    let evidence = Self.antigravityErrorText(error, tail: process.errorTail)
-                    throw ProviderError.failed(AntigravitySession.loginHint(in: evidence) ?? error.localizedDescription)
-                }
-                do {
-                    session = try await openSession(connection)
-                } catch {
-                    if error is CancellationError { throw error }
-                    throw Self.antigravityStartError(error, tail: process.errorTail)
-                }
+                session = try await authenticateAntigravity(connection, tail: process.errorTail)
             } else {
                 _ = try await deadlineRequest(connection, "authenticate", ["methodId": .string(authMethods[0])])
                 session = try await openSession(connection)
@@ -475,7 +408,7 @@ final class ACPSession: ProviderSession {
         if usesParameterizedModels {
             capabilities["_meta"] = ["parameterizedModelPicker": true]
         }
-        if configuration.provider == .kimi || configuration.provider == .minimaxCode || configuration.provider == .antigravity {
+        if configuration.provider.acpCapabilities.supportsFormElicitation {
             capabilities["elicitation"] = ["form": [:]]
         }
         return .object(capabilities)
@@ -732,67 +665,6 @@ final class ACPSession: ProviderSession {
         connection?.close()
     }
 
-    private func emitAntigravityRetryNotice(attempt: Int, reason: String, labelKey: String) {
-        guard promptActive, !isStopping else { return }
-        guard antigravityEmittedRetryAttempts.insert(attempt).inserted else { return }
-        onEvent?(.notice(AntigravitySession.retryNotice(attempt: attempt, reason: reason, labelKey: labelKey)))
-    }
-
-    private static func antigravityErrorText(_ error: Error, tail: String = "") -> String {
-        var candidates: [String] = [error.localizedDescription]
-        if let rpc = error as? RPCError, let data = rpc.data {
-            candidates.append(contentsOf: [
-                data.string,
-                data["details"]?.string,
-                data["detail"]?.string,
-                data["message"]?.string,
-                data.compactString,
-            ].compactMap { $0 })
-        }
-        candidates.append(tail)
-        // RPCError.data fields often repeat error.localizedDescription; drop blanks and duplicates before joining.
-        var seen = Set<String>()
-        var parts: [String] = []
-        for raw in candidates {
-            let trimmed = raw.trimmed
-            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
-            parts.append(trimmed)
-        }
-        return parts.joined(separator: "\n")
-    }
-
-    private static func isUnsupportedOldAgy(_ text: String) -> Bool {
-        let lowered = text.lowercased()
-        if lowered.contains("unknown command") || lowered.contains("unknown subcommand") || lowered.contains("unrecognized command") {
-            return lowered.contains("acp") || lowered.contains("agy") || lowered.contains("usage")
-        }
-        if lowered.contains("invalid command") && lowered.contains("acp") {
-            return true
-        }
-        if lowered.contains("usage:") && (lowered.contains("agy") || lowered.contains("available commands") || lowered.contains("--input-format")) {
-            return true
-        }
-        if lowered.contains("run 'agy --help'") || lowered.contains("run \"agy --help\"") {
-            return true
-        }
-        return false
-    }
-
-    private static func antigravityStartError(_ error: Error, tail: String) -> Error {
-        // Reuse the localized timeout key recognized by isTransientFailure so slow starts retry.
-        if error is SessionDeadlineError {
-            return ProviderError.failed(AppText.localized("Antigravity did not finish starting in time."))
-        }
-        let evidence = antigravityErrorText(error, tail: tail)
-        if isUnsupportedOldAgy(evidence) {
-            return ProviderError.failed(AppText.localized("Antigravity needs agy 1.5.0 or later for Tivano chats. Update the Antigravity CLI and try again."))
-        }
-        if let hint = AntigravitySession.loginHint(in: evidence) {
-            return ProviderError.failed(hint)
-        }
-        return error
-    }
-
     /// Best-effort write of the user's own mode before the session's process closes,
     /// bounded so a stuck CLI cannot hold stop. Cleared only when mcode confirms it;
     /// a failure keeps the record for the next session to restore.
@@ -807,10 +679,6 @@ final class ACPSession: ProviderSession {
 
     private static func browserLoginRequired(_ provider: ProviderKind) -> ProviderError {
         .failed(String(format: AppText.localized("Sign in to %@ in Settings › Provider management, then try again."), provider.displayName))
-    }
-
-    private static var kimiLoginRequired: ProviderError {
-        .failed(AppText.localized("Sign in to Kimi Code with `kimi login`, then try again."))
     }
 
     private static var dshAPIKeyRequired: ProviderError {
@@ -954,7 +822,7 @@ final class ACPSession: ProviderSession {
 
     // MARK: - Session state
 
-    private func deadlineRequest(_ connection: JSONRPCConnection, _ method: String, _ params: JSONValue) async throws -> JSONValue {
+    func deadlineRequest(_ connection: JSONRPCConnection, _ method: String, _ params: JSONValue) async throws -> JSONValue {
         let timeout: Int
         if configuration.provider == .antigravity,
            ["initialize", "authenticate", "session/new", "session/resume"].contains(method) {
@@ -996,7 +864,7 @@ final class ACPSession: ProviderSession {
         return String(format: AppText.localized("MiniMax Code failed during %@ (ACP %d). %@"), operation, error.code, reason)
     }
 
-    private func openSession(_ connection: JSONRPCConnection) async throws -> JSONValue {
+    func openSession(_ connection: JSONRPCConnection) async throws -> JSONValue {
         // The connected servers ride into every new session through ACP's own field,
         // HTTP ones directly where the agent says it speaks HTTP MCP, else through `mcp-remote`.
         let (servers, skipped) = MCPProviderConfig.acpServers(allowsHTTP: supportsHTTPMCP)
@@ -1013,7 +881,7 @@ final class ACPSession: ProviderSession {
             defer { expectedSessionID = nil }
             var params = base
             params["sessionId"] = .string(resumeID)
-            if configuration.provider == .dsh || configuration.provider == .antigravity {
+            if configuration.provider.acpCapabilities.resumesViaSessionResume {
                 guard canResumeSessions else {
                     throw ProviderError.failed(AppText.localized("This ACP agent cannot resume the original session."))
                 }
@@ -1037,7 +905,7 @@ final class ACPSession: ProviderSession {
     }
 
     private func applySessionState(_ state: JSONValue) {
-        if configuration.provider != .dsh, let modes = state["modes"], !modes.isNull {
+        if configuration.provider.acpCapabilities.usesSessionModes, let modes = state["modes"], !modes.isNull {
             hasModeAPI = true
             currentMode = modes["currentModeId"]?.string
             resolveModes((modes["availableModes"]?.array ?? []).compactMap { $0["id"]?.string })
@@ -1132,12 +1000,9 @@ final class ACPSession: ProviderSession {
     }
 
     private func applyModels(_ state: JSONValue) {
-        let current = state["currentModelId"]?.string.map { configuration.provider == .minimaxCode ? $0 : Self.baseModelID($0) }
+        let current = state["currentModelId"]?.string.map { configuration.provider.acpCapabilities.usesExactModelIDs ? $0 : Self.baseModelID($0) }
         currentModel = current ?? currentModel
-        if configuration.provider == .antigravity {
-            antigravityModelIDs = Set((state["availableModels"]?.array ?? []).compactMap { $0["modelId"]?.string })
-            return
-        }
+        if applyAntigravityModels(state) { return }
         let list = (state["availableModels"]?.array ?? []).compactMap { entry -> ModelOption? in
             guard let rawID = entry["modelId"]?.string else { return nil }
             let id = usesParameterizedModels ? Self.baseModelID(rawID) : rawID
@@ -1171,10 +1036,7 @@ final class ACPSession: ProviderSession {
             currentMiniMaxPermission = nil
             miniMaxEffortValues = []
         }
-        if configuration.provider == .antigravity {
-            antigravityEffortValues = []
-            currentEffort = nil
-        }
+        resetAntigravityConfigOptions()
         effortConfigID = nil
         fastConfigID = nil
         for option in options {
@@ -1191,14 +1053,12 @@ final class ACPSession: ProviderSession {
             case "model":
                 modelConfigID = id
                 currentModel = current.map { usesParameterizedModels ? Self.baseModelID($0) : $0 } ?? currentModel
-                if configuration.provider == .antigravity {
-                    antigravityModelValues = Set(values.compactMap { $0["value"]?.string })
-                    break
-                }
+                if applyAntigravityModelOption(values) { break }
                 // One lookup per value: the walk over OpenCode's four hundred models replies
                 // four hundred times, and a linear search per value on each reply stalled the
                 // main actor.
-                let knownByID = Dictionary(previousModels.map { (configuration.provider == .dsh || configuration.provider == .minimaxCode ? $0.id : Self.baseModelID($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+                let usesExactModelIDs = configuration.provider.acpCapabilities.usesExactModelIDs
+                let knownByID = Dictionary(previousModels.map { (usesExactModelIDs ? $0.id : Self.baseModelID($0.id), $0) }, uniquingKeysWith: { first, _ in first })
                 let list = configuration.provider == .dsh ? dshModels(option, known: knownByID) : values.compactMap { value -> ModelOption? in
                     guard let rawID = value["value"]?.string else { return nil }
                     if miniMaxHasEmptyVariantBug, rawID.hasSuffix(":v:"), rawID != currentModel { return nil }
@@ -1206,7 +1066,7 @@ final class ACPSession: ProviderSession {
                     // A rebuilt list keeps what earlier passes learned about each model (its
                     // scale, its Fast tier): Cursor reports them for the current model only,
                     // one pass at a time.
-                    let known = knownByID[configuration.provider == .dsh || configuration.provider == .minimaxCode ? valueID : Self.baseModelID(valueID)]
+                    let known = knownByID[usesExactModelIDs ? valueID : Self.baseModelID(valueID)]
                     var option = ModelOption(
                         id: valueID,
                         name: value["name"]?.string ?? valueID,
@@ -1220,7 +1080,7 @@ final class ACPSession: ProviderSession {
                 }
                 if !list.isEmpty { models = configuration.provider.namesModelVariants ? ModelFamilies.collapsed(list) : list }
             case "mode":
-                guard configuration.provider != .dsh else { break }
+                guard configuration.provider.acpCapabilities.usesSessionModes else { break }
                 modeConfigID = id
                 currentMode = current ?? currentMode
                 resolveModes(values.compactMap { $0["value"]?.string })
@@ -1233,7 +1093,7 @@ final class ACPSession: ProviderSession {
                 currentEffort = configuration.provider == .minimaxCode
                     ? current.flatMap { scale.contains($0) ? $0 : nil } : current
                 if configuration.provider == .minimaxCode { miniMaxEffortValues = Set(scale) }
-                if configuration.provider == .antigravity { antigravityEffortValues = Set(scale) }
+                recordAntigravityEffortScale(scale)
                 efforts = configuration.provider == .minimaxCode || id == "reasoning_effort" ? scale : ModelOption.orderedEfforts(scale)
             case "model_config":
                 if id == "fast" {
@@ -1375,7 +1235,7 @@ final class ACPSession: ProviderSession {
     }
 
     private func sameSelectedModel(_ lhs: String?, _ rhs: String?) -> Bool {
-        if configuration.provider == .dsh || configuration.provider == .minimaxCode { return lhs != nil && lhs == rhs }
+        if configuration.provider.acpCapabilities.usesExactModelIDs { return lhs != nil && lhs == rhs }
         return Self.sameModel(lhs, rhs)
     }
 
@@ -1446,21 +1306,8 @@ final class ACPSession: ProviderSession {
                 currentFast = wanted
             }
         }
-        guard configuration.provider != .dsh else { return }
-        let wantedMode: String?
-        if configuration.provider == .kimi, interaction != .plan {
-            wantedMode = switch runtimeMode {
-            case .supervised, .autoAcceptEdits: "default"
-            case .auto: "auto"
-            case .fullAccess: "yolo"
-            }
-        } else {
-            wantedMode = interaction == .plan ? planMode : buildMode
-        }
-        if configuration.provider == .kimi,
-           wantedMode == nil || !availableModeIDs.contains(wantedMode ?? "") {
-            throw ProviderError.failed(AppText.localized("Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again."))
-        }
+        guard configuration.provider.acpCapabilities.usesSessionModes else { return }
+        let wantedMode = try resolveKimiWantedMode(interaction: interaction, defaultMode: interaction == .plan ? planMode : buildMode)
         if configuration.provider == .minimaxCode,
            wantedMode == nil || !availableModeIDs.contains(wantedMode ?? "") {
             throw ProviderError.failed(AppText.localized("MiniMax Code did not advertise the requested interaction mode."))
@@ -1476,94 +1323,9 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    private func checkSelectionActive(_ generation: UUID?) throws {
+    func checkSelectionActive(_ generation: UUID?) throws {
         try Task.checkCancellation()
         guard !isStopping, generation == nil || promptGeneration == generation else { throw CancellationError() }
-    }
-
-    private func updateAntigravitySelection(
-        model: String?,
-        effort: String?,
-        interaction: InteractionMode,
-        generation: UUID?
-    ) async throws {
-        guard let connection, let sessionID else { throw ProviderError.notRunning }
-        let catalog = AntigravitySession.addingSeedRows(configuration.modelCatalog, seed: ProviderRegistry.antigravitySeed)
-        let normalized = AntigravitySession.normalize(model: model, effort: effort, catalog: catalog)
-        var targetModel = normalized.model
-        var targetEffort = normalized.effort
-        if let resolved = targetModel {
-            // Longest suffix first so `-xhigh` is not matched as `-high`.
-            for knownEffort in AntigravitySession.efforts.sorted(by: { $0.count > $1.count }) {
-                let suffix = "-\(knownEffort)"
-                if resolved.hasSuffix(suffix) {
-                    let base = String(resolved.dropLast(suffix.count))
-                    if antigravityModelValues.contains(base) {
-                        targetModel = base
-                        if targetEffort == nil {
-                            targetEffort = knownEffort
-                        }
-                        break
-                    }
-                }
-            }
-        }
-        // Normalizing leaves out an effort equal to the model's default, which suits the
-        // CLI's `--effort` but not a live session: there the previous model's level would
-        // carry over. The session is always told a level, the model's default included.
-        let modelRow = catalog.first { $0.id == (targetModel ?? model) }
-        let effortCandidates = [targetEffort, effort, modelRow?.defaultEffort].compactMap { $0 }.filter { !$0.isEmpty }
-        if let targetModel, !targetModel.isEmpty, targetModel != currentModel {
-            let suffixed = effortCandidates.first.map { "\(targetModel)-\($0)" }
-            if let modelConfigID, antigravityModelValues.contains(targetModel) {
-                try await setConfigOption(modelConfigID, value: targetModel)
-                try checkSelectionActive(generation)
-                currentModel = targetModel
-            } else if let wireID = [suffixed, normalized.model, targetModel].compactMap({ $0 }).first(where: antigravityModelIDs.contains) {
-                // Agents that list models only through ACP's model API take the full variant id.
-                _ = try await deadlineRequest(connection, "session/set_model", ["sessionId": .string(sessionID), "modelId": .string(wireID)])
-                try checkSelectionActive(generation)
-                currentModel = wireID
-            } else if antigravityReportedModels.insert(targetModel).inserted {
-                // The catalog can name a model this agy no longer offers; say so instead of
-                // letting the turn run on another model unannounced.
-                onEvent?(.notice(Notice(level: .warning, message: String(
-                    format: AppText.localized("Antigravity does not offer %@ right now, so this turn uses %@. Refresh Antigravity's models in Settings and choose one again."),
-                    targetModel, currentModel ?? AppText.localized("its default model")))))
-            }
-        }
-        if let effortConfigID,
-           let wantedEffort = effortCandidates.first(where: antigravityEffortValues.contains),
-           wantedEffort != currentEffort {
-            try await setConfigOption(effortConfigID, value: wantedEffort)
-            try checkSelectionActive(generation)
-            currentEffort = wantedEffort
-        }
-        let wantedMode: String
-        if interaction == .plan {
-            wantedMode = "plan"
-        } else {
-            wantedMode = switch runtimeMode {
-            case .supervised: "default"
-            case .autoAcceptEdits: "accept-edits"
-            case .auto: "auto"
-            case .fullAccess: "default"
-            }
-        }
-        // A missing mode would leave the turn in whatever mode the session already has,
-        // which can be more permissive than the one asked for.
-        guard availableModeIDs.contains(wantedMode) else {
-            throw ProviderError.failed(AppText.localized("Antigravity did not offer the requested permission or plan mode. Update the Antigravity CLI and try again."))
-        }
-        if wantedMode != currentMode {
-            if let modeConfigID {
-                try await setConfigOption(modeConfigID, value: wantedMode)
-            } else if hasModeAPI {
-                _ = try await deadlineRequest(connection, "session/set_mode", ["sessionId": .string(sessionID), "modeId": .string(wantedMode)])
-            }
-            try checkSelectionActive(generation)
-            currentMode = wantedMode
-        }
     }
 
     private func applyMiniMaxPermissions() async throws {
@@ -1594,7 +1356,7 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    private func setConfigOption(_ configID: String, value: String) async throws {
+    func setConfigOption(_ configID: String, value: String) async throws {
         guard let connection, let sessionID else { throw ProviderError.notRunning }
         let result = try await deadlineRequest(connection, "session/set_config_option", [
             "sessionId": .string(sessionID),
@@ -1621,7 +1383,7 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    private func enqueueEvent(_ operation: @escaping @MainActor () async -> Void) {
+    func enqueueEvent(_ operation: @escaping @MainActor () async -> Void) {
         eventQueue.append(operation)
         guard eventTask == nil else { return }
         eventTask = Task { [weak self] in
@@ -1648,7 +1410,7 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    private func handleNotification(_ method: String, _ params: JSONValue) async {
+    func handleNotification(_ method: String, _ params: JSONValue) async {
         if method == "tivano/report_guard_ready", configuration.provider == .dsh,
            configuration.dshFinalReport, !isStopping, params["version"]?.int == 1 {
             dshReportGuardReady = true
@@ -1748,22 +1510,14 @@ final class ACPSession: ProviderSession {
     private func handleRequest(_ id: RPCID, _ method: String, _ params: JSONValue) {
         let key = Self.requestKey(id)
         if method == "elicitation/create",
-           configuration.provider == .kimi || configuration.provider == .minimaxCode || configuration.provider == .antigravity {
+           configuration.provider.acpCapabilities.supportsFormElicitation {
             guard !isStopping, sessionID != nil,
                   params["sessionId"] == nil || acceptsSession(params) else {
                 connection?.respond(to: id, result: ["action": "cancel"])
                 return
             }
-            guard let form = ACPQuestionForm(params, usesOptionTitles: configuration.provider == .minimaxCode) else {
-                let message = switch configuration.provider {
-                case .minimaxCode:
-                    "MiniMax Code asked a question in a form Tivano cannot display. The request was declined."
-                case .antigravity:
-                    "Antigravity asked a question in a form Tivano cannot display. The request was declined."
-                default:
-                    "Kimi Code asked a question in a form Tivano cannot display. The request was declined."
-                }
-                onEvent?(.notice(Notice(level: .warning, message: AppText.localized(message))))
+            guard let form = ACPQuestionForm(params, usesOptionTitles: configuration.provider.acpCapabilities.elicitationUsesOptionTitles) else {
+                onEvent?(.notice(Notice(level: .warning, message: AppText.localized(configuration.provider.acpCapabilities.declinedFormElicitationMessage))))
                 connection?.respond(to: id, errorCode: -32602, message: "Unsupported question form")
                 return
             }
@@ -1782,25 +1536,12 @@ final class ACPSession: ProviderSession {
         let options = params["options"]?.array ?? []
         let toolCall = mergeToolDetails(params["toolCall"] ?? .null)
         let call = makeToolCall(toolCall)
-        let isQuestion = configuration.provider == .kimi && (toolCall["title"]?.string == "AskUserQuestion"
-            || options.contains { $0["optionId"]?.string?.hasPrefix("q0_") == true })
-        let isPlan = configuration.provider == .kimi && options.contains { $0["optionId"]?.string?.hasPrefix("plan_") == true }
-        if isQuestion {
-            var choices: [QuestionRequest.Choice] = []
-            var optionIDs: [String: String] = [:]
-            for option in options where option["kind"]?.string == "allow_once" {
-                guard let optionID = option["optionId"]?.string, let label = option["name"]?.string else { continue }
-                choices.append(.init(label: label, detail: nil))
-                optionIDs[label] = optionID
-            }
-            if !choices.isEmpty, Set(choices.map(\.label)).count == choices.count {
-                pendingQuestions[key] = PendingQuestion(rpcID: id, form: nil, permissionOptions: optionIDs)
-                onEvent?(.question(QuestionRequest(id: key, questions: [
-                    .init(id: "q0", header: call.title, prompt: permissionDetail(toolCall) ?? call.title,
-                          choices: choices, allowsMultiple: false, allowsOther: false, isSecret: false)
-                ])))
-                return
-            }
+        let isQuestion = isKimiPermissionQuestion(toolCall: toolCall, options: options)
+        let isPlan = isKimiPermissionPlan(options: options)
+        if isQuestion, let parsed = makeKimiPermissionQuestion(key: key, call: call, toolCall: toolCall, options: options) {
+            pendingQuestions[key] = PendingQuestion(rpcID: id, form: nil, permissionOptions: parsed.optionIDs)
+            onEvent?(.question(parsed.request))
+            return
         }
         if !isPlan, !isQuestion, let optionID = automaticOption(for: call.kind, toolCall: toolCall, options: options) {
             connection?.respond(to: id, result: ["outcome": ["outcome": "selected", "optionId": .string(optionID)]])
@@ -1857,7 +1598,7 @@ final class ACPSession: ProviderSession {
         )))
     }
 
-    private func permissionDetail(_ toolCall: JSONValue) -> String? {
+    func permissionDetail(_ toolCall: JSONValue) -> String? {
         let text = (toolCall["content"]?.array ?? []).compactMap { $0["content"]?["text"]?.string }.joined(separator: "\n")
         return text.isEmpty ? nil : text
     }
@@ -2022,10 +1763,7 @@ final class ACPSession: ProviderSession {
     }
 
     private func handleClose(_ tail: String) {
-        if configuration.provider == .antigravity {
-            antigravityLogTailer?.shutDown()
-            antigravityLogTailer = nil
-        }
+        if handleAntigravityClose(tail) { return }
         if configuration.provider == .kimi {
             // Leave ThreadRuntime's last reported backgroundTasks intact on unexpected exit
             // so its `.exited` handler surfaces lost background tasks rather than clearing them silently.
@@ -2047,22 +1785,6 @@ final class ACPSession: ProviderSession {
             } else {
                 onEvent?(.exited(error: detail))
             }
-            return
-        }
-        if configuration.provider == .antigravity {
-            let detail: String?
-            if Self.isUnsupportedOldAgy(tail) {
-                detail = AppText.localized("Antigravity needs agy 1.5.0 or later for Tivano chats. Update the Antigravity CLI and try again.")
-            } else if let hint = AntigravitySession.loginHint(in: tail) {
-                detail = hint
-            } else {
-                detail = TextCleanup.lastLines(tail)
-            }
-            if promptActive {
-                finishPrompt(nil, error: ProviderError.failed(detail ?? AppText.localized("The agent exited.")))
-            }
-            guard !isStopping else { return }
-            onEvent?(.exited(error: detail))
             return
         }
         if promptActive {
@@ -2479,745 +2201,12 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    // MARK: - Kimi Code wire continuation bridge
-
-    private static let kimiAuthErrorCodes: Set<String> = [
-        "provider.auth_error", "auth.login_required", "auth.token_missing",
-        "auth.token_unauthorized", "auth.provisioning_required", "auth.model_not_resolved",
-    ]
-    private static let kimiFileToolNames: Set<String> = ["Read", "Write", "Edit", "Glob", "Grep"]
-
-    private func startKimiWireTailer(sessionID: String, environment: [String: String]) {
-        kimiWireTailer?.shutDown()
-        kimiWireTailerActive = false
-        let homeURL = Self.kimiHomeDirectory(environment: environment)
-        kimiWireTailer = KimiWireTailer(
-            kimiHome: homeURL,
-            sessionID: sessionID,
-            skipExistingOnFirstOpen: configuration.resumeID != nil
-        ) { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.flushKimiWire()
-            }
-        }
-        updateKimiWireTailerActivity()
+    func finishKimiPrompt(_ stopReason: String?, error: Error?, generation: UUID?, usage: JSONValue? = nil) {
+        finishPrompt(stopReason, error: error, generation: generation, usage: usage)
     }
 
-    private func updateKimiWireTailerActivity() {
-        guard let kimiWireTailer else {
-            kimiWireTailerActive = false
-            return
-        }
-        let active = promptActive
-            || !kimiActiveTasks.isEmpty
-            || kimiAwaitingDetachedTurn
-            || kimiActiveWireTurnID != nil
-        guard active != kimiWireTailerActive else { return }
-        kimiWireTailerActive = active
-        kimiWireTailer.setActive(active)
-    }
-
-    private func pruneKimiDetachedToolStateIfIdle() {
-        guard kimiDetachedTurnIDs.isEmpty, !promptActive else { return }
-        kimiDetachedToolTurns.removeAll(keepingCapacity: false)
-        kimiDetachedToolLocations.removeAll(keepingCapacity: false)
-    }
-
-    private static func kimiHomeDirectory(environment: [String: String]) -> URL {
-        if let custom = environment["KIMI_CODE_HOME"]?.trimmed.nilIfEmpty {
-            return URL(fileURLWithPath: custom, isDirectory: true)
-        }
-        let userHome = environment["HOME"]?.trimmed.nilIfEmpty
-            ?? FileManager.default.homeDirectoryForCurrentUser.path
-        return URL(fileURLWithPath: userHome, isDirectory: true).appendingPathComponent(".kimi-code", isDirectory: true)
-    }
-
-    func beginKimiPrompt() {
-        guard configuration.provider == .kimi else { return }
-        kimiStaleUncommittedTask?.cancel()
-        kimiStaleUncommittedTask = nil
-        kimiAwaitingDetachedTurn = false
-        kimiSuppressEmptyTurnFailure = false
-        kimiLastTurnReason = nil
-        kimiLastTurnStopReason = nil
-        kimiLastTurnErrorCode = nil
-        kimiLastTurnError = nil
-        kimiUncommittedUserPrompts += 1
-        if kimiActiveWireTurnID == nil, kimiLastContinuation != "turn" {
-            kimiCanAttachNormalTurn = true
-        }
-    }
-
-    func noteKimiPromptError() {
-        guard configuration.provider == .kimi else { return }
-        kimiCanAttachNormalTurn = false
-        kimiUncommittedUserPrompts = max(0, kimiUncommittedUserPrompts - 1)
-    }
-
-    func interruptKimiDetachedTurn(generation: UUID?) -> Bool {
-        guard configuration.provider == .kimi, kimiAwaitingDetachedTurn else { return false }
-        // Kimi 2.8.1's AcpSession.cancel() drops session/cancel whenever `this.driver`
-        // is already settled (all notify/continuation turns). Retire the process so the
-        // detached turn stops immediately; the next message resumes via session/load.
-        finishPrompt("cancelled", error: nil, generation: generation)
-        stop()
-        return true
-    }
-
-    func shutDownKimiWire(clearBackgroundTasks: Bool) {
-        kimiStaleUncommittedTask?.cancel()
-        kimiStaleUncommittedTask = nil
-        kimiWireTailer?.shutDown()
-        kimiWireTailer = nil
-        kimiWireTailerActive = false
-        kimiAwaitingDetachedTurn = false
-        kimiCanAttachNormalTurn = false
-        kimiUncommittedUserPrompts = 0
-        kimiActiveWireTurnID = nil
-        kimiStdioTurnIDs.removeAll()
-        kimiDetachedTurnIDs.removeAll()
-        kimiDetachedToolTurns.removeAll()
-        kimiDetachedToolLocations.removeAll()
-        if !kimiActiveTasks.isEmpty {
-            kimiActiveTasks.removeAll()
-            if clearBackgroundTasks {
-                onEvent?(.backgroundTasks([]))
-            }
-        }
-    }
-
-    func resetKimiTurnTracking() {
-        kimiStaleUncommittedTask?.cancel()
-        kimiStaleUncommittedTask = nil
-        kimiAwaitingDetachedTurn = false
-        kimiSuppressEmptyTurnFailure = false
-        kimiLastTurnReason = nil
-        kimiLastTurnStopReason = nil
-        kimiLastTurnErrorCode = nil
-        kimiLastTurnError = nil
-        pruneKimiDetachedToolStateIfIdle()
-        updateKimiWireTailerActivity()
-    }
-
-    func kimiTurnFailureOutcome() -> String? {
-        guard configuration.provider == .kimi else { return nil }
-        if kimiLastTurnReason == "blocked" || kimiLastTurnErrorCode == "provider.filtered" {
-            return AppText.localized("The agent declined this request.")
-        }
-        guard kimiLastTurnReason == "failed" else { return nil }
-        if let code = kimiLastTurnErrorCode, Self.kimiAuthErrorCodes.contains(code) {
-            return Self.kimiLoginRequired.localizedDescription
-        }
-        return kimiEmptyOrFailedTurnMessage()
-    }
-
-    func kimiEmptyOrFailedTurnMessage() -> String {
-        let base = AppText.localized("Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.")
-        if let detail = kimiLastTurnError?.trimmed.nilIfEmpty {
-            return "\(base)\n\(detail)"
-        }
-        return base
-    }
-
-    private func flushKimiWire() async {
-        guard let tailer = kimiWireTailer else { return }
-        let lines = await tailer.takeLines()
-        for line in lines {
-            enqueueEvent { [weak self] in
-                await self?.handleKimiWireLine(line)
-            }
-        }
-        await eventTask?.value
-    }
-
-    func deferKimiPromptCompletion(stopReason: String?, generation: UUID) async -> Bool {
-        guard configuration.provider == .kimi else { return false }
-        guard promptActive, promptGeneration == generation, !isStopping, !cancelRequested, stopReason != "cancelled" else {
-            kimiCanAttachNormalTurn = false
-            kimiUncommittedUserPrompts = 0
-            return false
-        }
-        await flushKimiWire()
-        if !promptProducedOutput,
-           kimiActiveWireTurnID == nil,
-           kimiLastContinuation != "turn",
-           stopReason != "prompt_only",
-           kimiLastTurnStopReason != "prompt_only",
-           kimiUncommittedUserPrompts > 0,
-           let tailer = kimiWireTailer,
-           await tailer.hasSessionDirectory() {
-            // Allow a brief flush window when Kimi's session directory exists on disk
-            // and session/prompt returned right as an unattached turn was starting.
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard promptActive, promptGeneration == generation, !isStopping, !cancelRequested else { return false }
-                await flushKimiWire()
-                if kimiActiveWireTurnID != nil || kimiLastContinuation == "turn"
-                    || kimiLastTurnStopReason == "prompt_only" || kimiLastTurnReason != nil {
-                    break
-                }
-            }
-        }
-        let awaitingChain = kimiActiveWireTurnID != nil
-            || kimiLastContinuation == "turn"
-            || (kimiWireObserved && (stopReason == "prompt_only" || kimiLastTurnStopReason == "prompt_only"))
-        if awaitingChain {
-            if !promptProducedOutput {
-                kimiCanAttachNormalTurn = false
-            }
-            kimiAwaitingDetachedTurn = true
-            return true
-        }
-        if !kimiWireObserved, stopReason == "prompt_only" {
-            kimiSuppressEmptyTurnFailure = true
-        }
-        kimiCanAttachNormalTurn = false
-        kimiUncommittedUserPrompts = 0
-        return false
-    }
-
-    private func handleKimiWireLine(_ line: String) async {
-        guard configuration.provider == .kimi, !isStopping,
-              let record = JSONValue.parse(line),
-              let type = record["type"]?.string else { return }
-        kimiWireObserved = true
-        let agentID = record["agentId"]?.string
-        guard agentID == nil || agentID == "main" else { return }
-        switch type {
-        case "task.started":
-            guard let info = record["info"], let taskID = info["taskId"]?.string else { return }
-            let description = info["description"]?.string?.trimmed.nilIfEmpty ?? AppText.localized("a background command")
-            if let index = kimiActiveTasks.firstIndex(where: { $0.id == taskID }) {
-                kimiActiveTasks[index].description = description
-            } else {
-                kimiActiveTasks.append((id: taskID, description: description))
-            }
-            onEvent?(.backgroundTasks(kimiActiveTasks.map(\.description)))
-
-        case "task.terminated":
-            guard let taskID = record["info"]?["taskId"]?.string else { return }
-            if kimiActiveTasks.contains(where: { $0.id == taskID }) {
-                kimiActiveTasks.removeAll { $0.id == taskID }
-                onEvent?(.backgroundTasks(kimiActiveTasks.map(\.description)))
-            }
-
-        case "turn.prompt":
-            guard let turnID = Self.kimiIntTurnID(record["turnId"]) else { return }
-            kimiStaleUncommittedTask?.cancel()
-            kimiStaleUncommittedTask = nil
-            let trigger = record["trigger"]?.string ?? "normal"
-            kimiActiveWireTurnID = turnID
-            kimiLastContinuation = nil
-            kimiLastTurnReason = nil
-            kimiLastTurnStopReason = nil
-            kimiLastTurnErrorCode = nil
-            kimiLastTurnError = nil
-            if trigger == "normal" {
-                kimiUncommittedUserPrompts = max(0, kimiUncommittedUserPrompts - 1)
-            }
-            let key = String(turnID)
-            if trigger == "normal", kimiCanAttachNormalTurn {
-                kimiCanAttachNormalTurn = false
-                kimiStdioTurnIDs.insert(key)
-            } else {
-                kimiCanAttachNormalTurn = false
-                kimiDetachedTurnIDs.insert(key)
-                messageID = nil
-                thoughtID = nil
-                if !promptActive, !isStopping {
-                    let generation = UUID()
-                    promptGeneration = generation
-                    promptActive = true
-                    promptPreparing = false
-                    cancelRequested = false
-                    kimiAwaitingDetachedTurn = true
-                    kimiSuppressEmptyTurnFailure = false
-                    promptProducedOutput = false
-                    onEvent?(.turnStarted(providerTurnID: key))
-                }
-            }
-
-        case "context.append_loop_event":
-            guard let event = record["event"], let eventType = event["type"]?.string else { return }
-            await handleKimiDetachedLoopEvent(eventType, event: event)
-
-        case "turn.ended":
-            let turnID = Self.kimiIntTurnID(record["turnId"])
-            if turnID == nil || kimiActiveWireTurnID == turnID {
-                kimiActiveWireTurnID = nil
-            }
-            kimiLastTurnReason = record["reason"]?.string
-            kimiLastTurnStopReason = record["stopReason"]?.string
-            kimiLastContinuation = record["continuation"]?.string
-            kimiLastTurnErrorCode = record["error"]?["code"]?.string
-            kimiLastTurnError = record["error"]?["message"]?.string
-            if let turnID {
-                kimiStdioTurnIDs.remove(String(turnID))
-                kimiDetachedTurnIDs.remove(String(turnID))
-            }
-            settleKimiDetachedTurnIfIdle()
-            pruneKimiDetachedToolStateIfIdle()
-
-        default:
-            break
-        }
-    }
-
-    private func settleKimiDetachedTurnIfIdle() {
-        guard kimiAwaitingDetachedTurn, promptActive, !isStopping, let generation = promptGeneration else { return }
-        guard kimiActiveWireTurnID == nil,
-              kimiLastContinuation != "turn",
-              kimiLastTurnStopReason != "prompt_only" else { return }
-        if kimiUncommittedUserPrompts > 0 {
-            kimiStaleUncommittedTask?.cancel()
-            kimiStaleUncommittedTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, !Task.isCancelled else { return }
-                await self.flushKimiWire()
-                guard self.kimiAwaitingDetachedTurn, self.promptActive, self.promptGeneration == generation,
-                      !self.isStopping, self.kimiActiveWireTurnID == nil,
-                      self.kimiLastContinuation != "turn", self.kimiLastTurnStopReason != "prompt_only" else { return }
-                self.kimiUncommittedUserPrompts = 0
-                self.completeKimiDetachedChain(generation: generation)
-            }
-            return
-        }
-        completeKimiDetachedChain(generation: generation)
-    }
-
-    private func completeKimiDetachedChain(generation: UUID) {
-        guard kimiAwaitingDetachedTurn, promptActive, promptGeneration == generation, !isStopping else { return }
-        kimiAwaitingDetachedTurn = false
-        if cancelRequested || kimiLastTurnReason == "cancelled" {
-            finishPrompt("cancelled", error: nil, generation: generation)
-        } else {
-            finishPrompt("end_turn", error: nil, generation: generation)
-        }
-    }
-
-    private func handleKimiDetachedLoopEvent(_ eventType: String, event: JSONValue) async {
-        switch eventType {
-        case "step.begin":
-            guard let turnKey = Self.kimiTurnKey(event["turnId"]), kimiDetachedTurnIDs.contains(turnKey) else { return }
-            messageID = nil
-            thoughtID = nil
-
-        case "content.part":
-            guard let turnKey = Self.kimiTurnKey(event["turnId"]),
-                  kimiDetachedTurnIDs.contains(turnKey),
-                  let sessionID,
-                  let part = event["part"],
-                  let partType = part["type"]?.string else { return }
-            switch partType {
-            case "text":
-                guard let text = part["text"]?.string, !text.isEmpty else { return }
-                await handleNotification("session/update", [
-                    "sessionId": .string(sessionID),
-                    "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string(text)]],
-                ])
-            case "think":
-                guard part["hidden"]?.bool != true, let text = part["think"]?.string, !text.isEmpty else { return }
-                await handleNotification("session/update", [
-                    "sessionId": .string(sessionID),
-                    "update": ["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": .string(text)]],
-                ])
-            default:
-                break
-            }
-
-        case "tool.call":
-            guard let turnKey = Self.kimiTurnKey(event["turnId"]),
-                  kimiDetachedTurnIDs.contains(turnKey),
-                  let rawID = event["toolCallId"]?.string,
-                  let sessionID else { return }
-            let acpID = "\(turnKey):\(rawID)"
-            kimiDetachedToolTurns[rawID] = turnKey
-            let name = event["name"]?.string ?? "tool"
-            let title = event["description"]?.string?.trimmed.nilIfEmpty ?? name
-            let args = event["args"] ?? .object([:])
-            let display = event["display"]
-            let locations = Self.kimiToolLocations(name: name, args: args, display: display)
-            if let locations { kimiDetachedToolLocations[rawID] = locations }
-            var content: [JSONValue] = []
-            if let diff = Self.kimiDisplayContent(display) {
-                content.append(diff)
-            }
-            content.append(["type": "content", "content": ["type": "text", "text": .string(args.compactString)]])
-            var update: [String: JSONValue] = [
-                "sessionUpdate": "tool_call",
-                "toolCallId": .string(acpID),
-                "title": .string(title),
-                "kind": .string(Self.kimiToolKind(name)),
-                "status": "in_progress",
-                "rawInput": args,
-                "content": .array(content),
-            ]
-            if let locations { update["locations"] = locations }
-            await handleNotification("session/update", ["sessionId": .string(sessionID), "update": .object(update)])
-
-        case "tool.result":
-            guard let rawID = event["toolCallId"]?.string,
-                  let turnKey = kimiDetachedToolTurns.removeValue(forKey: rawID),
-                  let sessionID else { return }
-            let locations = kimiDetachedToolLocations.removeValue(forKey: rawID)
-            let acpID = "\(turnKey):\(rawID)"
-            let payload = event["result"] ?? event
-            let isError = payload["isError"]?.bool == true
-            let output = Self.kimiToolOutputText(payload["output"])
-            let content: [JSONValue] = output.isEmpty
-                ? []
-                : [["type": "content", "content": ["type": "text", "text": .string(output)]]]
-            var update: [String: JSONValue] = [
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": .string(acpID),
-                "status": .string(isError ? "failed" : "completed"),
-                "content": .array(content),
-            ]
-            if let rawOutput = payload["output"], !rawOutput.isNull {
-                update["rawOutput"] = rawOutput
-            }
-            if let locations { update["locations"] = locations }
-            await handleNotification("session/update", ["sessionId": .string(sessionID), "update": .object(update)])
-
-        default:
-            break
-        }
-    }
-
-    private static func kimiIntTurnID(_ value: JSONValue?) -> Int? {
-        if let int = value?.int { return int }
-        if let text = value?.string { return Int(text) }
-        return nil
-    }
-
-    private static func kimiTurnKey(_ value: JSONValue?) -> String? {
-        if let text = value?.string, !text.isEmpty { return text }
-        if let int = value?.int { return String(int) }
-        return nil
-    }
-
-    private static func kimiToolKind(_ name: String) -> String {
-        switch name {
-        case "Read", "Glob", "Grep": "read"
-        case "Write", "Edit": "edit"
-        case "Bash", "Terminal": "execute"
-        case "WebFetch", "WebSearch": "fetch"
-        case "Think": "think"
-        default: "other"
-        }
-    }
-
-    private static func kimiToolLocations(name: String, args: JSONValue, display: JSONValue?) -> JSONValue? {
-        var candidates: [String] = []
-        if let display, let kind = display["kind"]?.string, kind == "diff" || kind == "file_io",
-           let path = display["path"]?.string, path.hasPrefix("/") {
-            candidates.append(path)
-        }
-        if kimiFileToolNames.contains(name) {
-            for key in ["file_path", "path"] {
-                if let path = args[key]?.string, path.hasPrefix("/") {
-                    candidates.append(path)
-                    break
-                }
-            }
-        }
-        guard let first = candidates.first else { return nil }
-        return .array([["path": .string(first)]])
-    }
-
-    private static func kimiDisplayContent(_ display: JSONValue?) -> JSONValue? {
-        guard let display, let kind = display["kind"]?.string else { return nil }
-        if kind == "diff" || kind == "file_io",
-           let path = display["path"]?.string,
-           let before = display["before"]?.string,
-           let after = display["after"]?.string {
-            return ["type": "diff", "path": .string(path), "oldText": .string(before), "newText": .string(after)]
-        }
-        if kind == "plan_review", let plan = display["plan"]?.string?.trimmed.nilIfEmpty {
-            let text = display["path"]?.string.map { "Plan saved to: \($0)\n\n\(plan)" } ?? plan
-            return ["type": "content", "content": ["type": "text", "text": .string(text)]]
-        }
-        return nil
-    }
-
-    private static func kimiToolOutputText(_ output: JSONValue?) -> String {
-        guard let output, !output.isNull else { return "" }
-        if let text = output.string { return text }
-        if let blocks = output.array {
-            let joined = blocks.compactMap { $0["text"]?.string }.joined(separator: "\n")
-            if !joined.isEmpty { return joined }
-        }
-        return output.compactString
-    }
-}
-
-/// Tails `<sessionDir>/agents/main/wire.jsonl` for an active Kimi Code ACP session so
-/// Tivano receives background task status and `notify` continuation turns that Kimi 2.8.1's
-/// `acp-server` drops once its initial `session/prompt` driver settles.
-private final class KimiWireTailer: @unchecked Sendable {
-    private static let activePollInterval: DispatchTimeInterval = .milliseconds(80)
-    private static let activePollLeeway: DispatchTimeInterval = .milliseconds(20)
-    private static let idlePollInterval: DispatchTimeInterval = .milliseconds(1000)
-    private static let idlePollLeeway: DispatchTimeInterval = .milliseconds(250)
-    private static let sessionsScanThrottle: Duration = .seconds(1)
-    private static let maxRemainderBytes = 8 * 1_048_576
-
-    private struct FileStamp: Equatable {
-        var modificationDate: Date?
-        var fileSize: UInt64?
-    }
-
-    private struct UncheckedHandle: @unchecked Sendable {
-        let handle: FileHandle
-    }
-
-    private let kimiHome: URL
-    private let sessionID: String
-    private let onAvailable: @Sendable () -> Void
-    private let queue = DispatchQueue(label: "dev.tivano.kimi-wire-tailer", qos: .utility)
-    private var timer: DispatchSourceTimer?
-    private var fileSource: DispatchSourceFileSystemObject?
-    private var sessionDirURL: URL?
-    private var pendingIndexedDirURL: URL?
-    private var lastIndexStamp: FileStamp?
-    private var lastSessionsScan: ContinuousClock.Instant?
-    private var handle: FileHandle?
-    private var offset: UInt64 = 0
-    private var skipExistingOnFirstOpen: Bool
-    private var remainder = Data()
-    private var pendingLines: [String] = []
-    private var notifyScheduled = false
-    private var isActive = false
-    private var closed = false
-
-    init(kimiHome: URL, sessionID: String, skipExistingOnFirstOpen: Bool, onAvailable: @escaping @Sendable () -> Void) {
-        self.kimiHome = kimiHome
-        self.sessionID = sessionID
-        self.skipExistingOnFirstOpen = skipExistingOnFirstOpen
-        self.onAvailable = onAvailable
-        queue.async { [weak self] in
-            self?.startTimer()
-        }
-    }
-
-    deinit {
-        timer?.cancel()
-        if let fileSource {
-            fileSource.cancel()
-        } else {
-            try? handle?.close()
-        }
-    }
-
-    func setActive(_ active: Bool) {
-        queue.async { [weak self] in
-            guard let self, !self.closed, self.isActive != active else { return }
-            self.isActive = active
-            self.rescheduleTimer()
-            if active {
-                self.poll(notifyIfNeeded: true)
-            }
-        }
-    }
-
-    func takeLines() async -> [String] {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                self.poll(notifyIfNeeded: false)
-                self.notifyScheduled = false
-                let drained = self.pendingLines
-                self.pendingLines.removeAll(keepingCapacity: drained.count <= 64)
-                continuation.resume(returning: drained)
-            }
-        }
-    }
-
-    func hasSessionDirectory() async -> Bool {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                continuation.resume(returning: self.resolveSessionDirectory() != nil)
-            }
-        }
-    }
-
-    func shutDown() {
-        queue.async {
-            guard !self.closed else { return }
-            self.closed = true
-            self.timer?.cancel()
-            self.timer = nil
-            self.closeHandle()
-            self.remainder.removeAll(keepingCapacity: false)
-            self.pendingLines.removeAll(keepingCapacity: false)
-        }
-    }
-
-    private func startTimer() {
-        guard !closed else { return }
-        let source = DispatchSource.makeTimerSource(queue: queue)
-        source.setEventHandler { [weak self] in
-            self?.poll(notifyIfNeeded: true)
-        }
-        timer = source
-        rescheduleTimer()
-        source.resume()
-        poll(notifyIfNeeded: true)
-    }
-
-    private func rescheduleTimer() {
-        guard !closed, let timer else { return }
-        let interval = isActive ? Self.activePollInterval : Self.idlePollInterval
-        let leeway = isActive ? Self.activePollLeeway : Self.idlePollLeeway
-        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: leeway)
-    }
-
-    private func attachFileSource(for handle: FileHandle) {
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: handle.fileDescriptor,
-            eventMask: [.write, .extend, .delete, .rename, .attrib],
-            queue: queue
-        )
-        let boxed = UncheckedHandle(handle: handle)
-        source.setEventHandler { [weak self] in
-            guard let self, !self.closed, let current = self.fileSource else { return }
-            let flags = current.data
-            if flags.contains(.delete) || flags.contains(.rename) {
-                self.poll(notifyIfNeeded: true)
-                self.closeHandle()
-                self.offset = 0
-                self.remainder.removeAll(keepingCapacity: false)
-                self.poll(notifyIfNeeded: true)
-            } else {
-                self.poll(notifyIfNeeded: true)
-            }
-        }
-        source.setCancelHandler {
-            try? boxed.handle.close()
-        }
-        fileSource = source
-        source.resume()
-    }
-
-    private func closeHandle() {
-        if let source = fileSource {
-            fileSource = nil
-            handle = nil
-            source.cancel()
-        } else if let existing = handle {
-            handle = nil
-            try? existing.close()
-        }
-    }
-
-    private func resolveSessionDirectory() -> URL? {
-        if let sessionDirURL { return sessionDirURL }
-        let fm = FileManager.default
-        let direct = kimiHome.appendingPathComponent("sessions", isDirectory: true)
-            .appendingPathComponent(sessionID, isDirectory: true)
-        if fm.fileExists(atPath: direct.path) {
-            sessionDirURL = direct
-            return direct
-        }
-        if let pending = pendingIndexedDirURL, fm.fileExists(atPath: pending.path) {
-            sessionDirURL = pending
-            pendingIndexedDirURL = nil
-            return pending
-        }
-        let indexURL = kimiHome.appendingPathComponent("session_index.jsonl", isDirectory: false)
-        if let attrs = try? fm.attributesOfItem(atPath: indexURL.path) {
-            let stamp = FileStamp(
-                modificationDate: attrs[.modificationDate] as? Date,
-                fileSize: (attrs[.size] as? NSNumber)?.uint64Value
-            )
-            if stamp != lastIndexStamp {
-                lastIndexStamp = stamp
-                if let data = try? Data(contentsOf: indexURL), !data.isEmpty {
-                    let content = String(decoding: data, as: UTF8.self)
-                    for line in content.split(whereSeparator: \.isNewline).reversed() where line.contains(sessionID) {
-                        guard let entry = JSONValue.parse(String(line)),
-                              entry["sessionId"]?.string == sessionID,
-                              let dirPath = entry["sessionDir"]?.string else { continue }
-                        let url = URL(fileURLWithPath: dirPath, isDirectory: true)
-                        if fm.fileExists(atPath: url.path) {
-                            sessionDirURL = url
-                            pendingIndexedDirURL = nil
-                            return url
-                        }
-                        pendingIndexedDirURL = url
-                    }
-                }
-            }
-        }
-        let now = ContinuousClock.now
-        if lastSessionsScan.map({ now - $0 >= Self.sessionsScanThrottle }) ?? true {
-            lastSessionsScan = now
-            let sessionsRoot = kimiHome.appendingPathComponent("sessions", isDirectory: true)
-            if let buckets = try? fm.contentsOfDirectory(at: sessionsRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                for bucket in buckets {
-                    let candidate = bucket.appendingPathComponent(sessionID, isDirectory: true)
-                    if fm.fileExists(atPath: candidate.path) {
-                        sessionDirURL = candidate
-                        return candidate
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    private func poll(notifyIfNeeded: Bool) {
-        guard !closed else { return }
-        if handle == nil {
-            guard let sessionDir = resolveSessionDirectory() else { return }
-            let wireURL = sessionDir.appendingPathComponent("agents/main/wire.jsonl", isDirectory: false)
-            guard let opened = try? FileHandle(forReadingFrom: wireURL) else { return }
-            if skipExistingOnFirstOpen {
-                offset = (try? opened.seekToEnd()) ?? 0
-                skipExistingOnFirstOpen = false
-            }
-            handle = opened
-            attachFileSource(for: opened)
-        }
-        guard let handle else { return }
-        do {
-            let endOffset = try handle.seekToEnd()
-            if endOffset < offset {
-                offset = 0
-                remainder.removeAll(keepingCapacity: false)
-            }
-            guard endOffset > offset else { return }
-            try handle.seek(toOffset: offset)
-            while !closed {
-                guard let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty else { break }
-                offset += UInt64(chunk.count)
-                consume(chunk)
-            }
-            if notifyIfNeeded, !pendingLines.isEmpty, !notifyScheduled {
-                notifyScheduled = true
-                onAvailable()
-            }
-        } catch {
-            closeHandle()
-        }
-    }
-
-    private func consume(_ chunk: Data) {
-        remainder.append(chunk)
-        var cursor = remainder.startIndex
-        while let newline = remainder[cursor...].firstIndex(of: 0x0A) {
-            let slice = remainder[cursor..<newline]
-            cursor = remainder.index(after: newline)
-            guard !slice.isEmpty else { continue }
-            var line = String(decoding: slice, as: UTF8.self)
-            if line.hasSuffix("\r") { line.removeLast() }
-            if !line.isEmpty { pendingLines.append(line) }
-        }
-        if cursor > remainder.startIndex {
-            remainder = Data(remainder[cursor...])
-        }
-        if remainder.count > Self.maxRemainderBytes {
-            remainder.removeAll(keepingCapacity: false)
-        }
+    func finishAntigravityPrompt(_ stopReason: String?, error: Error?, generation: UUID? = nil, usage: JSONValue? = nil) {
+        finishPrompt(stopReason, error: error, generation: generation, usage: usage)
     }
 }
 

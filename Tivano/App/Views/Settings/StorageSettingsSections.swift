@@ -53,6 +53,11 @@ struct StorageSettingsPage: View {
             }
         }
         // Deleting chats (and their worktrees) anywhere on the page frees space.
+        .onChange(of: SettingsNavigation.shared.archiveSearchRevision, initial: true) { _, _ in
+            if SettingsNavigation.shared.consumePendingOpenAllArchived() {
+                showingAllArchived = true
+            }
+        }
         .onChange(of: model.threads.count) { old, new in
             if new < old { libraryGeneration += 1 }
         }

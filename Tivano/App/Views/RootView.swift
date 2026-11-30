@@ -364,11 +364,11 @@ struct DetailView: View {
                         ChromeIconButton(symbol: "gearshape", help: "Settings") {
                             WindowManager.shared.showSettings()
                         }
-                        .overlay(alignment: .topTrailing) {
-                            if UpdateChecker.shared.updateAvailable {
-                                UpdateAvailableDot()
-                                    .allowsHitTesting(false)
-                            }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if UpdateChecker.shared.updateAvailable {
+                            UpdateAvailableDot()
+                                .allowsHitTesting(false)
                         }
                     }
                     .padding(.horizontal, Chrome.chromeHorizontalPadding)

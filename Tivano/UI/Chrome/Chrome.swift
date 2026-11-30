@@ -187,6 +187,14 @@ extension View {
         modifier(FloatingGlassContainer())
     }
 
+    /// Canonical floating-card surface for hover previews, minimap cards, and progress cards.
+    func floatingCardSurface(
+        cornerRadius: CGFloat = Chrome.cardCornerRadius,
+        isOnGlassPanel: Bool = false
+    ) -> some View {
+        modifier(FloatingCardSurface(cornerRadius: cornerRadius, isOnGlassPanel: isOnGlassPanel))
+    }
+
     /// Solid themes use opaque capsule buttons instead of Liquid Glass.
     func themedGlassButton(prominent: Bool = false) -> some View {
         modifier(ThemedGlassButtonModifier(prominent: prominent))
@@ -290,6 +298,50 @@ private struct FloatingGlassSurface<S: InsettableShape>: ViewModifier {
     private func glass(isDark: Bool) -> ChromeGlass {
         let wash = tint ?? Chrome.floatingGlassWash(isDark: isDark)
         return isInteractive ? .regular.tint(wash).interactive() : .regular.tint(wash)
+    }
+}
+
+/// Canonical floating-card surface: Liquid Glass with an opaque backing inside the rounded
+/// rect, falling back to solid theme surfaces, reduce-transparency fill, or a flat panel
+/// control fill when nested inside a glass panel.
+private struct FloatingCardSurface: ViewModifier {
+    let cornerRadius: CGFloat
+    let isOnGlassPanel: Bool
+    @Environment(\.solidSurfaces) private var solid
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let useGlass = !isOnGlassPanel && solid == nil && !reduceTransparency
+        // Keep content on one unconditional path so Creation switches preserve wrapped subtree identity.
+        content
+            .chromeGlassEffect(useGlass ? .regular : .identity, in: shape)
+            .materialActiveAppearance(useGlass ? .active : .automatic)
+            .background {
+                if isOnGlassPanel {
+                    shape.fill(Chrome.panelControlFill(isDark: colorScheme == .dark))
+                } else if let solid {
+                    shape.fill(solid.elevated)
+                        .shadow(color: SolidSurfaces.shadow, radius: 12, y: 3)
+                } else if reduceTransparency {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    shape
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))
+                        .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
+                }
+            }
+            .clipShape(SwitchableClip(shape: shape, isOn: !isOnGlassPanel))
+            .overlay {
+                if !isOnGlassPanel {
+                    if let solid {
+                        shape.strokeBorder(solid.hairline, lineWidth: 1)
+                    } else if reduceTransparency {
+                        shape.strokeBorder(Chrome.floatingGlassRim(isDark: colorScheme == .dark), lineWidth: 1)
+                    }
+                }
+            }
     }
 }
 

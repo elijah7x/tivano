@@ -1,8 +1,5 @@
-import AppKit
-import ImageIO
+import Foundation
 import Synchronization
-import SwiftUI
-import UniformTypeIdentifiers
 
 /// Just enough of a stored thread to read the files a forwarded continuation points at:
 /// the sweep runs over whole files as text, so only this key is ever decoded.
@@ -32,7 +29,7 @@ struct ThreadSave: Sendable {
 
 enum LibraryLoad: Sendable {
     case loaded(Library)
-    case recovered(Library, skipped: Int, quarantine: URL?, backup: URL, fromPrevious: Bool)
+    case recovered(Library, skipped: Int, quarantine: URL?, backup: URL, fromPrevious: Bool, secondaryQuarantine: URL? = nil, secondaryBackup: URL? = nil)
     case failed(Error)
 }
 
@@ -86,32 +83,144 @@ enum Storage {
     }
 
     nonisolated static func loadLibraryRecovering() -> LibraryLoad {
-        let data: Data
-        do {
-            data = try Data(contentsOf: libraryURL)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return .loaded(Library())
-        } catch {
-            return .failed(error)
+        struct HotMetadataProbe: Decodable {
+            var writeGeneration: UInt64?
+            var hasColdPartition: Bool?
         }
-        let previousURL = root.appendingPathComponent("library-previous.json")
-        do {
-            let library = try JSONDecoder.storage.decode(Library.self, from: data)
-            let previousSize = (try? FileManager.default.attributesOfItem(atPath: previousURL.path)[.size] as? Int)
-            let matchesPrevious = previousSize == data.count && (try? Data(contentsOf: previousURL)) == data
-            if !matchesPrevious {
-                try? data.write(to: previousURL, options: .atomic)
+        struct ColdLibraryPayload: Decodable {
+            var threads: [ChatThread]
+            var writeGeneration: UInt64?
+            var migratingHotDigest: String?
+            var knownProjectIDs: [UUID]?
+            var knownHotThreadIDs: [UUID]?
+        }
+        struct ColdMetadataProbe: Decodable {
+            var writeGeneration: UInt64?
+            var migratingHotDigest: String?
+            var knownProjectIDs: [UUID]?
+            var knownHotThreadIDs: [UUID]?
+        }
+        struct RecoveryInfo {
+            var skipped: Int
+            var quarantine: URL?
+            var backup: URL
+            var fromPrevious: Bool
+        }
+        func partitionDigest(_ data: Data) -> String {
+            var h1: UInt64 = 0xcbf29ce484222325
+            var h2: UInt64 = 0x84222325cbf29ce4
+            data.withUnsafeBytes { raw in
+                let count = raw.count
+                var offset = 0
+                while offset + 8 <= count {
+                    let word = UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+                    h1 = (h1 ^ word) &* 0x100000001b3
+                    h2 = (((h2 << 13) | (h2 >> 51)) ^ word) &* 0x9e3779b97f4a7c15
+                    offset += 8
+                }
+                while offset < count {
+                    let byte = UInt64(raw[offset])
+                    h1 = (h1 ^ byte) &* 0x100000001b3
+                    h2 = (((h2 << 7) | (h2 >> 57)) ^ byte) &* 0x9e3779b97f4a7c15
+                    offset += 1
+                }
             }
-            return .loaded(library)
-        } catch {
+            return "\(data.count)-\(String(h1, radix: 16))-\(String(h2, radix: 16))"
+        }
+
+        let previousURL = root.appendingPathComponent("library-previous.json")
+        let coldURL = root.appendingPathComponent("library-cold.json")
+        let coldPreviousURL = root.appendingPathComponent("library-cold-previous.json")
+        let fileManager = FileManager.default
+        func syncPreviousBackup(_ data: Data, to url: URL) {
+            let previousSize = (try? fileManager.attributesOfItem(atPath: url.path)[.size] as? Int)
+            let matchesPrevious = previousSize == data.count && (try? Data(contentsOf: url)) == data
+            if !matchesPrevious {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+
+        var hotLibrary = Library()
+        var hotGen: UInt64?
+        var hotHasColdPartition = false
+        var effectiveHotData: Data?
+        var hotCleanDataToBackup: Data?
+        var hotRecovery: RecoveryInfo?
+        var hotMissing = false
+        var hotMissingError: Error?
+
+        do {
+            let data = try Data(contentsOf: libraryURL)
             do {
-                let fromPrevious: Bool
-                let recovered: (library: Library, projects: [Any], threads: [Any], repairedWorkspaces: Int)?
-                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    recovered = recoverLibraryElements(object)
-                    fromPrevious = false
-                } else {
+                hotLibrary = try JSONDecoder.storage.decode(Library.self, from: data)
+                let probe = try? JSONDecoder.storage.decode(HotMetadataProbe.self, from: data)
+                hotGen = probe?.writeGeneration
+                hotHasColdPartition = probe?.hasColdPartition ?? false
+                effectiveHotData = data
+                hotCleanDataToBackup = data
+            } catch {
+                do {
+                    let fromPrevious: Bool
+                    let recovered: (library: Library, projects: [Any], threads: [Any], repairedWorkspaces: Int)?
+                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        recovered = recoverLibraryElements(object)
+                        let probe = try? JSONDecoder.storage.decode(HotMetadataProbe.self, from: data)
+                        hotGen = probe?.writeGeneration
+                        hotHasColdPartition = probe?.hasColdPartition ?? false
+                        effectiveHotData = data
+                        fromPrevious = false
+                    } else {
+                        let previous = try Data(contentsOf: previousURL)
+                        let probe = try? JSONDecoder.storage.decode(HotMetadataProbe.self, from: previous)
+                        hotGen = probe?.writeGeneration
+                        hotHasColdPartition = probe?.hasColdPartition ?? false
+                        effectiveHotData = previous
+                        if let library = try? JSONDecoder.storage.decode(Library.self, from: previous) {
+                            recovered = (library, [], [], 0)
+                        } else if let object = try? JSONSerialization.jsonObject(with: previous) as? [String: Any] {
+                            recovered = recoverLibraryElements(object)
+                        } else {
+                            return .failed(error)
+                        }
+                        fromPrevious = true
+                    }
+                    // A top-level list that is absent or not a list is no empty index either:
+                    // the file is a shape recovery cannot trust, so the library stays
+                    // read-only rather than a later save writing an empty index over it.
+                    guard let recovered else { return .failed(error) }
+                    // Most records failing reads as a format this build does not know (a
+                    // downgrade, say), not damage: stay read-only rather than save a partial
+                    // index over the whole one.
+                    let quarantinedCount = recovered.projects.count + recovered.threads.count
+                    let skippedCount = quarantinedCount - recovered.repairedWorkspaces
+                    if skippedCount > 0, skippedCount >= recovered.library.projects.count + recovered.library.threads.count {
+                        return .failed(error)
+                    }
+                    let timestamp = ISO8601.fractional.format(.now).replacingOccurrences(of: ":", with: "-")
+                    let backup = root.appendingPathComponent("library-before-recovery-\(timestamp).json")
+                    try fileManager.copyItem(at: libraryURL, to: backup)
+                    var quarantine: URL?
+                    if quarantinedCount > 0 {
+                        let url = root.appendingPathComponent("library-quarantine-\(timestamp).json")
+                        let raw = try JSONSerialization.data(withJSONObject: [
+                            "projects": recovered.projects,
+                            "threads": recovered.threads
+                        ], options: [.prettyPrinted, .sortedKeys])
+                        try raw.write(to: url, options: .atomic)
+                        quarantine = url
+                    }
+                    hotLibrary = recovered.library
+                    hotRecovery = RecoveryInfo(skipped: skippedCount, quarantine: quarantine, backup: backup, fromPrevious: fromPrevious)
+                } catch {
+                    return .failed(error)
+                }
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            if fileManager.fileExists(atPath: previousURL.path) {
+                do {
                     let previous = try Data(contentsOf: previousURL)
+                    let probe = try? JSONDecoder.storage.decode(HotMetadataProbe.self, from: previous)
+                    let recovered: (library: Library, projects: [Any], threads: [Any], repairedWorkspaces: Int)?
                     if let library = try? JSONDecoder.storage.decode(Library.self, from: previous) {
                         recovered = (library, [], [], 0)
                     } else if let object = try? JSONSerialization.jsonObject(with: previous) as? [String: Any] {
@@ -119,37 +228,390 @@ enum Storage {
                     } else {
                         return .failed(error)
                     }
-                    fromPrevious = true
-                }
-                // A top-level list that is absent or not a list is no empty index either:
-                // the file is a shape recovery cannot trust, so the library stays
-                // read-only rather than a later save writing an empty index over it.
-                guard let recovered else { return .failed(error) }
-                // Most records failing reads as a format this build does not know (a
-                // downgrade, say), not damage: stay read-only rather than save a partial
-                // index over the whole one.
-                let quarantinedCount = recovered.projects.count + recovered.threads.count
-                let skippedCount = quarantinedCount - recovered.repairedWorkspaces
-                if skippedCount > 0, skippedCount >= recovered.library.projects.count + recovered.library.threads.count {
+                    guard let recovered else { return .failed(error) }
+                    let quarantinedCount = recovered.projects.count + recovered.threads.count
+                    let skippedCount = quarantinedCount - recovered.repairedWorkspaces
+                    if skippedCount > 0, skippedCount >= recovered.library.projects.count + recovered.library.threads.count {
+                        return .failed(error)
+                    }
+                    var quarantine: URL?
+                    if quarantinedCount > 0 {
+                        let timestamp = ISO8601.fractional.format(.now).replacingOccurrences(of: ":", with: "-")
+                        let url = root.appendingPathComponent("library-quarantine-\(timestamp).json")
+                        let raw = try JSONSerialization.data(withJSONObject: [
+                            "projects": recovered.projects,
+                            "threads": recovered.threads
+                        ], options: [.prettyPrinted, .sortedKeys])
+                        try raw.write(to: url, options: .atomic)
+                        quarantine = url
+                    }
+                    hotLibrary = recovered.library
+                    hotGen = probe?.writeGeneration
+                    hotHasColdPartition = probe?.hasColdPartition ?? false
+                    effectiveHotData = previous
+                    hotRecovery = RecoveryInfo(skipped: skippedCount, quarantine: quarantine, backup: previousURL, fromPrevious: true)
+                } catch {
                     return .failed(error)
                 }
-                let timestamp = ISO8601.fractional.format(.now).replacingOccurrences(of: ":", with: "-")
-                let backup = root.appendingPathComponent("library-before-recovery-\(timestamp).json")
-                try FileManager.default.copyItem(at: libraryURL, to: backup)
+            } else {
+                hotMissing = true
+                hotMissingError = error
+            }
+        } catch {
+            return .failed(error)
+        }
+
+        let previousHotHadCold: Bool = {
+            guard !hotHasColdPartition, fileManager.fileExists(atPath: previousURL.path),
+                  let prevData = try? Data(contentsOf: previousURL),
+                  let probe = try? JSONDecoder.storage.decode(HotMetadataProbe.self, from: prevData) else { return false }
+            return probe.hasColdPartition ?? false
+        }()
+        let coldPreviousExists = fileManager.fileExists(atPath: coldPreviousURL.path)
+        let coldPartitionExpected = hotHasColdPartition || previousHotHadCold || coldPreviousExists
+
+        var coldThreads: [ChatThread] = []
+        var coldGen: UInt64?
+        var coldMigratingHotDigest: String?
+        var coldKnownProjectIDs: [UUID]?
+        var coldKnownHotThreadIDs: [UUID]?
+        var coldRecovery: RecoveryInfo?
+        var coldCleanDataToBackup: Data?
+        var effectiveColdData: Data?
+        var coldBackupSourceURL: URL?
+        var coldBackupIsTimestampedCopy = false
+        var coldQuarantinedRaw: [Any] = []
+
+        do {
+            let coldData = try Data(contentsOf: coldURL)
+            if hotMissing {
+                // Never load archived-only threads with an empty hot index when library.json and its backup are missing.
+                return .failed(hotMissingError ?? CocoaError(.fileReadNoSuchFile))
+            }
+            do {
+                let payload = try JSONDecoder.storage.decode(ColdLibraryPayload.self, from: coldData)
+                coldCleanDataToBackup = coldData
+                effectiveColdData = coldData
+                coldBackupSourceURL = coldURL
+                coldThreads = payload.threads
+                coldGen = payload.writeGeneration
+                coldMigratingHotDigest = payload.migratingHotDigest
+                coldKnownProjectIDs = payload.knownProjectIDs
+                coldKnownHotThreadIDs = payload.knownHotThreadIDs
+            } catch {
+                do {
+                    let fromPrevious: Bool
+                    let recoveredCold: (library: Library, projects: [Any], threads: [Any], repairedWorkspaces: Int)?
+                    if let object = try? JSONSerialization.jsonObject(with: coldData) as? [String: Any] {
+                        if let rawThreads = object["threads"] as? [Any] {
+                            recoveredCold = recoverLibraryElements(["projects": [Any](), "threads": rawThreads])
+                        } else {
+                            recoveredCold = nil
+                        }
+                        if let probe = try? JSONDecoder.storage.decode(ColdMetadataProbe.self, from: coldData) {
+                            coldGen = probe.writeGeneration
+                            coldMigratingHotDigest = probe.migratingHotDigest
+                            coldKnownProjectIDs = probe.knownProjectIDs
+                            coldKnownHotThreadIDs = probe.knownHotThreadIDs
+                        }
+                        effectiveColdData = coldData
+                        fromPrevious = false
+                    } else {
+                        let previous = try Data(contentsOf: coldPreviousURL)
+                        effectiveColdData = previous
+                        if let payload = try? JSONDecoder.storage.decode(ColdLibraryPayload.self, from: previous) {
+                            var coldLibrary = Library()
+                            coldLibrary.threads = payload.threads
+                            recoveredCold = (coldLibrary, [], [], 0)
+                            coldGen = payload.writeGeneration
+                            coldMigratingHotDigest = payload.migratingHotDigest
+                            coldKnownProjectIDs = payload.knownProjectIDs
+                            coldKnownHotThreadIDs = payload.knownHotThreadIDs
+                        } else if let object = try? JSONSerialization.jsonObject(with: previous) as? [String: Any],
+                                  let rawThreads = object["threads"] as? [Any] {
+                            recoveredCold = recoverLibraryElements(["projects": [Any](), "threads": rawThreads])
+                            if let probe = try? JSONDecoder.storage.decode(ColdMetadataProbe.self, from: previous) {
+                                coldGen = probe.writeGeneration
+                                coldMigratingHotDigest = probe.migratingHotDigest
+                                coldKnownProjectIDs = probe.knownProjectIDs
+                                coldKnownHotThreadIDs = probe.knownHotThreadIDs
+                            }
+                        } else {
+                            return .failed(error)
+                        }
+                        fromPrevious = true
+                    }
+                    guard let recoveredCold else { return .failed(error) }
+                    let quarantinedCount = recoveredCold.threads.count
+                    let skippedCount = quarantinedCount - recoveredCold.repairedWorkspaces
+                    if skippedCount > 0, skippedCount >= recoveredCold.library.threads.count {
+                        return .failed(error)
+                    }
+                    let timestamp = ISO8601.fractional.format(.now).replacingOccurrences(of: ":", with: "-")
+                    let backup = root.appendingPathComponent("library-cold-before-recovery-\(timestamp).json")
+                    try fileManager.copyItem(at: coldURL, to: backup)
+                    var quarantine: URL?
+                    if quarantinedCount > 0 {
+                        let url = root.appendingPathComponent("library-cold-quarantine-\(timestamp).json")
+                        let raw = try JSONSerialization.data(withJSONObject: [
+                            "threads": recoveredCold.threads
+                        ], options: [.prettyPrinted, .sortedKeys])
+                        try raw.write(to: url, options: .atomic)
+                        quarantine = url
+                        coldQuarantinedRaw = recoveredCold.threads
+                    }
+                    coldBackupSourceURL = coldURL
+                    coldBackupIsTimestampedCopy = true
+                    coldThreads = recoveredCold.library.threads
+                    coldRecovery = RecoveryInfo(skipped: skippedCount, quarantine: quarantine, backup: backup, fromPrevious: fromPrevious)
+                } catch {
+                    return .failed(error)
+                }
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            if hotMissing {
+                if coldPreviousExists {
+                    return .failed(hotMissingError ?? error)
+                }
+                let empty = Library()
+                ThreadSearchIndex.shared.scheduleBackfill(from: empty)
+                return .loaded(empty)
+            }
+            if !coldPartitionExpected {
+                if let hotCleanDataToBackup {
+                    syncPreviousBackup(hotCleanDataToBackup, to: previousURL)
+                }
+                ThreadSearchIndex.shared.scheduleBackfill(from: hotLibrary)
+                if let hotRecovery {
+                    return .recovered(hotLibrary, skipped: hotRecovery.skipped, quarantine: hotRecovery.quarantine, backup: hotRecovery.backup, fromPrevious: hotRecovery.fromPrevious)
+                }
+                return .loaded(hotLibrary)
+            }
+            guard coldPreviousExists else {
+                return .failed(error)
+            }
+            do {
+                let previous = try Data(contentsOf: coldPreviousURL)
+                effectiveColdData = previous
+                let recoveredCold: (library: Library, projects: [Any], threads: [Any], repairedWorkspaces: Int)?
+                if let payload = try? JSONDecoder.storage.decode(ColdLibraryPayload.self, from: previous) {
+                    var coldLibrary = Library()
+                    coldLibrary.threads = payload.threads
+                    recoveredCold = (coldLibrary, [], [], 0)
+                    coldGen = payload.writeGeneration
+                    coldMigratingHotDigest = payload.migratingHotDigest
+                    coldKnownProjectIDs = payload.knownProjectIDs
+                    coldKnownHotThreadIDs = payload.knownHotThreadIDs
+                } else if let object = try? JSONSerialization.jsonObject(with: previous) as? [String: Any],
+                          let rawThreads = object["threads"] as? [Any] {
+                    recoveredCold = recoverLibraryElements(["projects": [Any](), "threads": rawThreads])
+                    if let probe = try? JSONDecoder.storage.decode(ColdMetadataProbe.self, from: previous) {
+                        coldGen = probe.writeGeneration
+                        coldMigratingHotDigest = probe.migratingHotDigest
+                        coldKnownProjectIDs = probe.knownProjectIDs
+                        coldKnownHotThreadIDs = probe.knownHotThreadIDs
+                    }
+                } else {
+                    return .failed(error)
+                }
+                guard let recoveredCold else { return .failed(error) }
+                let quarantinedCount = recoveredCold.threads.count
+                let skippedCount = quarantinedCount - recoveredCold.repairedWorkspaces
+                if skippedCount > 0, skippedCount >= recoveredCold.library.threads.count {
+                    return .failed(error)
+                }
                 var quarantine: URL?
                 if quarantinedCount > 0 {
-                    let url = root.appendingPathComponent("library-quarantine-\(timestamp).json")
+                    let timestamp = ISO8601.fractional.format(.now).replacingOccurrences(of: ":", with: "-")
+                    let url = root.appendingPathComponent("library-cold-quarantine-\(timestamp).json")
                     let raw = try JSONSerialization.data(withJSONObject: [
-                        "projects": recovered.projects,
-                        "threads": recovered.threads
+                        "threads": recoveredCold.threads
                     ], options: [.prettyPrinted, .sortedKeys])
                     try raw.write(to: url, options: .atomic)
                     quarantine = url
+                    coldQuarantinedRaw = recoveredCold.threads
                 }
-                return .recovered(recovered.library, skipped: skippedCount, quarantine: quarantine, backup: backup, fromPrevious: fromPrevious)
+                coldBackupSourceURL = coldPreviousURL
+                coldBackupIsTimestampedCopy = false
+                coldThreads = recoveredCold.library.threads
+                coldRecovery = RecoveryInfo(skipped: skippedCount, quarantine: quarantine, backup: coldPreviousURL, fromPrevious: true)
             } catch {
                 return .failed(error)
             }
+        } catch {
+            return .failed(error)
+        }
+
+        let isInterruptedMigration: Bool
+        if hotGen == nil, coldGen != nil,
+           let expectedDigest = coldMigratingHotDigest,
+           let hotBytes = effectiveHotData {
+            isInterruptedMigration = (partitionDigest(hotBytes) == expectedDigest)
+        } else {
+            isInterruptedMigration = false
+        }
+        let hotFromPreviousOrPartial = (hotRecovery?.fromPrevious == true) || ((hotRecovery?.skipped ?? 0) > 0)
+        let coldFromPreviousOrPartial = (coldRecovery?.fromPrevious == true) || ((coldRecovery?.skipped ?? 0) > 0)
+        let isDowngrade = (hotGen == nil && coldGen != nil && !isInterruptedMigration && !hotFromPreviousOrPartial && !coldFromPreviousOrPartial)
+
+        if isDowngrade, !coldThreads.isEmpty {
+            let survivingProjectIDs = Set(hotLibrary.projects.map(\.id))
+            let deletedProjectIDs = Set(coldKnownProjectIDs ?? []).subtracting(survivingProjectIDs)
+            let hotIDSet = Set(hotLibrary.threads.map(\.id))
+            let coldIDSet = Set(coldThreads.map(\.id))
+            let deletedParentIDs = Set(coldKnownHotThreadIDs ?? [])
+                .subtracting(hotIDSet)
+                .subtracting(coldIDSet)
+
+            var reconciledRemovedIDs = Set<UUID>()
+            for thread in coldThreads {
+                if let projectID = thread.projectID,
+                   !survivingProjectIDs.contains(projectID) || deletedProjectIDs.contains(projectID) {
+                    reconciledRemovedIDs.insert(thread.id)
+                } else if let parentID = thread.parentThreadID {
+                    if deletedParentIDs.contains(parentID)
+                        || (coldKnownHotThreadIDs == nil && thread.isHydraHead && !hotIDSet.contains(parentID) && !coldIDSet.contains(parentID)) {
+                        reconciledRemovedIDs.insert(thread.id)
+                    }
+                }
+            }
+            if !reconciledRemovedIDs.isEmpty || !deletedParentIDs.isEmpty {
+                var deadAncestors = deletedParentIDs.union(reconciledRemovedIDs)
+                var changed = true
+                while changed {
+                    changed = false
+                    for thread in coldThreads where !reconciledRemovedIDs.contains(thread.id) {
+                        if let parentID = thread.parentThreadID, deadAncestors.contains(parentID) {
+                            reconciledRemovedIDs.insert(thread.id)
+                            deadAncestors.insert(thread.id)
+                            changed = true
+                        }
+                    }
+                }
+                if !reconciledRemovedIDs.isEmpty {
+                    let removedThreads = coldThreads.filter { reconciledRemovedIDs.contains($0.id) }
+                    var rawByID: [UUID: Any] = [:]
+                    if let effectiveColdData,
+                       let object = try? JSONSerialization.jsonObject(with: effectiveColdData) as? [String: Any],
+                       let rawThreads = object["threads"] as? [Any] {
+                        for element in rawThreads {
+                            if let dict = element as? [String: Any],
+                               let id = (dict["id"] as? String).flatMap(UUID.init(uuidString:)),
+                               reconciledRemovedIDs.contains(id), rawByID[id] == nil {
+                                rawByID[id] = element
+                            }
+                        }
+                    }
+                    do {
+                        var alreadyQuarantinedIDs = Set<UUID>()
+                        for element in coldQuarantinedRaw {
+                            if let dict = element as? [String: Any],
+                               let id = (dict["id"] as? String).flatMap(UUID.init(uuidString:)) {
+                                alreadyQuarantinedIDs.insert(id)
+                            }
+                        }
+                        let rawRemovedThreads: [Any] = try removedThreads
+                            .filter { !alreadyQuarantinedIDs.contains($0.id) }
+                            .map { thread in
+                                if let raw = rawByID[thread.id] { return raw }
+                                return try JSONSerialization.jsonObject(with: try JSONEncoder.storage.encode(thread))
+                            }
+                        let timestamp = ISO8601.fractional.format(.now).replacingOccurrences(of: ":", with: "-")
+                        let backupURL: URL
+                        if coldBackupIsTimestampedCopy, let existingBackup = coldRecovery?.backup {
+                            backupURL = existingBackup
+                        } else {
+                            guard let sourceURL = coldBackupSourceURL else { return .failed(CocoaError(.fileReadNoSuchFile)) }
+                            let candidate = root.appendingPathComponent("library-cold-before-recovery-\(timestamp).json")
+                            let target = fileManager.fileExists(atPath: candidate.path)
+                                ? root.appendingPathComponent("library-cold-before-recovery-\(timestamp)-reconcile.json")
+                                : candidate
+                            try fileManager.copyItem(at: sourceURL, to: target)
+                            backupURL = target
+                        }
+                        let quarantineURL: URL
+                        if let existingQuarantine = coldRecovery?.quarantine {
+                            quarantineURL = existingQuarantine
+                        } else {
+                            let qCandidate = root.appendingPathComponent("library-cold-quarantine-\(timestamp).json")
+                            let qTarget = fileManager.fileExists(atPath: qCandidate.path)
+                                ? root.appendingPathComponent("library-cold-quarantine-\(timestamp)-reconcile.json")
+                                : qCandidate
+                            guard !fileManager.fileExists(atPath: qTarget.path) else {
+                                return .failed(CocoaError(.fileWriteFileExists))
+                            }
+                            quarantineURL = qTarget
+                        }
+                        let raw = try JSONSerialization.data(
+                            withJSONObject: ["threads": coldQuarantinedRaw + rawRemovedThreads],
+                            options: [.prettyPrinted, .sortedKeys]
+                        )
+                        try raw.write(to: quarantineURL, options: .atomic)
+                        coldThreads.removeAll { reconciledRemovedIDs.contains($0.id) }
+                        coldRecovery = RecoveryInfo(
+                            skipped: (coldRecovery?.skipped ?? 0) + removedThreads.count,
+                            quarantine: quarantineURL, backup: backupURL,
+                            fromPrevious: coldRecovery?.fromPrevious ?? false
+                        )
+                    } catch {
+                        return .failed(error)
+                    }
+                }
+            }
+        }
+
+        if let hotCleanDataToBackup { syncPreviousBackup(hotCleanDataToBackup, to: previousURL) }
+        if let coldCleanDataToBackup { syncPreviousBackup(coldCleanDataToBackup, to: coldPreviousURL) }
+
+        let coldWinsDuplicate: Bool
+        if isInterruptedMigration {
+            coldWinsDuplicate = true
+        } else if isDowngrade {
+            // An older downgraded Tivano saved library.json without writeGeneration:
+            // hot wins so edits made while downgraded survive re-upgrade.
+            coldWinsDuplicate = false
+        } else if (coldGen ?? 0) > (hotGen ?? 0) {
+            coldWinsDuplicate = true
+        } else {
+            coldWinsDuplicate = false
+        }
+
+        var coldByID: [UUID: ChatThread] = [:]
+        coldByID.reserveCapacity(coldThreads.count)
+        for thread in coldThreads {
+            coldByID[thread.id] = thread
+        }
+        var mergedThreads: [ChatThread] = []
+        mergedThreads.reserveCapacity(hotLibrary.threads.count + coldThreads.count)
+        var emitted = Set<UUID>()
+        emitted.reserveCapacity(hotLibrary.threads.count + coldThreads.count)
+        for thread in hotLibrary.threads {
+            if emitted.insert(thread.id).inserted {
+                if coldWinsDuplicate, let coldThread = coldByID[thread.id] {
+                    mergedThreads.append(coldThread)
+                } else {
+                    mergedThreads.append(thread)
+                }
+            }
+        }
+        for thread in coldThreads {
+            if emitted.insert(thread.id).inserted {
+                mergedThreads.append(thread)
+            }
+        }
+        var mergedLibrary = hotLibrary
+        mergedLibrary.threads = mergedThreads
+        ThreadSearchIndex.shared.scheduleBackfill(from: mergedLibrary)
+
+        switch (hotRecovery, coldRecovery) {
+        case (nil, nil):
+            return .loaded(mergedLibrary)
+        case let (hot?, nil):
+            return .recovered(mergedLibrary, skipped: hot.skipped, quarantine: hot.quarantine, backup: hot.backup, fromPrevious: hot.fromPrevious)
+        case let (nil, cold?):
+            return .recovered(mergedLibrary, skipped: cold.skipped, quarantine: cold.quarantine, backup: cold.backup, fromPrevious: cold.fromPrevious)
+        case let (hot?, cold?):
+            return .recovered(mergedLibrary, skipped: hot.skipped + cold.skipped, quarantine: hot.quarantine ?? cold.quarantine, backup: hot.backup, fromPrevious: hot.fromPrevious || cold.fromPrevious, secondaryQuarantine: hot.quarantine != nil ? cold.quarantine : nil, secondaryBackup: cold.backup == hot.backup ? nil : cold.backup)
         }
     }
 
@@ -288,6 +750,36 @@ enum Storage {
         return (document, cost)
     }
 
+    nonisolated static func readSearchableHead(at threadsDirectory: URL, id: UUID) -> ThreadDocument? {
+        let url = threadsDirectory.appendingPathComponent("\(id.uuidString).json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder.storage.decode(ThreadDocument.self, from: data)
+    }
+
+    nonisolated static func readSearchableTurnItems(at threadsDirectory: URL, id: UUID, reference: ThreadTurnReference) -> [TimelineItem]? {
+        let url = threadsDirectory
+            .appendingPathComponent("\(id.uuidString).turns", isDirectory: true)
+            .appendingPathComponent("\(reference.id.uuidString).json")
+        guard let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder.storage.decode(StoredTurnFile.self, from: data) else { return nil }
+        let stored: StoredTurn?
+        if let exact = file.revisions[String(reference.revision)] {
+            stored = exact
+        } else {
+            stored = file.revisions
+                .compactMap { key, candidate -> (UInt64, StoredTurn)? in
+                    guard let rev = UInt64(key) else { return nil }
+                    return (rev, candidate)
+                }
+                .max { $0.0 < $1.0 }?
+                .1
+                ?? file.revisions.values.first
+        }
+        guard let stored else { return nil }
+        guard !stored.itemPositions.isEmpty else { return stored.items }
+        return stored.items.sorted { (stored.itemPositions[$0.id] ?? 0) < (stored.itemPositions[$1.id] ?? 0) }
+    }
+
     private nonisolated static func sortItems(_ document: inout ThreadDocument) {
         let positions = document.itemPositions ?? [:]
         document.items.sort { (positions[$0.id] ?? 0) < (positions[$1.id] ?? 0) }
@@ -304,6 +796,7 @@ enum Storage {
         guard !ids.isEmpty else { return }
         for id in ids { DocumentPrefetch.shared.forget(id) }
         DiskWriter.shared.removeSynchronously(ids.flatMap { [threadURL($0), turnsURL($0)] })
+        ThreadSearchIndex.shared.remove(threadIDs: ids)
     }
 
     /// Copies a file into app storage so a message keeps its attachment after the original moves.
@@ -416,75 +909,6 @@ enum Storage {
         }
     }
 
-    /// How many files a message carries.
-    static let attachmentLimit = 8
-
-    /// Imports what a drop, paste, picker or downloads pick handed over and appends the
-    /// results, in that order, to the attachments. The free slots are counted here, so the
-    /// call returns before any byte is copied, and counted again when the copies land,
-    /// since more may have been attached meanwhile: anything past the limit by then is
-    /// removed again. The copies and transcodes run off the main actor; a dropped video
-    /// or a pasted screenshot never stalls the composer.
-    @MainActor @discardableResult
-    static func attach(_ sources: [AttachmentSource], to attachments: Binding<[Attachment]>) -> Task<Void, Never>? {
-        let batch = Array(sources.prefix(max(0, attachmentLimit - attachments.wrappedValue.count)))
-        guard !batch.isEmpty else { return nil }
-        return Task.detached(priority: .userInitiated) {
-            let imported = batch.compactMap(importSource)
-            let kept = await MainActor.run {
-                let room = max(0, attachmentLimit - attachments.wrappedValue.count)
-                attachments.wrappedValue.append(contentsOf: imported.prefix(room))
-                return room
-            }
-            for orphan in imported.dropFirst(kept) { try? FileManager.default.removeItem(at: orphan.url) }
-        }
-    }
-
-    /// A file the user picked, dropped or pasted, copied into app storage: folders are
-    /// skipped, HEIC photos become JPEGs, which every provider can read, and pasted
-    /// images are stored as PNGs. Runs off the main actor; ImageIO does the transcodes.
-    static func importSource(_ source: AttachmentSource) -> Attachment? {
-        switch source {
-        case .file(let url):
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { return nil }
-            let fileExtension = url.pathExtension.lowercased()
-            guard fileExtension == "heic" || fileExtension == "heif" else { return try? importAttachment(from: url) }
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let data = transcode(source, to: .jpeg) else { return nil }
-            return try? importAttachment(data: data, name: url.deletingPathExtension().lastPathComponent + ".jpg", fileExtension: "jpg")
-        case .image(let data, let type):
-            let png: Data?
-            if type == .png {
-                png = data
-            } else {
-                png = CGImageSourceCreateWithData(data as CFData, nil).flatMap { transcode($0, to: .png) }
-            }
-            guard let png else { return nil }
-            return try? importAttachment(data: png, name: "Pasted image.png", fileExtension: "png")
-        }
-    }
-
-    /// The first image of the source re-encoded at full size with its orientation
-    /// applied, the way the photo looked where it came from.
-    private static func transcode(_ source: CGImageSource, to type: UTType) -> Data? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
-        let encoding: [CFString: Any] = type == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.88] : [:]
-        CGImageDestinationAddImage(destination, image, encoding as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
-    }
-
     /// A query uses the writer's serialization lane but never its creation/repair APIs.
     /// In particular, do not use threadsDirectory here: that getter creates a directory.
     @concurrent
@@ -508,13 +932,6 @@ enum Storage {
     }
 }
 
-/// A file or image handed to a composer, imported by `Storage.attach`.
-enum AttachmentSource: Sendable {
-    case file(URL)
-    /// Image bytes off the pasteboard, in the type they came as.
-    case image(Data, UTType)
-}
-
 enum MimeType {
     static func of(_ fileExtension: String) -> String {
         switch fileExtension.lowercased() {
@@ -528,98 +945,6 @@ enum MimeType {
         case "md", "markdown": "text/markdown"
         default: "text/plain"
         }
-    }
-}
-
-final class DocumentPrefetch: Sendable {
-    static let shared = DocumentPrefetch()
-
-    private struct Request {
-        let id: UUID
-        let token = UUID()
-    }
-
-    private struct State {
-        var ready: RecentCache<UUID, ThreadDocument>
-        var pending: [UUID: UUID] = [:]
-        var queue: [Request] = []
-        var worker: Task<Void, Never>?
-    }
-
-    private let state: Mutex<State>
-    private let pendingLimit: Int
-    private let load: @Sendable (UUID) -> (document: ThreadDocument, cost: Int)?
-
-    init(
-        limit: Int = 12,
-        costLimit: Int = 16 * 1_024 * 1_024,
-        pendingLimit: Int = 24,
-        load: @escaping @Sendable (UUID) -> (document: ThreadDocument, cost: Int)? = Storage.readRecentDocument
-    ) {
-        state = Mutex(State(ready: RecentCache(limit: limit, costLimit: costLimit)))
-        self.pendingLimit = max(1, pendingLimit)
-        self.load = load
-    }
-
-    /// Queues documents to decode. `urgent` ones go to the front, ahead of what launch
-    /// queued: they are the rows beside the selection and under the pointer, which the next
-    /// click is likely to open, while launch's dozen can wait their turn.
-    @discardableResult
-    func warm(_ ids: [UUID], urgent: Bool = false) -> Task<Void, Never>? {
-        state.withLock { state -> Task<Void, Never>? in
-            for id in ids.reversed() where urgent {
-                guard !state.ready.contains(id), let index = state.queue.firstIndex(where: { $0.id == id }) else { continue }
-                state.queue.insert(state.queue.remove(at: index), at: 0)
-            }
-            for id in ids {
-                guard !state.ready.contains(id), state.pending[id] == nil else { continue }
-                guard state.queue.count < pendingLimit else { break }
-                let request = Request(id: id)
-                if urgent { state.queue.insert(request, at: 0) } else { state.queue.append(request) }
-                state.pending[id] = request.token
-            }
-            guard state.worker == nil, !state.queue.isEmpty else { return state.worker }
-            let task = Task.detached(priority: .utility) { [self] in
-                while let request = next() {
-                    let result = load(request.id)
-                    self.state.withLock { state in
-                        guard state.pending[request.id] == request.token else { return }
-                        state.pending[request.id] = nil
-                        if let result, !Task.isCancelled {
-                            state.ready.insert(result.document, for: request.id, cost: result.cost)
-                        }
-                    }
-                }
-            }
-            state.worker = task
-            return task
-        }
-    }
-
-    private func next() -> Request? {
-        state.withLock { state in
-            if Task.isCancelled {
-                state.queue.removeAll(keepingCapacity: true)
-                state.pending.removeAll(keepingCapacity: true)
-            }
-            guard !state.queue.isEmpty else {
-                state.worker = nil
-                return nil
-            }
-            return state.queue.removeFirst()
-        }
-    }
-
-    func take(_ id: UUID) -> ThreadDocument? {
-        state.withLock { state in
-            state.pending[id] = nil
-            state.queue.removeAll { $0.id == id }
-            return state.ready.removeValue(for: id)
-        }
-    }
-
-    func forget(_ id: UUID) {
-        _ = take(id)
     }
 }
 
@@ -645,7 +970,7 @@ final class DiskWriter: Sendable {
     /// by the next one for the same file, so a backlog never encodes and writes documents
     /// that are already stale when their turn comes.
     private struct PendingWrite: Sendable {
-        var library: Library
+        var writeAction: @Sendable () -> Int?
         var completions: [@Sendable (Bool) -> Void]
     }
     private let pending = Mutex<[URL: PendingWrite]>([:])
@@ -659,6 +984,10 @@ final class DiskWriter: Sendable {
     func lastWriteError(of url: URL) -> String? {
         errors.withLock { $0[url] }
     }
+
+    func setWriteError(_ message: String?, for url: URL) {
+        errors.withLock { $0[url] = message }
+    }
     /// The size of the last write per file, so a caller can space its saves by it.
     private let sizes = Mutex<[URL: Int]>([:])
 
@@ -666,21 +995,30 @@ final class DiskWriter: Sendable {
         sizes.withLock { $0[url] }
     }
 
-    func encodeAndWrite(_ library: Library, to url: URL, completion: @escaping @Sendable (Bool) -> Void) {
+    func coalesceWrite(for url: URL, writeAction: @escaping @Sendable () -> Int?, completion: @escaping @Sendable (Bool) -> Void) {
         beginMutation()
         defer { endMutation() }
         let queued = pending.withLock { pending in
             let previous = pending[url]
-            pending[url] = PendingWrite(library: library, completions: (previous?.completions ?? []) + [completion])
+            pending[url] = PendingWrite(writeAction: writeAction, completions: (previous?.completions ?? []) + [completion])
             return previous != nil
         }
         guard !queued else { return }
         queue.async { [self] in
             guard let write = pending.withLock({ $0.removeValue(forKey: url) }) else { return }
-            let size = self.write(write.library, to: url)
-            if let size { sizes.withLock { $0[url] = size } }
+            let size = write.writeAction()
+            if let size {
+                sizes.withLock { $0[url] = size }
+                errors.withLock { $0[url] = nil }
+            }
             for completion in write.completions { completion(size != nil) }
         }
+    }
+
+    func encodeAndWrite(_ library: Library, to url: URL, completion: @escaping @Sendable (Bool) -> Void) {
+        coalesceWrite(for: url, writeAction: { [self] in
+            self.write(library, to: url)
+        }, completion: completion)
     }
 
     private func withThreadLock<Value>(_ id: UUID, _ body: () throws -> Value) rethrows -> Value {
@@ -793,6 +1131,9 @@ final class DiskWriter: Sendable {
                     try? data.write(to: Storage.turnURL(head.threadID, reference.id), options: .atomic)
                 }
             }
+            if !snapshot.dirtyTurns.isEmpty || !snapshot.head.turns.contains(where: { $0.status == .running }) {
+                ThreadSearchIndex.shared.noteThreadSaved(head.threadID)
+            }
             return true
         } catch {
             errors.withLock { $0[url] = error.localizedDescription }
@@ -801,32 +1142,40 @@ final class DiskWriter: Sendable {
     }
 
     @discardableResult
-    func writeSynchronously(_ library: Library, to url: URL) -> Bool {
+    func performWriteSynchronously(for url: URL, writeAction: () -> Int?) -> Bool {
         beginMutation()
         defer { endMutation() }
         let completions = pending.withLock { $0.removeValue(forKey: url)?.completions ?? [] }
         return queue.sync {
-            let size = write(library, to: url)
-            if let size { sizes.withLock { $0[url] = size } }
+            let size = writeAction()
+            if let size {
+                sizes.withLock { $0[url] = size }
+                errors.withLock { $0[url] = nil }
+            }
             for completion in completions { completion(size != nil) }
             return size != nil
+        }
+    }
+
+    @discardableResult
+    func writeSynchronously(_ library: Library, to url: URL) -> Bool {
+        performWriteSynchronously(for: url) {
+            write(library, to: url)
         }
     }
 
     /// A provider-history action must not proceed if its recovery state cannot save.
     /// Awaited rather than run with `queue.sync`: the caller is the main actor, and a
     /// whole-library write queued behind other documents would hold the app still.
-    func writeOrThrow(_ library: Library, to url: URL) async throws {
+    func performWriteOrThrow(for url: URL, writeAction: @escaping @Sendable () throws -> Int) async throws {
         beginMutation()
         defer { endMutation() }
         let completions = pending.withLock { $0.removeValue(forKey: url)?.completions ?? [] }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { [self] in
                 do {
-                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let data = try JSONEncoder.storage.encode(library)
-                    try data.write(to: url, options: .atomic)
-                    sizes.withLock { $0[url] = data.count }
+                    let size = try writeAction()
+                    sizes.withLock { $0[url] = size }
                     errors.withLock { $0[url] = nil }
                     for completion in completions { completion(true) }
                     continuation.resume()
@@ -836,6 +1185,18 @@ final class DiskWriter: Sendable {
                     continuation.resume(throwing: error)
                 }
             }
+        }
+    }
+
+    func writeOrThrow(_ library: Library, to url: URL) async throws {
+        try await performWriteOrThrow(for: url) {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder.storage.encode(library)
+            try data.write(to: url, options: .atomic)
+            if url == Storage.libraryURL {
+                ThreadSearchIndex.shared.syncLibrary(library)
+            }
+            return data.count
         }
     }
 
@@ -932,6 +1293,9 @@ final class DiskWriter: Sendable {
             let data = try JSONEncoder.storage.encode(library)
             try data.write(to: url, options: .atomic)
             errors.withLock { $0[url] = nil }
+            if url == Storage.libraryURL {
+                ThreadSearchIndex.shared.syncLibrary(library)
+            }
             return data.count
         } catch {
             errors.withLock { $0[url] = error.localizedDescription }

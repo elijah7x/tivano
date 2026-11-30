@@ -29,8 +29,10 @@ struct UtilityChestPanel: View {
 
     @State private var isBranchMenuPresented = false
     @State private var isNamingBranch = false
+    @State private var isNamingProjectBranch = false
     @State private var isNamingWorktree = false
     @State private var isRenamingBranch = false
+    @State private var pendingBranchSwitch: String?
     @State private var pushedRename: (name: String, upstream: String)?
     @State private var branchName = ""
 
@@ -142,6 +144,7 @@ struct UtilityChestPanel: View {
             isCommitExpanded = false
             gitError = nil
             isBranchMenuPresented = false
+            pendingBranchSwitch = nil
         }
         .alert("New branch", isPresented: $isNamingBranch) {
             TextField("Branch name", text: $branchName)
@@ -149,6 +152,32 @@ struct UtilityChestPanel: View {
                 if let directory { createBranch(directory: directory) }
             }
             Button("Cancel", role: .cancel) {}
+        }
+        .alert("New branch", isPresented: $isNamingProjectBranch) {
+            TextField("Branch name", text: $branchName)
+            // Only an empty chat moves into a worktree, as with the chest's own worktree button.
+            if runtime.turns.isEmpty, model.project(runtime.thread?.projectID) != nil {
+                Button("New worktree") {
+                    if let directory { createWorktree(directory: directory) }
+                }
+            }
+            Button("Create here") {
+                if let directory { createBranch(directory: directory) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.")
+        }
+        .alert("Switch the project folder?", isPresented: Binding(
+            get: { pendingBranchSwitch != nil },
+            set: { if !$0 { pendingBranchSwitch = nil } }
+        ), presenting: pendingBranchSwitch) { name in
+            Button("Switch") {
+                if let directory { switchBranch(name, directory: directory) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.")
         }
         .alert("New worktree", isPresented: $isNamingWorktree) {
             TextField("Branch name", text: $branchName)
@@ -450,13 +479,21 @@ struct UtilityChestPanel: View {
                                 isChecked: branch.isCurrent,
                                 isEnabled: !branch.isCurrent && !runtime.isRunning
                             ) {
-                                switchBranch(branch.name, directory: directory)
+                                if runtime.thread?.worktreePath == nil {
+                                    pendingBranchSwitch = branch.name
+                                } else {
+                                    switchBranch(branch.name, directory: directory)
+                                }
                             }
                         }
                         PopoverDivider()
                         PopoverItem("New branch…", symbol: "plus") {
                             branchName = ""
-                            isNamingBranch = true
+                            if runtime.thread?.worktreePath == nil {
+                                isNamingProjectBranch = true
+                            } else {
+                                isNamingBranch = true
+                            }
                         }
                     }
                 }

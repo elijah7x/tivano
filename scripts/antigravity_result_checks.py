@@ -16,15 +16,19 @@ methods (`initialize`, `authenticate`, `session/new`, `session/resume`),
 recorded once per finished prompt from `usage.totalTokens` without cumulative
 delta tracking or charging `usage_update` context occupancy.
 """
-from pathlib import Path
 import json
+import os
+from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('TIVANO_CHECK_ROOT') or Path(__file__).resolve().parents[1]).resolve()
 SESSION = ROOT / 'Tivano/Services/Providers/AntigravitySession.swift'
 ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
+ACP_AGY = ROOT / 'Tivano/Services/Providers/ACPSession+Antigravity.swift'
+ACP_CAP = ROOT / 'Tivano/Services/Providers/ACPCapabilities.swift'
 TIMELINE_ROWS = ROOT / 'Tivano/App/Views/Chat/TimelineRows.swift'
 CATALOG = ROOT / 'Tivano/Resources/Localizable.xcstrings'
 
@@ -69,15 +73,101 @@ def between(text, start, end, path=SESSION):
     return text[start_idx:end_idx]
 
 
+def label_for(path):
+    return str(path.relative_to(ROOT)) if isinstance(path, Path) else str(path)
+
+
+def extract_block_at(text, start, search_from, marker, path=ACP):
+    opening = text.find('{', search_from)
+    if opening < 0:
+        fail(f'{label_for(path)}: no opening brace for {marker!r}')
+    depth = 0
+    in_string = False
+    in_line_comment = False
+    block_comment_depth = 0
+    index = opening
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        nxt = text[index + 1] if index + 1 < length else ''
+        if in_line_comment:
+            if ch == '\n':
+                in_line_comment = False
+            index += 1
+            continue
+        if block_comment_depth > 0:
+            if ch == '/' and nxt == '*':
+                block_comment_depth += 1
+                index += 2
+                continue
+            if ch == '*' and nxt == '/':
+                block_comment_depth -= 1
+                index += 2
+                continue
+            index += 1
+            continue
+        if in_string:
+            if ch == '\\':
+                index += 2
+                continue
+            if ch == '"':
+                in_string = False
+            index += 1
+            continue
+        if ch == '/' and nxt == '/':
+            in_line_comment = True
+            index += 2
+            continue
+        if ch == '/' and nxt == '*':
+            block_comment_depth = 1
+            index += 2
+            continue
+        if ch == '"':
+            in_string = True
+            index += 1
+            continue
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+        index += 1
+    fail(f'{label_for(path)}: no closing brace for {marker!r}')
+
+
+def extract_func(text, signature, path=ACP, static=False):
+    prefix = r'(?:(?:private|fileprivate|internal)\s+)?' + (r'static\s+' if static else '') + r'func\s+'
+    pattern = re.compile(r'(?m)^[ \t]*' + prefix + re.escape(signature))
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        fail(f'{label_for(path)}: function {signature!r} found {len(matches)} times, expected 1')
+    match = matches[0]
+    search_from = match.end() - (1 if signature.endswith('{') else 0)
+    return extract_block_at(text, match.start(), search_from, signature, path=path)
+
+
+def extract_var(text, signature, path=ACP):
+    prefix = r'(?:(?:private|fileprivate|internal)\s+)?var\s+'
+    pattern = re.compile(r'(?m)^[ \t]*' + prefix + re.escape(signature))
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        fail(f'{label_for(path)}: property {signature!r} found {len(matches)} times, expected 1')
+    match = matches[0]
+    return extract_block_at(text, match.start(), match.end(), signature, path=path)
+
+
 def require(text, markers, path=SESSION):
     for marker in markers:
         if marker not in text:
-            fail(f'{path.relative_to(ROOT)} is missing required behavior: {marker!r}')
+            fail(f'{label_for(path)} is missing required behavior: {marker!r}')
 
 
 def check_sources():
     text = source(SESSION)
     acp = source(ACP)
+    acp_agy = source(ACP_AGY) if ACP_AGY.is_file() else ''
+    acp_all = acp + ('\n' + acp_agy if acp_agy else '')
 
     # AntigravitySession helpers: turnOutcome, isTransientFailure, loginHint, and oneShotReply.
     section(text, '// MARK: - Turn outcome', END, path=SESSION)
@@ -87,7 +177,7 @@ def check_sources():
         TRANSIENT_SIGNATURE,
         'static func loginHint(in text: String) -> String?',
     ], path=SESSION)
-    if 'Antigravity did not answer. Is `agy` signed in?' in text or 'Antigravity did not answer. Is `agy` signed in?' in acp:
+    if 'Antigravity did not answer. Is `agy` signed in?' in text or 'Antigravity did not answer. Is `agy` signed in?' in acp_all:
         fail('old signed-in timeout message must not reappear')
 
     one_shot = text[text.index('nonisolated static func oneShotReply(streamJSON output: String)'):] \
@@ -112,24 +202,32 @@ def check_sources():
         fail('oneShotReply tool steps must not be recorded as model/cascade failures')
 
     # ACPSession interactive Antigravity lifecycle, 90 s startup deadlines, auth, and per-turn spend.
-    is_running = between(acp, 'var isRunning: Bool', 'var lastOutputAt: Date?', path=ACP)
+    is_running = extract_var(acp, 'isRunning: Bool', path=ACP)
     require(is_running, ['!isStopping', '!connection.isClosed'], path=ACP)
 
-    start_fn = between(
-        acp,
-        'private func start(applyingSelection: Bool) async throws -> String',
-        'private var clientCapabilities: JSONValue',
-        path=ACP,
-    )
+    start_fn = extract_func(acp, 'start(applyingSelection: Bool) async throws -> String', path=ACP)
     require(start_fn, [
         'deadlineRequest(connection, "initialize"',
-        '"oauth-personal"',
-        'deadlineRequest(connection, "authenticate"',
-        'AntigravitySession.loginHint(in: evidence)',
         'Self.antigravityStartError(error, tail: process.errorTail)',
     ], path=ACP)
+    if 'authenticateAntigravity(' in start_fn:
+        if not re.search(r'session\s*=\s*try\s+await\s+authenticateAntigravity\(', start_fn):
+            fail(f'{ACP.relative_to(ROOT)}: start() must assign session from authenticateAntigravity(...)')
+        auth_fn = extract_func(acp_all, 'authenticateAntigravity(', path='ACPSession(+Antigravity)')
+        require(auth_fn, [
+            '"oauth-personal"',
+            'deadlineRequest(connection, "authenticate"',
+            'AntigravitySession.loginHint(in: evidence)',
+            'Self.antigravityStartError(error, tail:',
+        ], path='ACPSession(+Antigravity)')
+    else:
+        require(start_fn, [
+            '"oauth-personal"',
+            'deadlineRequest(connection, "authenticate"',
+            'AntigravitySession.loginHint(in: evidence)',
+        ], path=ACP)
 
-    deadline_fn = between(acp, 'private func deadlineRequest(', 'private static func miniMaxFailure(', path=ACP)
+    deadline_fn = extract_func(acp, 'deadlineRequest(', path=ACP)
     require(deadline_fn, [
         'if configuration.provider == .antigravity',
         '"initialize"',
@@ -140,7 +238,7 @@ def check_sources():
         'withDeadline(seconds: timeout',
     ], path=ACP)
 
-    send = between(acp, 'func send(_ input: TurnInput) async throws', 'private func continuePromptPreparation(', path=ACP)
+    send = extract_func(acp, 'send(_ input: TurnInput) async throws', path=ACP)
     require(send, [
         '!isStopping',
         'ProviderError.notRunning',
@@ -149,13 +247,13 @@ def check_sources():
     if send.index('!isStopping') > send.index('promptActive = true'):
         fail('ACPSession.send(_:) must guard against !isStopping before starting a turn')
 
-    stop_and_wait = between(acp, 'func stopAndWait(timeout: TimeInterval) async', 'func stop() {', path=ACP)
+    stop_and_wait = extract_func(acp, 'stopAndWait(timeout: TimeInterval) async', path=ACP)
     require(stop_and_wait, ['stop()', 'closeAndWait(timeout: timeout)'], path=ACP)
 
-    stop_fn = between(acp, 'func stop() {', 'private func emitAntigravityRetryNotice(', path=ACP)
+    stop_fn = extract_func(acp, 'stop()', path=ACP)
     require(stop_fn, ['isStopping = true', 'promptActive = false'], path=ACP)
 
-    finish = between(acp, 'private func finishPrompt(', 'private func handleClose(', path=ACP)
+    finish = extract_func(acp, 'finishPrompt(', path=ACP)
     require(finish, [
         'guard promptActive, generation == nil || promptGeneration == generation else { return }',
         'promptActive = false',
@@ -171,21 +269,37 @@ def check_sources():
         if forbidden_delta in finish:
             fail(f'ACPSession.finishPrompt must record per-turn usage.totalTokens directly, not {forbidden_delta!r}')
 
-    usage_update = between(acp, 'case "usage_update":', 'private func handleRequest(', path=ACP)
+    handle_notification = extract_func(acp, 'handleNotification(', path=ACP)
+    usage_update = between(handle_notification, 'case "usage_update":', 'default:', path=ACP)
     require(usage_update, ['onEvent?(.usage(ContextUsage(usedTokens: used, windowTokens: size)))'], path=ACP)
     if 'TokenLedger' in usage_update or '.tokenSpend' in usage_update:
         fail('usage_update reports context occupancy only and must not bill TokenLedger or emit .tokenSpend')
 
-    closed = between(acp, 'private func handleClose(', '// MARK: - Mapping', path=ACP)
-    require(closed, [
-        'if configuration.provider == .antigravity',
-        'AntigravitySession.loginHint(in: tail)',
-        'guard !isStopping else { return }',
-        'onEvent?(.exited(error: detail))',
-    ], path=ACP)
-    agy_close = closed[closed.rindex('if configuration.provider == .antigravity'):]
-    if agy_close.index('guard !isStopping else { return }') > agy_close.index('onEvent?(.exited(error: detail))'):
-        fail('handleClose must suppress .exited when isStopping is true')
+    closed = extract_func(acp, 'handleClose(', path=ACP)
+    if 'handleAntigravityClose(' in closed:
+        if not re.search(r'if\s+handleAntigravityClose\(\s*tail\s*\)\s*\{\s*return\s*\}', closed):
+            fail(f'{ACP.relative_to(ROOT)}: handleClose() must return when handleAntigravityClose(tail) handles close')
+        agy_close = extract_func(acp_all, 'handleAntigravityClose(', path='ACPSession(+Antigravity)')
+        require(agy_close, [
+            'configuration.provider == .antigravity',
+            'AntigravitySession.loginHint(in: tail)',
+            'onEvent?(.exited(error: detail))',
+        ], path='ACPSession(+Antigravity)')
+        guard_match = re.search(r'guard\s+!isStopping\s+else\s*\{\s*return(?:\s+true)?\s*\}', agy_close)
+        if not guard_match:
+            fail('handleAntigravityClose() must guard !isStopping before emitting .exited')
+        if guard_match.start() > agy_close.index('onEvent?(.exited(error: detail))'):
+            fail('handleAntigravityClose must suppress .exited when isStopping is true')
+    else:
+        require(closed, [
+            'if configuration.provider == .antigravity',
+            'AntigravitySession.loginHint(in: tail)',
+            'guard !isStopping else { return }',
+            'onEvent?(.exited(error: detail))',
+        ], path=ACP)
+        agy_close = closed[closed.rindex('if configuration.provider == .antigravity'):]
+        if agy_close.index('guard !isStopping else { return }') > agy_close.index('onEvent?(.exited(error: detail))'):
+            fail('handleClose must suppress .exited when isStopping is true')
 
     if not TIMELINE_ROWS.is_file():
         fail(f'{TIMELINE_ROWS.relative_to(ROOT)} is missing')

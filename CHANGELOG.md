@@ -8,6 +8,46 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ## [Unreleased]
 
+## [3.1.3] - 2026-11-30
+
+### English
+
+### New features
+
+- Redesigned Adaptive roles in Settings › Sub-agents & Combos into two-column cards ordered from light to deep tasks, added Tester and Solver to the 8 core roles alongside an on-demand Role library and inline prompt editing, and added an Analyze & configure chat workflow that summarizes your last 30 days of usage and lets you apply recommended role models and custom roles in one click.
+- Turn on Thread cues in Settings › Conversation to have your background model keep a brief Goal and Stage summary for each chat, shown when hovering a chat in the sidebar or clicking the Cue tag next to the branch tag in the chat header.
+- Search in the command palette (⌘K), the collapsed sidebar’s Threads popover, and Settings › Storage › Archived chats now matches conversation messages as well as titles, showing matching context snippets, previewing top archived matches directly in ⌘K, and collapsing larger archived result sets into a single link to Archived chats.
+
+### Bug fixes
+
+- Pressing Toolbox, Settings, or the Hydra button in the chat header no longer clips the Hydra working-count badge or the Settings update dot against the glass button edge.
+
+### Refinements
+
+- In a chat that works in the project folder itself, switching or creating a branch from the toolbox now asks first, since it moves the folder and every new chat or worktree that starts from it. Creating a branch also offers a new worktree instead when the chat is still empty.
+- Archived chats are now stored in a separate `library-cold.json` index so routine saves write far less data while preserving older chats. Older versions of Tivano do not show archived chats; updating back restores them.
+
+### 简体中文
+
+### 新功能
+
+- 在「设置 › 子代理与搭配」中重做了「自适应角色」视觉与体系：改为按任务难易度从轻到重分组的双列角色工牌与页内展开编辑，默认核心角色扩充至 8 个（新增「测试」与「攻坚」），其余专项角色收纳进「角色库」选好模型即可加入，并新增「去对话分析配置」引导，汇总近 30 天使用记录生成可微调并一键应用的角色配置方案卡。
+- 在「设置 › 对话」中开启「会话脉络」后，后台模型会为每条对话提炼简短客观的「主线」与「阶段」摘要，悬停左侧会话列表即可浮卡速览，也可点击对话顶部分支微签旁的「脉络」标签查看或刷新。
+- 命令面板（⌘K）、收起侧边栏时的「对话」浮层与「设置 › 存储 › 已归档对话」现在除标题外也支持搜索对话正文并显示命中上下文摘要；⌘K 会直接展示前几条命中的已归档对话，命中较多时自动折叠为跳转至「已归档对话」的入口。
+
+### 问题修复
+
+- 按下对话顶部栏的「百宝箱」、「设置」或 Hydra 按钮时，Hydra 工作计数角标与「设置」更新圆点不再沿玻璃按钮边缘被裁切。
+
+### 优化改进
+
+- 在直接使用项目文件夹的对话里，从工具箱切换或新建分支前会先确认，因为这会把文件夹本身切到别的分支，之后新开的对话和 worktree 也会从那里开始。对话还没有内容时，新建分支还可以改为新建 worktree。
+- 已归档对话现改为单独保存在 `library-cold.json` 索引中，在不删减旧对话的前提下大幅减少日常保存的写入量。退回旧版本时看不到已归档对话，更新回来即恢复。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.0.41] - 2026-11-29
 
 ### English

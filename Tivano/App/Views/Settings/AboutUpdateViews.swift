@@ -592,7 +592,7 @@ struct UpdateAvailableDot: View {
         Circle()
             .fill(Chrome.accent)
             .frame(width: 7, height: 7)
-            .offset(x: inline ? 0 : 2.5, y: inline ? 0 : -2.5)
+            .offset(x: inline ? 0 : -0.5, y: inline ? 0 : -0.5)
             .accessibilityLabel(Text("Update available"))
     }
 }

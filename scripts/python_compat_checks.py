@@ -58,7 +58,11 @@ def evaluated_annotations(tree: ast.Module):
 
 
 def main() -> int:
-    paths = sorted(SCRIPTS.glob("*.py"))
+    paths = sorted({
+        *SCRIPTS.glob("*.py"),
+        *(SCRIPTS / "blackbox_replay").rglob("*.py"),
+        *(SCRIPTS / "fixtures").rglob("*.py"),
+    })
     if not paths:
         print(f"FAIL no scripts found under {SCRIPTS}")
         return 1

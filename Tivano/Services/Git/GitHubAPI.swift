@@ -106,7 +106,7 @@ enum GitHubCredentials {
     static let account = "GitHub Token"
 
     static func storedToken() -> String? {
-        CaptureRun.isEnabled ? nil : APIKeychain.read(account)
+        CaptureRun.isIsolated ? nil : APIKeychain.read(account)
     }
 
     @concurrent
@@ -124,7 +124,7 @@ enum GitHubCredentials {
     }
 
     static func cliToken() async -> String? {
-        guard !CaptureRun.isEnabled,
+        guard !CaptureRun.isIsolated,
               let result = try? await Shell.run(tool: "gh", ["auth", "token", "--hostname", "github.com"],
                                                in: URL(fileURLWithPath: LoginEnvironment.homeDirectory), timeout: 8),
               result.succeeded, !result.trimmedOutput.isEmpty else { return nil }

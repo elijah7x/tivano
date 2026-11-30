@@ -241,7 +241,7 @@ final class ProviderRegistry {
         self.settings = settings
         var initialCatalogs: [ProviderKind: [ModelOption]] = [:]
         recentCommands = (CaptureRun.defaults ?? .standard).dictionary(forKey: "recentSlashCommands") as? [String: [String]] ?? [:]
-        if !CaptureRun.isEnabled,
+        if !CaptureRun.isIsolated,
            let data = UserDefaults.standard.data(forKey: cacheKey),
            let cached = try? JSONDecoder().decode([String: [ModelOption]].self, from: data) {
             for (key, list) in cached {
@@ -261,7 +261,7 @@ final class ProviderRegistry {
                 initialCatalogs[provider] = restored
             }
         }
-        if !CaptureRun.isEnabled,
+        if !CaptureRun.isIsolated,
            let data = UserDefaults.standard.data(forKey: catalogDatesKey),
            let raw = try? JSONDecoder().decode([String: Double].self, from: data) {
             for (key, seconds) in raw {
@@ -369,6 +369,12 @@ final class ProviderRegistry {
     func executable(for provider: ProviderKind) -> URL? {
         guard !provider.isAPIKeyBased else { return nil }
         let custom = settings.binaryPath(for: provider)
+        #if DEBUG
+        if CaptureRun.isControlReplay {
+            guard !custom.isEmpty, FileManager.default.isExecutableFile(atPath: custom) else { return nil }
+            return URL(fileURLWithPath: custom)
+        }
+        #endif
         if provider == .zcode {
             if custom.isEmpty { return Self.fallbackExecutables(for: provider).first }
             let entry = URL(fileURLWithPath: custom)
@@ -890,8 +896,8 @@ final class ProviderRegistry {
         let seeded = models(for: .dsh) == Self.dshSeed
         // Any change to the DeepSeek Harness configuration since the last listing makes it stale.
         let configured = DshCLI.configurationFingerprint(environment: baseEnvironment(for: .dsh))
-        let listed = CaptureRun.isEnabled ? nil : UserDefaults.standard.string(forKey: dshCatalogConfigurationKey)
-        let reconfigured = !CaptureRun.isEnabled && configured != listed && configured != dshProbedConfiguration
+        let listed = CaptureRun.isIsolated ? nil : UserDefaults.standard.string(forKey: dshCatalogConfigurationKey)
+        let reconfigured = !CaptureRun.isIsolated && configured != listed && configured != dshProbedConfiguration
         guard force || reconfigured || (!attemptedCatalogs.contains(.dsh) && (seeded || stale || models(for: .dsh).isEmpty)) else { return }
         dshProbedConfiguration = configured
         let generation = UUID()
@@ -934,7 +940,7 @@ final class ProviderRegistry {
         catalogFetchedAt[.dsh] = .now
         storeCatalogDates()
         attemptedCatalogs.insert(.dsh)
-        if !CaptureRun.isEnabled { UserDefaults.standard.set(configured, forKey: dshCatalogConfigurationKey) }
+        if !CaptureRun.isIsolated { UserDefaults.standard.set(configured, forKey: dshCatalogConfigurationKey) }
     }
 
     /// An OpenCode list cached before the catalog probe walked the models for their
@@ -990,7 +996,7 @@ final class ProviderRegistry {
     /// Persists when each provider last delivered a list, so a build that launches later
     /// can tell a fresh catalog from one cached before the account gained a model.
     private func storeCatalogDates() {
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         catalogDatesVersion &+= 1
         scheduleCatalogPersist()
     }
@@ -1005,7 +1011,7 @@ final class ProviderRegistry {
     }
 
     private func persistPendingCatalogsInBackground() async {
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         let targetCatalogsVersion = catalogsVersion
         let targetDatesVersion = catalogDatesVersion
         let catalogsSnapshot: [String: [ModelOption]]? = targetCatalogsVersion != catalogsPersistedVersion
@@ -1042,7 +1048,7 @@ final class ProviderRegistry {
     func flushCatalogPersistence() {
         catalogPersistTask?.cancel()
         catalogPersistTask = nil
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         let needsCatalogs = catalogsVersion != catalogsPersistedVersion
         let needsDates = catalogDatesVersion != catalogDatesPersistedVersion
         guard needsCatalogs || needsDates else { return }

@@ -423,7 +423,12 @@ enum ControlSocket {
     /// Short enough for Darwin's sockaddr_un even with a long home directory. Each
     /// component below /private/tmp is checked without following a symbolic link.
     static func directory(edition: ControlEdition) -> URL {
-        URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+        #if DEBUG
+        if let override = ProcessInfo.processInfo.environment["TIVANO_CONTROL_SOCKET_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        #endif
+        return URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent("tivano-control-\(getuid())", isDirectory: true)
             .appendingPathComponent(edition.rawValue, isDirectory: true)
     }

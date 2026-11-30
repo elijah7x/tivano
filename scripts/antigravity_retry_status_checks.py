@@ -13,15 +13,18 @@ stay untouched, while ThreadRuntime records Antigravity .info notices in
 providerLastWarning for Hydra's stalled-head report.
 """
 import json
+import os
 from pathlib import Path
 import re
 import sys
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('TIVANO_CHECK_ROOT') or Path(__file__).resolve().parents[1]).resolve()
 SESSION = ROOT / 'Tivano/Services/Providers/AntigravitySession.swift'
 ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
+ACP_AGY = ROOT / 'Tivano/Services/Providers/ACPSession+Antigravity.swift'
+ACP_CAP = ROOT / 'Tivano/Services/Providers/ACPCapabilities.swift'
 RUNTIME = ROOT / 'Tivano/App/Runtime/ThreadRuntime.swift'
 CATALOG = ROOT / 'Tivano/Resources/Localizable.xcstrings'
 
@@ -64,6 +67,90 @@ def require(region, markers, label):
             fail(f'{label} is missing required marker: {marker!r}')
 
 
+def require_any(region, alternatives, label):
+    if not any(alt in region for alt in alternatives):
+        fail(f'{label} is missing any of: {alternatives!r}')
+
+
+def extract_block_at(text, start, search_from, marker, label):
+    opening = text.find('{', search_from)
+    if opening < 0:
+        fail(f'{label}: no opening brace for {marker!r}')
+    depth = 0
+    in_string = False
+    in_line_comment = False
+    block_comment_depth = 0
+    index = opening
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        nxt = text[index + 1] if index + 1 < length else ''
+        if in_line_comment:
+            if ch == '\n':
+                in_line_comment = False
+            index += 1
+            continue
+        if block_comment_depth > 0:
+            if ch == '/' and nxt == '*':
+                block_comment_depth += 1
+                index += 2
+                continue
+            if ch == '*' and nxt == '/':
+                block_comment_depth -= 1
+                index += 2
+                continue
+            index += 1
+            continue
+        if in_string:
+            if ch == '\\':
+                index += 2
+                continue
+            if ch == '"':
+                in_string = False
+            index += 1
+            continue
+        if ch == '/' and nxt == '/':
+            in_line_comment = True
+            index += 2
+            continue
+        if ch == '/' and nxt == '*':
+            block_comment_depth = 1
+            index += 2
+            continue
+        if ch == '"':
+            in_string = True
+            index += 1
+            continue
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+        index += 1
+    fail(f'{label}: no closing brace for {marker!r}')
+
+
+def extract_block(text, marker, label):
+    count = text.count(marker)
+    if count != 1:
+        fail(f'{label}: marker {marker!r} found {count} times, expected 1')
+    start = text.index(marker)
+    search_from = start + len(marker) - (1 if marker.endswith('{') else 0)
+    return extract_block_at(text, start, search_from, marker, label)
+
+
+def extract_func(text, signature, label, static=False):
+    prefix = r'(?:(?:private|fileprivate|internal)\s+)?(?:mutating\s+)?' + (r'static\s+' if static else '') + r'func\s+'
+    pattern = re.compile(r'(?m)^[ \t]*' + prefix + re.escape(signature))
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        fail(f'{label}: function {signature!r} found {len(matches)} times, expected 1')
+    match = matches[0]
+    search_from = match.end() - (1 if signature.endswith('{') else 0)
+    return extract_block_at(text, match.start(), search_from, signature, label)
+
+
 def map_retry_label(reason):
     lowered = reason.lower()
     if 'stream idle timeout' in lowered:
@@ -94,6 +181,8 @@ def check_sources():
             fail(f'{path.relative_to(ROOT)} is missing')
     session = SESSION.read_text(encoding='utf-8')
     acp = ACP.read_text(encoding='utf-8')
+    acp_agy = ACP_AGY.read_text(encoding='utf-8') if ACP_AGY.is_file() else ''
+    acp_all = acp + ('\n' + acp_agy if acp_agy else '')
 
     # Helpers and tailer in AntigravitySession.swift.
     retry_section = between(session, '// MARK: - Retry log tailing', '// MARK: - Turn outcome', 'AntigravitySession retry section')
@@ -122,61 +211,151 @@ def check_sources():
     if 'poll()\n                let timer' in activate_fn:
         fail('setTurnActive() must not replay the previous turn backlog')
 
-    # Lifecycle and deduping in ACPSession.swift.
-    deinit_fn = between(acp, 'isolated deinit {', 'var isRunning: Bool', 'ACPSession deinit')
-    require(deinit_fn, ['antigravityLogTailer?.shutDown()'], 'ACPSession deinit')
+    # Lifecycle and deduping in ACPSession.swift (+ ACPSession+Antigravity.swift).
+    deinit_fn = extract_block(acp, 'isolated deinit {', 'ACPSession deinit')
+    if 'antigravityLogTailer?.shutDown()' in deinit_fn or 'antigravityState.logTailer?.shutDown()' in deinit_fn:
+        pass
+    elif 'antigravityState.shutDownForDeinit()' in deinit_fn:
+        state_block = extract_block(acp_all, 'struct AntigravityACPState', 'AntigravityACPState')
+        shut_down_fn = extract_func(state_block, 'shutDownForDeinit()', 'AntigravityACPState.shutDownForDeinit()')
+        require(shut_down_fn, ['logTailer?.shutDown()'], 'AntigravityACPState.shutDownForDeinit()')
+    else:
+        fail('ACPSession deinit is missing antigravityLogTailer?.shutDown()')
 
-    launch_fn = between(acp, 'private func launchArguments(logFileURL: URL?) -> [String]', 'func start() async throws -> String', 'ACPSession.launchArguments()')
-    agy_branch = between(launch_fn, 'case .antigravity:', 'case .cursor:', 'ACPSession.launchArguments() .antigravity')
+    launch_fn = extract_func(acp, 'launchArguments(logFileURL: URL?) -> [String]', 'ACPSession.launchArguments()')
+    case_matches = list(re.finditer(r'(?m)^[ \t]*(?:case\b[^:]*:|default\s*:)', launch_fn))
+    agy_branch = None
+    for idx, match in enumerate(case_matches):
+        if match.group(0).strip() == 'case .antigravity:':
+            end = case_matches[idx + 1].start() if idx + 1 < len(case_matches) else launch_fn.rfind('}')
+            agy_branch = launch_fn[match.start():end]
+            break
+    if agy_branch is None:
+        fail('ACPSession.launchArguments() is missing case .antigravity:')
     require(agy_branch, ['antigravityLaunchArguments(logFileURL: logFileURL)'], 'ACPSession.launchArguments() .antigravity')
-    agy_launch = between(acp, 'private func antigravityLaunchArguments(logFileURL: URL?) -> [String]', 'func start() async throws -> String', 'ACPSession.antigravityLaunchArguments()')
+    agy_launch = extract_func(acp_all, 'antigravityLaunchArguments(logFileURL: URL?) -> [String]', 'ACPSession.antigravityLaunchArguments()')
     require(agy_launch, ['"--log-file"', 'logFileURL.path'], 'ACPSession.antigravityLaunchArguments()')
 
-    start_fn = between(acp, 'private func start(applyingSelection: Bool) async throws -> String', 'private var clientCapabilities: JSONValue', 'ACPSession.start()')
+    start_fn = extract_func(acp, 'start(applyingSelection: Bool) async throws -> String', 'ACPSession.start()')
     require(
         start_fn,
         [
             'AntigravitySession.makeLogFileURL()',
             'launchArguments(logFileURL: logFileURL)',
             'try connection.start()',
-            'AntigravityLogTailer(',
-            'AntigravitySession.parseRetryDetails(line)',
-            'emitAntigravityRetryNotice(',
-            'antigravityLogTailer?.shutDown()',
         ],
         'ACPSession.start()',
     )
-    if start_fn.index('AntigravityLogTailer(') < start_fn.index('try connection.start()'):
-        fail('ACPSession.start() must create AntigravityLogTailer after connection.start() launches the process')
+    require_any(
+        start_fn,
+        ('antigravityLogTailer?.shutDown()', 'antigravityState.logTailer?.shutDown()'),
+        'ACPSession.start()',
+    )
+    if 'startAntigravityLogTailer(' in start_fn:
+        if start_fn.index('startAntigravityLogTailer(') < start_fn.index('try connection.start()'):
+            fail('ACPSession.start() must call startAntigravityLogTailer after connection.start() launches the process')
+        tailer_fn = extract_func(acp_all, 'startAntigravityLogTailer(', 'startAntigravityLogTailer()')
+        require(
+            tailer_fn,
+            [
+                'AntigravityLogTailer(',
+                'AntigravitySession.parseRetryDetails(line)',
+                'emitAntigravityRetryNotice(',
+            ],
+            'startAntigravityLogTailer()',
+        )
+        require_any(
+            tailer_fn,
+            ('antigravityLogTailer?.shutDown()', 'antigravityState.logTailer?.shutDown()'),
+            'startAntigravityLogTailer()',
+        )
+    else:
+        require(
+            start_fn,
+            [
+                'AntigravityLogTailer(',
+                'AntigravitySession.parseRetryDetails(line)',
+                'emitAntigravityRetryNotice(',
+            ],
+            'ACPSession.start()',
+        )
+        if start_fn.index('AntigravityLogTailer(') < start_fn.index('try connection.start()'):
+            fail('ACPSession.start() must create AntigravityLogTailer after connection.start() launches the process')
 
-    emit_fn = between(acp, 'private func emitAntigravityRetryNotice(', 'private static func antigravityErrorText(', 'emitAntigravityRetryNotice()')
+    emit_fn = extract_func(acp_all, 'emitAntigravityRetryNotice(', 'emitAntigravityRetryNotice()')
     require(
         emit_fn,
         [
             'guard promptActive, !isStopping else { return }',
-            'antigravityEmittedRetryAttempts.insert(attempt).inserted',
             'AntigravitySession.retryNotice(',
         ],
+        'emitAntigravityRetryNotice()',
+    )
+    require_any(
+        emit_fn,
+        (
+            'antigravityEmittedRetryAttempts.insert(attempt).inserted',
+            'antigravityState.emittedRetryAttempts.insert(attempt).inserted',
+        ),
         'emitAntigravityRetryNotice()',
     )
     for forbidden in ('.error', '.warning'):
         if forbidden in emit_fn:
             fail(f'emitAntigravityRetryNotice() must emit .info only, found forbidden level {forbidden!r}')
 
-    send_fn = between(acp, 'func send(_ input: TurnInput) async throws', 'private func continuePromptPreparation(', 'ACPSession.send()')
-    require(send_fn, ['antigravityEmittedRetryAttempts.removeAll()', 'antigravityLogTailer?.setTurnActive(true)'], 'ACPSession.send()')
+    send_fn = extract_func(acp, 'send(_ input: TurnInput) async throws', 'ACPSession.send()')
+    require_any(
+        send_fn,
+        ('antigravityEmittedRetryAttempts.removeAll()', 'antigravityState.emittedRetryAttempts.removeAll()'),
+        'ACPSession.send()',
+    )
+    require_any(
+        send_fn,
+        ('antigravityLogTailer?.setTurnActive(true)', 'antigravityState.logTailer?.setTurnActive(true)'),
+        'ACPSession.send()',
+    )
 
-    interrupt_fn = between(acp, 'func interrupt() async', 'func compact() async throws', 'ACPSession.interrupt()')
+    interrupt_fn = extract_func(acp, 'interrupt() async', 'ACPSession.interrupt()')
     require(interrupt_fn, ['stop()', 'connection.notify("session/cancel"', 'self.connection?.close()'], 'ACPSession.interrupt()')
 
-    stop_fn = between(acp, 'func stop() {', 'private func emitAntigravityRetryNotice(', 'ACPSession.stop()')
-    require(stop_fn, ['antigravityLogTailer?.shutDown()', 'antigravityEmittedRetryAttempts.removeAll()'], 'ACPSession.stop()')
+    stop_fn = extract_func(acp, 'stop()', 'ACPSession.stop()')
+    require_any(
+        stop_fn,
+        ('antigravityLogTailer?.shutDown()', 'antigravityState.logTailer?.shutDown()'),
+        'ACPSession.stop()',
+    )
+    require_any(
+        stop_fn,
+        ('antigravityEmittedRetryAttempts.removeAll()', 'antigravityState.emittedRetryAttempts.removeAll()'),
+        'ACPSession.stop()',
+    )
 
-    finish_fn = between(acp, 'private func finishPrompt(', 'private func handleClose(', 'ACPSession.finishPrompt()')
-    require(finish_fn, ['antigravityLogTailer?.setTurnActive(false)', 'antigravityEmittedRetryAttempts.removeAll()'], 'ACPSession.finishPrompt()')
+    finish_fn = extract_func(acp, 'finishPrompt(', 'ACPSession.finishPrompt()')
+    require_any(
+        finish_fn,
+        ('antigravityLogTailer?.setTurnActive(false)', 'antigravityState.logTailer?.setTurnActive(false)'),
+        'ACPSession.finishPrompt()',
+    )
+    require_any(
+        finish_fn,
+        ('antigravityEmittedRetryAttempts.removeAll()', 'antigravityState.emittedRetryAttempts.removeAll()'),
+        'ACPSession.finishPrompt()',
+    )
 
-    close_fn = between(acp, 'private func handleClose(', '// MARK: - Mapping', 'ACPSession.handleClose()')
-    require(close_fn, ['antigravityLogTailer?.shutDown()'], 'ACPSession.handleClose()')
+    close_fn = extract_func(acp, 'handleClose(', 'ACPSession.handleClose()')
+    if 'handleAntigravityClose(' in close_fn:
+        agy_close_fn = extract_func(acp_all, 'handleAntigravityClose(', 'handleAntigravityClose()')
+        require_any(
+            close_fn + '\n' + agy_close_fn,
+            ('antigravityLogTailer?.shutDown()', 'antigravityState.logTailer?.shutDown()'),
+            'ACPSession.handleClose() / handleAntigravityClose()',
+        )
+    else:
+        require_any(
+            close_fn,
+            ('antigravityLogTailer?.shutDown()', 'antigravityState.logTailer?.shutDown()'),
+            'ACPSession.handleClose()',
+        )
 
     if not RUNTIME.is_file():
         fail(f'{RUNTIME.relative_to(ROOT)} is missing')

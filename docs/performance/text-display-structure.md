@@ -322,4 +322,12 @@ log show --predicate 'category == "TextDisplayAudit"' --last 1d
 
 1. **Key 窗口 `makeFirstResponder` 离线未验证。** 离屏非 key 窗口中 `makeFirstResponder` 为 `0` 次同步，key 窗口下的 `makeFirstResponder` 同步行为未在离线夹具中验证。
 2. **SwiftUI `TextField` 字段编辑器。** SwiftUI `TextField` 的窗口字段编辑器仅在进入编辑态时才会获得输入上下文，不在聊天列常规渲染路径中持有。
-3. **Release 现场哨兵继续保留。** `HostNestingSentinel` 在 Release 中继续开启；安装后若再出现任何新记录，其完整调用栈即为下一条线索。
+3. **Release 现场哨兵继续保留。** `HostNestingSentinel` 在 Release 中继续开启；安装后若再出现任何新记录，其完整调用栈即为下一条线索。（11-29 更新：已在 3.0.41 owner 主机真实 key 窗口日常使用中完成现场验证，见下节。）
+
+---
+
+## 现场结论（11-29，3.0.41）
+
+3.0.41 在 owner 主机连续日常使用约 9 小时、切换会话 99 次（多数时候后台有 1–4 个对话在跑），`HostNestingSentinel`（`host-nesting`）、`AttributeGraph` `Cycle detected`、SwiftUI `reentrantly` 与 `TextDisplayAudit` fault 全部为 `0`，未再出现回复空白，视为修复。
+
+后续修改时间线、文字视图、嵌入式 SwiftUI 宿主、`NSTextView` 子类或窗口布局前，先读 [render-path-invariants.md](render-path-invariants.md)。
