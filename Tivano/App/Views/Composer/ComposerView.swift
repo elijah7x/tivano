@@ -267,6 +267,10 @@ struct ComposerView: View {
             historyIndex = nil
             if attachmentNotice != nil { attachmentNotice = nil }
         }
+        // A Local control draftAppend hands this chat's composer the keyboard.
+        .onReceive(NotificationCenter.default.publisher(for: .composerFocusRequest)) { note in
+            if takesFocusOnAppear, (note.object as? UUID) == runtime.threadID { controller.focus() }
+        }
         // The column shown again takes the keyboard back, as it did when it first appeared;
         // one going behind another drops its list.
         .modifier(ColumnVisibilityReaction(visibility: columnVisibility) { shown in

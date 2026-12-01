@@ -272,7 +272,6 @@ enum CLIUpdates {
         if let native = claudeNativeChannel(provider, original: original, resolved: resolved, probe: probe) { return native }
         if let native = codexNativeChannel(provider, original: original, resolved: resolved, environment: environment, probe: probe) { return native }
         if let native = piNativeChannel(provider, original: original, resolved: resolved, probe: probe) { return native }
-        if let native = cursorNativeChannel(provider, original: original, resolved: resolved, probe: probe) { return native }
         if let native = grokNativeChannel(provider, original: original, resolved: resolved, environment: environment, probe: probe) { return native }
         if let native = devinNativeChannel(provider, original: original, resolved: resolved, environment: environment, probe: probe) { return native }
         if let native = antigravityNativeChannel(provider, original: original, resolved: resolved, probe: probe) { return native }
@@ -343,7 +342,9 @@ enum CLIUpdates {
                 return version.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if provider == .grok, let release = grokReleaseChannel(environment: environment, probe: probe) {
-                return try await textVersion(URL(string: "https://storage.googleapis.com/grok-build-public-artifacts/cli/\(release)")!, probe: probe)
+                // 1.x reads cli/stable itself; the unified CLI reads cli/unified/latest (unified/install.sh).
+                let feed = release == "unified" ? "unified/latest" : release
+                return try await textVersion(URL(string: "https://storage.googleapis.com/grok-build-public-artifacts/cli/\(feed)")!, probe: probe)
             }
             if provider == .devin {
                 let json = try feedJSON(try await probe.fetch(URL(string: "https://static.devin.ai/cli/current/manifest.json")!))
@@ -549,39 +550,41 @@ enum CLIUpdates {
         return .selfUpdate(executable: launcher, arguments: ["update", "--self"], environment: [:])
     }
 
-    /// Official installer layout and updater: https://cursor.com/install
-    /// https://docs.cursor.com/en/cli/installation
-    private static func cursorNativeChannel(_ provider: ProviderKind, original: String, resolved: String, probe: CLIProbe) -> CLIInstallChannel? {
-        guard provider == .cursor else { return nil }
-        let versions = probe.standardize(probe.home() + "/.local/share/cursor-agent/versions")
-        let relative = Array(components(resolved).dropFirst(components(versions).count))
-        guard isWithin(resolved, versions), relative.count == 2, relative[1] == "cursor-agent",
-              versionToken(exact: relative[0]) != nil else { return nil }
-        // A pinned version path would still read the old executable after the updater swaps the launcher.
-        let launchers = ["cursor-agent", "agent"].map { probe.standardize(probe.home() + "/.local/bin/" + $0) }
-        guard launchers.contains(original), probe.isExecutable(original) else { return nil }
-        return .selfUpdate(executable: original, arguments: ["update"], environment: [:])
-    }
-
     /// The internal updater always swaps GROK_HOME/bin, not an arbitrary executable location.
-    /// Both launcher names are installed by https://x.ai/cli/install.sh
+    /// 1.x (https://x.ai/cli/install.sh) links bin/grok and bin/agent to downloads/grok-<version>-<platform>.
+    /// The unified 2.x CLI (https://x.ai/cli/unified/install.sh) links bin/agent-host to
+    /// downloads/agent-host-<version>-<platform>, bin/grok and bin/agent to agent-host, and the
+    /// same names into ~/.local/bin; `grok update --channel unified` from 1.x links bin/grok and
+    /// bin/agent to bin/agent-host the same way. Either may be found through ~/.local/bin.
     /// https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-update/src/auto_update.rs
     private static func grokNativeChannel(_ provider: ProviderKind, original: String, resolved: String, environment: [String: String], probe: CLIProbe) -> CLIInstallChannel? {
-        guard provider == .grok, grokReleaseChannel(environment: environment, probe: probe) != nil else { return nil }
+        guard provider == .grok, let release = grokReleaseChannel(environment: environment, probe: probe) else { return nil }
         let root = probe.standardize(probe.home() + "/.grok")
         guard environment["GROK_HOME"].map({ $0.isEmpty || same(probe.standardize($0), root) }) ?? true,
               environment["GROK_BIN_DIR"].map({ $0.isEmpty || same(probe.standardize($0), root + "/bin") }) ?? true else { return nil }
+        let names = ["grok", "agent", "agent-host"]
+        let launchers = names.map { root + "/bin/" + $0 } + names.map { probe.standardize(probe.home() + "/.local/bin/" + $0) }
         let launcher = original
-        guard [root + "/bin/grok", root + "/bin/agent"].contains(where: { same(launcher, $0) }), probe.isExecutable(launcher),
+        guard launchers.contains(where: { same(launcher, $0) }), probe.isExecutable(launcher),
               isWithin(resolved, root + "/downloads"),
               same((resolved as NSString).deletingLastPathComponent, root + "/downloads"),
-              (resolved as NSString).lastPathComponent.hasPrefix("grok-"),
+              (resolved as NSString).lastPathComponent.hasPrefix(release == "unified" ? "agent-host-" : "grok-"),
               same(probe.standardize(probe.resolve(URL(fileURLWithPath: launcher)).path), resolved) else { return nil }
         return .selfUpdate(executable: launcher, arguments: ["update"], environment: [:])
     }
 
-    /// Accept only the simple installer-written [cli] metadata. Complex TOML, enterprise
-    /// policy and alpha selection need the CLI's own resolver; never silently treat them as stable.
+    /// The unified CLI's channel table exactly as its installer writes it (whitespace aside).
+    private static let grokUnifiedChannelTable = [
+        #"binary="agent-host""#,
+        #"sources=[{url="https://x.ai/cli/unified",auth="anonymous"},{url="https://storage.googleapis.com/grok-build-public-artifacts/cli/unified",auth="anonymous"}]"#,
+    ]
+
+    /// Accept only the simple `[cli]` metadata from the installers or a CLI channel switch: `stable`
+    /// for 1.x, and `unified` for 2.x either with the curl installer's `[cli.channels.unified]` table
+    /// or as the channel alone from `grok update --channel unified` from 1.x (CLI-default sources);
+    /// a unified table under any other channel means neither wrote the file. Complex TOML, enterprise
+    /// policy, alpha selection and a rollback `build = "legacy"` need the CLI's own resolver; never
+    /// silently treat them as either.
     private static func grokReleaseChannel(environment: [String: String], probe: CLIProbe) -> String? {
         let root = probe.standardize(probe.home() + "/.grok")
         for path in [root + "/managed_config.toml", root + "/requirements.toml", "/etc/grok/managed_config.toml", "/etc/grok/requirements.toml"] {
@@ -590,17 +593,28 @@ enum CLIUpdates {
         guard let data = probe.readFile(root + "/config.toml"), let text = String(data: data, encoding: .utf8) else { return nil }
         var inCLI = false
         var seenCLI = false
+        var inChannelTable = false
         var installer: String?
         var channel: String?
+        var channelTable: String?
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
             if line.hasPrefix("[") {
                 inCLI = line == "[cli]"
+                inChannelTable = line == "[cli.channels.unified]"
                 if inCLI {
                     guard !seenCLI else { return nil }
                     seenCLI = true
+                } else if inChannelTable {
+                    guard channelTable == nil else { return nil }
+                    channelTable = ""
                 } else if line.contains("cli") { return nil }
+                continue
+            }
+            if inChannelTable {
+                // Its lines up to the next header, whitespace dropped, compared whole below.
+                channelTable? += line.filter { !$0.isWhitespace }
                 continue
             }
             if !inCLI {
@@ -614,14 +628,24 @@ enum CLIUpdates {
                 guard installer == nil, pieces[1] == "\"internal\"" else { return nil }
                 installer = "internal"
             case "channel":
-                guard channel == nil, pieces[1] == "\"stable\"" else { return nil }
-                channel = "stable"
+                guard channel == nil, ["\"stable\"", "\"unified\""].contains(pieces[1]) else { return nil }
+                channel = String(pieces[1].dropFirst().dropLast())
             default:
                 // Do not partially parse multiline or inline TOML values.
                 guard ["true", "false"].contains(pieces[1]) else { return nil }
             }
         }
-        return installer == "internal" ? (channel ?? "stable") : nil
+        guard installer == "internal" else { return nil }
+        // The curl installer writes `unified` with its table, while `grok update --channel unified`
+        // from 1.x writes the channel alone (CLI-default sources); a unified table under any other
+        // channel means neither wrote the file.
+        switch (channel ?? "stable", channelTable.map { $0.replacingOccurrences(of: ",]", with: "]") }) {
+        case ("stable", nil): return "stable"
+        case ("unified", let table?) where [grokUnifiedChannelTable.joined(), grokUnifiedChannelTable.reversed().joined()].contains(table):
+            return "unified"
+        case ("unified", nil): return "unified"
+        default: return nil
+        }
     }
 
     /// The installer writes a per-version distribution marker. Only public curl-bash uses
@@ -773,31 +797,9 @@ enum CLIUpdates {
         return value
     }
 
-    private static let cursorDownloadVersionRegex = try! NSRegularExpression(
-        pattern: #"https://downloads\.cursor\.com/lab/([0-9]+\.[0-9]+\.[0-9]+-[0-9a-fA-F]+)/"#
-    )
-
-    /// The install script pins its download URL to a date and commit hash.
-    /// https://cursor.com/install
-    private static func cursorVersion(probe: CLIProbe) async throws -> String {
-        let data = try await probe.fetch(URL(string: "https://cursor.com/install")!)
-        guard let script = String(data: data, encoding: .utf8) else {
-            throw ShellError(String(localized: "The release feed's version could not be read."))
-        }
-        let matches = cursorDownloadVersionRegex.matches(in: script, range: NSRange(script.startIndex..., in: script))
-        let versions = Set(matches.compactMap { match -> String? in
-            guard let range = Range(match.range(at: 1), in: script) else { return nil }
-            return String(script[range])
-        })
-        guard versions.count == 1, let version = versions.first, versionToken(exact: version) != nil else {
-            throw ShellError(String(localized: "The release feed's version could not be read."))
-        }
-        return version
-    }
-
     /// Version feeds do not grant update ownership. Claude's `stable` channel matches the npm
     /// `stable` dist-tag and https://downloads.claude.ai/claude-code-releases/stable.
-    /// Cursor uses its installer; Antigravity uses https://github.com/google-antigravity/antigravity-cli/releases.
+    /// Antigravity uses https://github.com/google-antigravity/antigravity-cli/releases.
     /// Native Codex and Pi feeds are selected by their self-update channels above. App-bundled dsh
     /// is handled before channel dispatch; only non-app dsh installs use the npm feed here.
     private static func unmanagedVersion(_ provider: ProviderKind, environment: [String: String], probe: CLIProbe) async throws -> String? {
@@ -812,7 +814,6 @@ enum CLIUpdates {
             return try await registryVersion("@openai/codex", tag: "latest", probe: probe)
         case .copilot: return try await registryVersion("@github/copilot", tag: "latest", probe: probe)
         case .opencode: return try await registryVersion("@opencode/cli", tag: "latest", probe: probe)
-        case .cursor: return try await cursorVersion(probe: probe)
         case .antigravity: return try await githubReleaseVersion("google-antigravity/antigravity-cli", probe: probe)
         case .pi: return try await registryVersion("@earendil-works/pi-coding-agent", tag: "latest", probe: probe)
         case .omp, .zcode: return nil

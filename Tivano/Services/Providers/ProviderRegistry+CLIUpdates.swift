@@ -821,8 +821,7 @@ extension ProviderRegistry {
         let home = cliProbe.standardize(cliProbe.home())
         let dataHome = CLIInstallEnvironment.current["XDG_DATA_HOME"].flatMap { $0.isEmpty ? nil : cliProbe.standardize($0) } ?? home + "/.local/share"
         for (name, root, launchers) in [
-            ("cursor", home + "/.local/share/cursor-agent", [home + "/.local/bin/cursor-agent", home + "/.local/bin/agent"]),
-            ("grok", home + "/.grok", [home + "/.grok/bin/grok"]),
+            ("grok", home + "/.grok", [home + "/.grok/bin/grok", home + "/.local/bin/grok", home + "/.local/bin/agent-host"]),
             ("devin", dataHome + "/devin/cli", [home + "/.local/bin/devin"]),
         ] {
             if path.hasPrefix(root + "/") || launchers.contains(path) { return name + ":" + root }

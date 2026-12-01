@@ -177,7 +177,7 @@ def mutate_cap_flag(flag, label):
         fail(f'{label}: missing .antigravity case in {REL_ACP_CAP}')
     new_prop = re.sub(
         rf'(?m)(^[^\n]*\b{re.escape(flag)}\s*:[^\n]*)\.antigravity\b',
-        r'\1.cursor',
+        r'\1.devin',
         prop,
         count=1,
     )

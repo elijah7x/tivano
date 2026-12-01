@@ -30573,41 +30573,6 @@
         }
       }
     },
-    "Cursor account" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Compte Cursor"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cursor アカウント"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cursor 계정"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cursor 账号"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cursor 帳號"
-          }
-        }
-      }
-    },
     "Custom" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -41989,41 +41954,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已贈送 %@"
-          }
-        }
-      }
-    },
-    "Grok plan or API key" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Forfait Grok ou clé API"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grok プランまたは API キー"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grok 플랜 또는 API 키"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grok 套餐或 API 密钥"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grok 方案或 API 金鑰"
           }
         }
       }
@@ -57318,37 +57248,37 @@
         }
       }
     },
-    "Off. Only the agent command is available." : {
+    "Off. Only the agent command and drafts from local apps are available." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Désactivé. Seule la commande agent est disponible."
+            "value" : "Désactivé. Seuls la commande agent et les brouillons provenant d’apps locales sont disponibles."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オフ。agent コマンドのみ利用できます。"
+            "value" : "オフ。agent コマンドとローカルアプリからの下書きのみ利用できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "끔. agent 명령만 사용할 수 있습니다."
+            "value" : "끔. agent 명령과 로컬 앱의 초안만 사용할 수 있습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已关闭。仅 agent 命令可用。"
+            "value" : "已关闭。仅可使用 agent 命令和本机 App 添加的草稿。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已關閉。僅 agent 命令可用。"
+            "value" : "已關閉。僅可使用 agent 命令與本機 App 加入的草稿。"
           }
         }
       }
@@ -90183,6 +90113,41 @@
         }
       }
     },
+    "This request had %d rounds of sub-agents in a row with no file changes, and the lead had been told so already." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette requête a eu %d séries consécutives de sous-agents sans aucune modification de fichier, et l’agent principal en a déjà été informé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このリクエストではファイル変更のないサブエージェントのラウンドが %d 回連続し、リードにはすでに通知されています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 요청에서는 파일 변경 없이 하위 에이전트 %d라운드가 연속으로 진행되었으며, 리드에게도 이미 전달되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此次请求已连续 %d 轮子代理未产生文件改动，主代理也已被告知。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此請求已連續 %d 輪子代理未產生檔案變更，且主代理已收到通知。"
+          }
+        }
+      }
+    },
     "This request has used all %d of its rounds of sub-agents, and the lead had been told so already." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -111388,6 +111353,181 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "## 目标\n分析下方我最近 30 天的 Tivano 使用摘要与子代理遥测数据，为我推荐贴合日常工作流的「自适应角色」模型配置。本次仅作只读分析：不要编辑文件、不要提交代码，也不要执行破坏性命令。\n\n## 最近 30 天使用摘要（%1$@）\n%2$@\n\n## 要求\n1. 用我偏好的语言，简明总结 2–4 条观察：涵盖我近期的任务习惯，以及各模型在子代理实测中的完成与续派情况。\n2. 按难易度从轻到重推荐各角色的模型与推理强度（effort）：覆盖合适的内置角色，按需启用角色库中契合的角色；仅在存在明显高频缺口时新增 0–2 个自定义角色（每条提示词简洁且便于主代理路由，不超过 200 字符）。\n3. 只使用「Ready providers & models on this Mac」中列出的 provider 与 model ID（推荐跟随主代理时将 provider 设为 null；使用默认值时将 model 或 effort 设为 null），且仅选用该模型支持的 effort 档位。\n4. 在回复末尾附上且仅附上一个代码块，以 %3$@chimera-roles 开头、以 %3$@ 结尾，内部为合法 JSON 数组（不要包含注释或尾随逗号）：\n- 内置或角色库角色：{\"builtin\": \"scout\", \"provider\": \"...\", \"model\": \"...\", \"effort\": \"...\", \"reason\": \"...\"}\n- 自定义角色：{\"name\": \"...\", \"prompt\": \"...\", \"provider\": \"...\", \"model\": \"...\", \"effort\": \"...\", \"reason\": \"...\"}\n\n## 禁止事项\n不要编辑文件、不要执行破坏性命令，也不要编造上方未列出的 provider 或 model ID。"
+          }
+        }
+      }
+    },
+    "Grok, Cursor or X plan, or API key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forfait Grok, Cursor ou X, ou clé API"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok、Cursor、X のプラン、または API キー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok, Cursor, X 플랜 또는 API 키"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok、Cursor 或 X 套餐，或 API 密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok、Cursor 或 X 方案，或 API 金鑰"
+          }
+        }
+      }
+    },
+    "This version of %@ does not accept images. Update %@ to send images." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version de %@ n’accepte pas les images. Mettez à jour %@ pour envoyer des images."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンの %@ は画像に対応していません。画像を送信するには %@ をアップデートしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 버전의 %@에서는 이미지를 지원하지 않습니다. 이미지를 전송하려면 %@ 버전을 업데이트하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 %@ 不支持图片。请更新 %@ 后再发送图片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 %@ 不支援圖片。請更新 %@ 後再傳送圖片。"
+          }
+        }
+      }
+    },
+    "Cursor CLI is now part of Grok Build. This chat continues in Grok Build from the messages above." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI fait désormais partie de Grok Build. Cette discussion se poursuit dans Grok Build à partir des messages ci-dessus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI は Grok Build に統合されました。このチャットは上のメッセージを引き継いで Grok Build で続行します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI가 Grok Build에 통합되었습니다. 이 대화는 위의 메시지를 이어받아 Grok Build에서 계속됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI 现已并入 Grok Build。此对话会基于上面的消息在 Grok Build 中继续。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI 現已併入 Grok Build。此對話會基於上方的訊息在 Grok Build 中繼續。"
+          }
+        }
+      }
+    },
+    "Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI fait désormais partie de Grok Build. Si vous l’utilisiez, exécutez `cursor-agent update --channel grok` dans Terminal."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI は Grok Build に統合されました。これまで使用していた場合は、ターミナルで `cursor-agent update --channel grok` を実行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI가 Grok Build에 통합되었습니다. 기존에 사용 중이었다면 터미널에서 `cursor-agent update --channel grok` 명령을 실행하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI 现已并入 Grok Build。如果你此前在使用它，请在终端中运行 `cursor-agent update --channel grok`。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cursor CLI 現已併入 Grok Build。如果你先前有使用它，請在終端機中執行 `cursor-agent update --channel grok`。"
+          }
+        }
+      }
+    },
+    "Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build and sign in with `grok login`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok Build n’est pas installé. Cursor CLI fait désormais partie de Grok Build : exécutez `cursor-agent update --channel grok` pour basculer, ou installez Grok Build et connectez-vous avec `grok login`."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok Build がインストールされていません。Cursor CLI は Grok Build に統合されました。`cursor-agent update --channel grok` を実行して切り替えるか、Grok Build をインストールして `grok login` でサインインしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok Build가 설치되어 있지 않습니다. Cursor CLI가 Grok Build에 통합되었습니다. `cursor-agent update --channel grok` 명령을 실행해 전환하거나, Grok Build를 설치한 뒤 `grok login` 명령어로 로그인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未安装 Grok Build。Cursor CLI 现已并入 Grok Build：请运行 `cursor-agent update --channel grok` 切换，或安装 Grok Build 后用 `grok login` 登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未安裝 Grok Build。Cursor CLI 現已併入 Grok Build：請執行 `cursor-agent update --channel grok` 切換，或安裝 Grok Build 後使用 `grok login` 登入。"
           }
         }
       }

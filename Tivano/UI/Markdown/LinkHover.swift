@@ -47,6 +47,9 @@ struct LinkHoverModifier: ViewModifier {
                     // A head mention is clickable but keeps the arrow, like the rest of the controls.
                     let nextOverText = !overLink && view.isOverText(at: point) && view.headMention(at: point) == nil
                     if nextOverText != overText { overText = nextOverText }
+                    // This I-beam is ours, so `CursorReclaimer` leaves it up even when the pointer
+                    // came straight from an AppKit field in the same event.
+                    if nextOverText { CursorClaims.claimText() }
                     if !targets.isEmpty,
                        let (name, url, rect) = view.headMentionRect(at: point),
                        let target = targets[name], target.url == url,

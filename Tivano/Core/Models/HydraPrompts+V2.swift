@@ -60,10 +60,21 @@ extension HydraPrompts {
     }
 
     /// In front of a report message: team state and whether another round is available.
-    static func v2ReportNote(team: String?, merge: String? = nil, canDelegate: Bool) -> String {
-        let more = canDelegate
-            ? "If the reports open up the next stage of the work, or a head failed, or a piece of the user's request is still undone, send heads out again for exactly that, with the same ```hydra block at the end of your reply; to rework the own part of a head of this request, prefer an entry with \"continue\": \"<head name>\" and the instruction in \"prompt\", which continues in its own session and copy."
-            : "Send out no more heads for this request; whatever is left, do yourself."
+    static func v2ReportNote(team: String?, merge: String? = nil, canDelegate: Bool, remainingRounds: Int? = nil, stalledByIdleRounds: Bool = false, nearIdleStall: Bool = false) -> String {
+        var more: String
+        if canDelegate {
+            more = "If the reports open up the next stage of the work, or a head failed, or a piece of the user's request is still undone, send heads out again for exactly that, with the same ```hydra block at the end of your reply; to rework the own part of a head of this request, prefer an entry with \"continue\": \"<head name>\" and the instruction in \"prompt\", which continues in its own session and copy."
+            if let remaining = remainingRounds, remaining > 0, remaining <= HydraDelegationBudget.lowRemainingWarningThreshold {
+                more += " (\(remaining == 1 ? "1 round of heads remains" : "\(remaining) rounds of heads remain") for this request; plan to wrap up.)"
+            }
+            if nearIdleStall {
+                more += " (The last \(HydraDelegationBudget.maxIdleRounds - 1) rounds produced no file changes; one more round without file changes or lead edits/builds will close delegation for this request.)"
+            }
+        } else if stalledByIdleRounds {
+            more = "Send out no more heads for this request: the last \(HydraDelegationBudget.maxIdleRounds) rounds produced no file changes, so whatever is left, do yourself."
+        } else {
+            more = "Send out no more heads for this request; whatever is left, do yourself."
+        }
         return "[Hydra] Your heads reported back below." + (team.map { " " + $0 } ?? "") + (merge.map { " " + $0 } ?? "") + " " + more + "\n\n---\n\n"
     }
 
@@ -117,14 +128,41 @@ extension HydraPrompts {
     }
 
     /// What a finished head gets when the lead sends it back (`"continue"`).
-    static func v2ContinuePrompt(delegation: HydraDelegation, packet: HydraHandoffPacket, workplace: Workplace? = nil) -> String {
-        let workplaceRule: String
+    static func v2ContinuePrompt(
+        delegation: HydraDelegation,
+        packet: HydraHandoffPacket,
+        workplace: Workplace? = nil,
+        freshCopy: Bool = false,
+        checkout: String? = nil,
+        filesBase: String? = nil
+    ) -> String {
+        var sections: [String] = []
         switch workplace {
-        case .ownCopy, nil:
-            workplaceRule = "You keep your own copy and files."
+        case .ownCopy(let path):
+            if freshCopy {
+                var rule = workplaceRules(.ownCopy(path: path))
+                if let checkout, let filesBase {
+                    rule += "\n\nPaths in your file list and the team split are relative to \(filesBase). Your copy at \(path) corresponds to \(checkout): resolve each listed path against \(filesBase), then use its path relative to \(checkout) inside your copy. Change files only inside your copy."
+                }
+                sections.append(rule)
+            } else {
+                sections.append("You keep your own copy and files.")
+            }
+        case nil:
+            sections.append("You keep your own copy and files.")
         case .shared:
-            workplaceRule = workplace.map(workplaceRules) ?? ""
+            if let rule = workplace.map(workplaceRules), !rule.isEmpty {
+                sections.append(rule)
+            }
         }
+        if delegation.filesGiven {
+            if delegation.files.isEmpty {
+                sections.append("You change no files: read, investigate and report what you found.")
+            } else {
+                sections.append("You now own and may change only these files: \(delegation.files.joined(separator: ", ")). Stop and report under Unfinished before changing any other file.")
+            }
+        }
+        let workplaceRule = sections.joined(separator: "\n\n")
         return """
         The lead sends you back to your part:
         \(delegation.prompt)
@@ -203,7 +241,7 @@ extension HydraPrompts {
         if reports.contains(where: { $0.landing?.landed == true }) {
             closing.append("The changes listed above are in your checkout already; nothing needs applying.")
         }
-        if reports.contains(where: { $0.copyPath == nil && $0.status == .completed }) {
+        if reports.contains(where: { $0.copyPath == nil && !$0.readOnly && $0.status == .completed }) {
             closing.append("The heads worked in your checkout, so their changes are there already.")
         }
         if reports.contains(where: { !($0.landing?.conflicts.isEmpty ?? true) }) {

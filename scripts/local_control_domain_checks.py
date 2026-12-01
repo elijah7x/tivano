@@ -99,6 +99,7 @@ def main():
     output.mkdir(parents=True, mode=0o700)
     model = "Tivano/App/AppModel.swift"
     service = "Tivano/App/Control/AppControlService.swift"
+    draft = "Tivano/App/Control/AppControlService+Draft.swift"
     runtime = "Tivano/App/Runtime/ThreadRuntime.swift"
     settings = "Tivano/App/AppSettings.swift"
     hydra = "Tivano/App/AppModel+Hydra.swift"
@@ -151,6 +152,11 @@ def main():
             "    func requireOrdinaryThread(", "    func requireAvailableProvider(", "    private func resolveContinuation(",
             "    static func supportsExactContinuation(", "    private func providerSummaries(", "    private func listThreads(",
             "    private func threadSummary(", "    private func settingsSnapshot(", "    private func applySetting("]),
+        "DRAFT_PRODUCTION": "\n".join(declaration(draft, marker) for marker in [
+            "    nonisolated static func validatedDraftText(",
+            "    nonisolated static func joinedDraftText(",
+            "    nonisolated static func validatedDraftAttachments(",
+        ]),
         "RUNTIME_PRODUCTION": "\n".join(declaration(runtime, marker) for marker in [
             "    func reserveExternalSubmission(", "    func submitExternal(", "    private func validateExternalRuntime(",
             "    private func validateExternalSubmission(", "    private func failExternalBeforeTurn(", "    private static func controlFailure(",
@@ -218,7 +224,33 @@ def main():
     # restore admission if the handoff fails.
     assert updater.index("flushForQuit(silently: silent)") < updater.index("try process.run()")
     assert "restoreAfterFailedShutdown()" in updater
-    (output / "structural-results.json").write_text(json.dumps({"scope": "source-structure assertions only; behavioral cases are in domain-results.json", "checked": ["external delivery reuses startTurn", "no external session-start fallback", "no UI ensureModel await for external submission", "beginThreadTurn and thread persistence precede session.send", "reservation and submission recheck share runtime admission guards", "runtime failures delegate to production ControlFailureClassifier", "shutdown suspension precedes flush and restores on failure", "updater uses flush before installer and restores on failure"]}, indent=2) + "\n")
+    handle = declaration(service, "    func handle(_ request: ControlRequest")
+    assert "guard listening, request.command.worksWithoutLocalControlSwitch || app.settings.isExternalControlEnabled else {" in handle
+    remote_draft_refusal = "if case .draftAppend = request.command { throw ControlFailure(code: .permission) }"
+    assert remote_draft_refusal in handle
+    assert handle.index("case .remote:") < handle.index(remote_draft_refusal) < handle.index("guard !isShuttingDown")
+    perform = declaration(service, "    private func performWrite(")
+    assert "case .draftAppend(let request):" in perform
+    assert "appendDraft(request, app: app)" in perform
+    append = declaration(draft, "    func appendDraft(")
+    room = declaration(draft, "    private func draftRoom(")
+    assert "requireOrdinaryThread(id, app: app, requireReady: false)" in room and "messageEdit == nil" in room
+    # Every check and every image copy precede the one draft assignment, and the target is
+    # checked again after the copies land, so the text never shows without its images.
+    commit = append.index("runtime.draft = draft")
+    for step in ("Self.validatedDraftText(", "Self.validatedDraftAttachments(", "Storage.importSource(", "attachments.count == files.count"):
+        assert step in append and append.index(step) < commit, step
+    assert append.count("draftRoom(id, app: app)") == 2
+    assert append.index("Storage.importSource(") < append.rindex("draftRoom(id, app: app)") < commit
+    # No field-by-field draft writes, no fire-and-forget import, and rejected copies are removed.
+    assert "runtime.draft." not in append and "Storage.attach(" not in append
+    assert "FileManager.default.removeItem(at: attachment.url)" in append
+    for forbidden in ("submit", ".send(", "queueDraftAsFollowUp"):
+        assert forbidden not in append, forbidden
+    # An already-selected chat skips RootView's selection-change handler.
+    reveal = declaration(draft, "    private func revealDraft(")
+    assert "app.appSpace = .session" in reveal and "setStageOpen(false)" in reveal
+    (output / "structural-results.json").write_text(json.dumps({"scope": "source-structure assertions only; behavioral cases are in domain-results.json", "checked": ["external delivery reuses startTurn", "no external session-start fallback", "no UI ensureModel await for external submission", "beginThreadTurn and thread persistence precede session.send", "reservation and submission recheck share runtime admission guards", "runtime failures delegate to production ControlFailureClassifier", "shutdown suspension precedes flush and restores on failure", "updater uses flush before installer and restores on failure", "draftAppend is admitted without the Local control switch and refused from Remote MCP", "draftAppend routes through performWrite to appendDraft", "draftAppend copies every image and rechecks the chat before one draft assignment, and never sends", "draftAppend reveal returns to the session view and closes the voice stage"]}, indent=2) + "\n")
     swift = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     paths = ["Tivano/Core/Models/LocalControl.swift", "Tivano/UI/Theme/ThemeStyle.swift", "Tivano/Core/Support/Coding.swift", "Tivano/Core/Models/ProviderAccount.swift", "Tivano/Core/Models/Chimera.swift", "Tivano/Core/Models/Hydra2.swift", "Tivano/Core/Models/Library.swift", "Tivano/Core/Support/StoragePaths.swift", "Tivano/Services/Control/ControlLedger.swift", "Tivano/App/Runtime/ControlFailureClassifier.swift"]

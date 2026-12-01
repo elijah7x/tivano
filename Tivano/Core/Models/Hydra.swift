@@ -641,23 +641,29 @@ struct HydraReport: Hashable, Sendable {
     var notes: HydraReportNotes?
     /// Whether the head was asked to end its report with the three Hydra 2 notes.
     var expectsNotes = false
+    /// Whether this head was dispatched as read-only (`"files": []`), sharing the checkout without making edits.
+    var readOnly = false
+    /// Whether a writable head working in place actually modified files on disk.
+    var changedInPlace = false
 }
 
 extension HydraReport {
     /// A head that failed or was stopped and provably changed nothing: nothing landed from
-    /// its own copy, or it failed before a tool ran. A head working in place may have left
-    /// edits in the checkout whatever its status, so it never counts as having done nothing.
+    /// its own copy, it was read-only, or it failed before a tool ran. A writable head
+    /// working in place may have left edits in the checkout whatever its status, so it
+    /// never counts as having done nothing.
     var producedNothing: Bool {
-        (status == .failed || status == .stopped) && landing == nil && (copyPath != nil || startupFailure)
+        (status == .failed || status == .stopped) && landing == nil && (copyPath != nil || readOnly || startupFailure)
     }
 }
 
 /// The per-request budgets behind a lead's delegation blocks: how many rounds of heads
 /// have gone out for the user's current request, how many failed rounds have been
-/// refunded, and how many times the lead has been told in a turn of its own that a
-/// block sent no heads out. A turn the user actually sent resets the budgets even while
-/// a job is open; automatic turns (head reports, reviews, refusals, auto-continuations,
-/// background wakes) continue the same request while a job is open and do not.
+/// refunded, how many consecutive rounds finished without file changes or lead progress,
+/// and how many times the lead has been told in a turn of its own that a block sent no
+/// heads out. A turn the user actually sent resets the budgets even while a job is open;
+/// automatic turns (head reports, reviews, refusals, auto-continuations, background
+/// wakes) continue the same request while a job is open and do not.
 struct HydraDelegationBudget {
     /// Rounds of heads gone out for the current request.
     private(set) var rounds = 0
@@ -668,14 +674,26 @@ struct HydraDelegationBudget {
     private(set) var generation = 0
     /// Failed rounds already refunded for the current request.
     private(set) var refunds = 0
+    /// Consecutive non-refunded rounds that finished without file changes and without
+    /// intervening lead edits or builds.
+    private(set) var idleRounds = 0
     /// A dropped block's notice, waiting to ride on the front of the lead's next turn:
     /// past `maxRefusals` no turn of its own is spent on a refusal, and a turn that
     /// ended before its block's heads went out spent none to begin with, but the lead
     /// still hears that its heads never went out. A drop is never quieter than a refusal.
     private(set) var dropNotice: String?
 
+    /// Whether consecutive idle rounds have closed delegation for this request.
+    var stalledByIdleRounds: Bool { idleRounds >= Self.maxIdleRounds }
+
+    /// How many rounds of heads remain for this request; 0 once closed by idle rounds.
+    var remainingRounds: Int { stalledByIdleRounds ? 0 : max(0, HydraPrompts.maxDelegationRounds - rounds) }
+
+    /// Whether one more idle round without lead progress will close delegation.
+    var nearIdleStall: Bool { !stalledByIdleRounds && idleRounds >= Self.maxIdleRounds - 1 }
+
     /// Whether another round of heads may still go out for this request.
-    var canDelegate: Bool { rounds < HydraPrompts.maxDelegationRounds }
+    var canDelegate: Bool { rounds < HydraPrompts.maxDelegationRounds && !stalledByIdleRounds }
 
     /// What a new turn does to the budget: `userAuthored` is true for any turn whose
     /// words the user actually sent (even while a Hydra job is open) and for non-head
@@ -688,6 +706,7 @@ struct HydraDelegationBudget {
         rounds = 0
         refusals = 0
         refunds = 0
+        idleRounds = 0
         generation &+= 1
     }
 
@@ -706,6 +725,30 @@ struct HydraDelegationBudget {
         rounds -= 1
         refunds += 1
         return true
+    }
+
+    /// Cancels a round charge when a batch dispatched zero heads, without consuming a refund slot.
+    @discardableResult
+    mutating func cancelCharge(generation charged: Int) -> Bool {
+        guard charged == generation, rounds > 0 else { return false }
+        rounds -= 1
+        return true
+    }
+
+    /// Records whether a settled round produced file changes, resetting or advancing the
+    /// consecutive idle-round counter for the matching budget generation.
+    mutating func recordRoundOutcome(generation charged: Int, progressed: Bool) {
+        guard charged == generation else { return }
+        if progressed {
+            idleRounds = 0
+        } else {
+            idleRounds += 1
+        }
+    }
+
+    /// Resets the consecutive idle-round counter when the lead edits files or runs builds.
+    mutating func recordLeadProgress() {
+        idleRounds = 0
     }
 
     /// A block sent no heads out. Returns whether the refusal gets a turn of its own;
@@ -741,7 +784,14 @@ struct HydraDelegationBudget {
     /// A round in which every head failed gives its round back, at most this many times
     /// per request, so a provider that stays down cannot keep a lead sending heads
     /// forever (hard ceiling `maxDelegationRounds + maxRefundedRounds`).
-    static let maxRefundedRounds = 2
+    static let maxRefundedRounds = 4
+
+    /// Consecutive non-refunded rounds without file changes (and without intervening
+    /// lead edits or builds) before delegation closes early for this request.
+    static let maxIdleRounds = 3
+
+    /// Warn the lead to plan its wrap-up once this many rounds (or fewer) remain.
+    static let lowRemainingWarningThreshold = 2
 }
 
 /// The words Hydra puts in front of the lead and the heads, per provider.
@@ -786,16 +836,24 @@ enum HydraPrompts {
 
     // MARK: - Tivano-run heads
 
-    /// How many rounds of heads a lead may send out for one request of the user's: a big
-    /// job wants scouts to read, workers to change, a round for what failed or what the
-    /// reports showed missing, and room for a staged build; recent jobs that hit 3 were
-    /// real work, mostly after failed heads. Past the cap the lead finishes by itself, so
-    /// no request chains heads that verify heads without end.
-    static let maxDelegationRounds = 5
+    /// How many rounds of heads a lead may send out for one request of the user's: large
+    /// multi-stage jobs need room for scouts, parallel workers, rework rounds, and staged
+    /// integration while still keeping a hard ceiling (alongside consecutive idle-round
+    /// stall detection) so no request chains heads without end.
+    static let maxDelegationRounds = 20
 
     /// A round whose every head came back with nothing does not count against the request.
     static func refundsRound(_ reports: [HydraReport]) -> Bool {
         !reports.isEmpty && reports.allSatisfy(\.producedNothing)
+    }
+
+    /// Whether a settled round produced concrete file changes (either landed from a copy
+    /// or verified on disk for a writable head working in place).
+    static func roundProgressed(_ reports: [HydraReport]) -> Bool {
+        reports.contains { report in
+            if let landing = report.landing, landing.landed { return true }
+            return report.status == .completed && report.copyPath == nil && !report.readOnly && report.changedInPlace
+        }
     }
 
     /// The current request's heads and any still running, in one line, with earlier
@@ -887,12 +945,15 @@ enum HydraPrompts {
         return "[Hydra] " + parts.joined(separator: " ") + "\n\n---\n\n"
     }
 
-    /// What the lead hears when its delegation block is refused: the request has had its
-    /// rounds of heads, and the rest is the lead's own.
-    static func heldBackMessage(count: Int) -> String {
-        """
+    /// What the lead hears when its delegation block is refused: the request has hit its
+    /// round cap or stalled without file changes, and the rest is the lead's own.
+    static func heldBackMessage(count: Int, stalledByIdleRounds: Bool = false) -> String {
+        let reason = stalledByIdleRounds
+            ? "None of the heads you asked for went out: the last \(HydraDelegationBudget.maxIdleRounds) rounds of heads produced no file changes. Do the rest yourself now, without git status or git diff on the heads' work, and answer the user."
+            : "None of the heads you asked for went out: this request has had all \(maxDelegationRounds) of its rounds of heads already. Do the rest yourself now, without git status or git diff on the heads' work, and answer the user."
+        return """
         Hydra held back \(count == 1 ? "a head" : "\(count) heads").
-        None of the heads you asked for went out: this request has had all \(maxDelegationRounds) of its rounds of heads already. Do the rest yourself now, without git status or git diff on the heads' work, and answer the user.
+        \(reason)
         """
     }
 
@@ -1067,29 +1128,333 @@ enum HydraPrompts {
         return message + " Write the block again at the end of your reply: one fenced block whose info string is hydra, holding a JSON array of objects with a task string and a prompt string. Inside a prompt never open a fenced code block of your own (no three backticks): describe code in words, quote identifiers with single backticks, or indent snippets. This does not count as a round of heads."
     }
 
-    /// A lead has been told never to put a check in a brief, but some do anyway: the
-    /// lines that ask a head to build or verify are taken out before the head sees them.
-    private static let verificationMarkers: [String] = [
-        "xcodebuild", "swift build", "swift test", "swiftlint", "npm test", "npm run build",
-        "npm run test", "yarn build", "yarn test", "pnpm test", "cargo build", "cargo test",
-        "go test", "pytest", "gradle", "eslint", "tsc ", "build succeeded", "run the build",
-        "run the tests", "run the test suite", "build and prove", "prove it builds",
-        "prove it compiles", "check that it builds", "check it still builds",
-        "make sure it builds", "make sure it compiles", "confirm the build",
-        "verify the build", "verify that it builds", "make sure nothing else broke",
-        "run the suite", "build verification",
+    // MARK: - Verification step filter
+
+    private static let codeSignatureTokens: [String] = [
+        " = ", ": [", "-> ", " == ",
     ]
 
-    /// Drops every line of a brief that asks the head to build, test, lint or otherwise
-    /// verify. A prompt with no such line comes back unchanged.
+    private static let englishNegationPattern =
+        #"\b(?:do\s+not|don't|dont|never|without|skip|avoid|refrain|neither|nor|instead\s+of|no\s+need|not\s+run|not\s+to\s+run|must\s+not|should\s+not|shouldn't|cannot|can't)\b"#
+
+    private static let chineseNegationTokens: [String] = [
+        "不要", "禁止", "切勿", "请勿", "不用", "无需", "无须", "不必", "不得",
+        "不运行", "不执行", "不跑", "别跑", "别运行", "别执行", "不做", "勿运行", "勿执行",
+    ]
+
+    private static let englishCompoundEditPattern =
+        #"(?:(?:\band\b(?:\s+then)?|\bthen\b)\s+|(?:;|&&)\s*(?:then\s+)?)(?:also\s+)?\b(?:edit|update|modify|change|replace|add|remove|delete|write|fix|document|inspect|compare|extract|search|grep|read|parse|collect|list|summarize|report\s+(?:available|which|what|how|whether|the\s+(?:available|configured|listed|discovered|schemes|targets|flags|options|paths|settings|output)))\b"#
+
+    private static let chineseCompoundEditPattern =
+        #"(?:(?:并|然后|再)[，,\s]*|[;；]\s*)(?:修改|编辑|更新|写入|替换|新增|添加|删除|修复|排查|对比|提取|解析|读取|统计|列出|汇总|(?:汇报|报告)(?:哪些|可用|当前|配置|列表|路径|字段))"#
+
+    private static let listOrStepPrefixPattern =
+        #"^(?:-\s+\[[ x]\]\s+|[-*•·]\s+|\d+[.)]\s+|\d+、\s*|[（(]\d+[）)]\s*|step\s+\d+(?:\s*[:：.\-—]\s*|\s+)|(?:步骤\s*\d+|第\s*\d+\s*步)\s*[:：.\-—、]?\s*)"#
+
+    private static let inlineMultiStepPattern =
+        #"\S[\s;；,，。]+(?:\d+[.)]\s+|\d+、|\(\d+\)\s+\S|step\s+\d+\s*[:：]|步骤\s*\d+\s*[:：])"#
+
+    private static let transitionalPrefixPattern =
+        #"^(?:(?:finally|lastly|then|afterwards?|next|also|once\s+(?:done|finished|complete|completed)|when\s+(?:done|finished)|before\s+(?:reporting|finishing)|after\s+(?:editing|that|changes|making\s+(?:the\s+)?(?:edits|changes)))(?:\s*[,:]\s*|\s+)|(?:修改完成后|编辑完成后|完成后|修改后|改动后|改完后|汇报前|最后|最终|然后|接着)[，,：:\s]*)"#
+
+    private static let imperativeVerbPattern =
+        #"^(?:(?:please,?\s+)?(?:run|execute|invoke|perform)\s+|(?:请\s*)?(?:运行一下|运行一遍|执行一下|执行一遍|跑一下|跑一遍|运行|执行|跑)\s*)"#
+
+    private static let execRunnerPatterns: [String] = [
+        #"^(?:npx|bunx|pnpx)\s+"#,
+        #"^(?:uv\s+run|poetry\s+run|bundle\s+exec)\s+"#,
+        #"^(?:python3|python)\s+(?:-m\s+)?"#,
+        #"^(?:sh|bash)\s+"#,
+        #"^\./"#,
+    ]
+
+    private static let multiWordCLICommandPattern =
+        ##"^(?:swift\s+(?:build|test)|npm\s+(?:test|run\s+(?:build|test|lint))|(?:yarn|pnpm)\s+(?:run\s+)?(?:build|test|lint)|cargo\s+(?:build|test|check)|go\s+(?:build|test))(?=$|[\s.,;:!?)\]'"`，。；！？）】&|])"##
+
+    private static let singleWordCLIToolPattern =
+        ##"^(?:xcodebuild|swiftlint|pytest|gradlew?|eslint|tsc|verify\.py)(?=$|[\s.,;:!?)\]'"`，。；！？）】&|])"##
+
+    private static let singleWordCLIToolWithArgPatterns: [String] = [
+        #"^xcodebuild\s+(?:-[a-z0-9]|(?:build|test|clean|analyze|archive|build-for-testing|test-without-building)(?=$|[\s.,;)])|[a-z_][a-z0-9_]*=)"#,
+        #"^swiftlint\s+(?:-[a-z0-9]|(?:lint|analyze|autocorrect)(?=$|[\s.,;)]))"#,
+        #"^pytest\s+(?:-[a-z0-9]|[^\s]*[/\\][^\s]*|[^\s]*\.py(?=$|[\s.,;)])|\.(?=$|[\s/]))"#,
+        #"^gradlew?\s+(?:-[a-z0-9]|:[a-z0-9:_-]+|(?:build|test|check|clean|assemble|lint|verify)[a-z0-9_-]*(?=$|[\s.,;)]))"#,
+        #"^eslint\s+(?:-[a-z0-9]|[^\s]*[/\\][^\s]*|[^\s]*\.(?:[cm]?[jt]sx?|mjs|cjs)(?=$|[\s.,;)])|\.(?=$|[\s/]))"#,
+        #"^tsc\s+-[a-z0-9]"#,
+        #"^verify\.py\s+-[a-z0-9]"#,
+    ]
+
+    private static let inspectionCLIFlagPattern =
+        #"(?:^|\s)(?:-list|-showbuildsettings|-showdestinations|-showsdks|-version|--version|-h|--help|--list|--list-tests|--listtests|--collect-only|--dry-run|--print-config)(?=$|[\s.,;:!?)\]'"`，。；！？）】])|^gradlew?\s+(?:tasks|projects|properties|dependencies|help)(?=$|[\s.,;:!?)\]'"`，。；！？）】])"#
+
+    private static let snippetIntroducerPattern =
+        #"[:：]\s*$"#
+
+    private static let snippetIntroducerKeywordPattern =
+        #"(?:\b(?:add|write|insert|append|include|put|replace|update|keep|document|example|examples|snippet|snippets|block|lines?|text|content|markdown|readme|contributing|changelog|following|below)\b|(?:新增|添加|写入|加入|附上|插入|替换|更新|补充|文档|示例|代码|内容|文本|片段|如下|以下))"#
+
+    private static let pureCheckObjectPattern =
+        ##"^(?:(?:(?:the|a)\s+(?:full\s+)?build|the\s+(?:full\s+)?test\s+suite|the\s+suite|the\s+tests|the\s+unit\s+tests|unit\s+tests|all\s+tests|tests|build\s+verification)(?=$|[\s.,;:!?)\]'"`，。；！？）】])|(?:全部|所有|完整|本地)?(?:单元测试|单测|测试|编译检查|构建)(?=$|[\s.,;:!?)\]'"`，。；！？）】]|(?:以|来)?(?:确认|验证|确保|检查)))"##
+
+    private static let pureBuildVerificationPhrasePattern =
+        #"^(?:(?:please,?\s+)?(?:build\s+and\s+prove|prove\s+it\s+(?:builds|compiles)|check\s+(?:that\s+it\s+(?:builds|compiles)|it\s+(?:still\s+)?(?:builds|compiles))|make\s+sure\s+(?:it\s+(?:builds|compiles)|the\s+build\s+(?:succeeds|passes|works|is\s+green)|nothing\s+else\s+broke)|confirm\s+(?:the\s+build|(?:that\s+)?it\s+(?:builds|compiles))|verify\s+(?:the\s+build|(?:that\s+)?it\s+(?:builds|compiles)|that\s+the\s+build\s+(?:succeeds|passes|works|is\s+green))|ensure\s+(?:(?:that\s+)?it\s+(?:builds|compiles)|the\s+build\s+(?:succeeds|passes|works|is\s+green))|build\s+verification)\b|(?:请\s*)?(?:确保|确认|验证|保证)(?:编译|构建)通过)"#
+
+    private static let declarativeContinuationPattern =
+        #"^(?:[:：]|(?:is|was|are|were|fails?|failed|failing|broke|broken|breaks?|currently|now|reports?|returns?|outputs?|exits?|shows?|throws?|errors?|crashes?|hangs?|needs?|requires?|uses?|does|doesn't|did|has|had|can|will|should|must|may|might)\b|(?:失败|报错|挂了|崩溃|崩了|出错|异常|问题|错误|目前|现在|已经|会|需要|用于|用来|包含|负责|定义))"#
+
+    /// Drops standalone lines of a brief that ask the head to build, test, lint or otherwise
+    /// verify, while preserving task instructions, negations, compound edit/investigation steps,
+    /// quoted/indented snippets, and single-line briefs. A prompt with no removable line comes
+    /// back unchanged.
     static func withoutVerificationSteps(_ prompt: String) -> String {
-        let kept = prompt.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
-            let lowered = line.lowercased()
-            return !verificationMarkers.contains { lowered.contains($0) }
+        let lines = prompt.split(separator: "\n", omittingEmptySubsequences: false)
+        let nonBlankCount = lines.reduce(into: 0) { count, line in
+            if !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                count += 1
+            }
         }
-        if kept.count == prompt.split(separator: "\n", omittingEmptySubsequences: false).count { return prompt }
+        guard nonBlankCount > 1 else { return prompt }
+
+        var kept: [Substring] = []
+        kept.reserveCapacity(lines.count)
+        var inFencedBlock = false
+        var snippetBaseIndent: Int?
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                inFencedBlock.toggle()
+                kept.append(line)
+                continue
+            }
+            if inFencedBlock {
+                kept.append(line)
+                continue
+            }
+            if trimmed.isEmpty {
+                kept.append(line)
+                continue
+            }
+            let indent = leadingIndentWidth(line)
+            if let base = snippetBaseIndent {
+                if indent > base {
+                    kept.append(line)
+                    continue
+                }
+                snippetBaseIndent = nil
+            }
+            if isStandaloneVerificationStep(line) {
+                continue
+            }
+            kept.append(line)
+            if isSnippetIntroducer(trimmed) {
+                snippetBaseIndent = indent
+            }
+        }
+        guard kept.count < lines.count else { return prompt }
+
+        let remainingNonBlankCount = kept.reduce(into: 0) { count, line in
+            if !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                count += 1
+            }
+        }
+        guard remainingNonBlankCount > 0 else { return prompt }
+
         return kept.joined(separator: "\n")
             + "\nMake the assigned edits and report; the lead handles all validation."
+    }
+
+    /// Returns true only when `rawLine` is a standalone verification/build/test step that
+    /// should be stripped from a head's brief.
+    static func isStandaloneVerificationStep(_ rawLine: Substring) -> Bool {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 200 else { return false }
+        if trimmed.hasPrefix(">") { return false }
+
+        if codeSignatureTokens.contains(where: { trimmed.contains($0) }) {
+            return false
+        }
+
+        let normalized = trimmed
+            .lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+
+        if leadingIndentWidth(rawLine) >= 4,
+           normalized.range(of: listOrStepPrefixPattern, options: .regularExpression) == nil {
+            return false
+        }
+
+        if normalized.range(of: englishNegationPattern, options: .regularExpression) != nil {
+            return false
+        }
+        if chineseNegationTokens.contains(where: { normalized.contains($0) }) {
+            return false
+        }
+        if normalized.range(of: englishCompoundEditPattern, options: .regularExpression) != nil
+            || normalized.range(of: chineseCompoundEditPattern, options: .regularExpression) != nil {
+            return false
+        }
+
+        let withoutListPrefix = stripListOrStepPrefixes(from: normalized)
+        guard !withoutListPrefix.isEmpty else { return false }
+
+        if withoutListPrefix.range(of: inlineMultiStepPattern, options: .regularExpression) != nil {
+            return false
+        }
+
+        let clause = stripTransitionalPrefixes(from: withoutListPrefix)
+        guard !clause.isEmpty else { return false }
+
+        if matchesImperativeVerification(clause) { return true }
+        if matchesDirectCLICommand(clause) { return true }
+        if clause.range(of: pureBuildVerificationPhrasePattern, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    private static func stripListOrStepPrefixes(from text: String) -> String {
+        var current = text
+        for _ in 0..<2 {
+            guard let range = current.range(of: listOrStepPrefixPattern, options: .regularExpression) else {
+                break
+            }
+            current = String(current[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return current
+    }
+
+    private static func stripTransitionalPrefixes(from text: String) -> String {
+        var current = text
+        for _ in 0..<2 {
+            guard let range = current.range(of: transitionalPrefixPattern, options: .regularExpression) else {
+                break
+            }
+            current = String(current[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return current
+    }
+
+    private static func stripRunners(from text: String) -> (remainder: String, hadExecRunner: Bool) {
+        var current = text
+        var hadExecRunner = false
+        for _ in 0..<4 {
+            var matched = false
+            for pattern in execRunnerPatterns {
+                if let range = current.range(of: pattern, options: .regularExpression) {
+                    current = String(current[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    hadExecRunner = true
+                    matched = true
+                    break
+                }
+            }
+            if !matched, current.hasPrefix("scripts/") {
+                current = String(current.dropFirst("scripts/".count))
+                matched = true
+            }
+            if !matched { break }
+        }
+        return (current, hadExecRunner)
+    }
+
+    private static func leadingIndentWidth(_ rawLine: Substring) -> Int {
+        var width = 0
+        for ch in rawLine {
+            if ch == " " {
+                width += 1
+            } else if ch == "\t" {
+                width += 4
+            } else {
+                break
+            }
+        }
+        return width
+    }
+
+    private static func isSnippetIntroducer(_ trimmedLine: String) -> Bool {
+        let lowered = trimmedLine.lowercased()
+        guard lowered.range(of: snippetIntroducerPattern, options: .regularExpression) != nil else {
+            return false
+        }
+        return lowered.range(of: snippetIntroducerKeywordPattern, options: .regularExpression) != nil
+    }
+
+    private static func matchesImperativeVerification(_ clause: String) -> Bool {
+        guard let verbRange = clause.range(of: imperativeVerbPattern, options: .regularExpression) else {
+            return false
+        }
+        var target = String(clause[verbRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = target.first, "`\"'“‘「".contains(first) {
+            target = String(target.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !target.isEmpty else { return false }
+
+        if target.range(of: pureCheckObjectPattern, options: .regularExpression) != nil {
+            return true
+        }
+        let (afterRunners, _) = stripRunners(from: target)
+        if afterRunners.range(of: inspectionCLIFlagPattern, options: .regularExpression) != nil {
+            return false
+        }
+        return afterRunners.range(of: multiWordCLICommandPattern, options: .regularExpression) != nil
+            || afterRunners.range(of: singleWordCLIToolPattern, options: .regularExpression) != nil
+    }
+
+    private static func matchesDirectCLICommand(_ clause: String) -> Bool {
+        let trimmedEnding = trimTrailingSentencePunctuation(clause)
+        if trimmedEnding.hasPrefix("`") {
+            let afterOpen = trimmedEnding.dropFirst()
+            guard let closeIndex = afterOpen.firstIndex(of: "`") else { return false }
+            let inner = String(afterOpen[..<closeIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let trailing = String(afterOpen[afterOpen.index(after: closeIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !inner.isEmpty else { return false }
+            if trailing.isEmpty {
+                return matchesCLICommandText(inner, allowBareSingleWord: true)
+            }
+            if hasDeclarativeContinuation(trailing) { return false }
+            return matchesCLICommandText(inner, allowBareSingleWord: false)
+        }
+        return matchesCLICommandText(clause, allowBareSingleWord: false)
+    }
+
+    private static func matchesCLICommandText(_ text: String, allowBareSingleWord: Bool) -> Bool {
+        let (afterRunners, hadExecRunner) = stripRunners(from: text)
+        guard !afterRunners.isEmpty else { return false }
+        if afterRunners.range(of: inspectionCLIFlagPattern, options: .regularExpression) != nil {
+            return false
+        }
+
+        if let match = afterRunners.range(of: multiWordCLICommandPattern, options: .regularExpression) {
+            let trailing = String(afterRunners[match.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return trailing.isEmpty || !hasDeclarativeContinuation(trailing)
+        }
+
+        if allowBareSingleWord || hadExecRunner {
+            if let match = afterRunners.range(of: singleWordCLIToolPattern, options: .regularExpression) {
+                let trailing = String(afterRunners[match.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return trailing.isEmpty || !hasDeclarativeContinuation(trailing)
+            }
+        }
+
+        for pattern in singleWordCLIToolWithArgPatterns {
+            if afterRunners.range(of: pattern, options: .regularExpression) != nil {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func hasDeclarativeContinuation(_ text: String) -> Bool {
+        text.range(of: declarativeContinuationPattern, options: .regularExpression) != nil
+    }
+
+    private static func trimTrailingSentencePunctuation(_ text: String) -> String {
+        var result = text
+        while let last = result.last, ".。!！".contains(last) {
+            result.removeLast()
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// One line on where a head's work went, for its section of the report. Nothing for

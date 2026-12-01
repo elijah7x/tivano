@@ -11,7 +11,7 @@ Tivano 编排的外部 agent CLI 一旦重写或破坏性变更，会直接伤�
 ## 观察清单
 
 - **P0（每轮深查）**：Codex CLI、Claude Code、OpenCode、pi、omp、ACP 协议
-- **P1（每轮快查 releases/changelog）**：Cursor CLI、Grok Build、Kimi Code、Copilot CLI、Devin CLI、Antigravity CLI、Command Code、DeepSeek Harness（dsh）、MiniMax Code（mcode）、ZCode（zcode.cjs，随桌面 app 分发）
+- **P1（每轮快查 releases/changelog）**：Grok Build（2.x 统一 CLI，已合并原 Cursor CLI）、Kimi Code、Copilot CLI、Devin CLI、Antigravity CLI、Command Code、DeepSeek Harness（dsh）、MiniMax Code（mcode）、ZCode（zcode.cjs，随桌面 app 分发）
 - **P2（低频扫公告）**：Z.ai Coding Plan 端点与限额、DeepSeek API 公告、Meta、models.dev
 
 清单以 `Provider.swift` 的 `ProviderKind` 实测为准。
@@ -26,7 +26,7 @@ Tivano 编排的外部 agent CLI 一旦重写或破坏性变更，会直接伤�
 | pi | earendil-works/pi（原 badlogic/pi-mono）+ npm `@earendil-works/pi-coding-agent`（旧 `@mariozechner/pi` 停滞勿用） |
 | omp | can1357/oh-my-pi（omp.sh）；不经 npm；跟踪 omp² 重写 |
 | ACP | agentclientprotocol/agent-client-protocol（原 zed-industries）；v1 稳定 + v2 alpha 双线 |
-| Grok Build | 已开源 github.com/xai-org/grok-build（镜像同步滞后，源码 diff 渠道时常不可用，以 x.ai/changelog/build 为主） |
+| Grok Build | 2.x 闭源（合并原 Grok CLI 与 Cursor CLI）：公开仓库 github.com/xai-org/grok-build 仅停留在 1.x，`https://x.ai/changelog/build` 拦截自动抓取（Cloudflare 403）；巡检盯 `https://docs.grok.com/build/whats-new`、2.x 版本流 `https://x.ai/cli/unified/latest`（GCS 备选 `https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/latest`）及旧 1.x 版本流 `https://storage.googleapis.com/grok-build-public-artifacts/cli/stable` |
 | DeepSeek Harness（dsh） | github.com/deepseek-ai/deepseek-harness + npm `@deepseek-ai/dsh` + deepseek.com/en/harness + api-docs.deepseek.com（news / updates）；npm `latest` 标 rc、GitHub releases 偶滞后于 npm `next` |
 | MiniMax Code（mcode） | agent.minimax.io/docs/changelog.md + npm `@minimax-ai/code`（安装脚本与 npm 双分发；`~/.minimax-code/bin`） |
 | ZCode | zcode.z.ai 官网 + zcode.z.ai/cn/changelog（桌面 app 版本流，最新版面上可见）；CLI 无独立分发——是 app 内 `ZCode.app/Contents/Resources/glm/zcode.cjs`；npm `zcode` 为无关占位包，勿用 |
@@ -41,7 +41,7 @@ Tivano 编排的外部 agent CLI 一旦重写或破坏性变更，会直接伤�
 - `--version` 输出解析（正则 `数字.数字[.数字]`）。
 - `ProviderRegistry.fallbackExecutables` 的 PATH / 常见安装位发现。
 - `Provider.loginCommand` 与 auth/status 输出文本及格式。已知格式约定：Codex `login status` 的登录判定需兼容 0.164.0 起 API-key 路径的 `API key configured - {key}` 文案（旧为 `Logged in using an API key`）；OpenCode `auth list` 已表格化，Tivano 兼容 legacy `●` 行与 V2 三列表行，长期更稳做法是读 `~/.local/share/opencode/auth.json`。
-- CLI 参数 / 子命令、ACP 会话与协议方法（Tivano 经 ACP 驱动 cursor-agent、opencode、grok、devin、agy、kimi、dsh、mcode）。
+- CLI 参数 / 子命令、ACP 会话与协议方法（Tivano 经 ACP 驱动 opencode、grok、devin、agy、kimi、dsh、mcode）。
 - **ZCode（脆弱私有路径）**：可执行发现指向 app 内 `ZCode.app/Contents/Resources/glm/zcode.cjs`（/Applications 与 ~/Applications）——桌面 app 更新若重组 Resources 即断，版本流里盯这条；无 `zcode login`，认证复用 `.zai` 的 GLM Coding Plan key（key 变更联动刷新 zcode 状态）；模型目录按区域（z.ai / open.bigmodel.cn）走 Coding Plan 端点；subagent 展示依赖其输出结构（dev-2.1.18 起）。Z.ai 端点与限额面由 P2 覆盖。
 - **Antigravity（已完成 `agy acp` 迁移，per-session MCP 观察项已关闭）**：对话已迁至 `agy acp`（需 `agy` 1.5.0+），Tivano 已连接的 MCP 服务器经 ACP `session/new` 传入（HTTP 经 `mcp-remote`），不再受限于全局 `~/.gemini/config/mcp_config.json`。模型列表、计划限额与一次性独立审查仍使用 `agy models`、`agy -p /usage` / `/credits` 与 headless stream-json，巡检需继续盯住这些子命令及 `agy acp` 协议变更。
 - config 路径（如 `~/.grok/auth.json`、`~/.commandcode/auth.json`、`~/.minimax/config.yaml`、`DSH_HOME`）。
@@ -69,3 +69,5 @@ Tivano 编排的外部 agent CLI 一旦重写或破坏性变更，会直接伤�
 - 2026-10-16 建立；原文件曾随 tivano.dev 工作区丢失（未跟踪文件），2026-10-23 自创建会话历史还原并入库，同时更新：OpenCode 单一 provider（Zen/Go 已合并）、报告改落 `private-artifacts/upstream/`、Grok Build 开源渠道、新增 dsh 与 MiniMax Code 观察项、报告增加「上轮未关闭行动项复核」一节。
 - 2026-10-28 新增 ZCode 观察项（Tivano 新增 `.zcode` provider，agentCLI 组、共享 `.zai` key、无独立 CLI 分发）；同时补齐 dsh 与 MiniMax 的 npm/GitHub 渠道名（挂起两轮清账），Grok 渠道注记改为「镜像滞后以 x.ai changelog 为主」。
 - 2026-11-23 Antigravity 对话迁至 `agy acp`（需 1.5.0+），将 `agy` 加入 ACP 驱动列表，关闭 `agy acp` 迁移机会项及 per-session MCP 观察项（MCP 已通过 ACP 传入）。
+- 2026-12-01 Cursor CLI 并入 Grok Build 2.x，Tivano 移除独立 Cursor provider（存储值 `cursor` 现按 `grok` 读取），P1 观察项合并为单一 Grok Build 项，并纳入 2.x unified 渠道巡检（unified 安装脚本、`agent-host-*` 布局、`[cli.channels.unified]`、`cli/unified/latest`）。
+- 2026-12-01 本机实测 Grok CLI 1.x → 2.x 切换与未登录握手：`1.0.92` 经 `grok update` 升至 `1.0.97`，再执行 `grok update --channel unified` 切至 `grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]`（`1.0.97` 的 `grok update --help` 未列出 `--channel` 但实际接受，且拒绝与 `--check` 同传）；该切换仅在 `~/.grok/config.toml` 的 `[cli]` 下写入 `channel = "unified"`（无安装脚本写的 `[cli.channels.unified]` 表），另记录 `~/.grok/channel-switch.json`（`{previous_target, binary: "agent-host", cause: "chosen", channel: "unified"}`）与 `~/.grok/agent-host-version.json`，并将 `~/.grok/bin/grok`、`~/.grok/bin/agent` 链向 `agent-host` -> `../downloads/agent-host-2.0.6-macos-aarch64`（Tivano 现同时识别该切换布局与安装脚本布局的更新）；2.x 不复用 1.x 登录态——切换后 `~/.grok/auth.json` 仍有有效 1.x 记录时，`grok whoami --format json` 报 `status: "unauthenticated"` / `isAuthenticated: false`、`grok models` 输出 `You are not authenticated.`，须重新 `grok login`，Tivano 现对 2.x 仅读 `grok whoami --format json`、`~/.grok/auth.json` 仅用于 1.x；`2.0.6` ACP `initialize` 返回 `promptCapabilities.image: true`、`loadSession: true`、`sessionCapabilities` `list`/`resume`/`close`、`authMethods` `[{id: "grok.com", name: "Cursor", description: "Sign in with Cursor"}]`，未登录时 `_meta.modelState` 仅列 `default`（名称 `"Auto"`，`acceptsUnlistedModelIds: true`），`session/new` 与 `session/load` 均答 `-32000 "Authentication required"`（`data: "no auth method id provided"`），Tivano 不对 Grok 调用 `authenticate`，改为提示在「设置 › 服务商配置」中登录；同日 `grok login` 后实测（2.x 登录写入 `~/.grok/auth.json` 的 `cursor::session` 条目）：`grok whoami --format json` 返回 `status: "authenticated"`、`isAuthenticated: true`，账号在 `userInfo.email`（另含 `userId`、`firstName`、`lastName`、`createdAt`），纯文本为 `✓ Logged in as <email>`，Tivano 从 `userInfo.email` 取账号名；`session/new` 返回 `models`（49 个，`currentModelId` `grok-4.7`，每个模型 `_meta.reasoningEfforts` 含 `value`/`default`，`_meta.modelOptions` 含 `fast` 布尔项）与 `configOptions`（`model`、`reasoning_effort`、`fast`），以及 `modes`（Agent / Plan / Ask），Tivano 现有解析均覆盖；2.x 对未知会话的 `session/load` 与 1.0.92 相同，答 `-32603 "Path not found."`、`data.code` `FS_NOT_FOUND`，会话丢失后自动重开同样适用；首个 `session/new` 会拉起 Grok 后台服务（stderr 提示 `still waiting for Grok's background service to start`）。

@@ -1441,6 +1441,128 @@ private func runRehearseCopyImpl(_ currentStage: inout String) throws {
     DiskWriter.shared.waitForQueuedWrites()
 }
 
+/// Chats of the retired Cursor CLI (stored provider "cursor") read back as Grok Build chats that
+/// cannot resume Cursor's session or models; Grok Build's own chats keep theirs.
+func runRetiredProviders() throws {
+    try require(ProviderKind(storedValue: "cursor") == .grok, "stored cursor should read as grok")
+    try require(ProviderKind(storedValue: "opencodeGo") == .opencode, "stored opencodeGo should read as opencode")
+    try require(ProviderKind(storedValue: "grok") == .grok, "stored grok should stay grok")
+    try require(ProviderKind(storedValue: "no-such-provider") == nil, "an unknown stored provider must not decode")
+    try require(ProviderKind(rawValue: "cursor") == nil, "cursor must not be a live provider")
+    let decodedKinds = try JSONDecoder.storage.decode([ProviderKind].self, from: Data(#"["cursor","grok"]"#.utf8))
+    try require(decodedKinds == [.grok, .grok], "decoded providers should map cursor to grok, got \(decodedKinds)")
+
+    /// The thread as an older Tivano stored it: `provider` (and a staged switch's origin) raw.
+    func stored(_ thread: ChatThread, provider: String, origin: String? = nil) throws -> ChatThread {
+        guard var object = try JSONSerialization.jsonObject(with: JSONEncoder.storage.encode(thread)) as? [String: Any] else {
+            throw CheckError(message: "thread did not encode as a JSON object")
+        }
+        try require(object["provider"] as? String == thread.provider.rawValue, "encoded thread lacks its provider")
+        object["provider"] = provider
+        if let origin {
+            guard var switchOrigin = object["pendingProviderSwitch"] as? [String: Any] else {
+                throw CheckError(message: "encoded thread lacks pendingProviderSwitch")
+            }
+            switchOrigin["provider"] = origin
+            object["pendingProviderSwitch"] = switchOrigin
+        }
+        return try JSONDecoder.storage.decode(ChatThread.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    var cursorChat = ChatThread(projectID: nil, provider: .grok, model: "gpt-5", effort: "high", runtimeMode: .supervised, fastMode: true)
+    cursorChat.title = "Cursor chat"
+    cursorChat.hasStartedTurn = true
+    cursorChat.providerSessionID = "cursor-session-1"
+    cursorChat.providerResumeAt = "cursor-turn-9"
+    cursorChat.providerForkPending = true
+    let migrated = try stored(cursorChat, provider: "cursor")
+    try require(migrated.id == cursorChat.id && migrated.title == "Cursor chat" && migrated.hasStartedTurn, "cursor chat lost its identity")
+    try require(migrated.provider == .grok, "cursor chat should read as grok, got \(migrated.provider)")
+    try require(migrated.model == nil && migrated.effort == nil && !migrated.fastMode, "cursor chat kept Cursor's model choice")
+    try require(migrated.providerSessionID == nil && migrated.providerResumeAt == nil && !migrated.providerForkPending,
+                "cursor chat kept Cursor's session")
+    try require(migrated.cursorChatHandoffPending, "a started cursor chat should hand its history to Grok Build")
+    let resaved = try JSONDecoder.storage.decode(ChatThread.self, from: JSONEncoder.storage.encode(migrated))
+    try require(resaved.provider == .grok && resaved.cursorChatHandoffPending && resaved.model == nil,
+                "the pending handoff did not survive a save")
+
+    var unstarted = cursorChat
+    unstarted.hasStartedTurn = false
+    let fresh = try stored(unstarted, provider: "cursor")
+    try require(fresh.provider == .grok && fresh.model == nil && !fresh.cursorChatHandoffPending, "an unstarted cursor chat needs no handoff")
+
+    var grokChat = ChatThread(projectID: nil, provider: .grok, model: "grok-4", effort: "high", runtimeMode: .supervised, fastMode: true)
+    grokChat.hasStartedTurn = true
+    grokChat.providerSessionID = "grok-session-1"
+    let kept = try stored(grokChat, provider: "grok")
+    try require(kept.model == "grok-4" && kept.effort == "high" && kept.fastMode, "a grok chat lost its model choice")
+    try require(kept.providerSessionID == "grok-session-1" && !kept.cursorChatHandoffPending, "a grok chat lost its session")
+
+    var switching = ChatThread(projectID: nil, provider: .claude, model: "claude-opus-4-6", effort: "medium", runtimeMode: .supervised)
+    switching.hasStartedTurn = true
+    switching.pendingProviderSwitch = ProviderSwitchOrigin(
+        provider: .grok, model: "gpt-5", effort: "high", fastMode: true, dshMode: nil,
+        runtimeMode: switching.runtimeMode, interactionMode: switching.interactionMode,
+        chimeraHydraSnapshot: nil, chimeraEnabled: false, hydraEnabled: switching.hydraEnabled,
+        hydraEnabledIsExplicit: switching.hydraEnabledIsExplicit, hydraPairID: nil, temporaryHydraPair: nil,
+        providerSessionID: "cursor-session-4", providerResumeAt: "cursor-turn-2", providerForkPending: true)
+    let undo = try stored(switching, provider: "claude", origin: "cursor")
+    try require(undo.provider == .claude && undo.model == "claude-opus-4-6" && !undo.cursorChatHandoffPending,
+                "a chat switching away from Cursor changed its target")
+    guard let origin = undo.pendingProviderSwitch else { throw CheckError(message: "staged switch from cursor was dropped") }
+    try require(origin.provider == .grok && origin.model == nil && origin.effort == nil && !origin.fastMode,
+                "staged switch kept Cursor's model choice")
+    try require(origin.providerSessionID == nil && origin.providerResumeAt == nil && !origin.providerForkPending,
+                "staged switch kept Cursor's session")
+
+    // A whole library as an older Tivano left it: one active and one archived Cursor chat.
+    let root = Storage.root
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    var library = makeSmallLibrary()
+    for index in [0, 3] {
+        library.threads[index].provider = .grok
+        library.threads[index].model = "gpt-5"
+        library.threads[index].fastMode = true
+        library.threads[index].providerSessionID = "cursor-session-\(index)"
+    }
+    let retiredIDs = [library.threads[0].id, library.threads[3].id]
+    try require(LibraryPartitionStore.shared.writeSynchronously(library, root: root), "seed write failed")
+    var rewritten = 0
+    for url in [LibraryPartitionStore.hotURL(for: root), LibraryPartitionStore.coldURL(for: root)] {
+        guard var file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
+              var threads = file["threads"] as? [[String: Any]] else {
+            throw CheckError(message: "\(url.lastPathComponent) has no threads array")
+        }
+        for index in threads.indices where retiredIDs.map(\.uuidString).contains(threads[index]["id"] as? String ?? "") {
+            threads[index]["provider"] = "cursor"
+            rewritten += 1
+        }
+        file["threads"] = threads
+        try JSONSerialization.data(withJSONObject: file).write(to: url, options: .atomic)
+    }
+    try require(rewritten == 2, "expected to store 2 chats as cursor, stored \(rewritten)")
+    LibraryPartitionStore.shared.resetCachedState(for: root)
+    guard case .loaded(let loaded) = Storage.loadLibraryRecovering() else {
+        throw CheckError(message: "a library with Cursor chats did not load cleanly")
+    }
+    try require(loaded.threads.count == 6, "library lost chats: \(loaded.threads.count)")
+    for id in retiredIDs {
+        guard let thread = loaded.threads.first(where: { $0.id == id }) else {
+            throw CheckError(message: "Cursor chat \(id) missing after load")
+        }
+        try require(thread.provider == .grok && thread.model == nil && !thread.fastMode && thread.providerSessionID == nil
+                    && thread.cursorChatHandoffPending, "Cursor chat \(id) did not become a pending Grok Build handoff")
+    }
+    try require(loaded.threads.filter { !retiredIDs.contains($0.id) }.allSatisfy {
+        $0.provider == .claude && $0.model == "claude-opus-4-6" && !$0.cursorChatHandoffPending
+    }, "other chats changed while loading Cursor chats")
+    try require(LibraryPartitionStore.shared.writeSynchronously(loaded, root: root), "rewrite after load failed")
+    let hot = try inspectHot(at: root)
+    try require(hot.threads.first(where: { $0.id == retiredIDs[0] }).map { $0.provider == .grok && $0.cursorChatHandoffPending } == true,
+                "the rewritten library did not keep the Grok Build handoff")
+    print("retired_providers: ok")
+}
+
 @main
 struct LibrarySplitHarness {
     static func main() async {
@@ -1465,6 +1587,8 @@ struct LibrarySplitHarness {
                 try runCorruption()
             case "review_findings":
                 try runReviewFindings()
+            case "retired_providers":
+                try runRetiredProviders()
             case "rehearse_copy":
                 try runRehearseCopy()
             case "negative":
@@ -1921,7 +2045,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             return 0
 
-        for scenario in ("benchmark", "moves", "downgrade", "attachments", "corruption", "review_findings"):
+        for scenario in ("benchmark", "moves", "downgrade", "attachments", "corruption", "review_findings", "retired_providers"):
             run_dir = tmp_root / f"run-{scenario}"
             result = subprocess.run(
                 [str(binary), scenario, "--control-replay", str(run_dir)],

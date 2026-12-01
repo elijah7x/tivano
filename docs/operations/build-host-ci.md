@@ -231,3 +231,61 @@ or the lock is not held (with `timeout + 600` seconds kept as a backstop). A
 busy executor does not mark records stale. `poll`/`run` exit 1 for a new
 verification failure or setup error; the JSON result is the release gate's source
 of truth.
+
+## Verification runner (`scripts/verify.py`) and release gate
+
+- Before merging into `dev`, run `python3 scripts/verify.py` in the integration
+  worktree. It selects the fast checks touched by the change and builds only
+  when app inputs changed; slow and GUI checks run on the build host (`--slow`
+  or `--all` locally when the change targets them). Any `FAIL`, `TIMEOUT`, or
+  missing prerequisite blocks the merge.
+- `--base` auto-detection: `scripts/verify.py` automatically chooses `preview`
+  when `HEAD` carries unmerged preview commits, and `dev` otherwise.
+- Shared DerivedData cache: local worktrees reuse a lock-guarded shared
+  `<artifact-root>/private-artifacts/verify-derived.noindex`, falling back to
+  worktree-local `build.noindex/verify-derived` when the lock is busy or when
+  `tivano.ci.owned=true`.
+- Local throttling: local non-GUI builds and checks run under mild utility QoS
+  with `nice 10` and reserve 2 CPU cores. Pass `--full-speed`, set
+  `TIVANO_VERIFY_FULL_SPEED=1`, or set `git config tivano.verify.fullSpeed true`
+  to run unthrottled. (Build-host CI runs at normal scheduling priority.)
+- Long runs and reruns: run long checks in the background with an output file so
+  results survive the session, and wait on build-host CI with
+  `python3 scripts/ci_gate.py check --wait` rather than sleep loops. After
+  fast-forwarding `dev`, run `python3 scripts/ci_gate.py kick` to trigger the
+  build host immediately. Rerun a flaky build-host check alone with
+  `python3 scripts/ci_gate.py rerun <rev> --only <check>`; the record keeps the
+  `reruns` history so recurring flakes get fixed rather than retried forever.
+- Release gate: `scripts/ship.sh` refuses to release a `dev` commit without a
+  passing build-host record (including `reused_from` passes for
+  version/changelog-only diffs). `TIVANO_SKIP_CI_GATE=1` overrides this gate
+  only on an explicit owner instruction for that specific release.
+
+## Dispatched coding tasks on the build host
+
+- The build host handles heavy builds and dispatched tasks; the owner host is
+  the only machine that reviews, merges, packages, or releases (`dev` lives
+  there). SSH aliases, repository roots, and worktree roots come from local task
+  configuration and are never hardcoded in public documentation.
+- Remotes and base: the build host fetches and never pushes. Configure `origin`
+  for GitHub and `owner` for the owner host's repository root. Before every
+  task, run `git fetch origin --prune && git fetch owner`, then branch from the
+  named base (default `owner/dev`; `origin/main` only when told). If the base is
+  behind `origin/main`'s tree, report it instead of guessing.
+- Branching and rework: use one worktree per task under
+  `<worktrees-dir>/<slug>` on `build/<slug>`. Commit the result there (one
+  commit, plain message); the owner host fetches its configured build-host
+  remote and squashes the task into `dev`. A rework request ("打回") continues
+  on the same task branch with a new commit; never rebase or force-reset a
+  branch the owner host has already fetched.
+- Execution boundaries: the build host may build, run, and debug its own Dev
+  build (and isolated capture instances used for validation) within task
+  authorization; it never runs `scripts/package_local.sh`, `scripts/ship.sh`,
+  pushes, or touches GitHub beyond fetch. On Thor (the owner's independent build
+  host), quitting, launching, and relaunching task-related app instances for
+  builds or validation is preauthorized without re-asking; this exception does
+  not extend to apps on the owner host.
+- Handoff: end each task with a short report covering base commit, branch, what
+  changed, build result (with the first errors verbatim if any), and anything
+  left unverified. Decisions that should outlive a task belong in `AGENTS.md` or
+  `docs/` on the owner host, never only in one machine's agent memory.

@@ -19,7 +19,6 @@ enum ProviderGroup: String, CaseIterable, Identifiable, Sendable {
 enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case codex
     case claude
-    case cursor
     case opencode
     case grok
     case deepseek
@@ -36,10 +35,19 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case minimaxCode
     case zcode
 
-    /// A raw value read from storage; the retired `opencodeGo` means `opencode`.
+    /// A raw value read from storage. The retired `opencodeGo` means `opencode`, and the
+    /// retired `cursor` means `grok`: the Cursor CLI became part of Grok Build 2.x
+    /// (https://docs.grok.com/build/whats-new), so Cursor chats, pins and settings carry on there.
     init?(storedValue raw: String) {
-        self.init(rawValue: raw == "opencodeGo" ? "opencode" : raw)
+        self.init(rawValue: Self.retiredRawValues[raw] ?? raw)
     }
+
+    /// Stored raw values of providers merged into another one, and the provider each now is.
+    static let retiredRawValues = ["opencodeGo": "opencode", Self.retiredCursorRawValue: "grok"]
+
+    /// The Cursor CLI's stored raw value. A chat stored under it has a Cursor session and
+    /// model ids Grok Build cannot open (see `ChatThread.cursorChatHandoffPending`).
+    static let retiredCursorRawValue = "cursor"
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -59,7 +67,6 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: "Codex"
         case .claude: "Claude"
-        case .cursor: "Cursor"
         case .opencode: "OpenCode"
         case .grok: "Grok"
         case .deepseek: "DeepSeek"
@@ -83,7 +90,6 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: "Codex CLI"
         case .claude: "Claude Code"
-        case .cursor: "Cursor CLI"
         case .opencode: "OpenCode CLI"
         case .grok: "Grok Build"
         case .deepseek: "Tivano Code"
@@ -106,7 +112,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var group: ProviderGroup {
         switch self {
         case .deepseek, .meta, .zai: .tivanoCode
-        case .codex, .claude, .cursor, .opencode, .grok, .devin, .antigravity, .copilot, .commandcode, .pi, .kimi, .omp, .dsh, .minimaxCode, .zcode: .agentCLI
+        case .codex, .claude, .opencode, .grok, .devin, .antigravity, .copilot, .commandcode, .pi, .kimi, .omp, .dsh, .minimaxCode, .zcode: .agentCLI
         }
     }
 
@@ -115,9 +121,8 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: "ChatGPT plan or API key"
         case .claude: "Claude plan or API key"
-        case .cursor: "Cursor account"
         case .opencode: "Set up in OpenCode"
-        case .grok: "Grok plan or API key"
+        case .grok: "Grok, Cursor or X plan, or API key"
         case .deepseek: "API key"
         case .meta: "API key"
         case .zai: "GLM Coding Plan"
@@ -141,7 +146,6 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: "codex"
         case .claude: "claude"
-        case .cursor: "cursor-agent"
         case .opencode: "opencode"
         case .grok: "grok"
         case .deepseek: ""
@@ -172,7 +176,6 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: "codex login"
         case .claude: "claude auth login"
-        case .cursor: "cursor-agent login"
         case .opencode: "opencode auth login"
         case .grok: "grok login"
         case .deepseek: "DEEPSEEK_API_KEY=sk-..."
@@ -195,9 +198,8 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: URL(string: "https://developers.openai.com/codex/cli")!
         case .claude: URL(string: "https://claude.com/product/claude-code")!
-        case .cursor: URL(string: "https://cursor.com/cli")!
         case .opencode: URL(string: "https://opencode.ai")!
-        case .grok: URL(string: "https://x.ai/cli")!
+        case .grok: URL(string: "https://docs.grok.com/build/whats-new")!
         case .deepseek: URL(string: "https://platform.deepseek.com/api_keys")!
         case .meta: URL(string: "https://dev.meta.ai/")!
         case .zai: ZaiRegion.current.keyPageURL
@@ -221,7 +223,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     /// Driven over the Agent Client Protocol by `ACPSession` with the catalog its sessions
     /// report. Antigravity also runs on `ACPSession` but keeps the `agy models` catalog.
-    var usesACP: Bool { self == .cursor || self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode }
+    var usesACP: Bool { self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode }
 
     /// Providers with an API key field in Settings: the API-key providers, which need one,
     /// and Command Code, whose CLI takes a Studio key through `COMMAND_CODE_API_KEY` as an
@@ -273,8 +275,10 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Whether the provider's session accepts image attachments.
-    var supportsImages: Bool { self != .grok && self != .dsh && self != .minimaxCode && self != .zcode }
+    /// Whether the provider's session accepts image attachments. Grok Build takes them when its
+    /// ACP `initialize` advertises them (1.0.92 and 2.x do); an older build refuses them before
+    /// the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
+    var supportsImages: Bool { self != .dsh && self != .minimaxCode && self != .zcode }
 
     func supports(_ mode: RuntimeMode) -> Bool {
         switch self {

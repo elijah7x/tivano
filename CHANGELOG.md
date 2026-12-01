@@ -8,6 +8,50 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ## [Unreleased]
 
+## [3.1.9] - 2026-12-02
+
+### English
+
+### New features
+
+- Following the vendor merge of Grok CLI and Cursor CLI into Grok Build 2.x, Tivano replaces its separate Cursor provider with Grok (Grok Build) as the single entry: existing Cursor chats, pinned models (shown once if pinned under both), saved effort and Fast mode settings per pinned model, default provider, and sub-agent combo and Adaptive roles picks carry over to Grok. On its next message, an existing Cursor chat starts a new Grok Build session on Grok Build’s default model with the earlier messages passed as context and shows a notice. When Grok Build is not installed, Settings › Provider management › Grok and the chat error explain how to switch with `cursor-agent update --channel grok`, or how to install Grok Build and sign in with `grok login`; a signed-out Grok CLI 1.x, which cannot use a Cursor account, shows the same hint next to “Not signed in” there. If you used Cursor in Tivano while Grok was turned off, Grok is turned back on once so your Cursor chats and picks stay available.
+- Added Grok Build 2.x support: Tivano finds Grok Build in `~/.grok/bin` and `~/.local/bin` even when not on `PATH`, detects and installs CLI updates from the 2.x unified channel—including a CLI switched from 1.x with `grok update --channel unified`—while keeping 1.x on its stable channel, and sends image attachments to Grok Build (a build that does not accept images gets a message asking to update it). Settings › Provider management › Grok now reads “Grok, Cursor or X plan, or API key”, links to `https://docs.grok.com/build/whats-new`, and on 2.x shows the sign-in Grok Build itself reports; Grok Build 2.x does not reuse a 1.x sign-in, so after `grok update --channel unified`, sign in again with `grok login`.
+- Local apps such as Markode can now add text and screenshots to the current chat’s draft so you can review and send them yourself, even when Local control in Settings › Connections is off. Tivano never sends a draft for you.
+
+### Bug fixes
+
+- A Grok chat whose saved session Grok Build no longer has now starts a new session with a notice instead of failing on every send.
+- Continuing a finished sub-agent in a chat that runs in its own Git worktree is no longer refused as a Tivano data folder, and a delegation block that sends out zero sub-agents no longer spends a round.
+- Sub-agent task instructions that mention build or test commands, remind a sub-agent not to run them, or quote indented command examples are no longer truncated before the sub-agent starts.
+- The pointer no longer stays an I-beam after it leaves a text field, such as the search field in the Threads list or the Add a model popover, or a field in Settings; it turns back into the arrow over buttons, rows and empty space.
+
+### Refinements
+
+- Long multi-stage requests can now use up to 20 rounds of sub-agents (up from 5), stopping early only after 3 rounds in a row produce no file changes or lead progress, and read-only sub-agents share the checkout directly instead of creating extra Git worktree copies.
+
+### 简体中文
+
+### 新功能
+
+- 随着厂商将 Grok CLI 与 Cursor CLI 合并为 Grok Build 2.x，Tivano 移除独立的 Cursor 服务商并统一归入 Grok（Grok Build）：原有的 Cursor 对话、置顶模型（两边都置顶的模型只显示一次）、每个置顶模型保存的推理强度与快速模式设置、默认服务商，以及模型搭配与自适应角色选择都会自动归入 Grok。旧 Cursor 对话在下次发送消息时会改用 Grok Build 默认模型开启新会话、传入此前消息作为上下文并显示提示。未安装 Grok Build 时，「设置 › 服务商配置 › Grok」与对话报错会说明可运行 `cursor-agent update --channel grok` 切换，或安装 Grok Build 后用 `grok login` 登录；已安装但未登录的 Grok CLI 1.x 无法使用 Cursor 账号，该处会在「未登录」旁给出同样的提示。若你在 Tivano 中用过 Cursor 且曾关闭 Grok，Grok 会被重新开启一次，让原 Cursor 对话与选择继续可用。
+- 支持 Grok Build 2.x：即使不在 `PATH` 中也能在 `~/.grok/bin` 与 `~/.local/bin` 下发现 Grok Build，支持从 2.x unified 通道检测并安装 CLI 更新（含通过 `grok update --channel unified` 从 1.x 切换的 CLI，1.x 仍保持 stable 通道），并为 Grok Build 启用图片附件（不支持图片的旧版本会提示更新 Grok Build）。「设置 › 服务商配置 › Grok」账号说明更新为「Grok、Cursor 或 X 套餐，或 API 密钥」，链接指向 `https://docs.grok.com/build/whats-new`，且在 2.x 下显示 Grok Build 自身汇报的登录状态；Grok Build 2.x 不会沿用 1.x 的登录状态，运行 `grok update --channel unified` 后请再用 `grok login` 重新登录。
+- Markode 等本机应用现在可以把文字和截图加到当前对话的草稿里，由你检查后自己发送，即使「设置 › 连接」中的「本地控制」关着也能使用；Tivano 不会替你发送。
+
+### 问题修复
+
+- Grok 对话在 Grok Build 已找不到所保存的会话时，现在会开启新会话并显示提示，不再每次发送都报错。
+- 在使用独立 Git worktree 的对话中让已结束的子代理继续工作时，不再被误判为 Tivano 自用数据目录而拒绝；最终未派出任何子代理的批次也不再消耗轮次额度。
+- 子代理任务说明在提及构建或测试命令、提醒不要运行这些命令或包含缩进命令示例时，不再在启动前被误删截断。
+- 指针离开输入框（例如「对话」列表或「添加模型」浮层的搜索框，或「设置」中的输入框）后不再保持为竖线；移到按钮、列表行和空白处时会变回箭头。
+
+### 优化改进
+
+- 多阶段长任务的单次请求子代理上限从 5 轮放宽到 20 轮，仅在连续 3 轮无文件改动且主代理无构建或编辑进展时提前收口；只读子代理直接共享工作目录，不再额外创建 Git worktree 副本。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.1.3] - 2026-11-30
 
 ### English

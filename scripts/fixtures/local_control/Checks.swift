@@ -91,6 +91,7 @@ private final class RawClient {
         try ledgerAndPagination()
         try await transportConcurrencyAndResources(root)
         try await streaming(root)
+        try await draftAppend(root)
         let names = Checks.results.withLock { $0 }
         let report: [String: Any] = ["executed_checks": names, "count": names.count, "scope": "synthetic non-GUI only; no App launch, real library, account, install path or live updater", "owner_side_pending": ["GUI", "provider end-to-end", "signed build", "real performance regression"]]
         let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
@@ -772,5 +773,210 @@ private final class RawClient {
             try Checks.check(state.withLock { $0.quietCancelCount } == 0, "quiet stream is not cancelled during 1s silence")
             try Checks.check(outcome.closeFailure?.code == .unavailable && outcome.closeFailure?.detail == "closed", "quiet stream closes cleanly after finish")
         }
+    }
+
+    static func draftAppend(_ root: URL) async throws {
+        print("ROUND 6: draftAppend wire, switch gate, ledger, and socket frame")
+        try Checks.check(LocalControl.methods.contains("draftAppend") && LocalControl.methods.last == "draftAppend", "LocalControl.methods ends with draftAppend")
+        let welcomeData = try LocalControl.encoder().encode(ControlWelcome(edition: .release, instance: UUID()))
+        let welcomeJSON = String(decoding: welcomeData, as: UTF8.self)
+        let welcomeObject = try JSONSerialization.jsonObject(with: welcomeData) as? [String: Any]
+        try Checks.check(welcomeJSON.contains(#""maxDraftAttachments":8"#) && welcomeObject?["maxDraftAttachments"] as? Int == 8, "ControlWelcome encodes maxDraftAttachments=8")
+
+        let wireExampleJSON = #"""
+        {
+          "command": {
+            "draftAppend": {
+              "_0": {
+                "activate": true,
+                "attachments": [
+                  "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/overview-1.png",
+                  "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/crop-1.png"
+                ],
+                "source": "Markode",
+                "text": "Please make this UI change. The number matches the numbered red box in the screenshots.\n\n…",
+                "ticket": {
+                  "id": "33333333-3333-3333-3333-333333333333",
+                  "instance": "22222222-2222-2222-2222-222222222222",
+                  "issuedAtMilliseconds": 1764494400000
+                }
+              }
+            }
+          },
+          "id": "11111111-1111-1111-1111-111111111111",
+          "instance": "22222222-2222-2222-2222-222222222222"
+        }
+        """#
+        let decodedRequest = try LocalControl.decoder().decode(ControlRequest.self, from: Data(wireExampleJSON.utf8))
+        guard case .draftAppend(let activeAppend) = decodedRequest.command else {
+            throw Checks.CheckFailure(name: "decode spec wire example as draftAppend")
+        }
+        let expectedRequestID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        let expectedInstanceID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+        let expectedTicketID = UUID(uuidString: "33333333-3333-3333-3333-333333333333")!
+        let expectedAttachments = [
+            "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/overview-1.png",
+            "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/crop-1.png",
+        ]
+        try Checks.check(
+            decodedRequest.id == expectedRequestID
+                && decodedRequest.instance == expectedInstanceID
+                && activeAppend.threadID == nil
+                && activeAppend.activate == true
+                && activeAppend.attachments == expectedAttachments
+                && activeAppend.source == "Markode"
+                && activeAppend.text == "Please make this UI change. The number matches the numbered red box in the screenshots.\n\n…"
+                && activeAppend.ticket.id == expectedTicketID
+                && activeAppend.ticket.instance == expectedInstanceID
+                && activeAppend.ticket.issuedAtMilliseconds == 1_764_494_400_000,
+            "spec draftAppend wire example decodes with nil threadID, ordered attachments, source, and ticket"
+        )
+
+        let explicitThreadJSON = #"""
+        {
+          "command": {
+            "draftAppend": {
+              "_0": {
+                "activate": true,
+                "attachments": [
+                  "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/overview-1.png",
+                  "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/crop-1.png"
+                ],
+                "source": "Markode",
+                "text": "Please make this UI change. The number matches the numbered red box in the screenshots.\n\n…",
+                "threadID": "44444444-4444-4444-4444-444444444444",
+                "ticket": {
+                  "id": "33333333-3333-3333-3333-333333333333",
+                  "instance": "22222222-2222-2222-2222-222222222222",
+                  "issuedAtMilliseconds": 1764494400000
+                }
+              }
+            }
+          },
+          "id": "11111111-1111-1111-1111-111111111111",
+          "instance": "22222222-2222-2222-2222-222222222222"
+        }
+        """#
+        let decodedExplicitRequest = try LocalControl.decoder().decode(ControlRequest.self, from: Data(explicitThreadJSON.utf8))
+        guard case .draftAppend(let explicitAppend) = decodedExplicitRequest.command else {
+            throw Checks.CheckFailure(name: "decode draftAppend with threadID")
+        }
+        let expectedThreadID = UUID(uuidString: "44444444-4444-4444-4444-444444444444")!
+        try Checks.check(
+            explicitAppend.threadID == expectedThreadID
+                && explicitAppend.attachments == expectedAttachments
+                && explicitAppend.source == "Markode"
+                && explicitAppend.activate == true
+                && explicitAppend.ticket == activeAppend.ticket,
+            "draftAppend wire variant decodes explicit threadID"
+        )
+
+        let encodedCommand = try LocalControl.encoder().encode(ControlCommand.draftAppend(explicitAppend))
+        let encodedCommandJSON = String(decoding: encodedCommand, as: UTF8.self)
+        let encodedCommandObject = try JSONSerialization.jsonObject(with: encodedCommand) as? [String: Any]
+        let nestedPayload = (encodedCommandObject?["draftAppend"] as? [String: Any])?["_0"] as? [String: Any]
+        try Checks.check(
+            encodedCommandJSON.hasPrefix(#"{"draftAppend":{"_0":{"#)
+                && Set(encodedCommandObject?.keys.map { $0 } ?? []) == Set(["draftAppend"])
+                && nestedPayload?["source"] as? String == "Markode",
+            "ControlCommand.draftAppend encodes synthesized _0 envelope"
+        )
+        let roundTrippedCommand = try LocalControl.decoder().decode(ControlCommand.self, from: encodedCommand)
+        guard case .draftAppend(let roundTrippedAppend) = roundTrippedCommand else {
+            throw Checks.CheckFailure(name: "draftAppend Codable round-trip")
+        }
+        try Checks.check(roundTrippedAppend == explicitAppend, "ControlCommand.draftAppend Codable round-trips")
+
+        let sampleInstance = UUID()
+        let sampleTicket = ControlTicket(instance: sampleInstance)
+        let sampleThreadID = UUID()
+        let sampleTurnID = UUID()
+        let sampleDraft = ControlDraftAppend(ticket: sampleTicket, threadID: sampleThreadID, text: "Stage draft", attachments: [], source: "Markode", activate: nil)
+        try Checks.check(
+            ControlCommand.agentModels.worksWithoutLocalControlSwitch
+                && ControlCommand.agentRun(ControlAgentRun(cwd: "/tmp", prompt: "hi")).worksWithoutLocalControlSwitch
+                && ControlCommand.draftAppend(sampleDraft).worksWithoutLocalControlSwitch,
+            "worksWithoutLocalControlSwitch is true for agentModels, agentRun, and draftAppend"
+        )
+        let switchGatedCommands: [ControlCommand] = [
+            .info,
+            .providers,
+            .projects(ControlPage()),
+            .threads(ControlThreadQuery()),
+            .thread(sampleThreadID),
+            .history(ControlHistoryQuery(threadID: sampleThreadID)),
+            .create(ControlCreate(ticket: sampleTicket, projectID: nil, workspace: .local, provider: "codex")),
+            .branch(ControlBranch(ticket: sampleTicket, threadID: sampleThreadID, turnID: sampleTurnID)),
+            .submit(ControlSubmit(ticket: sampleTicket, threadID: sampleThreadID, text: "hi")),
+            .interrupt(ControlInterrupt(ticket: sampleTicket, threadID: sampleThreadID, turnID: sampleTurnID)),
+            .operation(sampleTicket),
+            .settingsGet,
+            .settingsSet(ControlSettingsWrite(ticket: sampleTicket, key: .weatherWindow, value: .bool(true))),
+        ]
+        try Checks.check(
+            switchGatedCommands.allSatisfy { !$0.worksWithoutLocalControlSwitch },
+            "worksWithoutLocalControlSwitch is false for info, submit, settingsSet, create, and other gated commands"
+        )
+        try Checks.check(!ControlCommand.draftAppend(sampleDraft).isAgent, "draftAppend isAgent remains false")
+        try Checks.check(ControlCommand.draftAppend(sampleDraft).ticket == sampleTicket, "draftAppend command exposes its ticket")
+
+        let now = Date(timeIntervalSince1970: 1_764_494_400)
+        let ledgerInstance = UUID()
+        var ledger = ControlLedger(instance: ledgerInstance)
+        let ledgerTicket = ControlTicket(instance: ledgerInstance, issuedAt: now)
+        let ledgerDraft = ControlDraftAppend(
+            ticket: ledgerTicket,
+            threadID: nil,
+            text: "Initial staged text",
+            attachments: ["/tmp/overview-1.png"],
+            source: "Markode",
+            activate: true
+        )
+        let firstReceipt = try ledger.accept(.draftAppend(ledgerDraft), now: now)
+        try Checks.check(firstReceipt.isNew && firstReceipt.outcome.state == .accepted, "ControlLedger accepts fresh draftAppend ticket")
+        let replayReceipt = try ledger.accept(.draftAppend(ledgerDraft), now: now.addingTimeInterval(1))
+        try Checks.check(!replayReceipt.isNew && replayReceipt.outcome.ticket == ledgerTicket, "ControlLedger replays identical draftAppend ticket with isNew=false")
+        var mutatedDraft = ledgerDraft
+        mutatedDraft.text = "Modified staged text"
+        try Checks.rejects(.conflict, "ControlLedger rejects same draftAppend ticket with modified text") {
+            _ = try ledger.accept(.draftAppend(mutatedDraft), now: now.addingTimeInterval(1))
+        }
+        let staleTicket = ControlTicket(instance: ledgerInstance, issuedAt: now.addingTimeInterval(-31))
+        var staleDraft = ledgerDraft
+        staleDraft.ticket = staleTicket
+        let staleReceipt = try ledger.accept(.draftAppend(staleDraft), now: now)
+        try Checks.check(!staleReceipt.isNew && staleReceipt.outcome.state == .unknown, "ControlLedger marks draftAppend ticket issued 31s ago as unknown")
+
+        let socketDirectory = root.appendingPathComponent("d", isDirectory: true)
+        let socketInstance = UUID()
+        let service = SyntheticService(instance: socketInstance)
+        let received = OSAllocatedUnfairLock<ControlDraftAppend?>(initialState: nil)
+        let server = ControlSocketServer(directory: socketDirectory, welcome: ControlWelcome(edition: .dev, instance: socketInstance)) { request in
+            if case .draftAppend(let append) = request.command {
+                received.withLock { $0 = append }
+            }
+            return await service.request(request)
+        }
+        try server.start()
+        defer { server.stop() }
+        let maxTextDraft = ControlDraftAppend(
+            ticket: ControlTicket(instance: socketInstance),
+            threadID: nil,
+            text: String(repeating: "a", count: LocalControl.maxText),
+            attachments: ["/tmp/overview-1.png", "/tmp/crop-1.png"],
+            source: "Markode",
+            activate: true
+        )
+        let socketResponse = try await runBlocking {
+            let client = try ControlClient(edition: .dev, directory: socketDirectory)
+            return try client.request(.draftAppend(maxTextDraft))
+        }
+        guard socketResponse.error == nil, case .operation(let socketOutcome) = socketResponse.result else {
+            throw Checks.CheckFailure(name: "maxText draftAppend over ControlSocket")
+        }
+        try Checks.check(
+            socketOutcome.state == .accepted && received.withLock { $0 } == maxTextDraft,
+            "maxText draftAppend request passes ControlSocket maxRequest frame limit and reaches server"
+        )
     }
 }

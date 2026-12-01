@@ -1084,7 +1084,7 @@ import Foundation
         case .pi: PiSession(configuration: configuration)
         case .omp: OmpSession(configuration: configuration)
         case .zcode: ZCodeSession(configuration: configuration)
-        case .cursor, .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
+        case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
         case .deepseek: DeepSeekSession(configuration: configuration)
         case .meta: MetaSession(configuration: configuration)
         case .zai: ZaiSession(configuration: configuration)
@@ -1383,7 +1383,7 @@ import Foundation
         switch provider {
         case .claude, .codex, .copilot, .omp, .pi, .deepseek, .meta, .zai:
             return true
-        case .cursor, .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode, .zcode:
+        case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode, .zcode:
             return false
         }
     }

@@ -207,6 +207,11 @@ struct Attachment: Sendable {
 enum RuntimeMode { case supervised, fullAccess }
 enum InteractionMode { case build, plan }
 enum ProviderKind { case acp, minimaxCode, dsh, kimi, antigravity }
+struct ACPCapabilities { var requiresAdvertisedImages = false }
+extension ProviderKind {
+    var acpCapabilities: ACPCapabilities { ACPCapabilities() }
+    var agentName: String { "Fixture Agent" }
+}
 struct SessionConfiguration { var provider = ProviderKind.acp; var dshFinalReport = false; var model: String? }
 struct TurnInput {
     var text = "fixture"
@@ -295,6 +300,7 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     var isStopping = false
     var runtimeMode = RuntimeMode.supervised
     var dshReportGuardReady = true
+    var acceptsImages = false
     var promptActive = false
     var promptPreparing = false
     var promptGeneration: UUID?

@@ -68,9 +68,9 @@ Configured in **Settings › Appearance**:
 
 ## Supported providers
 
-Tivano drives **18 providers** using your own subscriptions or API keys:
+Tivano drives **17 providers** using your own subscriptions or API keys:
 
-- **Agent CLIs:** Antigravity, Claude, Codex, Command Code, Copilot, Cursor, DeepSeek Harness, Devin, Grok, Kimi Code, MiniMax Code, omp, OpenCode, Pi, and ZCode.
+- **Agent CLIs:** Antigravity, Claude, Codex, Command Code, Copilot, DeepSeek Harness, Devin, Grok Build, Kimi Code, MiniMax Code, omp, OpenCode, Pi, and ZCode.
 - **Built-in API harness (Tivano Code):** DeepSeek, Meta, and Z.ai.
 
 ## Privacy and local data

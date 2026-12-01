@@ -1632,7 +1632,10 @@ private struct ProviderSettingsSection: View {
         }
         if !status.isInstalled {
             ChromeRowDivider()
-            let missing: String = String(format: Chrome.localized("%@ was not found on your PATH."), provider.displayName)
+            let notFound: String = String(format: Chrome.localized("%@ was not found on your PATH."), provider.displayName)
+            let missing: String = provider == .grok
+                ? notFound + " " + Chrome.localized("Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.")
+                : notFound
             let detail: String = provider == .zcode
                 ? Chrome.localized("ZCode is not installed. Install the ZCode app, then click Check providers again at the top right.")
                 : LoginEnvironment.diagnostic.map { (diag: String) -> String in missing + " " + diag } ?? missing

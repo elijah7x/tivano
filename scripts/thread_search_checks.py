@@ -729,6 +729,7 @@ def build_support_and_storage_swift() -> str:
 enum RuntimeMode: String, Codable, Hashable, Sendable { case supervised }
 enum ProviderKind: String, Codable, Hashable, Sendable {
     case codex, claude, grok, pi, antigravity
+    static let retiredCursorRawValue = "cursor"
     var displayName: String {
         switch self {
         case .codex: "Codex"
