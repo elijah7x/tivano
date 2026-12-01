@@ -37,7 +37,7 @@ SWIFT_TEMPLATE = r'''import Foundation
 
 enum ProviderKind: String, CaseIterable, Sendable {
     case codex, claude, copilot, commandcode, pi, omp, zcode
-    case cursor, opencode, grok, devin, antigravity, kimi, dsh, minimaxCode
+    case opencode, grok, devin, antigravity, kimi, dsh, minimaxCode
     case deepseek, meta, zai
 }
 

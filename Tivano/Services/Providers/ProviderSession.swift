@@ -212,6 +212,8 @@ enum ProviderError: LocalizedError {
                 AppText.localized("MiniMax Code is not installed. Install the official mcode CLI, then refresh in Settings › Provider management. Authentication is configured separately in MiniMax Code.")
             } else if provider == .zcode {
                 AppText.localized("ZCode is not installed. Install the ZCode app, then refresh in Settings › Provider management.")
+            } else if provider == .grok {
+                AppText.localized("Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build and sign in with `grok login`.")
             } else if provider.isAPIKeyBased {
                 String(format: AppText.localized("%@ needs an API key. Add one in Settings › Provider management › %@."), provider.displayName, provider.displayName)
             } else {

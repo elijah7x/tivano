@@ -27,11 +27,37 @@ extension AppModel {
         return roots.map { HydraPaths.canonical($0) }
     }
 
+    /// The managed worktree roots across Tivano editions. Subdirectories inside one are
+    /// chat or head Git worktrees and may be targeted by sub-agents, while each root itself
+    /// stays protected.
+    nonisolated static func hydraWorktreeRoots() -> [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates = [
+            Storage.worktreesDirectory.path,
+            home.appendingPathComponent(".tivano/worktrees", isDirectory: true).path,
+            home.appendingPathComponent(".tivano-dev/worktrees", isDirectory: true).path,
+            home.appendingPathComponent(".tivano-preview/worktrees", isDirectory: true).path,
+        ]
+        var seen = Set<String>()
+        var result: [String] = []
+        for path in candidates {
+            let canonical = HydraPaths.canonical(path)
+            if !canonical.isEmpty, seen.insert(canonical).inserted {
+                result.append(canonical)
+            }
+        }
+        return result
+    }
+
     /// Whether `path` is a protected folder, sits inside one, or contains one. Task
-    /// workspaces are the one exception: the app's own checkouts live there.
-    nonisolated static func hydraPathTouchesProtectedRoot(_ path: String, roots: [String], taskWorkspaces: String) -> Bool {
+    /// workspaces and strict subdirectories of managed worktree roots are the exceptions:
+    /// the app's own checkouts and chat worktrees live there.
+    nonisolated static func hydraPathTouchesProtectedRoot(_ path: String, roots: [String], taskWorkspaces: String, worktreeRoots: [String] = AppModel.hydraWorktreeRoots()) -> Bool {
         let canonical = HydraPaths.canonical(path)
         if canonical == taskWorkspaces || canonical.hasPrefix(taskWorkspaces + "/") { return false }
+        for root in worktreeRoots where !root.isEmpty {
+            if canonical.hasPrefix(root + "/") { return false }
+        }
         for root in roots where !root.isEmpty {
             if canonical == root || canonical.hasPrefix(root + "/") || root.hasPrefix(canonical + "/") { return true }
         }
@@ -44,6 +70,7 @@ extension AppModel {
         let home: String
         let taskWorkspaces: String
         let roots: [String]
+        let worktreeRoots: [String] = AppModel.hydraWorktreeRoots()
 
         nonisolated private static let canonicalSystemRoots: [String] = [
             "/System", "/Library", "/usr", "/bin", "/sbin", "/private/etc", "/Applications",
@@ -68,7 +95,7 @@ extension AppModel {
                 }
             }
             if canonical == home { return !allowingHome }
-            return AppModel.hydraPathTouchesProtectedRoot(canonical, roots: roots, taskWorkspaces: taskWorkspaces)
+            return AppModel.hydraPathTouchesProtectedRoot(canonical, roots: roots, taskWorkspaces: taskWorkspaces, worktreeRoots: worktreeRoots)
         }
     }
 
@@ -196,12 +223,18 @@ extension AppModel {
 
     @concurrent
     static func hydraBackupReport(_ info: HydraHeadInfo) async -> String? {
-        guard let backup = info.backupPath, let checkout = info.targetCheckout else { return nil }
+        await hydraBackupOutcome(info).report
+    }
+
+    @concurrent
+    static func hydraBackupOutcome(_ info: HydraHeadInfo) async -> (report: String?, changedFiles: Bool) {
+        guard let backup = info.backupPath, let checkout = info.targetCheckout else { return (nil, false) }
         let base = info.filesBase ?? checkout
         let manager = FileManager.default
         var parts: [String] = []
         var added = 0
         var removed = 0
+        var hasFileDiff = false
         var truncated = false
         var length = 0
         func append(_ text: String) {
@@ -253,6 +286,7 @@ extension AppModel {
                 if result.status > 1 || result.timedOut {
                     append(String(format: Chrome.localized("Could not diff %@: %@"), path, result.failureMessage))
                 } else {
+                    if result.status == 1 || !result.output.isEmpty { hasFileDiff = true }
                     append(result.output)
                     if result.stdout.count >= 80_000 { truncated = true }
                 }
@@ -270,6 +304,29 @@ extension AppModel {
         parts.append(String(format: Chrome.localized("Added: %lld; removed: %lld."), Int64(added), Int64(removed)))
         parts.append(String(format: Chrome.localized("%@ worked in place in %@. The diff of its listed files against the copies taken before it started is above; the originals are at %@. Restore any file from there if the change is wrong."),
                             info.persona.name, checkout, backup))
-        return parts.joined(separator: "\n\n")
+        return (parts.joined(separator: "\n\n"), added > 0 || removed > 0 || hasFileDiff)
+    }
+
+    @concurrent
+    static func hydraOwnedFilesDigest(files: [String], base: String) async -> [String: Data] {
+        let manager = FileManager.default
+        var snapshot: [String: Data] = [:]
+        func walk(_ raw: String) {
+            let relative = (raw as NSString).standardizingPath
+            guard hydraOwnedPathIsSafe(relative, base: base), snapshot[relative] == nil else { return }
+            let url = URL(fileURLWithPath: base).appendingPathComponent(relative)
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isSymbolicLink != true else { return }
+            if values.isDirectory == true {
+                for child in (try? manager.contentsOfDirectory(atPath: url.path))?.sorted() ?? [] {
+                    walk((relative as NSString).appendingPathComponent(child))
+                }
+            } else if values.isRegularFile == true, (values.fileSize ?? 0) <= 10 * 1024 * 1024,
+                      let data = try? Data(contentsOf: url) {
+                snapshot[relative] = data
+            }
+        }
+        for file in files { walk(file) }
+        return snapshot
     }
 }

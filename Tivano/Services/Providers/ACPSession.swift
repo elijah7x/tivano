@@ -25,6 +25,13 @@ struct ACPSelectionError: LocalizedError {
     var errorDescription: String? { underlying.localizedDescription }
 }
 
+/// A `session/load` refused with the provider's `ACPCapabilities.lostSessionErrorCode`: the
+/// agent no longer stores the session, so the thread may start over instead of failing each send.
+struct ACPSessionLostError: LocalizedError {
+    let underlying: RPCError
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
 /// mcode's `session/set_config_option` for `permissionMode` persists the value into the
 /// user's global ~/.minimax/config.yaml, and the CLI has no per-process flag: whatever a
 /// Tivano thread last set becomes the terminal mcode default. The guard records the mode
@@ -92,6 +99,8 @@ final class ACPSession: ProviderSession {
     var authMethods: [String] = []
     private var canLoadSessions = false
     private var canResumeSessions = false
+    /// `promptCapabilities.image` from `initialize`; see `ACPCapabilities.requiresAdvertisedImages`.
+    private var acceptsImages = false
     private var supportsHTTPMCP = false
     private var isReplaying = false
     var isStopping = false
@@ -192,12 +201,6 @@ final class ACPSession: ProviderSession {
         switch configuration.provider {
         case .antigravity:
             antigravityLaunchArguments(logFileURL: logFileURL)
-        case .cursor:
-            switch configuration.runtimeMode {
-            case .auto: ["--auto-review", "acp"]
-            case .fullAccess: ["--force", "acp"]
-            default: ["acp"]
-            }
         case .grok:
             grokLaunchArguments()
         case .dsh:
@@ -341,6 +344,7 @@ final class ACPSession: ProviderSession {
         canResumeSessions = initialized["agentCapabilities"]?["sessionCapabilities"]?["resume"]
             .map { !$0.isNull && $0.bool != false } ?? false
         supportsHTTPMCP = initialized["agentCapabilities"]?["mcpCapabilities"]?["http"]?.bool ?? false
+        acceptsImages = initialized["agentCapabilities"]?["promptCapabilities"]?["image"]?.bool ?? false
         authMethods = (initialized["authMethods"]?.array ?? []).compactMap { $0["id"]?.string }
         if let state = initialized["_meta"]?["modelState"] { applyModels(state) }
 
@@ -432,6 +436,10 @@ final class ACPSession: ProviderSession {
         guard isReady, !isStopping else { throw ProviderError.notRunning }
         guard let connection, !connection.isClosed, let sessionID else { throw ProviderError.notRunning }
         guard !promptActive else { throw ProviderError.notRunning }
+        if configuration.provider.acpCapabilities.requiresAdvertisedImages, !input.images.isEmpty, !acceptsImages {
+            let agent = configuration.provider.agentName
+            throw ProviderError.failed(String(format: AppText.localized("This version of %@ does not accept images. Update %@ to send images."), agent, agent))
+        }
         let generation = UUID()
         promptGeneration = generation
         promptActive = true
@@ -894,7 +902,14 @@ final class ACPSession: ProviderSession {
                 }
                 isReplaying = true
                 defer { isReplaying = false }
-                let result = try await deadlineRequest(connection, "session/load", .object(params))
+                let result: JSONValue
+                do {
+                    result = try await deadlineRequest(connection, "session/load", .object(params))
+                } catch let error as RPCError {
+                    guard let code = configuration.provider.acpCapabilities.lostSessionErrorCode,
+                          error.data?["code"]?.string == code else { throw error }
+                    throw ACPSessionLostError(underlying: error)
+                }
                 sessionID = resumeID
                 return result
             }

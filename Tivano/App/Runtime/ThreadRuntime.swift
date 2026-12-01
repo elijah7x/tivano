@@ -2046,12 +2046,11 @@ final class ThreadRuntime {
             else if !backgroundWake { enqueueFollowUp(text: text, attachments: attachments, flushesIfIdle: false, automatic: !userInitiated) }
             return
         }
+        handOffRetiredCursorChat()
         if let thread, thread.pendingProviderSwitch != nil, continuation?.isProviderHandoff != true,
            !thread.provider.restoresFromTextTranscript {
             forwardedContinuation = continuation
-            continuation = ThreadContinuation.capture(
-                sourceID: threadID, title: thread.title, document: snapshotForPersistence()
-            )
+            continuation = ThreadContinuation.capture(sourceID: threadID, title: thread.title, document: snapshotForPersistence())
             continuationSent = false
             continuation?.isProviderHandoff = true
             saveRevision += 1
@@ -2270,6 +2269,9 @@ final class ThreadRuntime {
                 let merge = launch.autoMerges ? HydraPrompts.mergeStatus(merges: hydraMerges, unmergedFiles: app.hydraUnmergedFileCount(of: threadID)) : nil
                 let team = HydraPrompts.teamStatus(app.hydraTeam(of: threadID).compactMap(\.hydra), currentJobID: hydraJobID)
                 let canDelegate = hydraBudget.canDelegate
+                let remainingRounds = hydraBudget.remainingRounds
+                let stalledByIdleRounds = hydraBudget.stalledByIdleRounds
+                let nearIdleStall = hydraBudget.nearIdleStall
                 // A review turn (`hydraHeads == []`) carries no reports: it gets the plain
                 // note, not the report note's invitation to send heads out again.
                 let isReview = hydraHeads?.isEmpty == true
@@ -2284,7 +2286,7 @@ final class ThreadRuntime {
                     if hydraHeads == nil || isReview {
                         prompt = HydraPrompts.fallbackTurnNote(team: team, merge: merge) + prompt
                     } else {
-                        let note = HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate)
+                        let note = HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall)
                         prompt = note + prompt
                     }
                 } else {
@@ -2292,7 +2294,7 @@ final class ThreadRuntime {
                         let note = HydraPrompts.fallbackTurnNote(team: team, merge: merge)
                         prompt = HydraPrompts.v2Policy(launch) + "\n\n" + (note.isEmpty ? "---\n\n" : note) + prompt
                     } else {
-                        prompt = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate) + prompt
+                        prompt = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall) + prompt
                     }
                 }
                 // Selecting Hydra is a request to delegate. Carry that request at the
@@ -2566,7 +2568,7 @@ final class ThreadRuntime {
             codexAccount: thread.provider == .codex ? launchAccount?.id : nil,
             claudeAccount: claudeAccount?.id,
             directory: directory,
-            launchRuntimeMode: thread.provider == .cursor || thread.provider == .grok || thread.provider == .devin || thread.provider == .antigravity || thread.provider == .omp || thread.provider == .dsh ? thread.runtimeMode : copilotLaunchMode,
+            launchRuntimeMode: thread.provider == .grok || thread.provider == .devin || thread.provider == .antigravity || thread.provider == .omp || thread.provider == .dsh ? thread.runtimeMode : copilotLaunchMode,
             launchEffort: thread.provider == .claude ? thread.effort : nil,
             launchFast: thread.provider == .claude ? thread.fastMode : nil,
             launchInteraction: thread.provider == .omp ? thread.interactionMode : nil,
@@ -2716,7 +2718,7 @@ final class ThreadRuntime {
             case .pi: PiSession(configuration: configuration)
             case .omp: OmpSession(configuration: configuration)
             case .zcode: ZCodeSession(configuration: configuration)
-            case .cursor, .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
+            case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
             case .deepseek: DeepSeekSession(configuration: configuration)
             case .meta: MetaSession(configuration: configuration)
             case .zai: ZaiSession(configuration: configuration)
@@ -2944,7 +2946,7 @@ final class ThreadRuntime {
     private static func startsOver(after error: Error, resuming thread: ChatThread) -> Bool {
         guard thread.providerSessionID != nil, !(error is ACPSelectionError),
               !(error is ClaudeAccountValidationError), !(error is ClaudeCredentialError) else { return false }
-        return lostConversation(error)
+        return error is ACPSessionLostError || lostConversation(error)
     }
 
     /// The provider's word for a conversation it no longer has: Claude Code's "No
@@ -2983,7 +2985,7 @@ final class ThreadRuntime {
 
     /// Replaces the snapshot a lost session's next turn starts from with the thread's
     /// current history, so a handoff never replays turns reverted after it was taken.
-    private func rebuildProviderHandoff() {
+    func rebuildProviderHandoff() {
         guard let thread else { return }
         if continuation?.isProviderHandoff == true {
             continuation = forwardedContinuation
@@ -4545,7 +4547,7 @@ final class ThreadRuntime {
     /// version's native head has its tool row completed; a Tivano-run head's report goes to
     /// the lead, once its batch is complete. A head reporting again (steered on from the
     /// panel) replaces any report of its own still waiting.
-    func hydraHeadFinished(_ headID: UUID, info: HydraHeadInfo, status: HydraHeadInfo.Status, summary: String?, landing: HydraLanding? = nil, copyPath: String? = nil, provider: String? = nil, startupFailure: Bool = false) {
+    func hydraHeadFinished(_ headID: UUID, info: HydraHeadInfo, status: HydraHeadInfo.Status, summary: String?, landing: HydraLanding? = nil, copyPath: String? = nil, provider: String? = nil, startupFailure: Bool = false, readOnly: Bool = false, changedInPlace: Bool = false) {
         switch info.kind {
         case .native:
             guard let toolID = info.toolUseID, let entry = entryIndex[toolID], case .tool(let call) = entry.item.content, call.status == .running else { return }
@@ -4560,7 +4562,7 @@ final class ThreadRuntime {
                 headIndex: info.index, task: info.task, origin: info.origin, status: status, stopReason: info.stopReason, text: summary ?? "",
                 landing: landing, copyPath: copyPath, elapsed: Date.now.timeIntervalSince(info.startedAt), toolCalls: info.toolCalls,
                 provider: provider, startupFailure: startupFailure, notes: info.reportNotes,
-                expectsNotes: info.jobID != nil
+                expectsNotes: info.jobID != nil, readOnly: readOnly, changedInPlace: changedInPlace
             )
             hydraPendingReports.removeAll { $0.headIndex == info.index }
             if let batchID = info.batchID, hydraBatches[batchID] != nil {
@@ -4585,8 +4587,16 @@ final class ThreadRuntime {
     private func settleBatches() {
         for (batchID, batch) in hydraBatches where batch.pending.isEmpty && !hydraWaiting.contains(where: { $0.batchID == batchID }) {
             hydraBatches[batchID] = nil
-            if let generation = batch.budgetGeneration, HydraPrompts.refundsRound(batch.reports) {
-                _ = hydraBudget.refundRound(generation: generation)
+            if let generation = batch.budgetGeneration {
+                if batch.reports.isEmpty {
+                    if hydraBudget.cancelCharge(generation: generation), let jobID = batch.job.jobID {
+                        app?.updateHydraJob(jobID, of: threadID) { $0.rounds = max(0, $0.rounds - 1) }
+                    }
+                } else if HydraPrompts.refundsRound(batch.reports), hydraBudget.refundRound(generation: generation) {
+                    // Refunded within `maxRefundedRounds`; does not count as a spent round.
+                } else {
+                    hydraBudget.recordRoundOutcome(generation: generation, progressed: HydraPrompts.roundProgressed(batch.reports))
+                }
             }
             chimeraSkippedReports += batch.skippedRoles
             hydraPendingReports += batch.reports.sorted { $0.headIndex < $1.headIndex }
@@ -4663,13 +4673,10 @@ final class ThreadRuntime {
             }
         }
         let reply = replies.joined(separator: "\n")
-        let builds = ["xcodebuild", "swift build", "npm run build", "pnpm build", "yarn build", "cargo build", "go build", "make", "gradle", "package_local.sh", "quick_run.sh"]
-        let built = calls.contains { call in
-            guard call.kind == .command else { return false }
-            let text = call.title + " " + (call.detail ?? "")
-            return builds.contains { text.contains($0) }
-        }
-        let edits = calls.count { $0.status == .completed && ($0.kind == .edit || !$0.edits.isEmpty) }
+        let activity = Self.hydraTurnActivity(calls: calls)
+        let built = activity.built
+        let verified = activity.verified
+        let edits = activity.edits
         let accepted: Set<Int>
         if isReview {
             let verdicts = HydraReviewVerdicts.parse(reply)
@@ -4687,6 +4694,9 @@ final class ThreadRuntime {
                     job.reviewAccepted = min(job.reviewAccepted ?? 0, findings)
                 }
             }
+        }
+        if kind != .request && (built || verified || edits > 0) {
+            hydraBudget.recordLeadProgress()
         }
         if kind == .review { hydraReviewJobID = nil }
     }
@@ -4759,6 +4769,9 @@ final class ThreadRuntime {
             appendHydraNote(Chrome.localized("No sub-agents went out: the lead did this itself."))
             return .none
         }
+        if turnMadeLeadProgress(turnID: turnID, isPostReportTurn: hydraLedgerTurn != nil && hydraLedgerTurn != .request) {
+            hydraBudget.recordLeadProgress()
+        }
         // One request gets so many rounds of heads; past that the lead hears why none went
         // out and finishes by itself, so no request chains heads without end.
         guard hydraBudget.canDelegate else {
@@ -4766,42 +4779,13 @@ final class ThreadRuntime {
             entry.item.content = .assistant(message)
             saveRevision += 1
             scheduleSave()
-            return refuseBlock(HydraPrompts.heldBackMessage(count: delegations.count), dropped: String(format: Chrome.localized("This request has used all %d of its rounds of sub-agents, and the lead had been told so already."), HydraPrompts.maxDelegationRounds))
+            let idleStalled = hydraBudget.stalledByIdleRounds
+            let dropped = idleStalled
+                ? String(format: Chrome.localized("This request had %d rounds of sub-agents in a row with no file changes, and the lead had been told so already."), HydraDelegationBudget.maxIdleRounds)
+                : String(format: Chrome.localized("This request has used all %d of its rounds of sub-agents, and the lead had been told so already."), HydraPrompts.maxDelegationRounds)
+            return refuseBlock(HydraPrompts.heldBackMessage(count: delegations.count, stalledByIdleRounds: idleStalled), dropped: dropped)
         }
         return spawnV2DelegatedHeads(app: app, thread: thread, launch: launch, entry: entry, message: message, stripped: stripped, delegations: delegations)
-    }
-
-    private func v2ConvertingEarlierHeads(_ delegations: [HydraDelegation], app: AppModel, thread: ChatThread, jobID: UUID) -> [HydraDelegation] {
-        let team = app.hydraTeam(of: threadID)
-        return delegations.map { delegation in
-            guard let name = delegation.continueHead,
-                  !team.contains(where: {
-                      $0.hydra?.kind == .tivano && $0.hydra?.jobID == jobID
-                          && $0.hydra?.persona.name.caseInsensitiveCompare(name.trimmed) == .orderedSame
-                  }),
-                  let earlier = team.last(where: {
-                      $0.hydra?.kind == .tivano && $0.hydra?.jobID != jobID
-                          && $0.hydra?.isFinished == true
-                          && $0.hydra?.persona.name.caseInsensitiveCompare(name.trimmed) == .orderedSame
-                  }), let earlierName = earlier.hydra?.persona.name else { return delegation }
-            let recordedFiles = thread.hydraJobs.compactMap {
-                $0.heads.first { $0.headID == earlier.id }?.files
-            }.last
-            guard let files = delegation.filesGiven ? delegation.files : recordedFiles else { return delegation }
-            var fresh = delegation
-            fresh.continueHead = nil
-            fresh.name = nil
-            fresh.files = files
-            fresh.filesGiven = true
-            // The inherited paths belong to the checkout the earlier head landed in.
-            if delegation.project == nil, let target = earlier.hydra?.targetCheckout,
-               target != app.hydraCheckout(of: thread) {
-                fresh.project = target
-            }
-            fresh.task = delegation.task.trimmed.isEmpty ? "\(earlierName)'s part" : delegation.task
-            fresh.prompt = HydraPrompts.v2EarlierHeadBrief(name: earlierName, prompt: delegation.prompt)
-            return fresh
-        }
     }
 
     private func spawnV2DelegatedHeads(app: AppModel, thread: ChatThread, launch: HydraLaunch, entry: TimelineEntry, message: AssistantMessage, stripped: String, delegations: [HydraDelegation]) -> DelegationOutcome {
@@ -4964,13 +4948,16 @@ final class ThreadRuntime {
             }
             castsRoles = !rows.isEmpty && !autoDispatched
         }
-        if chimeraCasting == nil, !autoDispatched { spawnWaitingHeads(launch: launch) }
+        if chimeraCasting == nil, !autoDispatched { refusals += spawnWaitingHeads(launch: launch, deferRefusalsToCaller: true) }
         if chimeraCasting == nil, !autoDispatched { noteQueuedHeads(batches: [batchID], launch: launch) }
 
         let hasPending = hydraBatches[batchID]?.pending.isEmpty == false
         let hasWaiting = hydraWaiting.contains { $0.batchID == batchID }
-        if !refusals.isEmpty, !hasPending, !hasWaiting {
+        if !refusals.isEmpty, !hasPending, !hasWaiting, !castsRoles {
             hydraBatches[batchID] = nil
+            if hydraBudget.cancelCharge(generation: budgetGeneration) {
+                app.updateHydraJob(job.id, of: threadID) { $0.rounds = max(0, $0.rounds - 1) }
+            }
             message.text = stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped
             entry.item.content = .assistant(message)
             saveRevision += 1
@@ -4986,54 +4973,6 @@ final class ThreadRuntime {
             return outcome
         }
         return hydraBatches.isEmpty && hydraWaiting.isEmpty ? autoDispatchOutcome : .headsOut
-    }
-
-    /// Resolves the roster names before any head goes out, so the packet can name the whole
-    /// block. This mirrors the spawner's pin/fallback order without creating the heads.
-    private func v2DelegationsWithRosterNames(_ delegations: [HydraDelegation], app: AppModel, thread: ChatThread) -> [HydraDelegation] {
-        let team = app.hydraTeam(of: threadID)
-        var taken = Set(team.compactMap { $0.hydra?.index })
-        let finished = Set(team.filter { $0.hydra?.isFinished == true }.compactMap { $0.hydra?.index })
-        let rosterCount = HydraRoster.personas.count
-        var spawnCount = thread.hydraSpawnCount
-        var sequential = team.isEmpty ? 0 : spawnCount
-        return delegations.map { delegation in
-            guard delegation.continueHead == nil else { return delegation }
-            var pinned: Int?
-            if let base = delegation.name.flatMap(HydraRoster.index(named:)) {
-                var candidate = base
-                while taken.contains(candidate), finished.contains(candidate) { candidate += rosterCount }
-                if !taken.contains(candidate) { pinned = candidate }
-            }
-            var fallback = sequential
-            while taken.contains(fallback) { fallback += 1 }
-            let index = pinned ?? fallback
-            taken.insert(index)
-            spawnCount = max((pinned == nil ? index : sequential) + 1, spawnCount + 1)
-            sequential = spawnCount
-            var planned = delegation
-            planned.name = HydraRoster.persona(at: index).name
-            return planned
-        }
-    }
-
-    private func v2OwnershipCheckout(_ delegation: HydraDelegation, app: AppModel, thread: ChatThread) -> String? {
-        guard let leadCheckout = app.hydraCheckout(of: thread) else { return nil }
-        guard let project = delegation.project, !project.trimmed.isEmpty else { return leadCheckout }
-        let expanded = (project as NSString).expandingTildeInPath
-        if let target = app.projects.first(where: { $0.name.caseInsensitiveCompare(expanded) == .orderedSame }) {
-            return target.id == thread.projectID ? leadCheckout : target.path
-        }
-        return URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: leadCheckout, isDirectory: true)).standardizedFileURL.path
-    }
-
-    private static func v2OwnershipPath(_ file: String, checkout: String) -> String? {
-        let file = (file.trimmed as NSString).expandingTildeInPath
-        guard !file.isEmpty else { return nil }
-        let root = URL(fileURLWithPath: checkout, isDirectory: true).standardizedFileURL.path
-        let path = URL(fileURLWithPath: file, relativeTo: URL(fileURLWithPath: root, isDirectory: true)).standardizedFileURL.path
-        guard path == root || path.hasPrefix(root == "/" ? root : root + "/") else { return nil }
-        return path
     }
 
     /// The delegation card keeps its place for `HydraPrompts.delegationSentHold` once the
@@ -5154,6 +5093,11 @@ final class ThreadRuntime {
             hydraBatches[batchID]?.skippedRoles += skipped[batchID] ?? []
             if hydraBatches[batchID]?.pending.isEmpty != false,
                !hydraWaiting.contains(where: { $0.batchID == batchID }) {
+                if let batch = hydraBatches[batchID], let generation = batch.budgetGeneration,
+                   batch.reports.isEmpty, hydraBudget.cancelCharge(generation: generation),
+                   let jobID = batch.job.jobID {
+                    app.updateHydraJob(jobID, of: threadID) { $0.rounds = max(0, $0.rounds - 1) }
+                }
                 orphaned += hydraBatches[batchID]?.skippedRoles ?? []
                 hydraBatches[batchID] = nil
                 emptied = true
@@ -5200,8 +5144,9 @@ final class ThreadRuntime {
 
     /// Sends out delegated tasks still waiting, as far as the pair's cap allows; without
     /// a pair, or an uncapped one, all of them.
-    private func spawnWaitingHeads(launch: HydraLaunch? = nil) {
-        guard chimeraCasting == nil, let app, let thread, !hydraWaiting.isEmpty else { return }
+    @discardableResult
+    private func spawnWaitingHeads(launch: HydraLaunch? = nil, deferRefusalsToCaller: Bool = false) -> [String] {
+        guard chimeraCasting == nil, let app, let thread, !hydraWaiting.isEmpty else { return [] }
         func runningHeads() -> Int {
             return app.hydraTeam(of: threadID).filter { $0.hydra?.kind == .tivano && $0.hydra?.status == .running }.count
         }
@@ -5212,6 +5157,7 @@ final class ThreadRuntime {
             hydraFallbackNoted = pair.id
             appendHydraNote(String(format: Chrome.localized("Sub-agents: %@"), note), endsStreaming: false)
         }
+        var batchRefusals: [String] = []
         while !hydraWaiting.isEmpty, launch?.hasRoom(running: runningHeads()) ?? true {
             let next = hydraWaiting.removeFirst()
             let delegation = next.delegation
@@ -5225,7 +5171,7 @@ final class ThreadRuntime {
                     hydraBatches[next.batchID]?.pending.remove(headID)
                     app.updateHydraHead(headID) { $0.batchID = previousBatch }
                     hydraBatches[next.batchID]?.packet?.team.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-                    _ = refuseBlock(HydraPrompts.v2ContinueRefusal(name: name, reason: reason), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
+                    batchRefusals.append(HydraPrompts.v2ContinueRefusal(name: name, reason: reason))
                     continue
                 }
                 app.updateHydraHead(headID) { $0.queuedAt = next.queuedAt }
@@ -5233,7 +5179,7 @@ final class ThreadRuntime {
                     app.updateHydraJob(jobID, of: threadID) { job in
                         if let index = job.heads.firstIndex(where: { $0.headID == headID }) {
                             job.heads[index].continuations += 1
-                            job.heads[index].files = delegation.files
+                            if delegation.filesGiven { job.heads[index].files = delegation.files }
                         } else {
                             var record = HydraJobHeadRecord(headID: headID, name: name, files: delegation.files)
                             record.continuations = 1
@@ -5258,13 +5204,18 @@ final class ThreadRuntime {
                 let name = head.hydra?.persona.name ?? delegation.name ?? delegation.task
                 app.updateHydraJob(jobID, of: threadID) { job in
                     if let index = job.heads.firstIndex(where: { $0.headID == head.id }) {
-                        job.heads[index].files = delegation.files
+                        if delegation.filesGiven { job.heads[index].files = delegation.files }
                     } else {
                         job.heads.append(HydraJobHeadRecord(headID: head.id, name: name, files: delegation.files))
                     }
                 }
             }
         }
+        if !deferRefusalsToCaller && !batchRefusals.isEmpty {
+            settleBatches()
+            _ = refuseBlock(batchRefusals.joined(separator: "\n\n"), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
+        }
+        return batchRefusals
     }
 
     // MARK: - Timeline mutations

@@ -109,6 +109,12 @@ enum WebsiteCaptures {
         let repos = output.appendingPathComponent("repos", isDirectory: true)
         if CommandLine.arguments.contains("--cursor-repro") {
             defaults.set(false, forKey: "sidebarActivityView")
+            defaults.set("all", forKey: "modelsSettingsSelectedGroup")
+            defaults.set(false, forKey: "showsProviderUsage")
+            defaults.set(false, forKey: "checksCLIUpdates")
+            defaults.set(true, forKey: "showsProviderBinaryPaths")
+            defaults.removeObject(forKey: "modelSections")
+            defaults.removeObject(forKey: "disabledProviders")
             defaults.synchronize()
             var library = Library()
             let primary = project(UUID(), "Cursor repro primary", repos, ["README.md": "# Cursor repro\n"])
@@ -180,7 +186,7 @@ enum WebsiteCaptures {
             thread(ID.freshPlan, ID.tivanoApp, "Final answer card", .claude, "opus", "high", age: 1_500, status: nil, now, plan: true),
             thread(ID.archive, ID.tivanoApp, "Archive: delete all", .codex, "gpt-5.5", nil, age: 7_200, status: .completed, now),
             thread(ID.diffPopover, ID.tivanoApp, "Diff popover row patch", .claude, "opus", "high", age: day + 3_600, status: .completed, now),
-            thread(ID.footer, ID.site, "Footer dragon scrub", .cursor, nil, nil, age: day + 5_400, status: .completed, now, unread: true),
+            thread(ID.footer, ID.site, "Footer dragon scrub", .grok, nil, nil, age: day + 5_400, status: .completed, now, unread: true),
             thread(ID.rail, ID.site, "Highlight rail poster blend", .claude, "sonnet", "medium", age: day + 9_000, status: .completed, now),
             thread(ID.liveActivity, ID.ios, "Live Activity for Pomodoro", .claude, "opus", "high", age: 3 * day, status: .completed, now),
             thread(ID.widgets, ID.ios, "Widget snapshots", .antigravity, "gemini-3.8-flash", "high", age: 6 * day, status: .completed, now),

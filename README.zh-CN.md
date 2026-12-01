@@ -68,9 +68,9 @@ Tivano 是一阵风——科莫湖上清晨的微风。图标里，它吹起一�
 
 ## 支持的服务商
 
-Tivano 使用你自己的订阅或 API 密钥，支持 **18 个服务商**：
+Tivano 使用你自己的订阅或 API 密钥，支持 **17 个服务商**：
 
-- **Agent CLI：** Antigravity、Claude、Codex、Command Code、Copilot、Cursor、DeepSeek Harness、Devin、Grok、Kimi Code、MiniMax Code、omp、OpenCode、Pi、ZCode。
+- **Agent CLI：** Antigravity、Claude、Codex、Command Code、Copilot、DeepSeek Harness、Devin、Grok Build、Kimi Code、MiniMax Code、omp、OpenCode、Pi、ZCode。
 - **内置 API 运行时（Tivano Code）：** DeepSeek、Meta、Z.ai。
 
 ## 隐私与本地数据

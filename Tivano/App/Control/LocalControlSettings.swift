@@ -28,7 +28,7 @@ struct LocalControlSettingsRows: View {
         if !model.localControl.listening {
             return "Local control could not start. Retry after resolving the socket or permission conflict."
         }
-        return model.settings.isExternalControlEnabled ? "Listening for this account only" : "Off. Only the agent command is available."
+        return model.settings.isExternalControlEnabled ? "Listening for this account only" : "Off. Only the agent command and drafts from local apps are available."
     }
 }
 

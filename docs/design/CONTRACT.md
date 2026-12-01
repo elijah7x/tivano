@@ -115,6 +115,15 @@
    - 能在卡片内展开的，就不进子页，也不弹窗。
    - 不为一个子功能新开整页。
    - 不为一个功能去改动无关模块的现有交互。
+6. **光标归属。**
+   - AppKit 文本控件（`NSTextView`、可编辑或可选中的 `NSTextField` 及其 field editor、终端视图）会由系统直接设置 I-beam；SwiftUI 的 `.pointerStyle` 只在自身样式变化时才下发更新，不会主动撤回 AppKit 留下的 I-beam。
+   - `CursorReclaimer` 是指针离开 AppKit 文本控件时撤回 I-beam 的唯一归属方。
+   - 回收器按 AppKit 光标区域的几何（未隐藏文字控件的可见范围）判断，不用 SwiftUI 命中测试。
+   - 回收器只在 AppKit 送达事件的窗口（指针下的窗口）内判断，绝不逐事件查询 WindowServer（`NSWindow.windowNumber(at:)` 或 `CGWindowListCopyWindowInfo`；由 `cursor_stack_checks` 强制检查）。
+   - 我们自己代码里由 SwiftUI 声明竖杠的地方（如 `LinkHover`）在悬停处理里调用 `CursorClaims.claimText()`。
+   - 指针不动、只靠键盘让界面变化时，竖杠在下一次移动指针时撤下。
+   - 新界面一律不加 `NSCursor.set`、`addCursorRect` 或逐视图的离开回退逻辑（由 `cursor_stack_checks` 强制检查）。
+   - SwiftUI 声明的光标（`.pointerStyle`、`.textSelection`）保持原样。
 
 ## 六、文案
 

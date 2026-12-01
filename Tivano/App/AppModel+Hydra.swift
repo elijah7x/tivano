@@ -22,6 +22,16 @@ private enum HydraLandingTasks {
     static var latest: [ObjectIdentifier: UUID] = [:]
 }
 
+@MainActor
+enum HydraSharedBaselines {
+    enum Baseline {
+        case ownedFiles(base: String, digest: [String: Data])
+        case gitTree(checkout: String, tree: String)
+    }
+
+    static var baselines: [UUID: Baseline] = [:]
+}
+
 /// Absolute checkout paths compared the same way a repository lease is: standardized,
 /// symlinks resolved. Shared with the merge, which groups work by the same identity.
 enum HydraPaths {
@@ -467,6 +477,36 @@ extension AppModel {
 
     /// Whether a head is still allowed to start. A stop or a delete during routing leaves
     /// it finished or gone; routing must not bring it back or launch its provider.
+    func recordSharedHydraBaseline(for id: UUID, checkout: String, files: [String]) async {
+        let base = thread(id)?.hydra?.filesBase ?? checkout
+        if !files.isEmpty {
+            let digest = await Self.hydraOwnedFilesDigest(files: files, base: base)
+            HydraSharedBaselines.baselines[id] = .ownedFiles(base: base, digest: digest)
+        } else if let tree = try? await Git(checkout).currentTree() {
+            HydraSharedBaselines.baselines[id] = .gitTree(checkout: checkout, tree: tree)
+        } else {
+            HydraSharedBaselines.baselines[id] = nil
+        }
+    }
+
+    private func sharedHydraChangedInPlace(_ id: UUID) async -> Bool {
+        guard let baseline = HydraSharedBaselines.baselines.removeValue(forKey: id) else { return false }
+        switch baseline {
+        case .ownedFiles(let base, let before):
+            let currentFiles = hydraOwnedFiles(id)
+            let paths = currentFiles.isEmpty ? Array(before.keys) : currentFiles
+            let after = await Self.hydraOwnedFilesDigest(files: paths, base: base)
+            return after != before
+        case .gitTree(let checkout, let before):
+            guard let after = try? await Git(checkout).currentTree() else { return false }
+            return after != before
+        }
+    }
+
+    private func isReadOnlyV2Head(_ id: UUID, jobID: UUID?) -> Bool {
+        jobID != nil && hydraOwnedFiles(id).isEmpty
+    }
+
     private func hydraHeadCanStart(_ id: UUID) -> Bool {
         thread(id)?.hydra?.status == .running
     }
@@ -849,18 +889,21 @@ extension AppModel {
             let identity = await HydraGitIdentityReader.read(at: checkout)
             updateHydraHead(id) { $0.isNonGitCheckout = identity == nil }
         }
-        if thread(id)?.hydra?.isNonGitCheckout == true {
+        let readOnlyHead = isReadOnlyV2Head(id, jobID: info.jobID)
+        if !readOnlyHead, thread(id)?.hydra?.isNonGitCheckout == true {
             await prepareHydraBackup(id, checkout: checkout)
         }
         guard hydraHeadCanStart(id) else { return }
         var workplace = HydraPrompts.Workplace.shared(path: checkout, filesBase: thread(id)?.hydra?.filesBase, isNonGit: thread(id)?.hydra?.isNonGitCheckout == true)
-        if thread(id)?.hydra?.isNonGitCheckout != true, settings.hydraIsolateHeads, let copy = await makeHydraCopy(for: head, of: checkout) {
+        if !readOnlyHead, thread(id)?.hydra?.isNonGitCheckout != true, settings.hydraIsolateHeads, let copy = await makeHydraCopy(for: head, of: checkout) {
             updateThread(id) {
                 $0.worktreePath = copy.path
                 $0.branch = nil
             }
             updateHydraHead(id) { $0.baseTree = copy.tree }
             workplace = .ownCopy(path: copy.path)
+        } else if !readOnlyHead, thread(id)?.hydra?.isNonGitCheckout != true {
+            await recordSharedHydraBaseline(for: id, checkout: checkout, files: hydraOwnedFiles(id))
         }
         // Stopped while its copy was being made: it never starts.
         guard thread(id)?.hydra?.status == .running else { return }
@@ -892,7 +935,7 @@ extension AppModel {
     /// where no branch will ever see it, and checked out detached. Nil where the project
     /// cannot be copied (no git, no commits yet) or git refuses; the head then works in
     /// the checkout itself.
-    private func makeHydraCopy(for head: ChatThread, of checkout: String) async -> (path: String, tree: String)? {
+    func makeHydraCopy(for head: ChatThread, of checkout: String) async -> (path: String, tree: String)? {
         guard let info = head.hydra else { return nil }
         // A head's work landing in the checkout right now finishes first, so the copy
         // starts from the checkout whole rather than half-way through a patch.
@@ -943,8 +986,9 @@ extension AppModel {
 
     /// A head is done: its status and report land on it, and its lead hears about it. The
     /// report is relayed by the lead's runtime, which waits for the rest of a batch.
-    func finishHydraHead(_ id: UUID, status: TurnStatus, summary: String?, landing: HydraLanding? = nil, startupFailure: Bool = false) {
+    func finishHydraHead(_ id: UUID, status: TurnStatus, summary: String?, landing: HydraLanding? = nil, startupFailure: Bool = false, changedInPlace: Bool = false) {
         guard let head = thread(id), let info = head.hydra, !info.isFinished else { return }
+        HydraSharedBaselines.baselines[id] = nil
         // A head the watchdog stopped tells its lead why, ahead of whatever it had said.
         var summary = summary
         let abandoned = HydraWatchdog.abandonedHeadIDs.remove(id) != nil
@@ -1022,20 +1066,23 @@ extension AppModel {
             }
         }
         let leadRuntime = runtime(for: parentID)
-        let copyPath = info.hasOwnCopy ? head.worktreePath : nil
+        let copyPath = finished.hasOwnCopy ? thread(id)?.worktreePath : nil
+        let readOnly = finished.jobID != nil && !finished.hasOwnCopy && finished.backupPath == nil && hydraOwnedFiles(id).isEmpty
         if copyPath == nil, finished.backupPath != nil {
             // Reading the diff of an in-place head's backed-up files is disk work, so its
             // report reaches the lead once that is done.
             let spoken = summary
             Task {
-                let diff = await Self.hydraBackupReport(finished)
-                let report = [spoken, diff].compactMap { $0 }.joined(separator: "\n\n")
+                let backup = await Self.hydraBackupOutcome(finished)
+                let report = [spoken, backup.report].compactMap { $0 }.joined(separator: "\n\n")
                 leadRuntime.hydraHeadFinished(head.id, info: finished, status: outcome, summary: report, landing: landing, copyPath: copyPath,
-                                               provider: head.provider.displayName, startupFailure: outcome == .failed && startupFailure)
+                                               provider: head.provider.displayName, startupFailure: outcome == .failed && startupFailure,
+                                               readOnly: readOnly, changedInPlace: outcome == .completed && backup.changedFiles)
             }
         } else {
             leadRuntime.hydraHeadFinished(head.id, info: finished, status: outcome, summary: summary, landing: landing, copyPath: copyPath,
-                                           provider: head.provider.displayName, startupFailure: outcome == .failed && startupFailure)
+                                           provider: head.provider.displayName, startupFailure: outcome == .failed && startupFailure,
+                                           readOnly: readOnly, changedInPlace: outcome == .completed && changedInPlace)
         }
         // A completed v1 copy goes back once the lead has the report; a v2 copy stays for
         // continuations until its job settles. Late heads of a closed job release now,
@@ -1250,7 +1297,12 @@ extension AppModel {
             // Only finished work lands: a stopped or failed head keeps its half-done edits
             // in its copy, where a later turn can carry on from them.
             var landing: HydraLanding?
-            if status == .completed, info.hasOwnCopy { landing = await landHydraHead(head.id) }
+            var changedInPlace = false
+            if status == .completed, thread(head.id)?.hydra?.hasOwnCopy == true {
+                landing = await landHydraHead(head.id)
+            } else if status == .completed {
+                changedInPlace = await sharedHydraChangedInPlace(head.id)
+            }
             // Landing takes seconds, and minutes behind a queue or a lead mid-turn. The
             // user may have steered the head on from the panel in that time: it is at work
             // again, so it is not finished. Marking it so would hand the lead a report for
@@ -1260,7 +1312,7 @@ extension AppModel {
             // The head reported; a report arriving on an already-finished head (the user
             // steered it on from the panel) goes to the lead as a fresh one.
             if thread(head.id)?.hydra?.isFinished == true { updateHydraHead(head.id) { $0.status = .running } }
-            finishHydraHead(head.id, status: status, summary: report, landing: landing, startupFailure: startupFailure)
+            finishHydraHead(head.id, status: status, summary: report, landing: landing, startupFailure: startupFailure, changedInPlace: changedInPlace)
             if let headRuntime, let historySession {
                 headRuntime.archiveCodexHeadHistory(completion: historySession)
             }

@@ -1,12 +1,14 @@
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 // Only surrounding framework/provider/storage dependencies are synthetic. Selected
 // production declarations are injected verbatim by local_control_domain_checks.py.
 // No App entry point, real Store, account, process, UI or user defaults is initialized.
 enum RuntimeMode: String, Codable, Sendable { case supervised, fullAccess, autoAcceptEdits }
 enum ProviderKind: String, Codable, CaseIterable, Sendable {
-    case codex, claude, cursor, opencode, grok, deepseek, meta, zai, devin, antigravity, copilot, commandcode, pi, kimi, omp, dsh
+    case codex, claude, opencode, grok, deepseek, meta, zai, devin, antigravity, copilot, commandcode, pi, kimi, omp, dsh
+    static let retiredCursorRawValue = "cursor"
     var isAPIKeyBased: Bool { [.deepseek, .meta, .zai].contains(self) }
     func supports(_ mode: RuntimeMode) -> Bool { self != .dsh || mode != .supervised }
     func supported(_ mode: RuntimeMode) -> RuntimeMode { supports(mode) ? mode : .autoAcceptEdits }
@@ -187,6 +189,7 @@ enum Storage {
     var isShuttingDown = false
     /* THREAD_CACHE_PRODUCTION */
     /* SERVICE_PRODUCTION */
+    /* DRAFT_PRODUCTION */
     func continuation(_ mode: ControlContinuation, _ thread: ChatThread) throws -> ControlContinuation { try resolveContinuation(mode, thread: thread) }
     func settings(_ app: AppModel) -> [ControlSetting] { settingsSnapshot(app) }
     func set(_ write: ControlSettingsWrite, _ app: AppModel) throws { try applySetting(write, app: app) }
@@ -411,6 +414,120 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         }
         let original = ControlFailure(code: .busy, detail: "synthetic_busy")
         try check(ControlFailureClassifier.classify(original) == original, "existing control failure retains its code and diagnostic detail")
+    }
+
+    static func checkDraftAppend(root: URL) throws {
+        let trimmed = try AppControlService.validatedDraftText("  \n hello\nworld \t\n ")
+        try check(trimmed == "hello\nworld", "validatedDraftText trims leading and trailing whitespace and newlines")
+        try rejects(.invalidRequest, "validatedDraftText rejects empty text", detail: "empty_text") {
+            _ = try AppControlService.validatedDraftText("")
+        }
+        try rejects(.invalidRequest, "validatedDraftText rejects whitespace-only text", detail: "empty_text") {
+            _ = try AppControlService.validatedDraftText("  \n")
+        }
+        try rejects(.invalidRequest, "validatedDraftText rejects leading slash command", detail: "slash_command") {
+            _ = try AppControlService.validatedDraftText("/compact")
+        }
+        try rejects(.invalidRequest, "validatedDraftText rejects slash command after leading whitespace", detail: "slash_command") {
+            _ = try AppControlService.validatedDraftText("  /plan")
+        }
+        let exactASCII = String(repeating: "a", count: LocalControl.maxText)
+        let validatedASCII = try AppControlService.validatedDraftText(exactASCII)
+        try check(validatedASCII == exactASCII, "validatedDraftText accepts exact maxText ASCII bytes")
+        try rejects(.bounds, "validatedDraftText rejects maxText plus one ASCII byte", detail: "text_too_long") {
+            _ = try AppControlService.validatedDraftText(exactASCII + "a")
+        }
+        let exactUTF8 = String(repeating: "界", count: LocalControl.maxText / 3) + String(repeating: "a", count: LocalControl.maxText % 3)
+        let validatedUTF8 = try AppControlService.validatedDraftText(exactUTF8)
+        try check(exactUTF8.utf8.count == LocalControl.maxText && validatedUTF8 == exactUTF8,
+                  "validatedDraftText accepts multibyte text at exact maxText UTF-8 byte boundary")
+        let overUTF8 = String(repeating: "界", count: LocalControl.maxText / 3 + 1)
+        try check(overUTF8.count < LocalControl.maxText && overUTF8.utf8.count > LocalControl.maxText,
+                  "multibyte overflow fixture has fewer characters than maxText but exceeds UTF-8 byte limit")
+        try rejects(.bounds, "validatedDraftText counts UTF-8 bytes rather than characters", detail: "text_too_long") {
+            _ = try AppControlService.validatedDraftText(overUTF8)
+        }
+
+        try check(AppControlService.joinedDraftText("", "new") == "new",
+                  "joinedDraftText replaces empty existing draft")
+        try check(AppControlService.joinedDraftText(" \n", "new") == "new",
+                  "joinedDraftText replaces whitespace-only existing draft")
+        try check(AppControlService.joinedDraftText("Existing", "new") == "Existing\n\nnew",
+                  "joinedDraftText appends after blank line when existing draft has text")
+
+        let directory = root.appendingPathComponent("draft-append", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let firstPNG = directory.appendingPathComponent("one.png")
+        let secondPNG = directory.appendingPathComponent("two.png")
+        let thirdPNG = directory.appendingPathComponent("three.png")
+        try pngHeader.write(to: firstPNG)
+        try pngHeader.write(to: secondPNG)
+        try pngHeader.write(to: thirdPNG)
+
+        let twoResolved = try AppControlService.validatedDraftAttachments([firstPNG.path, secondPNG.path], room: 2)
+        try check(twoResolved.map { $0.resolvingSymlinksInPath() } == [
+            URL(fileURLWithPath: firstPNG.path).resolvingSymlinksInPath(),
+            URL(fileURLWithPath: secondPNG.path).resolvingSymlinksInPath(),
+        ], "validatedDraftAttachments accepts PNG files within room and preserves order")
+        try rejects(.bounds, "validatedDraftAttachments rejects excess attachments with attachment_room", detail: "attachment_room=2") {
+            _ = try AppControlService.validatedDraftAttachments([firstPNG.path, secondPNG.path, thirdPNG.path], room: 2)
+        }
+        try rejects(.bounds, "validatedDraftAttachments checks attachment room before touching the filesystem", detail: "attachment_room=2") {
+            _ = try AppControlService.validatedDraftAttachments([
+                directory.appendingPathComponent("absent-1.png").path,
+                directory.appendingPathComponent("absent-2.png").path,
+                directory.appendingPathComponent("absent-3.png").path,
+            ], room: 2)
+        }
+        let emptyResolved = try AppControlService.validatedDraftAttachments([], room: 0)
+        try check(emptyResolved.isEmpty, "validatedDraftAttachments accepts empty attachment list when room is zero")
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects relative path", detail: "attachment_not_absolute") {
+            _ = try AppControlService.validatedDraftAttachments(["relative/one.png"], room: 1)
+        }
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects missing file", detail: "attachment_missing") {
+            _ = try AppControlService.validatedDraftAttachments([directory.appendingPathComponent("missing.png").path], room: 1)
+        }
+        let folderPNG = directory.appendingPathComponent("folder.png", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderPNG, withIntermediateDirectories: true)
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects directory named folder.png", detail: "attachment_not_file") {
+            _ = try AppControlService.validatedDraftAttachments([folderPNG.path], room: 1)
+        }
+        let notesTXT = directory.appendingPathComponent("notes.txt")
+        try Data("plain text".utf8).write(to: notesTXT)
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects non-image file notes.txt", detail: "attachment_not_image") {
+            _ = try AppControlService.validatedDraftAttachments([notesTXT.path], room: 1)
+        }
+        let linkPNG = directory.appendingPathComponent("link.png")
+        try FileManager.default.createSymbolicLink(at: linkPNG, withDestinationURL: notesTXT)
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects link.png symlink pointing to notes.txt", detail: "attachment_not_image") {
+            _ = try AppControlService.validatedDraftAttachments([linkPNG.path], room: 1)
+        }
+        let aliasTXT = directory.appendingPathComponent("alias.txt")
+        try FileManager.default.createSymbolicLink(at: aliasTXT, withDestinationURL: firstPNG)
+        let aliasResolved = try AppControlService.validatedDraftAttachments([aliasTXT.path], room: 1)
+        // The returned URL itself must name the target: Storage.attach copies exactly what it is handed.
+        try check(aliasResolved.map(\.lastPathComponent) == ["one.png"]
+                  && aliasResolved.map { $0.resolvingSymlinksInPath() } == [URL(fileURLWithPath: firstPNG.path).resolvingSymlinksInPath()],
+                  "validatedDraftAttachments accepts alias.txt symlink to PNG and returns resolved target URL")
+
+        let exactPNG = directory.appendingPathComponent("exact.png")
+        try pngHeader.write(to: exactPNG)
+        let exactHandle = try FileHandle(forWritingTo: exactPNG)
+        try exactHandle.truncate(atOffset: UInt64(LocalControl.maxDraftAttachmentBytes))
+        try exactHandle.close()
+        let exactResolved = try AppControlService.validatedDraftAttachments([exactPNG.path], room: 1)
+        try check(exactResolved.map { $0.resolvingSymlinksInPath() } == [URL(fileURLWithPath: exactPNG.path).resolvingSymlinksInPath()],
+                  "validatedDraftAttachments accepts sparse PNG at exact maxDraftAttachmentBytes")
+
+        let bigPNG = directory.appendingPathComponent("big.png")
+        try pngHeader.write(to: bigPNG)
+        let bigHandle = try FileHandle(forWritingTo: bigPNG)
+        try bigHandle.truncate(atOffset: UInt64(LocalControl.maxDraftAttachmentBytes + 1))
+        try bigHandle.close()
+        try rejects(.bounds, "validatedDraftAttachments rejects sparse PNG exceeding maxDraftAttachmentBytes", detail: "attachment_too_large") {
+            _ = try AppControlService.validatedDraftAttachments([bigPNG.path], room: 1)
+        }
     }
 
     static func main() async throws {
@@ -641,6 +758,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         DiskWriter.shared.succeeds = true
         try await checkHydra()
         try await checkFailureClassification()
+        try checkDraftAppend(root: root)
         let data = try JSONSerialization.data(withJSONObject: ["checks": passed, "count": passed.count, "scope": "extracted production domain declarations with synthetic framework/provider/storage dependencies; no provider execution or App end-to-end proof"], options: [.prettyPrinted, .sortedKeys])
         try data.write(to: root.appendingPathComponent("domain-results.json"))
         print("DOMAIN CHECKS COMPLETE: \(passed.count)")

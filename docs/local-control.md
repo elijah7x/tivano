@@ -1,19 +1,23 @@
 # Local-control CLI (protocol v1)
 
-Local control controls **an already-running Tivano**. It is off by default. In
-Settings → Connections, turn on Local control yourself; only its own switch needs
-to be on. Turning it off stops listening and
-shuts down existing connections. It does not cancel
-already-accepted turns or worktree preparation. Approvals and questions remain in
-the App; clients can observe waiting but cannot approve, answer, log in or grant
-permissions.
+Local control controls **an already-running Tivano**. Its switch in
+Settings → Connections is off by default; turn on Local control yourself to
+enable the general CLI and read/write commands (`only its own switch needs to be
+on`). The local socket listens whenever the library is loaded so the headless
+`agent` bridge (`agentModels`, `agentRun`) and local-app draft staging
+(`draftAppend`) work without turning on Local control; every other command
+requires the switch and returns `disabled` while it is off. Turning the switch
+off rejects new switch-gated requests without cancelling already-accepted turns
+or worktree preparation. Approvals and questions remain in the App; clients can
+observe waiting but cannot approve, answer, log in or grant permissions.
 
 This is a **same-account capability**, not protection against malicious processes
 with your UID. Other processes in your account can read exposed conversation
 history and perform the allowed actions while it is enabled. Local control
 itself has no TCP listener, background daemon, automatic App launch or direct CLI
 access to library files. [Remote MCP](remote-mcp.md) is a separate switch that
-serves the same commands to cloud agents over a loopback HTTP listener.
+serves eligible commands to cloud agents over a loopback HTTP listener; agent
+bridge commands, `draftAppend`, `branch` and `settingsSet` are local-socket only.
 
 ## Install, repair and remove the PATH entry
 
@@ -148,8 +152,8 @@ access is on.
   transcript reconstruction (not exact tool/session recovery).
 
 An operation progresses through `accepted`, `preparing`/`ready` for workspace
-creation and thread branching, or `accepted`, `started`, `waiting`,
-`ended`/`failed` for turns. Adapters
+creation and thread branching, `accepted`, `ended`/`failed` for `draftAppend`,
+or `accepted`, `started`, `waiting`, `ended`/`failed` for turns. Adapters
 may report completion without a separate started event. `started` is the
 normalized adapter's turn event, not an assertion that useful work happened.
 `completed` is the adapter/provider's completion report, **not proof that the task
@@ -182,9 +186,12 @@ evicted ticket being mistaken for a new write. Deliberately minting a new ticket
 is a new operation, not an exactly-once guarantee.
 
 For a known ticket, an explicit `--operation TICKET` on the original command can
-retrieve its same-payload receipt without repeating the mutation. **The client
+retrieve its same-payload receipt without repeating the mutation (`draftAppend`
+uses the same write-ticket ledger even when the Local control switch is off, so
+replaying the identical `draftAppend` request returns its stored receipt while
+`operation TICKET` itself remains switch-gated). **The client
 never automatically retries a write.** After disconnect, query `operation TICKET`
-first. The in-memory ledger does not survive App restart: an old query is unknown,
+first (or replay the exact `draftAppend` ticket). The in-memory ledger does not survive App restart: an old query is unknown,
 and an old ticket cannot write to a new instance. Expired or unknown outcomes
 require owner reconciliation, not blind resubmission. Accepted history/thread/turn
 identifiers help that reconciliation but are not a durable exactly-once ledger.
@@ -310,9 +317,156 @@ recovery turn on the same session explaining the policy constraint. If the run
 still ends aborted or empty due to policy denial, it emits `error` with
 `code: "policy_denied"` rather than a false `done`.
 
+## Drafts from local apps (`draftAppend`)
+
+Companion macOS apps running under the same user account (such as Markode) can
+stage prompt text and screenshot/image attachments into an ordinary chat's
+composer draft so you can inspect, edit, or switch chats before pressing Send.
+`draftAppend` **never** submits a turn, queues a follow-up, creates a thread, or
+reads conversation history. `tivano` / `tivano-dev` / `tivano-preview` expose no
+CLI subcommand for `draftAppend`; local apps speak the Unix socket directly.
+`LocalControl.methods` ends with `"draftAppend"` and `ControlWelcome` advertises
+`"maxDraftAttachments": 8`.
+
+### Admission and gates
+
+- **No Local control switch required**: `ControlCommand.worksWithoutLocalControlSwitch`
+  is `true` for `agentModels`, `agentRun`, and `draftAppend` (and `false` for all
+  other commands); `isAgent` remains `false` for `draftAppend`.
+- **Local socket only**: Tivano does not expose `draftAppend` over Remote MCP,
+  and any `.remote` request is refused with top-level `permission`.
+- **Transport and ticket rules still apply**: `0700` account/edition directories,
+  `0600` socket permissions, `getpeereid` same-UID verification, handshake and
+  per-request `instance` pinning, active-request and pending-operation bounds,
+  and full `ControlLedger` write-ticket semantics. Replaying the same ticket and
+  payload returns the original receipt (`ended` or `failed`) without appending a
+  second time; reusing a ticket ID with a modified payload fails with `conflict`;
+  a new ticket whose `issuedAtMilliseconds` is more than 30 seconds off Tivano's
+  clock returns an operation outcome with `state: "unknown"` without touching the
+  draft.
+
+### Wire JSON examples
+
+Request targeting the front window's selected chat (`threadID` omitted):
+
+```json
+{
+  "command": {
+    "draftAppend": {
+      "_0": {
+        "activate": true,
+        "attachments": [
+          "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/overview-1.png",
+          "/Users/alice/Library/Application Support/Markode/bundles/20261130-172000-a1b2c3/crop-1.png"
+        ],
+        "source": "Markode",
+        "text": "Please make this UI change. The number matches the numbered red box in the screenshots.\n\n…",
+        "ticket": {
+          "id": "33333333-3333-3333-3333-333333333333",
+          "instance": "22222222-2222-2222-2222-222222222222",
+          "issuedAtMilliseconds": 1764494400000
+        }
+      }
+    }
+  },
+  "id": "11111111-1111-1111-1111-111111111111",
+  "instance": "22222222-2222-2222-2222-222222222222"
+}
+```
+
+Success response (`state: "ended"` with the resolved `threadID`):
+
+```json
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "result": {
+    "operation": {
+      "_0": {
+        "state": "ended",
+        "threadID": "44444444-4444-4444-4444-444444444444",
+        "ticket": {
+          "id": "33333333-3333-3333-3333-333333333333",
+          "instance": "22222222-2222-2222-2222-222222222222",
+          "issuedAtMilliseconds": 1764494400000
+        },
+        "updatedAt": "2026-11-30T09:20:00Z"
+      }
+    }
+  }
+}
+```
+
+### Failure shapes, validation rules, and `code` / `detail` values
+
+`draftAppend` failures have two wire shapes depending on whether the write ticket
+has been accepted into `ControlLedger`:
+
+1. **Pre-ticket gate / transport failures** return a **top-level `error`**
+   (`{"id": "...", "error": {"code": "...", "detail": "..."}}`): `disabled` (not
+   listening), `permission` (Remote MCP caller), `instanceMismatch`, `shutdown`,
+   active-request or ledger-capacity `busy`, `conflict` (same ticket with
+   different payload), request-frame `bounds`, `persistence` (external writes
+   blocked), or malformed JSON `invalidRequest`. Tickets more than 30 seconds off
+   Tivano's clock return `result.operation` with `state: "unknown"`.
+2. **Post-ticket target and input validation failures** return an **operation
+   result** (`result.operation._0`) with `state: "failed"` and
+   `error: {"code": "...", "detail": "..."}`:
+
+| Rule | `code` | `detail` |
+| --- | --- | --- |
+| `source` exceeds 256 UTF-8 bytes | `bounds` | `source_too_long` |
+| `text` exceeds `maxText` (`65,536` UTF-8 bytes) | `bounds` | `text_too_long` |
+| `text` is empty after trimming whitespace and newlines | `invalidRequest` | `empty_text` |
+| Trimmed `text` starts with `"/"` | `invalidRequest` | `slash_command` |
+| `threadID` omitted and no chat is selected in the front window | `notFound` | `no_selected_thread` |
+| `threadID` does not match a known thread | `notFound` | *(nil)* |
+| Target thread is archived | `archived` | *(nil)* |
+| Target thread is a helper, Hydra head, or voice session | `unsupported` | *(nil)* |
+| Target thread's `projectID` has no matching project record | `missingProject` | *(nil)* |
+| User is editing an already-sent message in the target chat | `busy` | `editing_message` |
+| `attachments.count` exceeds remaining draft slots (`room`, checked before filesystem access and again after the copies land) | `bounds` | `attachment_room=<room>` |
+| Attachment path does not start with `"/"` | `invalidRequest` | `attachment_not_absolute` |
+| `resolvingSymlinksInPath` + `resourceValues` lookup fails | `invalidRequest` | `attachment_missing` |
+| Resolved attachment target is not a regular file | `invalidRequest` | `attachment_not_file` |
+| Resolved attachment `contentType` does not conform to `public.image` | `invalidRequest` | `attachment_not_image` |
+| Resolved attachment exceeds `26,214,400` bytes (25 MiB) | `bounds` | `attachment_too_large` |
+| An image could not be copied into Tivano's storage | `invalidRequest` | `attachment_unreadable` |
+
+`requireOrdinaryThread(_:app:requireReady: false)` is used for target lookup, so
+a preparing or failed worktree can still accept a composer draft.
+
+### All-or-nothing attachments, draft mutation, activation, and limits
+
+- **All-or-nothing attachments & `attachment_room` re-planning**: Every text,
+  target, and attachment check runs before mutating the draft. When
+  `attachments.count` exceeds the composer's free slots (`8` minus attachments
+  already in the draft), Tivano fails with `bounds` and
+  `detail: "attachment_room=<free_slots>"` without touching the draft. Callers
+  such as Markode use `<free_slots>` to re-plan once—keeping that many attached
+  images and moving the remaining screenshots to file-path references in `text`—
+  before sending a new ticket.
+- **Draft mutation**: Tivano first copies every symlink-resolved image into its
+  own storage with the composer's import routine (`Storage.importSource`), off
+  the main actor. If any copy fails (`attachment_unreadable`), or the target
+  chat, its message-edit state or its free slots changed meanwhile, it removes
+  the copies and fails without touching the draft. Otherwise it updates the
+  draft in one assignment: the text becomes `existing + "\n\n" + trimmedText`
+  when the draft already contains non-whitespace characters (`trimmedText`
+  otherwise), and the images are appended in their original order, so the text
+  never shows, or is sent, without its images.
+- **Activation**: When `activate` is `nil` or `true`, Tivano closes Settings if
+  open, brings the main window to the front, selects the target chat, leaves the
+  tokens page and the voice stage (even when the chat was already selected), and
+  focuses the composer input. Passing `activate: false` stages the draft without
+  changing window focus or selection.
+- **Limits**: `maxText` = `65,536` UTF-8 bytes (64 KiB); `maxDraftAttachments` =
+  `8` total attachments per draft; `maxDraftAttachmentBytes` = `26,214,400`
+  bytes (25 MiB) per image; `source` ≤ `256` UTF-8 bytes; non-streaming request
+  frame ≤ `maxRequest` (`131,072` bytes / 128 KiB).
+
 ## Transport and shutdown contract
 
-The endpoint is under `/private/tmp/tivano-control-<uid>/<release|dev>/control.sock`.
+The endpoint is under `/private/tmp/tivano-control-<uid>/<release|preview|dev>/control.sock`.
 Both account/edition directories are owner-only 0700, the socket is 0600, and both
 peers check UID. Symlinks/permissive or foreign endpoint entries are rejected.
 An owner-only flock lease prevents two listeners from stealing an edition's
@@ -325,8 +479,10 @@ also pins the negotiated instance. Limits: eight connections/active handlers,
 one request in flight per connection, no pipelining, 128 KiB request, 1 MiB frame,
 64 KiB text, and 30-second connection deadlines. The CLI uses a 15-second bounded
 exchange, and `--stdin` has a 15-second/64 KiB bound. A connection flood cannot
-create unbounded detached read handlers. Disabled control has no listener,
-repeating poll or provider work; enabled idle does not poll the request handler.
+create unbounded detached read handlers. While the library is loaded and Local
+control is off, the socket listens idle (no repeating poll or provider work) and
+admits only `agentModels`, `agentRun` and `draftAppend`; enabled idle likewise
+does not poll the request handler.
 
 Before the updater/quit flush boundary, the service stops admission and revokes
 connections. A pending accepted mutation (including preparation and post-send
@@ -347,9 +503,16 @@ python3 scripts/local_control_domain_checks.py /absolute/external/domain-run
 ```
 
 The first runs production protocol/socket/client/ledger/Store projection/installer
-code with synthetic fixtures, plus both compiled-edition native CLI parser
-checks. The second injects selected production App/runtime/settings declarations
-verbatim into synthetic framework/provider/disk dependencies. Its front-door and
+code with synthetic fixtures (including `draftAppend` wire encoding/decoding,
+`ControlWelcome.maxDraftAttachments`, `worksWithoutLocalControlSwitch`,
+`ControlLedger` dedup/conflict/30-second freshness, and `maxText` socket
+framing), plus compiled-edition native CLI parser
+checks. The second injects selected production App/runtime/settings/draft
+declarations verbatim into synthetic framework/provider/disk dependencies
+(covering `validatedDraftText`, `joinedDraftText`, `validatedDraftAttachments`
+room/symlink/UTType/25 MiB checks, and structural assertions for switch-off
+local admission, Remote MCP refusal, pre-mutation validation order, and never
+sending from `appendDraft`). Its front-door and
 failure checks **do not execute a real provider or the full App**. Structural
 assertions supplement, not replace, execution/persistence integration tests.
 No harness initializes the App entry point or accesses a real library/account,

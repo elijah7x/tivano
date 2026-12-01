@@ -7,11 +7,15 @@ enum LocalControl {
     static let maxFrame = 1_048_576
     static let maxRequest = 131_072
     static let maxText = 65_536
+    /// Maximum attachments per message, matching `Storage.attachmentLimit`.
+    static let maxDraftAttachments = 8
+    /// Maximum byte size of a single draft image attachment (25 MiB).
+    static let maxDraftAttachmentBytes = 26_214_400
     static let maxConnections = 8
     static let maxOperations = 256
     static let maxPendingOperations = 16
     static let retention: TimeInterval = 3_600
-    static let methods = ["info", "providers", "projects", "threads", "thread", "history", "create", "branch", "submit", "interrupt", "operation", "settingsGet", "settingsSet", "agentModels", "agentRun"]
+    static let methods = ["info", "providers", "projects", "threads", "thread", "history", "create", "branch", "submit", "interrupt", "operation", "settingsGet", "settingsSet", "agentModels", "agentRun", "draftAppend"]
     /// An agent run's prompt (BeRead block context included) may exceed `maxText`;
     /// its request frame is bounded by `maxFrame` instead of `maxRequest`.
     static let maxAgentPrompt = 900_000
@@ -46,6 +50,7 @@ struct ControlWelcome: Codable, Sendable {
     var maxFrame = LocalControl.maxFrame
     var maxRequest = LocalControl.maxRequest
     var maxText = LocalControl.maxText
+    var maxDraftAttachments: Int? = LocalControl.maxDraftAttachments
     var maxConnections = LocalControl.maxConnections
     var maxPendingOperations = LocalControl.maxPendingOperations
     var maxListPage = 100
@@ -111,6 +116,8 @@ enum ControlCommand: Codable, Sendable {
     case operation(ControlTicket)
     case settingsGet
     case settingsSet(ControlSettingsWrite)
+    /// Draft only; local socket only; answered without the Local control switch.
+    case draftAppend(ControlDraftAppend)
     /// Agent commands are answered without the Local control switch. agentRun is the
     /// only streaming command: its connection carries agentEvent frames until a done or
     /// error event, and a client disconnect cancels the run.
@@ -127,6 +134,14 @@ enum ControlCommand: Codable, Sendable {
         }
     }
 
+    /// Answered whether or not the Local control switch is on: the agent bridge and draftAppend. All of them stay local-socket only; Remote MCP refuses them.
+    var worksWithoutLocalControlSwitch: Bool {
+        switch self {
+        case .agentModels, .agentRun, .draftAppend: true
+        default: false
+        }
+    }
+
     var ticket: ControlTicket? {
         switch self {
         case .create(let value): value.ticket
@@ -134,6 +149,7 @@ enum ControlCommand: Codable, Sendable {
         case .submit(let value): value.ticket
         case .interrupt(let value): value.ticket
         case .settingsSet(let value): value.ticket
+        case .draftAppend(let value): value.ticket
         #if DEBUG
         case .replayPutBack(let value): value.ticket
         #endif
@@ -216,6 +232,20 @@ struct ControlBranch: Codable, Sendable {
     var threadID: UUID
     var turnID: UUID
     var mode: ControlBranchMode = .through
+}
+
+/// Appends text and image attachments to a chat's composer draft for the owner to review;
+/// never sends a message, creates a chat, or reads history. A nil `threadID` targets the
+/// chat selected in the front window; `source` names the calling app (at most 256 UTF-8
+/// bytes); when `activate` is nil or true, Tivano selects the chat, brings its window to
+/// the front, and focuses the composer input.
+struct ControlDraftAppend: Codable, Equatable, Sendable {
+    var ticket: ControlTicket
+    var threadID: UUID? = nil
+    var text: String
+    var attachments: [String]
+    var source: String
+    var activate: Bool? = nil
 }
 
 enum ControlSettingKey: String, Codable, CaseIterable, Sendable {

@@ -60,6 +60,7 @@ def main():
     # reference Claude and the provider's display name.
     source = source.replace(declaration(fixture, "enum ProviderKind:"), r'''enum ProviderKind: String, Codable, Sendable {
     case codex, claude, grok, pi, antigravity
+    static let retiredCursorRawValue = "cursor"
     var displayName: String {
         switch self { case .codex: "Codex"; case .claude: "Claude"; case .grok: "Grok"; case .pi: "Pi"; case .antigravity: "Antigravity" }
     }

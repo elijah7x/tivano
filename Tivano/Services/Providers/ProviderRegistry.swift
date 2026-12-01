@@ -403,9 +403,12 @@ final class ProviderRegistry {
                 ?? environment["XDG_DATA_HOME"].flatMap { $0.isEmpty ? nil : ($0 as NSString).appendingPathComponent("gh") }
                 ?? (LoginEnvironment.homeDirectory as NSString).appendingPathComponent(".local/share/gh")
             return [URL(fileURLWithPath: dataDirectory).appendingPathComponent("copilot/copilot")]
-        case .cursor:
+        case .grok:
+            // Both installers link GROK_HOME/bin/grok; the unified 2.x one also links ~/.local/bin/grok.
+            // https://x.ai/cli/install.sh https://x.ai/cli/unified/install.sh
             let home = LoginEnvironment.homeDirectory
-            return [URL(fileURLWithPath: "\(home)/.local/bin/cursor-agent")]
+            let grokHome = LoginEnvironment.current["GROK_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(home)/.grok"
+            return ["\(grokHome)/bin/grok", "\(home)/.local/bin/grok"].map { URL(fileURLWithPath: $0) }
         case .commandcode:
             // npm's global bin under a user prefix, plus the CLI's other names: `cmd` is
             // the documented alias, `command-code` and `commandcode` the package's own.
@@ -665,11 +668,14 @@ final class ProviderRegistry {
                                      authMessage: authentication.message, catalogError: statuses[provider]?.catalogError), for: provider)
             return
         }
-        let auth = await Self.auth(provider, executable, environment)
+        let auth = await Self.auth(provider, executable, environment, version: version)
         guard provider != .claude || accounts.selectionRevision == observedRevision else { return }
         guard provider != .dsh || (dshRevision == dshAuthenticationRevision && !Task.isCancelled) else { return }
         let authMessage = provider == .dsh && auth == .signedOut
             ? AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Provider management › DeepSeek.")
+            // Grok CLI 1.x cannot sign in with a Cursor account; Grok Build 2.x can.
+            : provider == .grok && auth == .signedOut && Self.isLegacyGrokBuild(version: version)
+            ? AppText.localized("Not signed in") + " · " + AppText.localized("Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.")
             : nil
         setStatus(ProviderStatus(executable: executable, version: version, auth: auth, authMessage: authMessage, catalogError: statuses[provider]?.catalogError), for: provider)
     }
@@ -853,7 +859,7 @@ final class ProviderRegistry {
         case .zcode: await ZCodeCLI.loadModels(entry: executable, region: ZaiRegion.current)
         case .minimaxCode:
             await loadMiniMaxCodeCatalog(executable: executable, environment: environment)
-        case .cursor, .grok, .devin, .kimi, .dsh: try? await ACPSession.probeModels(provider: provider, executable: executable, environment: environment)
+        case .grok, .devin, .kimi, .dsh: try? await ACPSession.probeModels(provider: provider, executable: executable, environment: environment)
         case .opencode: await openCodeCatalog(force: force, executable: executable, environment: environment)
         case .deepseek, .meta, .zai: nil
         }
@@ -1500,7 +1506,7 @@ final class ProviderRegistry {
         return account?.requiresClaudeActivation != true && account?.requiresClaudeCleanup != true
     }
 
-    static func auth(_ provider: ProviderKind, _ executable: URL, _ environment: [String: String]) async -> ProviderStatus.Auth {
+    static func auth(_ provider: ProviderKind, _ executable: URL, _ environment: [String: String], version: String? = nil) async -> ProviderStatus.Auth {
         switch provider {
         case .codex:
             guard let result = try? await Shell.run(executable, ["login", "status"], environment: environment, timeout: 20) else {
@@ -1519,13 +1525,6 @@ final class ProviderRegistry {
                       json["configDirectory"]?.string == environment["CLAUDE_CONFIG_DIR"] else { return .signedOut }
             }
             return json["loggedIn"]?.bool == true ? .signedIn(json["email"]?.string) : .signedOut
-        case .cursor:
-            guard let result = try? await Shell.run(executable, ["status"], environment: environment, timeout: 20) else {
-                return .unknown
-            }
-            let text = TextCleanup.stripANSI(result.output + result.errorOutput)
-            if let match = text.firstMatch(of: #/Logged in as (\S+)/#) { return .signedIn(String(match.output.1)) }
-            return text.localizedCaseInsensitiveContains("not logged in") ? .signedOut : .unknown
         case .devin:
             guard let result = try? await Shell.run(executable, ["auth", "status"], environment: environment, timeout: 20) else {
                 return .unknown
@@ -1558,31 +1557,99 @@ final class ProviderRegistry {
             if let name = credentials.first { return .signedIn(name) }
             return .signedOut
         case .grok:
-            return await grokAuth(environment: environment)
+            return await grokAuth(executable: executable, environment: environment, version: version)
         case .deepseek, .meta, .zai, .minimaxCode, .zcode:
             return .unknown
         }
     }
 
+    /// 1.x answers from `auth.json` without a launch (it has no `whoami` and would treat the word
+    /// as a prompt). 2.x keeps its own sign-in and does not use a 1.x `auth.json` entry (`2.0.6`
+    /// right after the channel switch reports `Not logged in`), so its `whoami` decides.
     @concurrent
-    private nonisolated static func grokAuth(environment: [String: String]) async -> ProviderStatus.Auth {
-        let url = URL(fileURLWithPath: (LoginEnvironment.homeDirectory as NSString).appendingPathComponent(".grok/auth.json"))
+    private nonisolated static func grokAuth(executable: URL, environment: [String: String], version: String?) async -> ProviderStatus.Auth {
         let hasAPIKey = [environment["XAI_API_KEY"], ProcessInfo.processInfo.environment["XAI_API_KEY"]]
             .contains { $0?.trimmed.isEmpty == false }
+        let unified: Bool
+        if let major = version.flatMap({ Int($0.prefix(while: \.isNumber)) }) {
+            unified = major >= 2
+        } else if let probe = try? await Shell.run(executable, ["--version"], environment: environment, timeout: 20),
+                  probe.succeeded {
+            unified = isGrokBuildUnified(version: probe.output)
+        } else {
+            // A 2.x whose version cannot be read must not show a leftover 1.x auth.json sign-in.
+            return .unknown
+        }
+        if unified {
+            // The JSON is on stdout; a warning on stderr must not spoil it.
+            guard let result = try? await Shell.run(executable, ["whoami", "--format", "json"], environment: environment, timeout: 20),
+                  let decided = grokWhoami(TextCleanup.stripANSI(result.output))
+                      ?? grokWhoami(TextCleanup.stripANSI(result.output + result.errorOutput)) else { return .unknown }
+            return decided.signedIn ? .signedIn(decided.account) : (hasAPIKey ? .unknown : .signedOut)
+        }
+        let url = URL(fileURLWithPath: (LoginEnvironment.homeDirectory as NSString).appendingPathComponent(".grok/auth.json"))
         if !FileManager.default.fileExists(atPath: url.path) {
             return hasAPIKey ? .unknown : .signedOut
         }
-        guard let data = try? Data(contentsOf: url), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .unknown }
+        guard let data = try? Data(contentsOf: url), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .unknown
+        }
         let entries = root.values.compactMap { $0 as? [String: Any] }
-        // A file without account entries (such as `{}`) still allows an API key.
-        guard !entries.isEmpty else { return hasAPIKey ? .unknown : .signedOut }
         if let email = entries.lazy.compactMap({ $0["email"] as? String }).first(where: { !$0.isEmpty }) {
             return .signedIn(email)
         }
         if let name = entries.lazy.compactMap({ $0["first_name"] as? String }).first(where: { !$0.isEmpty }) {
             return .signedIn(name)
         }
-        return .signedIn(nil)
+        if !entries.isEmpty { return .signedIn(nil) }
+        // A file without account entries (such as `{}`) still allows an API key.
+        return hasAPIKey ? .unknown : .signedOut
+    }
+
+    /// `grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]`: the unified CLI. "If the version
+    /// starts with `2.`, you're on the new CLI" (https://docs.grok.com/build/whats-new).
+    nonisolated static func isGrokBuildUnified(version output: String) -> Bool {
+        guard let match = output.firstMatch(of: #/grok (\d+)\.\d+/#), let major = Int(match.output.1) else { return false }
+        return major >= 2
+    }
+
+    /// Parses `grok whoami --format json` (or plain `grok whoami`, which follows Cursor's `agent status`).
+    /// 2.0.6 when signed out prints `{"status": "unauthenticated", "isAuthenticated": false, "hasAccessToken": false, "hasRefreshToken": false, "message": "Not logged in"}`;
+    /// signed in, `{"status": "authenticated", "isAuthenticated": true, ..., "userInfo": {"email": …, "userId": …, "firstName": …}}`.
+    nonisolated static func grokWhoami(_ output: String) -> (signedIn: Bool, account: String?)? {
+        if let json = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
+           let signedIn = json["isAuthenticated"] as? Bool {
+            guard signedIn else { return (false, nil) }
+            let candidates: [String?] = [
+                (json["userInfo"] as? [String: Any])?["email"] as? String,
+                json["email"] as? String,
+                json["userEmail"] as? String,
+                (json["user"] as? [String: Any])?["email"] as? String,
+                json["name"] as? String,
+            ]
+            if let account = candidates.compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                return (true, account)
+            }
+            if let message = json["message"] as? String,
+               let match = message.firstMatch(of: #/(?:Logged|Signed) in as (\S+)/#) {
+                return (true, String(match.output.1))
+            }
+            return (true, nil)
+        }
+        let lower = output.lowercased()
+        if lower.contains("not logged in") || lower.contains("not signed in") {
+            return (false, nil)
+        }
+        if let match = output.firstMatch(of: #/(?:Logged|Signed) in as (\S+)/#) {
+            return (true, String(match.output.1))
+        }
+        return nil
+    }
+
+    /// A Grok CLI older than the unified 2.x one, from `ProviderStatus.version` ("1.0.92").
+    nonisolated static func isLegacyGrokBuild(version: String?) -> Bool {
+        guard let major = version.flatMap({ Int($0.prefix(while: \.isNumber)) }) else { return false }
+        return major < 2
     }
 
     // Accept legacy ● credential lines and V2 provider / credential / source table rows.

@@ -233,6 +233,60 @@ extension AppModel {
                       current.batchID == batchID, headRuntime.phase == .idle else { return }
                 headRuntime.sendHydraBrief(brief, attachments: [])
             }
+        } else if let checkout, !delegation.files.isEmpty, !info.hasOwnCopy,
+                  info.isNonGitCheckout != true, settings.hydraIsolateHeads {
+            // A read-only v2 head skipped making a copy at start; now that it owns files,
+            // give it an isolated copy before sending the continuation brief.
+            let batchID = info.batchID
+            Task { @MainActor in
+                guard let head = thread(headID), let latest = head.hydra,
+                      latest.status == .running, latest.batchID == batchID,
+                      headRuntime.phase == .idle else { return }
+                let copy = await makeHydraCopy(for: head, of: checkout)
+                // Stopped or sent elsewhere while the copy was being made: drop the unused copy.
+                guard let current = thread(headID)?.hydra, current.status == .running,
+                      current.batchID == batchID, headRuntime.phase == .idle else {
+                    if let copy, let lease = try? await Git(checkout).repositoryWriteLease(wait: true) {
+                        defer { withExtendedLifetime(lease) {} }
+                        try? await Git(checkout).removeWorktree(at: copy.path, force: true)
+                    }
+                    return
+                }
+                let continueWorkplace: HydraPrompts.Workplace
+                if let copy {
+                    updateThread(headID) {
+                        $0.worktreePath = copy.path
+                        $0.branch = nil
+                    }
+                    updateHydraHead(headID) { $0.baseTree = copy.tree }
+                    continueWorkplace = .ownCopy(path: copy.path)
+                } else {
+                    await recordSharedHydraBaseline(for: headID, checkout: checkout, files: delegation.files)
+                    continueWorkplace = .shared(path: checkout, filesBase: current.filesBase, isNonGit: current.isNonGitCheckout == true)
+                }
+                let continueBrief = HydraPrompts.v2ContinuePrompt(
+                    delegation: delegation,
+                    packet: packet,
+                    workplace: continueWorkplace,
+                    freshCopy: copy != nil,
+                    checkout: checkout,
+                    filesBase: current.filesBase
+                )
+                headRuntime.sendHydraBrief(continueBrief, attachments: [])
+            }
+        } else if let checkout, !info.hasOwnCopy, info.isNonGitCheckout != true {
+            let effectiveFiles = delegation.filesGiven ? delegation.files : hydraOwnedFiles(headID)
+            if !effectiveFiles.isEmpty {
+                let batchID = info.batchID
+                Task { @MainActor in
+                    await recordSharedHydraBaseline(for: headID, checkout: checkout, files: effectiveFiles)
+                    guard let current = thread(headID)?.hydra, current.status == .running,
+                          current.batchID == batchID, headRuntime.phase == .idle else { return }
+                    headRuntime.sendHydraBrief(brief, attachments: [])
+                }
+            } else {
+                headRuntime.sendHydraBrief(brief, attachments: [])
+            }
         } else {
             headRuntime.sendHydraBrief(brief, attachments: [])
         }

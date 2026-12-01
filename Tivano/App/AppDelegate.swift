@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var mcpShutdownCompleted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        CursorReclaimer.install()
         // Nothing the app fetches is worth keeping on disk (API calls, the MCP proxy's
         // streams, link titles), and the shared cache wrote a SQLite commit for every
         // response: a third of the app's disk writes while a team ran. Memory only.

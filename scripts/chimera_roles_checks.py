@@ -22,7 +22,6 @@ SHIMS_SWIFT = r'''import Foundation
 enum ProviderKind: String, Codable, Hashable, Sendable {
     case codex
     case claude
-    case cursor
     case grok
     case antigravity
 
@@ -30,7 +29,6 @@ enum ProviderKind: String, Codable, Hashable, Sendable {
         switch self {
         case .codex: "Codex"
         case .claude: "Claude"
-        case .cursor: "Cursor"
         case .grok: "Grok"
         case .antigravity: "Antigravity"
         }

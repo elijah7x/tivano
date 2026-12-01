@@ -167,6 +167,11 @@ struct ProviderSwitchOrigin: Codable, Hashable, Sendable {
     var providerForkPending = false
 }
 
+/// The provider a record was stored under, read as written: a retired raw value included.
+private struct StoredProvider: Decodable {
+    var provider: String
+}
+
 /// Records where a branched chat split off from its source thread.
 struct ThreadBranchOrigin: Codable, Hashable, Sendable {
     var sourceID: UUID
@@ -267,6 +272,10 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
     /// It leads while `hydraPairID` names it.
     var temporaryHydraPair: HydraPair?
     var pendingProviderSwitch: ProviderSwitchOrigin? = nil
+    /// A chat of the retired Cursor CLI, now on Grok Build, which cannot resume Cursor's
+    /// session: its next send starts a new session from the history above, as a staged
+    /// provider switch does. Cleared once that snapshot is taken.
+    var cursorChatHandoffPending = false
     /// How many heads this chat has sent out so far: the next one's place in the roster.
     var hydraSpawnCount = 0
     /// Set on a head: the thread is one of its parent's team.
@@ -413,6 +422,29 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
         hydraPairID = container.value(.hydraPairID, default: nil)
         temporaryHydraPair = container.value(.temporaryHydraPair, default: nil)
         pendingProviderSwitch = container.value(.pendingProviderSwitch, default: nil)
+        cursorChatHandoffPending = container.value(.cursorChatHandoffPending, default: false)
+        // Cursor CLI chats decode as Grok Build ones (`ProviderKind.init(storedValue:)`), but
+        // Cursor's session and model ids mean nothing to Grok Build: the chat starts afresh on its
+        // default model and carries its history over. Undoing a staged switch away from such a
+        // chat lands on Grok Build the same way, and the undo rebuilds the handoff itself.
+        let retired = ProviderKind.retiredCursorRawValue
+        if (try? container.decode(String.self, forKey: .provider)) == retired {
+            model = nil
+            effort = nil
+            fastMode = false
+            providerSessionID = nil
+            providerResumeAt = nil
+            providerForkPending = false
+            cursorChatHandoffPending = hasStartedTurn
+        }
+        if (try? container.decode(StoredProvider.self, forKey: .pendingProviderSwitch))?.provider == retired {
+            pendingProviderSwitch?.model = nil
+            pendingProviderSwitch?.effort = nil
+            pendingProviderSwitch?.fastMode = false
+            pendingProviderSwitch?.providerSessionID = nil
+            pendingProviderSwitch?.providerResumeAt = nil
+            pendingProviderSwitch?.providerForkPending = false
+        }
         hydraSpawnCount = container.value(.hydraSpawnCount, default: 0)
         hydra = container.value(.hydra, default: nil)
         hydraJobs = container.value(.hydraJobs, default: [])

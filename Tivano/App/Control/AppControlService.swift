@@ -12,8 +12,8 @@ struct ControlTurnUpdate {
 
 /// The only bridge from external requests to the existing AppModel/runtime. Transport
 /// owns no App objects; query paths never ask AppModel for a new runtime or provider.
-/// The local socket listens whenever the library is loaded so agent bridge commands
-/// work by default; other local-control commands still require `isExternalControlEnabled`.
+/// The local socket listens whenever the library is loaded so agent bridge commands and
+/// `draftAppend` work by default; other local-control commands still require `isExternalControlEnabled`.
 @MainActor
 @Observable
 final class AppControlService {
@@ -118,7 +118,7 @@ final class AppControlService {
             guard let app else { throw ControlFailure(code: .disabled) }
             switch source {
             case .local:
-                guard listening, request.command.isAgent || app.settings.isExternalControlEnabled else {
+                guard listening, request.command.worksWithoutLocalControlSwitch || app.settings.isExternalControlEnabled else {
                     throw ControlFailure(code: .disabled)
                 }
             case .remote:
@@ -126,6 +126,7 @@ final class AppControlService {
                 if request.command.isAgent { throw ControlFailure(code: .permission) }
                 if case .settingsSet = request.command { throw ControlFailure(code: .permission) }
                 if case .branch = request.command { throw ControlFailure(code: .permission) }
+                if case .draftAppend = request.command { throw ControlFailure(code: .permission) }
                 #if DEBUG
                 if case .replayPutBack = request.command { throw ControlFailure(code: .permission) }
                 #endif
@@ -149,7 +150,7 @@ final class AppControlService {
                 result = .history(try await Storage.controlHistory(query, scope: instance.uuidString, allowsMissing: !thread.hasStartedTurn))
             case .operation(let ticket): result = .operation(ledger.outcome(ticket))
             case .settingsGet: result = .settings(settingsSnapshot(app))
-            case .create, .branch, .submit, .interrupt, .settingsSet:
+            case .create, .branch, .submit, .interrupt, .settingsSet, .draftAppend:
                 result = .operation(try await performWrite(request.command, app: app, source: source))
             #if DEBUG
             case .replayPutBack:
@@ -260,6 +261,9 @@ final class AppControlService {
                 try applySetting(request, app: app)
                 let setting = settingsSnapshot(app).first { $0.key == request.key }
                 ledger.update(ticket) { $0.state = .ready; $0.setting = setting }
+            case .draftAppend(let request):
+                let threadID = try await appendDraft(request, app: app)
+                ledger.update(ticket) { $0.threadID = threadID; $0.state = .ended }
             #if DEBUG
             case .replayPutBack(let request):
                 guard CaptureRun.isControlReplay else { throw ControlFailure(code: .invalidRequest) }

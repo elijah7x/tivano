@@ -196,6 +196,7 @@ final class AppSettings {
         static let accentThemeBeforeCreation = "accentThemeBeforeCreation"
         static let appearanceMode = "appearanceMode"
         static let accentFamiliesMigrated = "accentFamiliesMigrated"
+        static let retiredCursorMerged = "retiredCursorProviderMerged"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -1257,7 +1258,17 @@ final class AppSettings {
         zaiAPIKeyInput = ""
         commandcodeAPIKeyInput = ""
         binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
-        disabledProviders = defaults.stringArray(forKey: Key.disabledProviders) ?? []
+        var disabled = defaults.stringArray(forKey: Key.disabledProviders) ?? []
+        if !defaults.bool(forKey: Key.retiredCursorMerged) {
+            defaults.set(true, forKey: Key.retiredCursorMerged)
+            let merged = Self.enablingGrokForCursorUser(
+                disabled, defaultProvider: defaults.string(forKey: Key.defaultProvider),
+                lastModelProviders: Array((defaults.dictionary(forKey: Key.models) ?? [:]).keys),
+                pinProviders: (Self.load([StoredPin].self, forKey: Key.modelList) ?? []).map(\.provider))
+            if merged != disabled { defaults.set(merged, forKey: Key.disabledProviders) }
+            disabled = merged
+        }
+        disabledProviders = disabled
         unmonitoredProviders = defaults.stringArray(forKey: Key.unmonitoredProviders) ?? []
         showsProviderUsage = defaults.object(forKey: Key.showsProviderUsage) as? Bool ?? true
         checksCLIUpdates = defaults.object(forKey: Key.checksCLIUpdates) as? Bool ?? false
@@ -1265,9 +1276,13 @@ final class AppSettings {
         lastModels = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
         lastEfforts = defaults.dictionary(forKey: Key.efforts) as? [String: String] ?? [:]
         lastHydraPairID = defaults.string(forKey: Key.lastHydraPair).flatMap(UUID.init(uuidString:))
-        modelList = Self.load([ModelPin].self, forKey: Key.modelList) ?? []
-        modelPreferences = Self.load([String: ModelPreference].self, forKey: Key.modelPreferences) ?? [:]
-        modelSections = Self.load([ModelSection].self, forKey: Key.modelSections) ?? []
+        let pinned = Self.uniquePins(
+            Self.load([ModelPin].self, forKey: Key.modelList) ?? [],
+            sections: Self.load([ModelSection].self, forKey: Key.modelSections) ?? []
+        )
+        modelList = pinned.0
+        modelSections = pinned.1
+        modelPreferences = Self.movingRetiredPreferences(Self.load([String: ModelPreference].self, forKey: Key.modelPreferences) ?? [:])
         collapsedModelSections = Set((defaults.stringArray(forKey: Key.collapsedModelSections) ?? []).compactMap(UUID.init(uuidString:)))
         lastNewChatModel = Self.load(ModelPin.self, forKey: Key.lastNewChatModel)
         lastNewChatPair = Self.load(HydraPair.self, forKey: Key.lastNewChatPair)
@@ -1436,6 +1451,56 @@ final class AppSettings {
     @discardableResult
     func moveModel(_ pin: ModelPin, to target: ModelPin, placeAfter: Bool) -> Bool {
         moveModelListItem(.pin(pin), to: .pin(target), placeAfter: placeAfter)
+    }
+
+    /// Pins of a retired provider read back as its successor's (`ProviderKind.init(storedValue:)`),
+    /// so a model pinned under both would show twice: the first stays, and each heading keeps
+    /// its place among the pins that remain.
+    static func uniquePins(_ pins: [ModelPin], sections: [ModelSection]) -> ([ModelPin], [ModelSection]) {
+        var seen = Set<String>()
+        var kept: [ModelPin] = []
+        var keptBefore: [Int] = []
+        for pin in pins {
+            keptBefore.append(kept.count)
+            if seen.insert(pin.id).inserted { kept.append(pin) }
+        }
+        guard kept.count != pins.count else { return (pins, sections) }
+        let moved = sections.map { section -> ModelSection in
+            var section = section
+            section.position = section.position < keptBefore.count ? keptBefore[max(0, section.position)] : kept.count
+            return section
+        }
+        return (kept, moved)
+    }
+
+    /// Cursor CLI is part of Grok Build now: someone who used Cursor in Tivano (as the default,
+    /// with a last-used model or a pin) and had switched Grok off finds Grok Build on, since their
+    /// Cursor chats and picks live there. Anyone else keeps their own Grok choice; applied once.
+    static func enablingGrokForCursorUser(_ disabled: [String], defaultProvider: String?,
+                                          lastModelProviders: [String], pinProviders: [String]) -> [String] {
+        let cursor = ProviderKind.retiredCursorRawValue
+        guard !disabled.contains(cursor),
+              defaultProvider == cursor || lastModelProviders.contains(cursor) || pinProviders.contains(cursor) else { return disabled }
+        return disabled.filter { $0 != ProviderKind.grok.rawValue }
+    }
+
+    /// A stored pin's provider as written, a retired raw value included.
+    private struct StoredPin: Decodable {
+        var provider: String
+    }
+
+    /// Effort and Fast saved for a retired provider's pin move to the pin it became, unless that
+    /// one has its own; keys are `ModelPin.id`, which carries the raw value.
+    static func movingRetiredPreferences(_ preferences: [String: ModelPreference]) -> [String: ModelPreference] {
+        var moved = preferences
+        for (key, preference) in preferences {
+            guard let slash = key.firstIndex(of: "/"),
+                  let successor = ProviderKind.retiredRawValues[String(key[..<slash])] else { continue }
+            moved[key] = nil
+            let target = successor + key[slash...]
+            if moved[target] == nil, preferences[target] == nil { moved[target] = preference }
+        }
+        return moved
     }
 
     /// The pins and headings in the order Settings shows them.

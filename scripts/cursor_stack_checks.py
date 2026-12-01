@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Offline guard: hover cursors use SwiftUI pointerStyle, not the global NSCursor stack.
+"""Offline guard: cursor ownership, declarative hover cursors, and single-owner I-beam teardown.
 
 NSCursor.push/pop in hover handlers restores whatever cursor was underneath on pop (often the
 text I-beam), after the pointer has already left for chrome with no cursor rects, so the
 I-beam sticks app-wide. Only the AppKit drag handle, which pairs push/pop around one drag in
 mouseDown/mouseUp, may use the stack.
+
+AppKit text controls set the I-beam natively while SwiftUI `.pointerStyle` only updates when its
+own style changes. `CursorReclaimer` (installed at the start of `applicationDidFinishLaunching`,
+before `CaptureRun.isEnabled`) is the single owner that takes down an AppKit I-beam on exit: it
+samples pointer/key/scroll events, classifies unhidden AppKit text geometry like cursor rects
+(never `hitTest(`, which scroll freezes disable) inside the window AppKit delivered the latest
+pointer event to (never a per-event WindowServer lookup), and respects SwiftUI text claims recorded via
+`CursorClaims` (`LinkHover.swift`). Per-view `NSCursor.*.set()` and `addCursorRect(` calls
+outside the explicit allowlists fail.
 
 Also enforces cursor-claim invariants: floating chrome surfaces and standalone panels claim
 `.pointerStyle(.default)`, `NoWindowDragView` installs a cursor rect, `LinkHover.swift`
@@ -21,6 +30,17 @@ ROOT = Path(__file__).resolve().parents[1]
 TIVANO_DIR = ROOT / 'Tivano'
 ALLOWED = {'Tivano/UI/Chrome/DragHandle.swift'}
 STACK_CALL = re.compile(r'NSCursor\s*\.\s*pop\s*\(|\.push\s*\(\s*\)')
+SET_ALLOWED = {
+    'Tivano/App/Window/CursorReclaimer.swift',
+    'Tivano/UI/Chrome/DragHandle.swift',
+    'Tivano/UI/Markdown/LinkParagraphView.swift',
+    'Tivano/App/Views/Composer/ComposerTextView.swift',
+}
+CURSOR_SET_CALL = re.compile(r'\.set\(\s*\)')
+CURSOR_RECT_ALLOWED = {
+    'Tivano/UI/Chrome/DragHandle.swift',
+    'Tivano/UI/Chrome/Chrome.swift',
+}
 HOVER_FILES = ('Tivano/UI/Markdown/LinkHover.swift', 'Tivano/UI/Common/PointingHandCursor.swift')
 
 CLAIMS = (
@@ -87,6 +107,8 @@ def main():
         return 1
     failures = []
     texts = {}
+    cursor_set_count = 0
+    cursor_rect_count = 0
     for path in sorted(TIVANO_DIR.rglob('*.swift')):
         rel = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding='utf-8')
@@ -97,6 +119,21 @@ def main():
             for number, (line, code) in enumerate(zip(lines, code_lines), 1):
                 if STACK_CALL.search(code) and ('NSCursor' in code or 'cursor' in code.lower()):
                     failures.append(f'{rel}:{number}: {line.strip()}')
+        for number, (line, code) in enumerate(zip(lines, code_lines), 1):
+            if CURSOR_SET_CALL.search(code) and 'NSCursor' in code:
+                cursor_set_count += 1
+                if rel not in SET_ALLOWED:
+                    failures.append(
+                        f'{rel}:{number}: {line.strip()} '
+                        '(do not call NSCursor.set per view; CursorReclaimer owns AppKit I-beam teardown)'
+                    )
+            if 'addCursorRect(' in code:
+                cursor_rect_count += 1
+                if rel not in CURSOR_RECT_ALLOWED:
+                    failures.append(
+                        f'{rel}:{number}: {line.strip()} '
+                        '(do not add cursor rects; use SwiftUI pointerStyle and CursorReclaimer)'
+                    )
         for idx, code in enumerate(code_lines):
             if MARKDOWN_VIEW_CALL.search(code):
                 if any('.textSelection(.enabled)' in candidate for candidate in code_lines[idx:idx + 4]):
@@ -159,6 +196,81 @@ def main():
         code = strip_line_comments(span or '')
         if 'override func mouseExited' not in code or 'NSCursor.arrow.set()' not in code:
             failures.append(f'{composer_rel}: ComposerNSTextView must restore the arrow when the pointer leaves it')
+
+    reclaimer_rel = 'Tivano/App/Window/CursorReclaimer.swift'
+    reclaimer_text = read_rel(reclaimer_rel)
+    if reclaimer_text is None:
+        failures.append(f'{reclaimer_rel}: missing (cannot check CursorReclaimer)')
+    else:
+        reclaimer_code = strip_line_comments(reclaimer_text)
+        for marker in (
+            'addLocalMonitorForEvents',
+            'NSCursor.arrow.set()',
+            'LinkTextView',
+            'CursorClaims.eventSerial',
+            'textClaimedInLatestEvent',
+            '.keyDown',
+            '.scrollWheel',
+            'pointerWindow = event.window',
+        ):
+            if marker not in reclaimer_code:
+                failures.append(f'{reclaimer_rel}: missing {marker}')
+        for marker in ('windowNumber(at:', 'CGWindowListCopyWindowInfo'):
+            if marker in reclaimer_code:
+                failures.append(
+                    f'{reclaimer_rel}: contains {marker} '
+                    '(a WindowServer round trip on every pointer event; classify in the event window)'
+                )
+        if 'hitTest(' in reclaimer_code:
+            failures.append(
+                f'{reclaimer_rel}: contains hitTest( '
+                '(SwiftUI hit testing is switched off while lists scroll; classify like AppKit cursor rects)'
+            )
+
+    if link_hover_text is None:
+        failures.append(f'{link_hover_rel}: missing (cannot check CursorClaims.claimText())')
+    elif 'CursorClaims.claimText()' not in strip_line_comments(link_hover_text):
+        failures.append(f'{link_hover_rel}: missing CursorClaims.claimText()')
+
+    claims_rel = 'Tivano/UI/Common/CursorClaims.swift'
+    claims_text = read_rel(claims_rel)
+    if claims_text is None:
+        failures.append(f'{claims_rel}: missing (cannot check CursorClaims)')
+    elif 'textClaimedInLatestEvent' not in strip_line_comments(claims_text):
+        failures.append(f'{claims_rel}: missing textClaimedInLatestEvent')
+
+    app_delegate_rel = 'Tivano/App/AppDelegate.swift'
+    app_delegate_text = read_rel(app_delegate_rel)
+    if app_delegate_text is None:
+        failures.append(f'{app_delegate_rel}: missing (cannot check applicationDidFinishLaunching)')
+    else:
+        span = declaration_span(app_delegate_text, 'applicationDidFinishLaunching')
+        if span is None:
+            failures.append(f'{app_delegate_rel}: declaration applicationDidFinishLaunching not found')
+        else:
+            code = strip_line_comments(span)
+            install_marker = 'CursorReclaimer.install()'
+            capture_marker = 'CaptureRun.isEnabled'
+            if install_marker not in code:
+                failures.append(f'{app_delegate_rel}: applicationDidFinishLaunching missing {install_marker}')
+            elif capture_marker not in code:
+                failures.append(f'{app_delegate_rel}: applicationDidFinishLaunching missing {capture_marker}')
+            elif code.index(install_marker) > code.index(capture_marker):
+                failures.append(
+                    f'{app_delegate_rel}: {install_marker} must appear before {capture_marker} in applicationDidFinishLaunching'
+                )
+
+    for rel in sorted(SET_ALLOWED):
+        if read_rel(rel) is None:
+            failures.append(f'{rel}: missing (in NSCursor.set allowlist; update this check)')
+    if cursor_set_count == 0:
+        failures.append('found no NSCursor .set() calls under Tivano/ (CursorReclaimer marker drifted)')
+
+    for rel in sorted(CURSOR_RECT_ALLOWED):
+        if read_rel(rel) is None:
+            failures.append(f'{rel}: missing (in addCursorRect allowlist; update this check)')
+    if cursor_rect_count == 0:
+        failures.append('found no addCursorRect( calls under Tivano/ (cursor-rect marker drifted)')
 
     if failures:
         print('FAIL: cursor_stack_checks:')
