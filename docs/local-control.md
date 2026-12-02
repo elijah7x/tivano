@@ -450,10 +450,13 @@ a preparing or failed worktree can still accept a composer draft.
   the main actor. If any copy fails (`attachment_unreadable`), or the target
   chat, its message-edit state or its free slots changed meanwhile, it removes
   the copies and fails without touching the draft. Otherwise it updates the
-  draft in one assignment: the text becomes `existing + "\n\n" + trimmedText`
-  when the draft already contains non-whitespace characters (`trimmedText`
-  otherwise), and the images are appended in their original order, so the text
-  never shows, or is sent, without its images.
+  draft in one assignment: when the draft already contains non-whitespace
+  characters, Tivano strips trailing whitespace from `existing` and sets the
+  text to `existing + "\n\n" + trimmedText + "\n"` (otherwise
+  `trimmedText + "\n"`), leaving the caret on a new line ready for further
+  typing without stacking extra blank lines across repeated additions, and the
+  images are appended in their original order, so the text never shows, or is
+  sent, without its images.
 - **Activation**: When `activate` is `nil` or `true`, Tivano closes Settings if
   open, brings the main window to the front, selects the target chat, leaves the
   tokens page and the voice stage (even when the chat was already selected), and

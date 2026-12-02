@@ -74,8 +74,12 @@ extension AppControlService {
         return trimmed
     }
 
+    /// Appends `addition` to `existing` (separated by a blank line when `existing` has
+    /// non-whitespace content) and ends with a newline so the user can type right below it.
     nonisolated static func joinedDraftText(_ existing: String, _ addition: String) -> String {
-        existing.contains { !$0.isWhitespace } ? existing + "\n\n" + addition : addition
+        var head = existing
+        while head.last?.isWhitespace == true { head.removeLast() }
+        return head.isEmpty ? addition + "\n" : head + "\n\n" + addition + "\n"
     }
 
     nonisolated static func validatedDraftAttachments(_ paths: [String], room: Int) throws -> [URL] {

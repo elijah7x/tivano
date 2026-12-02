@@ -448,12 +448,14 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
             _ = try AppControlService.validatedDraftText(overUTF8)
         }
 
-        try check(AppControlService.joinedDraftText("", "new") == "new",
-                  "joinedDraftText replaces empty existing draft")
-        try check(AppControlService.joinedDraftText(" \n", "new") == "new",
-                  "joinedDraftText replaces whitespace-only existing draft")
-        try check(AppControlService.joinedDraftText("Existing", "new") == "Existing\n\nnew",
-                  "joinedDraftText appends after blank line when existing draft has text")
+        try check(AppControlService.joinedDraftText("", "new") == "new\n",
+                  "joinedDraftText replaces empty existing draft and ends with a newline")
+        try check(AppControlService.joinedDraftText(" \n", "new") == "new\n",
+                  "joinedDraftText replaces whitespace-only existing draft and ends with a newline")
+        try check(AppControlService.joinedDraftText("Existing", "new") == "Existing\n\nnew\n",
+                  "joinedDraftText appends after blank line and ends with a newline")
+        try check(AppControlService.joinedDraftText("Existing\n", "new") == "Existing\n\nnew\n",
+                  "joinedDraftText strips trailing whitespace before separating repeated appends")
 
         let directory = root.appendingPathComponent("draft-append", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

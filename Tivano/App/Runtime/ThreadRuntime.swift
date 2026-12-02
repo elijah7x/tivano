@@ -1590,7 +1590,7 @@ final class ThreadRuntime {
             return
         }
         if pendingSend != nil {
-            followUps.insert(FollowUpPrompt(text: draft.outgoingText, attachments: draft.attachments), at: 0)
+            followUps.insert(FollowUpPrompt(text: draft.outgoingText.trimmingCharacters(in: .whitespacesAndNewlines), attachments: draft.attachments), at: 0)
             saveRevision += 1
             scheduleSave()
             draft = ComposerDraft()
@@ -4485,7 +4485,7 @@ final class ThreadRuntime {
             return false
         }
         if handleLocalCommand(text) { return false }
-        Task { await ensureLoaded(); await startTurn(text: pending.text, attachments: pending.attachments, userInitiated: true) }
+        Task { await ensureLoaded(); await startTurn(text: text, attachments: pending.attachments, userInitiated: true) }
         return true
     }
 
