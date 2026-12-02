@@ -299,7 +299,8 @@ private struct SettingsBackRow: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
         let scale = TypeScale.shared.ui(13) / 14
-        let iconSlotWidth = max(SettingsSidebarMetrics.textLeading, (20 * scale).rounded())
+        let markWidth = 7.8 * scale
+        let markLeading = min(7.5, 15.3 - markWidth)
         Button(action: action) {
             HStack(spacing: 0) {
                 ZStack(alignment: .leading) {
@@ -310,12 +311,12 @@ private struct SettingsBackRow: View {
                         notchDepth: 0.38,
                         frontCurve: 0.04
                     )
-                    .frame(width: 7.8 * scale, height: 9.0 * scale)
-                    .padding(.leading, 7.5)
+                    .frame(width: markWidth, height: 9.0 * scale)
+                    .padding(.leading, markLeading)
                     .offset(x: isHovering ? -1.5 : 0)
                     .animation(Chrome.hover, value: isHovering)
                 }
-                .frame(width: iconSlotWidth, height: Chrome.rowHeight + 2)
+                .frame(width: SettingsSidebarMetrics.textLeading, height: Chrome.rowHeight + 2)
                 Text("Home")
                     .font(.ui(.body, weight: .medium))
                     .lineLimit(1)
