@@ -16,6 +16,23 @@ Credentials and refresh remain owned by the CLI. ACP `authenticate` only validat
 - Full access → `yolo`.
 - Plan → `plan`; the next Build turn restores the selected permission mode.
 
+**Kimi-side approvals.** Kimi Code 2.8.1 maps ACP `default`—its strictest non-plan ACP mode (`default`, `plan`, `auto`, `yolo`)—explicitly to internal `permission: "manual"` ("Always Ask") via `acpModeToToggles` in bundled `dist/main.mjs` (`packages/acp-server/src/modes.ts`), yet approves two classes of calls without sending `session/request_permission`, so Tivano never sees them as approval requests (only as tool-call updates in the timeline):
+- **Read-only `Bash` (2.8.0+):** commands passing a static `tree-sitter-bash` AST check (whitelisted commands such as `ls`, `cat`, `rg`, `grep`, `find` without `-exec`/`-delete`, `git status`/`diff`/`log`/`show`; sensitive files and `.git` internals excluded) auto-run without prompting, comparable to Codex and Devin supervised behavior for read-only commands.
+- **In-repo `Write` / `Edit` in Git work trees (2.8.1, source-verified from the installed package, not live-verified):** `git-cwd-write-approve` (`packages/agent-core-v2/.../git-cwd-write-approve.ts`) does not check the permission mode; on POSIX hosts when the session `cwd` is inside a Git work tree, `Write` and `Edit` calls within the workspace and additional directories are approved without asking even in `default` / Always Ask (sensitive files and `.git` control paths still ask because their policies run earlier), so Supervised in a Git repo behaves close to Auto-accept edits.
+
+Reviewed on 2026-12-02 and kept as is: Kimi offers no per-session channel for permission rules (no CLI flag, env var or ACP field; redirecting `KIMI_CODE_HOME` would split login and sessions; project `.kimi-code/local.toml` writes into the repo and applies only to trusted workspaces). Users who want prompts can add rules to `~/.kimi-code/config.toml` (or `$KIMI_CODE_HOME/config.toml`):
+
+```toml
+[permission]
+rules = [
+  { decision = "ask", pattern = "Bash" },
+  { decision = "ask", pattern = "Write" },
+  { decision = "ask", pattern = "Edit" },
+]
+```
+
+These rules apply to every Kimi session, including terminal `kimi` and Tivano Auto-accept edits / Full access: a user `ask` rule is evaluated before Kimi's `yolo` approval, so matching calls come back as permission requests that Tivano answers per mode (Auto-accept edits auto-approves only in-directory edit/read/search, so `Bash` prompts there).
+
 Kimi's native form elicitation maps to Tivano's question UI, including multiple questions and multiple selections. Skip and turn cancellation resolve the reverse RPC as cancelled. The fallback permission-based question bridge and plan-choice requests never enter Tivano's automatic tool-approval path.
 
 Model/mode configuration errors propagate instead of optimistically updating local selection state. Resume uses `session/load` and suppresses the replayed history because Tivano already owns its visible transcript.
