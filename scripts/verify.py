@@ -71,6 +71,8 @@ def check(name, layer, arguments, timeout, prerequisites, triggers, output='temp
 CHECKS = (
     check('claude_usage_checks', 'fast', (), 300, SWIFT,
           (*paths(PROVIDERS, 'PlanLimits.swift'), *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'), *DOMAIN)),
+    check('claude_launch_args_checks', 'fast', (), 120, SWIFT,
+          (*paths(PROVIDERS, 'ClaudeSession.swift'),), 'temporary directory'),
     check('activity_audit_checks', 'fast', (), 240, SWIFT,
           (*DOMAIN, 'Tivano/App/AppModel.swift', 'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/App/Runtime/VoiceController.swift', 'Tivano/Core/Models/Voice.swift')),

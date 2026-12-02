@@ -10,12 +10,20 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### English
 
+### Bug fixes
+
+- Claude chats with Hydra on, and Claude sessions that run without shell access, now pass their blocked tools to Claude Code as one comma-separated list, so they keep starting on Claude Code 2.1.333 and later, which may refuse a tool list given as several values.
+
 ### Refinements
 
 - Refined the Home back row at the top of the Settings sidebar so it matches the sidebar’s body size and secondary text color until hovered, uses a rounded swallowtail mark aligned with the window controls while keeping “Home” aligned with the category labels below, and tightens the gap above the category list so the top of Settings lines up across both panes.
 - Drafts added by local apps such as Markode now end on a new line so you can keep typing right away without stacking blank lines on repeated additions, and pressing Return to interrupt and send trims surrounding whitespace like an ordinary send.
 
 ### 简体中文
+
+### 问题修复
+
+- 开启 Hydra 的 Claude 对话以及禁用 shell 的 Claude 会话，现在以单个逗号分隔值向 Claude Code 传递禁用工具列表，避免 Claude Code 2.1.333 起因多值工具列表而拒绝启动。
 
 ### 优化改进
 

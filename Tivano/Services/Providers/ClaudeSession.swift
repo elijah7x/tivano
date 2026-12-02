@@ -3,7 +3,7 @@ import Foundation
 /// Drives Claude Code in headless stream-json mode, routing permission prompts to the app.
 ///
 /// With Hydra on, the session appends the lead's delegation-block policy to the system prompt
-/// and launches with `--disallowedTools Agent Task`: every head is a thread Tivano
+/// and launches with `--disallowedTools Agent,Task`: every head is a thread Tivano
 /// runs, never a sub-agent of this session. Messages that still carry a
 /// `parent_tool_use_id` keep their own block bookkeeping and go out wrapped in `agentEvent`.
 @MainActor
@@ -94,6 +94,12 @@ final class ClaudeSession: ProviderSession {
         MCPProviderConfig.claudeConfigPath()
     }
 
+    /// Claude Code 2.1.333+ may refuse a tool list spread over several argv values, and
+    /// older versions accept the comma form too (`Comma or space-separated`).
+    nonisolated static func disallowedToolsArguments(_ tools: [String]) -> [String] {
+        tools.isEmpty ? [] : ["--disallowedTools", tools.joined(separator: ",")]
+    }
+
     func start() async throws -> String {
         guard !CaptureRun.isEnabled else { throw ClaudeCredentialError.capture }
         guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
@@ -149,9 +155,7 @@ final class ClaudeSession: ProviderSession {
             disallowedTools += ["Bash", "BashOutput", "KillShell"] + ["Agent", "Task"].filter { !disallowedTools.contains($0) }
         }
         if configuration.isEphemeral { arguments.append("--no-session-persistence") }
-        if !disallowedTools.isEmpty {
-            arguments += ["--disallowedTools"] + disallowedTools
-        }
+        arguments += Self.disallowedToolsArguments(disallowedTools)
         if let resumeID = configuration.resumeID {
             arguments += ["--resume", resumeID]
             if let anchor = configuration.resumeAt { arguments += ["--resume-session-at", anchor] }
