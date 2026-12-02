@@ -13,6 +13,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 ### Bug fixes
 
 - Claude chats with Hydra on, and Claude sessions that run without shell access, now pass their blocked tools to Claude Code as one comma-separated list, so they keep starting on Claude Code 2.1.333 and later, which may refuse a tool list given as several values.
+- Live captions in Codex voice calls now expand to multiple lines with the window height and scroll smoothly to follow the latest spoken sentences, while letting you scroll back through long replies instead of freezing on the first two lines.
 
 ### Refinements
 
@@ -24,6 +25,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 ### 问题修复
 
 - 开启 Hydra 的 Claude 对话以及禁用 shell 的 Claude 会话，现在以单个逗号分隔值向 Claude Code 传递禁用工具列表，避免 Claude Code 2.1.333 起因多值工具列表而拒绝启动。
+- Codex 语音通话的实时字幕现在会随窗口高度展开为多行，并平滑滚动跟随最新说出的内容，不再停在开头两行；长回复中也支持随时向上滚动回看。
 
 ### 优化改进
 

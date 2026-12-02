@@ -9,18 +9,51 @@ import SwiftUI
 // adapted to Tivano's type scale and floating glass. See THIRD_PARTY_NOTICES.md.
 
 enum VoiceStageMetrics {
+    struct StageLayout: Equatable, Sendable {
+        let orbScale: CGFloat
+        let orbBox: CGFloat
+        let captionWidth: CGFloat
+        let captionHeight: CGFloat
+        let topInset: CGFloat
+        let bottomInset: CGFloat
+    }
+
     /// The stage paints the hero orb magnified to fill the canvas.
     static let orbScale: CGFloat = 2.25
     /// Stage orb footprint, including breathing room around the artwork.
     static let orbBox: CGFloat = 128 * orbScale + 112
-    /// Captions show the tail of a long utterance rather than wrapping off-stage.
-    static let captionCharacters = 160
     /// Call-bar geometry: round controls inside a floating pill.
     static let barControl: CGFloat = 44
     static let barPadding: CGFloat = 8
     /// Ease-out-expo in over 460 ms, a plain ease out over 220 ms.
     static let enter = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.46)
     static let exit = Animation.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.22)
+
+    static func layout(for stageSize: CGSize) -> StageLayout {
+        let topInset: CGFloat = 52
+        let bottomInset: CGFloat = 112
+        let statusAllowance: CGFloat = 36
+        let usableHeight = max(320, stageSize.height - topInset - bottomInset)
+        let captionHeight = min(204, max(80, (80 + (usableHeight - 396) * 0.26).rounded()))
+        let remainingOrb = usableHeight - statusAllowance - captionHeight
+        let orbBox = min(Self.orbBox, max(240, remainingOrb))
+        let orbScale = min(Self.orbScale, max(1.5, (orbBox - 64) / 128))
+        let captionWidth = min(660, max(320, stageSize.width - 96))
+        return StageLayout(
+            orbScale: orbScale,
+            orbBox: orbBox,
+            captionWidth: captionWidth,
+            captionHeight: captionHeight,
+            topInset: topInset,
+            bottomInset: bottomInset
+        )
+    }
+
+    static func normalizedCaption(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 private struct VoiceFailureCard: View {
@@ -129,35 +162,45 @@ struct VoiceStage: View {
 
     var body: some View {
         let voice = model.voice!
-        ZStack {
-            VStack(spacing: 0) {
-                ThinkingOrb(
-                    state: voice.orbState,
-                    size: .hero,
-                    scale: VoiceStageMetrics.orbScale,
-                    microphone: voice.microphone,
-                    speaker: voice.speaker,
-                    reducedMotion: reduceMotion,
-                    paused: !voice.stageOpen || SettingsNavigation.shared.isPresented
-                )
-                // The orb blooms out of the sidebar as the stage arrives.
-                .scaleEffect(0.82 + 0.18 * reveal)
-                .frame(width: VoiceStageMetrics.orbBox, height: VoiceStageMetrics.orbBox)
-                Text(verbatim: Chrome.localized(voice.statusText))
-                    .font(.ui(size: 12))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .padding(.bottom, 8)
-                    .accessibilityAddTraits(.updatesFrequently)
-                VoiceCaptionView(item: voice.caption.item, text: voice.caption.text)
+        GeometryReader { proxy in
+            let layout = VoiceStageMetrics.layout(for: proxy.size)
+            ZStack {
+                VStack(spacing: 0) {
+                    ThinkingOrb(
+                        state: voice.orbState,
+                        size: .hero,
+                        scale: layout.orbScale,
+                        microphone: voice.microphone,
+                        speaker: voice.speaker,
+                        reducedMotion: reduceMotion,
+                        paused: !voice.stageOpen || SettingsNavigation.shared.isPresented
+                    )
+                    // The orb blooms out of the sidebar as the stage arrives.
+                    .scaleEffect(0.82 + 0.18 * reveal)
+                    .frame(width: layout.orbBox, height: layout.orbBox)
+                    Text(verbatim: Chrome.localized(voice.statusText))
+                        .font(.ui(size: 12))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .padding(.bottom, 8)
+                        .accessibilityAddTraits(.updatesFrequently)
+                    VoiceCaptionView(
+                        item: voice.caption.item,
+                        text: voice.caption.text,
+                        width: layout.captionWidth,
+                        height: layout.captionHeight
+                    )
                     .padding(.top, 10)
-            }
-            .offset(y: 18 * (1 - reveal))
-            .padding(.bottom, 64)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .offset(y: 18 * (1 - reveal))
+                .padding(.top, layout.topInset)
+                .padding(.bottom, layout.bottomInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            VoiceCallBar()
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, 32 - 16 * (1 - reveal))
+                VoiceCallBar()
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 32 - 16 * (1 - reveal))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The stage covers the chat's titlebar: its top band still drags the window.
@@ -181,32 +224,118 @@ struct VoiceStage: View {
     }
 }
 
-/// The newest speaker turn, its tail when long. A new turn fades the previous one out.
+/// The newest speaker turn as a scrollable multi-line teleprompter that tracks
+/// new text smoothly while letting the user scroll back manually.
 private struct VoiceCaptionView: View {
     let item: String?
     let text: String
+    let width: CGFloat
+    let height: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pinnedToBottom = true
+    @State private var scrolledFromTop = false
+    @State private var hasHiddenTail = false
+
+    private static let bottomAnchorID = "voice-caption-bottom"
+
+    private struct ScrollSnapshot: Equatable {
+        var offsetY: CGFloat
+        var contentHeight: CGFloat
+        var containerHeight: CGFloat
+
+        var maxOffsetY: CGFloat { max(0, contentHeight - containerHeight) }
+        var distanceFromBottom: CGFloat { max(0, maxOffsetY - offsetY) }
+    }
 
     var body: some View {
-        let caption = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let shown = caption.count > VoiceStageMetrics.captionCharacters
-            ? "…" + caption.suffix(VoiceStageMetrics.captionCharacters).trimmingCharacters(in: .whitespacesAndNewlines)
-            : caption
-        ZStack {
-            Text(verbatim: shown)
-                .id(item ?? "")
-                .transition(.opacity.animation(.easeOut(duration: 0.3)))
-                .contentTransition(.opacity)
-                .animation(.easeOut(duration: 0.2), value: shown)
+        let caption = VoiceStageMetrics.normalizedCaption(text)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    Text(verbatim: caption)
+                        .font(.ui(size: 14))
+                        .lineSpacing(6)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Chrome.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2)
+                    Color.clear
+                        .frame(height: 2)
+                        .id(Self.bottomAnchorID)
+                }
+            }
+            .scrollIndicators(.never)
+            .onScrollGeometryChange(for: ScrollSnapshot.self) { geo in
+                ScrollSnapshot(
+                    offsetY: geo.contentOffset.y.rounded(),
+                    contentHeight: geo.contentSize.height.rounded(),
+                    containerHeight: geo.containerSize.height.rounded()
+                )
+            } action: { old, next in
+                if next.contentHeight < old.contentHeight - 4 {
+                    pinnedToBottom = true
+                } else if next.offsetY < old.offsetY - 1 && next.contentHeight <= old.contentHeight + 1 && next.distanceFromBottom > 18 {
+                    pinnedToBottom = false
+                } else if !pinnedToBottom && next.distanceFromBottom <= 18 {
+                    pinnedToBottom = true
+                }
+
+                let top = next.offsetY > 2
+                if scrolledFromTop != top { scrolledFromTop = top }
+                let tail = next.distanceFromBottom > 4
+                if hasHiddenTail != tail { hasHiddenTail = tail }
+
+                if pinnedToBottom && next.maxOffsetY > 1 {
+                    if old.containerHeight == 0 || next.containerHeight != old.containerHeight || next.contentHeight < old.contentHeight {
+                        proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+                    } else if next.contentHeight > old.contentHeight {
+                        if reduceMotion {
+                            proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+                        } else {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+            }
+            .onChange(of: item) { oldItem, newItem in
+                guard oldItem != nil, newItem != nil, oldItem != newItem else { return }
+                pinnedToBottom = true
+                scrolledFromTop = false
+                hasHiddenTail = false
+                proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+            }
         }
-        .font(.ui(size: 14))
-        .lineSpacing(5)
-        .multilineTextAlignment(.center)
-        .lineLimit(2)
-        .foregroundStyle(Chrome.secondaryText)
-        .frame(maxWidth: 560)
-        .frame(height: 48, alignment: .top)
-        .padding(.horizontal, 24)
+        .onChange(of: caption.isEmpty) { _, isEmpty in
+            guard isEmpty else { return }
+            pinnedToBottom = true
+            scrolledFromTop = false
+            hasHiddenTail = false
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .mask { edgeMask }
         .clipped()
+    }
+
+    private var edgeMask: LinearGradient {
+        let fade = height > 0 ? min(0.45, 16 / height) : 0
+        var stops: [Gradient.Stop] = []
+        if scrolledFromTop && fade > 0 {
+            stops.append(.init(color: .clear, location: 0))
+            stops.append(.init(color: .black, location: fade))
+        } else {
+            stops.append(.init(color: .black, location: 0))
+        }
+        if hasHiddenTail && fade > 0 {
+            stops.append(.init(color: .black, location: 1 - fade))
+            stops.append(.init(color: .clear, location: 1))
+        } else {
+            stops.append(.init(color: .black, location: 1))
+        }
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 }
 

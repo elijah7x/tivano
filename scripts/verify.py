@@ -326,6 +326,7 @@ CHECKS = (
            'Tivano/App/Views/Chat/TimelineRows.swift',
            'Tivano/Core/Models/Provider.swift',
            'Tivano/Resources/Localizable.xcstrings')),
+    check('voice_caption_checks', 'fast', (), 120, SWIFT, ('Tivano/App/Views/Voice/VoiceViews.swift', 'Tivano/Core/Models/Voice.swift')),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),
