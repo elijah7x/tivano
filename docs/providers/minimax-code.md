@@ -5,7 +5,7 @@ MiniMax's multimedia CLI, a direct API adapter, or a Claude Code backend.
 
 ## Installation and credentials
 
-Install from the [official quick start](https://agent.minimax.io/docs/cli/quick-start).
+Install from the [official quick start](https://code.minimax.io/docs/cli/quick-start).
 The standalone macOS installer places the launcher at `~/.minimax-code/bin/mcode`.
 Tivano also searches PATH and common npm prefixes. An explicit Binary path wins;
 a missing custom path does not silently select another installation.
@@ -37,7 +37,7 @@ The setter **persists** the key in the active profile's `config.yaml`, under
 `minimax_api.apiKey`, and selects `minimax_api_key`. In 0.6.12 the BYOK writer uses
 an atomic file replacement and POSIX mode 0600. This is not environment-only or
 Keychain storage. The installation directory and CLI data directory are separate;
-see [configuration](https://agent.minimax.io/docs/cli/configuration).
+see [configuration](https://code.minimax.io/docs/cli/configuration).
 
 The registry reads `provider list --json` presence metadata. A missing selected
 BYOK key is signed out. For Token Plan it uses ACP's `minimax-code-login` check;
@@ -70,7 +70,7 @@ example, in image support. The installed bundle and runtime advertisements gover
 the adapter. Latest package numbers must be read from package metadata, not copied
 from this document.
 
-[ACP integration](https://agent.minimax.io/docs/cli/integrations) reserves stdout
+[ACP integration](https://code.minimax.io/docs/cli/integrations) reserves stdout
 for JSON-RPC and stderr for diagnostics. The adapter sends framed JSON-RPC, never
 a natural-language stdin prompt. It checks protocol version 1 and agent identity
 `minimax-code`. Invalid JSON/envelopes fail the connection; unknown notifications
@@ -207,7 +207,7 @@ The preceding Thor API-key checks do **not** establish Token Plan login support.
   MAVIS_DATA_DIR and exported proxy variables. Nothing here sets a different
   MiniMax data root, key or region. The actual app-versus-terminal effective
   environment has **not** been compared; no environment-root defect is established.
-  Official [configuration](https://agent.minimax.io/docs/cli/configuration)
+  Official [configuration](https://code.minimax.io/docs/cli/configuration)
   documents the data-root precedence and separate authentication sources.
 - Error detail loss is confirmed: installed ACP `A$` / `Pg` converts ordinary
   exceptions into code `-32603`, message `Internal error`, with details under
