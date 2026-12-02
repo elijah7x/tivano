@@ -113,6 +113,7 @@ enum VoiceCatalog {
 /// back and deltas never restart it.
 struct VoiceCaption: Sendable {
     private struct Turn: Sendable {
+        let id: Int
         var item: String?
         var text: String
         /// Known once the turn's final arrives.
@@ -123,13 +124,21 @@ struct VoiceCaption: Sendable {
     private static let turnsKept = 8
     /// Oldest first; the last turn is the one shown.
     private var turns: [Turn] = []
+    private var nextTurnID = 0
 
     var text: String { turns.last?.text ?? "" }
     /// The shown turn's item: a change is a new speaker turn.
     var item: String? { turns.last?.item }
+    /// Monotonic identity of the shown turn, advancing even when a new turn starts without an item ID.
+    var turnID: Int { turns.last?.id ?? 0 }
     var role: VoiceRole? { turns.last?.role }
 
     mutating func clear() { turns.removeAll() }
+
+    private mutating func allocateTurnID() -> Int {
+        nextTurnID += 1
+        return nextTurnID
+    }
 
     private func position(_ item: String) -> Int? {
         turns.lastIndex { $0.item == item }
@@ -153,14 +162,16 @@ struct VoiceCaption: Sendable {
             index = last
         }
         if index == nil {
-            push(Turn(item: item, text: "", role: nil))
+            push(Turn(id: allocateTurnID(), item: item, text: "", role: nil))
             index = turns.count - 1
         }
         guard let index else { return true }
         // The final already settled this turn.
         if turns[index].role != nil { return true }
         let fits = turns[index].text.utf8.count + delta.utf8.count <= VoiceCatalog.maxTranscriptBytes
-        if !fits { turns[index].text = "" }
+        if !fits {
+            turns[index] = Turn(id: allocateTurnID(), item: turns[index].item, text: "", role: nil)
+        }
         turns[index].text += delta
         return fits
     }
@@ -179,7 +190,7 @@ struct VoiceCaption: Sendable {
             turns[index].role = role
             return
         }
-        let turn = Turn(item: item, text: text, role: role)
+        let turn = Turn(id: allocateTurnID(), item: item, text: text, role: role)
         if let last = turns.last, last.role == nil {
             turns.insert(turn, at: turns.count - 1)
             let excess = turns.count - Self.turnsKept

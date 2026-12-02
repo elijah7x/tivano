@@ -184,7 +184,7 @@ struct VoiceStage: View {
                         .padding(.bottom, 8)
                         .accessibilityAddTraits(.updatesFrequently)
                     VoiceCaptionView(
-                        item: voice.caption.item,
+                        turnID: voice.caption.turnID,
                         text: voice.caption.text,
                         width: layout.captionWidth,
                         height: layout.captionHeight
@@ -227,13 +227,14 @@ struct VoiceStage: View {
 /// The newest speaker turn as a scrollable multi-line teleprompter that tracks
 /// new text smoothly while letting the user scroll back manually.
 private struct VoiceCaptionView: View {
-    let item: String?
+    let turnID: Int
     let text: String
     let width: CGFloat
     let height: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pinnedToBottom = true
+    @State private var userInteracting = false
     @State private var scrolledFromTop = false
     @State private var hasHiddenTail = false
 
@@ -267,6 +268,9 @@ private struct VoiceCaptionView: View {
                 }
             }
             .scrollIndicators(.never)
+            .onScrollPhaseChange { _, newPhase in
+                userInteracting = newPhase == .tracking || newPhase == .interacting || newPhase == .decelerating
+            }
             .onScrollGeometryChange(for: ScrollSnapshot.self) { geo in
                 ScrollSnapshot(
                     offsetY: geo.contentOffset.y.rounded(),
@@ -274,9 +278,9 @@ private struct VoiceCaptionView: View {
                     containerHeight: geo.containerSize.height.rounded()
                 )
             } action: { old, next in
-                if next.contentHeight < old.contentHeight - 4 {
+                if next.maxOffsetY <= 1 {
                     pinnedToBottom = true
-                } else if next.offsetY < old.offsetY - 1 && next.contentHeight <= old.contentHeight + 1 && next.distanceFromBottom > 18 {
+                } else if (next.offsetY < old.offsetY - 1 || userInteracting) && next.distanceFromBottom > 18 {
                     pinnedToBottom = false
                 } else if !pinnedToBottom && next.distanceFromBottom <= 18 {
                     pinnedToBottom = true
@@ -287,7 +291,7 @@ private struct VoiceCaptionView: View {
                 let tail = next.distanceFromBottom > 4
                 if hasHiddenTail != tail { hasHiddenTail = tail }
 
-                if pinnedToBottom && next.maxOffsetY > 1 {
+                if pinnedToBottom && !userInteracting && next.maxOffsetY > 1 {
                     if old.containerHeight == 0 || next.containerHeight != old.containerHeight || next.contentHeight < old.contentHeight {
                         proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
                     } else if next.contentHeight > old.contentHeight {
@@ -301,9 +305,9 @@ private struct VoiceCaptionView: View {
                     }
                 }
             }
-            .onChange(of: item) { oldItem, newItem in
-                guard oldItem != nil, newItem != nil, oldItem != newItem else { return }
+            .onChange(of: turnID) { _, _ in
                 pinnedToBottom = true
+                userInteracting = false
                 scrolledFromTop = false
                 hasHiddenTail = false
                 proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
@@ -312,6 +316,7 @@ private struct VoiceCaptionView: View {
         .onChange(of: caption.isEmpty) { _, isEmpty in
             guard isEmpty else { return }
             pinnedToBottom = true
+            userInteracting = false
             scrolledFromTop = false
             hasHiddenTail = false
         }

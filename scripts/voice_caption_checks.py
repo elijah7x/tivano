@@ -210,6 +210,20 @@ enum VoiceCaptionChecks {
             normalizedMultiline == normalizedMultiline.trimmingCharacters(in: .whitespacesAndNewlines),
             "normalizedCaption must trim surrounding whitespace"
         )
+
+        let firstTurnID = caption.turnID
+        expect(firstTurnID > 0, "completed turn must have a positive turnID")
+        caption.partial(item: nil, delta: "无 ID 新一轮的首批文本")
+        let nilTurnID = caption.turnID
+        expect(
+            nilTurnID != firstTurnID,
+            "new turn starting with nil item ID after completion must advance turnID"
+        )
+        caption.complete(item: "item_settled_from_nil", role: .assistant, text: "无 ID 新一轮的最终文本")
+        expect(
+            caption.turnID == nilTurnID,
+            "completing an in-progress nil-item turn must keep the same turnID"
+        )
     }
 
     private static func checkStageLayoutInvariants() {
