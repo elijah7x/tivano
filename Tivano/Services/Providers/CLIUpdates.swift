@@ -297,7 +297,7 @@ enum CLIUpdates {
         case .devin:
             return String(localized: "Devin's installation source could not be verified. Update it through its original installer or administrator.")
         case .grok:
-            return String(localized: "Grok's native install path or release metadata could not be verified. Update it through its original installer.")
+            return String(localized: "Grok Build's native install path or release metadata could not be verified. Update it through its original installer.")
         case .antigravity:
             return String(localized: "Antigravity's installation source could not be verified. Update it with agy update from its official installer.")
         default:
@@ -808,7 +808,7 @@ enum CLIUpdates {
             switch claudeReleaseChannel(probe, environment: environment) {
             case .latest: return try await registryVersion("@anthropic-ai/claude-code", tag: "latest", probe: probe)
             case .stable: return try await registryVersion("@anthropic-ai/claude-code", tag: "stable", probe: probe)
-            case .unreadable: throw ShellError(String(localized: "Claude update settings could not be read."))
+            case .unreadable: throw ShellError(String(localized: "Claude Code update settings could not be read."))
             }
         case .codex:
             return try await registryVersion("@openai/codex", tag: "latest", probe: probe)

@@ -3445,7 +3445,7 @@ final class ThreadRuntime {
                     }
                 } else {
                     guard thread.providerSessionID != nil, let anchor = turns[index - 1].providerAnchor else {
-                        throw ProviderError.failed(Chrome.localized("Claude has no resume point before this message. The conversation was kept."))
+                        throw ProviderError.failed(Chrome.localized("Claude Code has no resume point before this message. The conversation was kept."))
                     }
                     stopSession()
                     app.updateThread(threadID) { $0.providerResumeAt = anchor }

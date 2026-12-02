@@ -25,7 +25,7 @@ struct PlanLimitsView: View {
                           detail: account.map { Chrome.localized($0.requiresClaudeCleanup
                             ? ($0.requiresClaudeActivation ? "Cleanup required. Retry removing this account." : "Sign-in needs attention. Sign in again to restore this account.")
                             : $0.requiresClaudeActivation ? "Sign in again to use this account."
-                            : $0.isDefault ? "Default profile: follows the external Claude CLI login."
+                            : $0.isDefault ? "Default profile: follows the external Claude Code CLI login."
                             : "This chat uses this Claude account, regardless of the account selected for new chats.") }
                             ?? Chrome.localized("Usage appears after this chat binds to an account."), localizesDetail: false) {}
             }

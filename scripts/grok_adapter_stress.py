@@ -165,7 +165,7 @@ struct Failure: Error, CustomStringConvertible {
                 } catch {
                     imageError = error
                 }
-                let expected = "This version of Grok Build does not accept images. Update Grok Build to send images."
+                let expected = "This version of Grok Build CLI does not accept images. Update Grok Build CLI to send images."
                 try require(imageError?.localizedDescription == expected,
                             "Expected image rejection '\(expected)', got '\(imageError?.localizedDescription ?? "nil")'")
                 try require(ends.isEmpty, "Rejected image input completed a turn")

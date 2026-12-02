@@ -19,6 +19,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 - Refined the Home back row at the top of the Settings sidebar so it matches the sidebar’s body size and secondary text color until hovered, uses a rounded swallowtail mark aligned with the window controls while keeping “Home” aligned with the category labels below, and tightens the gap above the category list so the top of Settings lines up across both panes.
 - Drafts added by local apps such as Markode now end on a new line so you can keep typing right away without stacking blank lines on repeated additions, and pressing Return to interrupt and send trims surrounding whitespace like an ordinary send.
+- Renamed the Grok and Claude providers to Grok Build and Claude Code (with agent subtitles Grok Build CLI and Claude Code CLI) across Settings, provider pickers, runtime and CLI notices, and Token Usage.
 
 ### 简体中文
 
@@ -31,6 +32,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 - 调整「设置」左侧栏顶部的「主界面」返回行：字号与侧栏正文对齐、平时使用次要文字色并在悬停时提亮，换用左缘对齐窗口控制灯的圆润燕尾返回标并让「主界面」文字与下方分类标签纵向对齐，同时收紧与分类列表的间距，使左右两栏顶部横向齐平。
 - Markode 等本机应用追加到当前对话草稿的文字现在会在末尾自动换行，方便直接接着输入且连续追加不会叠出多余空行；回复过程中按回车打断并发送也会像普通发送一样裁掉首尾空白。
+- 将 Grok 和 Claude 服务商在设置、服务商选择器、运行与 CLI 提示以及 Token 用量中统一改名为 Grok Build 与 Claude Code，并在副标题中统一标明 Grok Build CLI 与 Claude Code CLI。
 
 ## [3.1.9] - 2026-12-02
 

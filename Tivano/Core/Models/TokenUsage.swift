@@ -86,7 +86,7 @@ enum TokenUsageTool {
         case "cursor": return "Cursor"
         case "kimi": return "Kimi Code"
         case "copilot": return "Copilot"
-        case "grok": return "Grok"
+        case "grok": return "Grok Build"
         case "devin": return "Devin"
         case "antigravity": return "Antigravity"
         case "qwen": return "Qwen"

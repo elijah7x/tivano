@@ -135,7 +135,7 @@ struct ProviderAccountsSection: View {
 
         let summaryLine = summaryParts.isEmpty ? nil : summaryParts.joined(separator: " · ")
         let note = provider == .claude
-            ? Chrome.localized("Your selection applies only to new Claude chats. Existing chats keep their account. The default account follows your Claude CLI login.")
+            ? Chrome.localized("Your selection applies only to new Claude Code chats. Existing chats keep their account. The default account follows your Claude Code CLI login.")
             : nil
         let lines = [summaryLine, note, error].compactMap { $0 }.filter { !$0.isEmpty }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")

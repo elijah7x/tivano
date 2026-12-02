@@ -38,9 +38,9 @@ enum TextGenerationChoice: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .automatic: "Automatic"
-        case .claude: "Claude"
+        case .claude: "Claude Code"
         case .codex: "Codex"
-        case .grok: "Grok"
+        case .grok: "Grok Build"
         case .pi: "Pi"
         case .off: "Off"
         }

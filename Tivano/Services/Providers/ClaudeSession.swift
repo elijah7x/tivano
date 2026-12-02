@@ -403,7 +403,7 @@ final class ClaudeSession: ProviderSession {
 
     private func control(_ request: JSONValue) async throws -> JSONValue {
         guard let process else { throw ProviderError.notRunning }
-        if hasClosed { throw ProviderError.failed(launchError ?? AppText.localized("Claude exited.")) }
+        if hasClosed { throw ProviderError.failed(launchError ?? AppText.localized("Claude Code exited.")) }
         controlCounter += 1
         let requestID = "tivano-\(controlCounter)"
         return try await pendingControl.register(requestID, timeout: .seconds(request["subtype"]?.string == "interrupt" ? 10 : 30)) {
@@ -477,9 +477,9 @@ final class ClaudeSession: ProviderSession {
             case "success":
                 pendingControl.resolve(requestID, response["response"] ?? .null)
             case "error":
-                pendingControl.fail(requestID, ProviderError.failed(response["error"]?.string ?? AppText.localized("Claude rejected the request.")))
+                pendingControl.fail(requestID, ProviderError.failed(response["error"]?.string ?? AppText.localized("Claude Code rejected the request.")))
             default:
-                pendingControl.fail(requestID, ProviderError.failed(AppText.localized("Claude rejected the request.")))
+                pendingControl.fail(requestID, ProviderError.failed(AppText.localized("Claude Code rejected the request.")))
             }
         case "control_request":
             handleControlRequest(message)
@@ -516,8 +516,8 @@ final class ClaudeSession: ProviderSession {
             let info = message["rate_limit_info"] ?? .null
             if info["status"]?.string == "rejected" {
                 let resetsAt = (info["resetsAt"]?.double ?? info["resetsAtSeconds"]?.double).map { Date(timeIntervalSince1970: $0) }
-                let limited = resetsAt.map { String(format: AppText.localized("Claude hit a usage limit. It resets at %@."), UsageLimitSignal.format($0)) }
-                    ?? AppText.localized("Claude hit a usage limit.")
+                let limited = resetsAt.map { String(format: AppText.localized("Claude Code hit a usage limit. It resets at %@."), UsageLimitSignal.format($0)) }
+                    ?? AppText.localized("Claude Code hit a usage limit.")
                 onEvent?(.notice(Notice(level: .warning, message: limited)))
                 onEvent?(.usageLimit(resetsAt: resetsAt))
             }
@@ -753,7 +753,7 @@ final class ClaudeSession: ProviderSession {
             let text = message["result"]?.string ?? errors
             // The limit refusal may arrive as the result alone, without a rate limit event before it.
             if UsageLimitSignal.matches(text) { onEvent?(.usageLimit(resetsAt: UsageLimitSignal.resetTime(in: text))) }
-            onEvent?(.turnCompleted(status: .failed, error: text.isEmpty ? AppText.localized("Claude stopped before finishing.") : text))
+            onEvent?(.turnCompleted(status: .failed, error: text.isEmpty ? AppText.localized("Claude Code stopped before finishing.") : text))
         } else {
             onEvent?(.turnCompleted(status: .completed, error: nil))
         }
@@ -845,7 +845,7 @@ final class ClaudeSession: ProviderSession {
         // The result's own error names the failure better than the stderr tail can.
         let reason = launchError ?? TextCleanup.lastLines(tail)
         launchError = reason
-        pendingControl.failAll(ProviderError.failed(reason ?? AppText.localized("Claude exited.")))
+        pendingControl.failAll(ProviderError.failed(reason ?? AppText.localized("Claude Code exited.")))
         turnActive = false
         // A launch that failed is reported by `start()` throwing; only a session that
         // ran says it exited.

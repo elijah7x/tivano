@@ -87,7 +87,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "général", "conversation", "emplacement", "autorisations", "permissions", "espace de travail", "téléchargements récents", "raisonnement", "son", "prédictions", "veille", "titres", "supprimer", "mettre de côté", "voix", "micro", "microphone", "appel",
         ]
         case .providers: [
-            "providers", "provider", "setup", "management", "kimi", "pi", "codex", "claude", "cursor", "opencode", "opencode zen", "opencode go", "zen", "grok", "deepseek", "deepseek harness", "dsh", "meta", "muse", "spark", "zai", "z.ai", "zcode", "glm", "coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini", "copilot", "github", "command code", "commandcode", "cmd", "minimax", "mcode", "binary", "path", "sign in", "login", "api key", "usage", "limits", "limit", "plan", "quota", "credits", "balance",
+            "providers", "provider", "setup", "management", "kimi", "pi", "codex", "claude", "claude code", "cursor", "opencode", "opencode zen", "opencode go", "zen", "grok", "grok build", "deepseek", "deepseek harness", "dsh", "meta", "muse", "spark", "zai", "z.ai", "zcode", "glm", "coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini", "copilot", "github", "command code", "commandcode", "cmd", "minimax", "mcode", "binary", "path", "sign in", "login", "api key", "usage", "limits", "limit", "plan", "quota", "credits", "balance",
             "服务商", "管理",
             "供應商", "提供者", "管理", "登入", "金鑰", "用量", "額度", "配額", "餘額", "路徑",
             "プロバイダー", "管理", "サインイン", "ログイン", "api キー", "使用量", "上限", "クォータ", "残高", "パス",

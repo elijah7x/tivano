@@ -66,9 +66,9 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .codex: "Codex"
-        case .claude: "Claude"
+        case .claude: "Claude Code"
         case .opencode: "OpenCode"
-        case .grok: "Grok"
+        case .grok: "Grok Build"
         case .deepseek: "DeepSeek"
         case .meta: "Meta"
         case .zai: "Z.ai"
@@ -89,9 +89,9 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var agentName: String {
         switch self {
         case .codex: "Codex CLI"
-        case .claude: "Claude Code"
+        case .claude: "Claude Code CLI"
         case .opencode: "OpenCode CLI"
-        case .grok: "Grok Build"
+        case .grok: "Grok Build CLI"
         case .deepseek: "Tivano Code"
         case .meta: "Tivano Code"
         case .zai: "Tivano Code"

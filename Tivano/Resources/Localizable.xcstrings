@@ -21638,6 +21638,286 @@
         }
       }
     },
+    "Claude Code chats use %@; other chats use %@ at low effort. For thread titles, thread cues, commit messages and composer predictions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les discussions Claude Code utilisent %1$@ ; les autres utilisent %2$@ (intensité faible). Pour les titres et repères de conversation, messages de commit et suggestions de saisie."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code チャットでは %1$@、その他のチャットでは %2$@（低推論レベル）を使用します。スレッドのタイトル、スレッドの文脈、コミットメッセージ、入力欄の予測に使われます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 대화: %1$@, 다른 대화: %2$@ (낮은 추론 강도). 스레드 제목, 스레드 맥락, 커밋 메시지 및 입력창 예측에 사용됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 对话用 %1$@，其他对话用 %2$@（低推理强度）。用于对话标题、会话脉络、提交信息和输入框预测。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 對話使用 %1$@；其他對話使用 %2$@（低推理強度）。用於對話標題、對話脈絡、提交訊息與輸入框預測。"
+          }
+        }
+      }
+    },
+    "Claude Code exited." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code s’est arrêté."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code が終了しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code가 종료되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 已退出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 已結束。"
+          }
+        }
+      }
+    },
+    "Claude Code has no resume point before this message. The conversation was kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code n’a aucun point de reprise avant ce message. La conversation a été conservée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code にはこのメッセージより前の再開ポイントがありません。会話は保持されました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code에 이 메시지 이전의 재개 지점이 없습니다. 대화는 유지되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 在这条消息之前没有可恢复的续接点。对话已保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 在這則訊息之前沒有可恢復的接續點。對話已保留。"
+          }
+        }
+      }
+    },
+    "Claude Code hit a usage limit." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code a atteint une limite d’utilisation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code の使用上限に達しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 사용 한도에 도달했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 已达到用量上限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 已達到用量上限。"
+          }
+        }
+      }
+    },
+    "Claude Code hit a usage limit. It resets at %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code a atteint une limite d’utilisation. Réinitialisation à %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code の使用上限に達しました。%@ にリセットされます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 사용 한도에 도달했습니다. %@에 초기화됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 已达到用量上限。%@ 重置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 已達到用量上限。將於 %@ 重設。"
+          }
+        }
+      }
+    },
+    "Claude Code rejected the request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code a rejeté la requête."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code がリクエストを拒否しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code가 요청을 거부했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 拒绝了该请求。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 拒絕了此請求。"
+          }
+        }
+      }
+    },
+    "Claude Code stopped before finishing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code s’est arrêté avant d’avoir terminé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code は完了する前に停止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code가 완료되기 전에 중지되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 未完成即停止。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 尚未完成即停止。"
+          }
+        }
+      }
+    },
+    "Claude Code update settings could not be read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire les réglages de mise à jour de Claude Code."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code のアップデート設定を読み取れませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 업데이트 설정을 읽을 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 Claude Code 更新设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取 Claude Code 更新設定。"
+          }
+        }
+      }
+    },
     "Claude Code's recommended model" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21809,41 +22089,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 驗證設定與此對話的帳號衝突。請先移除 API 金鑰、輔助程式或供應商覆寫設定再繼續。"
-          }
-        }
-      }
-    },
-    "Claude chats use %@; other chats use %@ at low effort. For thread titles, thread cues, commit messages and composer predictions." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les discussions Claude utilisent %1$@ ; les autres utilisent %2$@ (intensité faible). Pour les titres et repères de conversation, messages de commit et suggestions de saisie."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude チャットでは %1$@、その他のチャットでは %2$@（低推論レベル）を使用します。スレッドのタイトル、スレッドの文脈、コミットメッセージ、入力欄の予測に使われます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 대화: %1$@, 다른 대화: %2$@ (낮은 추론 강도). 스레드 제목, 스레드 맥락, 커밋 메시지 및 입력창 예측에 사용됩니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 对话用 %1$@，其他对话用 %2$@（低推理强度）。用于对话标题、会话脉络、提交信息和输入框预测。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 對話使用 %1$@；其他對話使用 %2$@（低推理強度）。用於對話標題、對話脈絡、提交訊息與輸入框預測。"
           }
         }
       }
@@ -22023,146 +22268,6 @@
         }
       }
     },
-    "Claude exited." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude s’est arrêté."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude が終了しました。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude가 종료되었습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 已退出。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 已結束。"
-          }
-        }
-      }
-    },
-    "Claude has no resume point before this message. The conversation was kept." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude n’a aucun point de reprise avant ce message. La conversation a été conservée."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude にはこのメッセージより前の再開ポイントがありません。会話は保持されました。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude에 이 메시지 이전의 재개 지점이 없습니다. 대화는 유지되었습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 在这条消息之前没有可恢复的续接点。对话已保留。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 在這則訊息之前沒有可恢復的接續點。對話已保留。"
-          }
-        }
-      }
-    },
-    "Claude hit a usage limit." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude a atteint une limite d’utilisation."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude の使用上限に達しました。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 사용 한도에 도달했습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 已达到用量上限。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 已達到用量上限。"
-          }
-        }
-      }
-    },
-    "Claude hit a usage limit. It resets at %@." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude a atteint une limite d’utilisation. Réinitialisation à %@."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude の使用上限に達しました。%@ にリセットされます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 사용 한도에 도달했습니다. %@에 초기화됩니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 已达到用量上限。%@ 重置。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 已達到用量上限。將於 %@ 重設。"
-          }
-        }
-      }
-    },
     "Claude plan or API key" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22194,41 +22299,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 方案或 API 金鑰"
-          }
-        }
-      }
-    },
-    "Claude rejected the request." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude a rejeté la requête."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude がリクエストを拒否しました。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude가 요청을 거부했습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 拒绝了该请求。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 拒絕了此請求。"
           }
         }
       }
@@ -22404,76 +22474,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 登出失敗，帳號已保留。"
-          }
-        }
-      }
-    },
-    "Claude stopped before finishing." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude s’est arrêté avant d’avoir terminé."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude は完了する前に停止しました。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude가 완료되기 전에 중지되었습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 未完成即停止。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 尚未完成即停止。"
-          }
-        }
-      }
-    },
-    "Claude update settings could not be read." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de lire les réglages de mise à jour de Claude."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude のアップデート設定を読み取れませんでした。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 업데이트 설정을 읽을 수 없습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法读取 Claude 更新设置。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法讀取 Claude 更新設定。"
           }
         }
       }
@@ -32673,37 +32673,37 @@
         }
       }
     },
-    "Default profile: follows the external Claude CLI login." : {
+    "Default profile: follows the external Claude Code CLI login." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Profil par défaut : suit la connexion de Claude CLI externe."
+            "value" : "Profil par défaut : suit la connexion de Claude Code CLI externe."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デフォルトプロファイル：外部 Claude CLI のログインに追従します。"
+            "value" : "デフォルトプロファイル：外部 Claude Code CLI のログインに追従します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기본 프로필: 외부 Claude CLI 로그인 계정을 따릅니다."
+            "value" : "기본 프로필: 외부 Claude Code CLI 로그인 계정을 따릅니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认配置：跟随外部 Claude CLI 的登录账号。"
+            "value" : "默认配置：跟随外部 Claude Code CLI 的登录账号。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "預設設定檔：跟隨外部 Claude CLI 的登入帳號。"
+            "value" : "預設設定檔：跟隨外部 Claude Code CLI 的登入帳號。"
           }
         }
       }
@@ -41958,37 +41958,37 @@
         }
       }
     },
-    "Grok's native install path or release metadata could not be verified. Update it through its original installer." : {
+    "Grok Build's native install path or release metadata could not be verified. Update it through its original installer." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible de vérifier le chemin d’installation natif ou les métadonnées de version de Grok. Mettez-le à jour via son programme d’installation d’origine."
+            "value" : "Impossible de vérifier le chemin d’installation natif ou les métadonnées de version de Grok Build. Mettez-le à jour via son programme d’installation d’origine."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grok のネイティブインストールパスまたはリリースメタデータを検証できませんでした。元のインストーラーから更新してください。"
+            "value" : "Grok Build のネイティブインストールパスまたはリリースメタデータを検証できませんでした。元のインストーラーから更新してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grok의 기본 설치 경로 또는 릴리스 메타데이터를 확인할 수 없습니다. 원래 설치 프로그램을 통해 업데이트하세요."
+            "value" : "Grok Build의 기본 설치 경로 또는 릴리스 메타데이터를 확인할 수 없습니다. 원래 설치 프로그램을 통해 업데이트하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法确认 Grok 的原生安装路径或版本元数据，请通过原安装工具更新。"
+            "value" : "无法确认 Grok Build 的原生安装路径或版本元数据，请通过原安装工具更新。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法驗證 Grok 的原生安裝路徑或版本中繼資料，請透過原安裝程式更新。"
+            "value" : "無法驗證 Grok Build 的原生安裝路徑或版本中繼資料，請透過原安裝程式更新。"
           }
         }
       }
@@ -101908,37 +101908,37 @@
         }
       }
     },
-    "Your selection applies only to new Claude chats. Existing chats keep their account. The default account follows your Claude CLI login." : {
+    "Your selection applies only to new Claude Code chats. Existing chats keep their account. The default account follows your Claude Code CLI login." : {
       "extractionState" : "manual",
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre sélection s’applique uniquement aux nouvelles conversations Claude. Les conversations existantes conservent leur compte. Le compte par défaut suit votre connexion Claude CLI."
+            "value" : "Votre sélection s’applique uniquement aux nouvelles conversations Claude Code. Les conversations existantes conservent leur compte. Le compte par défaut suit votre connexion Claude Code CLI."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この選択は新しい Claude チャットにのみ適用されます。既存のチャットは現在のアカウントを維持します。デフォルトのアカウントは Claude CLI のサインイン状態に従います。"
+            "value" : "この選択は新しい Claude Code チャットにのみ適用されます。既存のチャットは現在のアカウントを維持します。デフォルトのアカウントは Claude Code CLI のサインイン状態に従います。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "선택한 설정은 새 Claude 대화에만 적용됩니다. 기존 대화는 현재 계정을 유지합니다. 기본 계정은 Claude CLI 로그인을 따릅니다."
+            "value" : "선택한 설정은 새 Claude Code 대화에만 적용됩니다. 기존 대화는 현재 계정을 유지합니다. 기본 계정은 Claude Code CLI 로그인을 따릅니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此选择仅对新的 Claude 对话生效，已有对话保留原账号；“默认”账号跟随你在 Claude CLI 中的登录。"
+            "value" : "此选择仅对新的 Claude Code 对话生效，已有对话保留原账号；“默认”账号跟随你在 Claude Code CLI 中的登录。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的選擇僅套用於新的 Claude 對話。現有對話會保留原本的帳號；「預設」帳號會跟隨你的 Claude CLI 登入狀態。"
+            "value" : "你的選擇僅套用於新的 Claude Code 對話。現有對話會保留原本的帳號；「預設」帳號會跟隨你的 Claude Code CLI 登入狀態。"
           }
         }
       }
