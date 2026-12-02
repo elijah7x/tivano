@@ -224,6 +224,16 @@ struct MergeRequestLink: Equatable, Sendable {{
     init?(url: URL) {{ return nil }}
 }}
 
+enum CodeHostID {{
+    static func remoteHost(from remote: String) -> String? {{ nil }}
+    static func resolveForge(remote: String, configuredHosts: [String: MergeRequestLink.Forge]) -> MergeRequestLink.Forge {{ .gitea }}
+}}
+
+enum CodeHostCLI {{
+    static func configuredHostsSnapshot() -> [String: MergeRequestLink.Forge] {{ [:] }}
+    static func resolveConfiguredHosts() async -> [String: MergeRequestLink.Forge] {{ [:] }}
+}}
+
 struct RevertPreview: Sendable {{
     struct File: Identifiable, Sendable {{
         let path: String

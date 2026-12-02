@@ -381,14 +381,20 @@ struct Git: Sendable {
         return web.appending(path: "-/merge_requests/\(match.1)")
     }
 
-    /// Which forge the origin remote is on, by its host: GitLab and GitHub by name, and
-    /// Gitea's family (tea serves them all) for anything else.
+    /// Which forge the origin remote is on, checking Cursor Origin, configured self-hosted
+    /// CLI hosts (e.g. self-hosted GitLab domains), well-known names, and Gitea as fallback.
     func forge() async -> MergeRequestLink.Forge {
-        let remote = (await remoteURL() ?? "").lowercased()
+        let remote = await remoteURL() ?? ""
         if CursorOriginRemote(remote: remote) != nil { return .cursorOrigin }
-        if remote.contains("gitlab") { return .gitlab }
-        if remote.contains("github") { return .github }
-        return .gitea
+        if let host = CodeHostID.remoteHost(from: remote) {
+            let cached = CodeHostCLI.configuredHostsSnapshot()
+            if let configured = cached[host] { return configured }
+            if host.contains("gitlab") { return .gitlab }
+            if host.contains("github") { return .github }
+            let resolved = await CodeHostCLI.resolveConfiguredHosts()
+            return CodeHostID.resolveForge(remote: remote, configuredHosts: resolved)
+        }
+        return CodeHostID.resolveForge(remote: remote, configuredHosts: [:])
     }
 
     /// Lands a request with the forge's own CLI. GitLab answers 405 while it is still

@@ -123,12 +123,52 @@ enum GitHubCredentials {
         APIKeychain.delete(account)
     }
 
+    enum CLITokenLookup: Equatable, Sendable {
+        case token(String)
+        case signedOut
+        case unavailable
+    }
+
+    static func lookupCLIToken() async -> CLITokenLookup {
+        guard !CaptureRun.isIsolated else { return .unavailable }
+        guard LoginEnvironment.which("gh") != nil else { return .signedOut }
+        let result: ShellResult
+        do {
+            result = try await Shell.run(
+                tool: "gh",
+                ["auth", "token", "--hostname", "github.com"],
+                in: URL(fileURLWithPath: LoginEnvironment.homeDirectory),
+                timeout: 8
+            )
+        } catch {
+            return .unavailable
+        }
+        if result.timedOut {
+            return .unavailable
+        }
+        if result.succeeded {
+            let token = result.trimmedOutput
+            return token.isEmpty ? .signedOut : .token(token)
+        }
+        let combined = (result.output + "\n" + result.errorOutput).lowercased()
+        let signedOutMarkers = [
+            "no oauth token found",
+            "not logged into",
+            "no token found",
+            "gh auth login",
+            "not authenticated",
+        ]
+        if signedOutMarkers.contains(where: { combined.contains($0) }) {
+            return .signedOut
+        }
+        return .unavailable
+    }
+
     static func cliToken() async -> String? {
-        guard !CaptureRun.isIsolated,
-              let result = try? await Shell.run(tool: "gh", ["auth", "token", "--hostname", "github.com"],
-                                               in: URL(fileURLWithPath: LoginEnvironment.homeDirectory), timeout: 8),
-              result.succeeded, !result.trimmedOutput.isEmpty else { return nil }
-        return result.trimmedOutput
+        if case .token(let token) = await lookupCLIToken() {
+            return token
+        }
+        return nil
     }
 
     /// Every process Tivano starts inherits this through LoginEnvironment,

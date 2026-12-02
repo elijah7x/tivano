@@ -143,6 +143,7 @@ final class GitHubConnection {
         if let cliToken = await GitHubCredentials.cliToken(),
            let account = try? await GitHubAPI.user(token: cliToken) {
             guard connectionGeneration == generation else { return }
+            GitHubCredentials.remove()
             cliIsSignedIn = true
             finish(token: cliToken, user: account, source: .githubCLI)
         } else {
@@ -173,6 +174,81 @@ final class GitHubConnection {
 
     func refreshCLIStatus() async {
         cliIsSignedIn = (await GitHubCredentials.cliToken()) != nil
+    }
+
+    func refreshStatus() async {
+        guard !CaptureRun.isEnabled else { return }
+        let generation = connectionGeneration
+        let cliLookup = await GitHubCredentials.lookupCLIToken()
+        guard !Task.isCancelled, connectionGeneration == generation else { return }
+        switch cliLookup {
+        case .token: cliIsSignedIn = true
+        case .signedOut: cliIsSignedIn = false
+        case .unavailable: break
+        }
+
+        switch phase {
+        case .connected:
+            switch source {
+            case .tivano:
+                guard let storedToken = await GitHubCredentials.readStoredToken() else {
+                    guard !Task.isCancelled, connectionGeneration == generation else { return }
+                    expireSignIn()
+                    return
+                }
+                guard !Task.isCancelled, connectionGeneration == generation else { return }
+                do {
+                    let account = try await GitHubAPI.user(token: storedToken)
+                    guard !Task.isCancelled, connectionGeneration == generation else { return }
+                    finish(token: storedToken, user: account, source: .tivano)
+                } catch GitHubError.unauthorized {
+                    guard !Task.isCancelled, connectionGeneration == generation else { return }
+                    expireSignIn()
+                } catch {
+                    // Offline validation leaves the cached account usable.
+                }
+
+            case .githubCLI:
+                switch cliLookup {
+                case .token(let cliToken):
+                    do {
+                        let account = try await GitHubAPI.user(token: cliToken)
+                        guard !Task.isCancelled, connectionGeneration == generation else { return }
+                        finish(token: cliToken, user: account, source: .githubCLI)
+                    } catch GitHubError.unauthorized {
+                        guard !Task.isCancelled, connectionGeneration == generation else { return }
+                        source = nil
+                        disconnect()
+                        errorMessage = Chrome.localized("Your GitHub sign-in expired. Connect again.")
+                    } catch {
+                        // Offline validation leaves the cached account usable.
+                    }
+
+                case .signedOut:
+                    source = nil
+                    disconnect()
+                    errorMessage = nil
+
+                case .unavailable:
+                    // Transient CLI timeout or failure keeps the cached connection and overlay intact.
+                    break
+                }
+
+            case nil:
+                break
+            }
+
+        case .disconnected:
+            guard !UserDefaults.standard.bool(forKey: "GitHubCLIDeclined"),
+                  case .token(let cliToken) = cliLookup,
+                  let account = try? await GitHubAPI.user(token: cliToken) else { return }
+            guard !Task.isCancelled, connectionGeneration == generation, phase == .disconnected else { return }
+            cliIsSignedIn = true
+            finish(token: cliToken, user: account, source: .githubCLI)
+
+        case .checking, .connecting, .awaitingBrowser:
+            break
+        }
     }
 
 }
