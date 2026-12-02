@@ -264,7 +264,7 @@ struct SettingsSidebar: View {
                 WindowManager.shared.hideSettings()
             }
             .padding(.horizontal, Chrome.listInset)
-            .padding(.top, 10)
+            .padding(.top, 16)
             ScrollView {
                 SettingsPageList(
                     pages: visiblePages,
@@ -273,7 +273,7 @@ struct SettingsSidebar: View {
                     isFrozen: scrollTracker.isFrozen
                 ) { navigation.page = $0 }
             }
-            .padding(.top, 14)
+            .padding(.top, 4)
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, _ in
                 scrollTracker.note()
             }
@@ -298,18 +298,32 @@ private struct SettingsBackRow: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
+        let scale = TypeScale.shared.ui(13) / 14
+        let iconSlotWidth = max(SettingsSidebarMetrics.textLeading, (20 * scale).rounded())
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
+            HStack(spacing: 0) {
+                ZStack(alignment: .leading) {
+                    Color.clear
+                    SettingsBackMark(
+                        tipRadius: 0.78 * scale,
+                        wingRadius: 0.85 * scale,
+                        notchDepth: 0.38,
+                        frontCurve: 0.04
+                    )
+                    .frame(width: 7.8 * scale, height: 9.0 * scale)
+                    .padding(.leading, 7.5)
+                    .offset(x: isHovering ? -1.5 : 0)
+                    .animation(Chrome.hover, value: isHovering)
+                }
+                .frame(width: iconSlotWidth, height: Chrome.rowHeight + 2)
                 Text("Home")
-                    .font(.ui(size: 16, weight: .semibold))
+                    .font(.ui(.body, weight: .medium))
                     .lineLimit(1)
                 Spacer(minLength: 4)
             }
-            .foregroundStyle(Chrome.primaryText.opacity(isHovering ? 1 : 0.85))
-            .padding(.horizontal, Chrome.rowHorizontalPadding)
-            .frame(height: Chrome.rowHeight + 8)
+            .foregroundStyle(isHovering ? Chrome.primaryText : Chrome.secondaryText)
+            .padding(.trailing, Chrome.rowHorizontalPadding)
+            .frame(height: Chrome.rowHeight + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(shape)
         }
@@ -325,6 +339,62 @@ private struct SettingsBackRow: View {
         }
         .help(Text(verbatim: Chrome.localized("Back to your threads")))
         .accessibilityLabel(Text("Back to your threads"))
+    }
+}
+
+/// Sculpted swallowtail wedge for the Settings tray back header: warm rounded tips, no horizontal
+/// shaft, and a carved rear arc whose visual density matches medium-weight CJK/Latin type.
+private struct SettingsBackMark: Shape {
+    var tipRadius: CGFloat
+    var wingRadius: CGFloat
+    var notchDepth: CGFloat
+    var frontCurve: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let nose = CGPoint(x: rect.minX, y: rect.midY)
+        let top = CGPoint(x: rect.maxX, y: rect.minY)
+        let bottom = CGPoint(x: rect.maxX, y: rect.maxY)
+        let notch = CGPoint(x: rect.maxX - w * notchDepth, y: rect.midY)
+
+        func step(_ from: CGPoint, _ toward: CGPoint, _ dist: CGFloat) -> CGPoint {
+            let dx = toward.x - from.x, dy = toward.y - from.y
+            let len = hypot(dx, dy)
+            guard len > 0 else { return from }
+            let d = min(dist, len * 0.45)
+            return CGPoint(x: from.x + dx / len * d, y: from.y + dy / len * d)
+        }
+        func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            CGPoint(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5)
+        }
+
+        let n1 = step(nose, top, tipRadius * 1.45)
+        let n2 = step(nose, bottom, tipRadius * 1.45)
+        let t1 = step(top, nose, wingRadius * 1.3)
+        let t2 = step(top, notch, wingRadius * 1.25)
+        let b1 = step(bottom, notch, wingRadius * 1.25)
+        let b2 = step(bottom, nose, wingRadius * 1.3)
+        let k1 = step(notch, top, wingRadius * 1.4)
+        let k2 = step(notch, bottom, wingRadius * 1.4)
+
+        let topMid = mid(n1, t1)
+        let topCtrl = CGPoint(x: topMid.x - h * frontCurve * 0.4, y: topMid.y - h * frontCurve)
+        let botMid = mid(b2, n2)
+        let botCtrl = CGPoint(x: botMid.x - h * frontCurve * 0.4, y: botMid.y + h * frontCurve)
+
+        var path = Path()
+        path.move(to: n1)
+        path.addQuadCurve(to: t1, control: topCtrl)
+        path.addQuadCurve(to: t2, control: top)
+        path.addLine(to: k1)
+        path.addQuadCurve(to: k2, control: notch)
+        path.addLine(to: b1)
+        path.addQuadCurve(to: b2, control: bottom)
+        path.addLine(to: n2)
+        path.addQuadCurve(to: n1, control: nose)
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -409,7 +479,7 @@ private struct SettingsPageList: View {
             }
         }
         .padding(.horizontal, Chrome.listInset)
-        .padding(.top, 10)
+        .padding(.top, 4)
         .padding(.bottom, 8)
         .allowsHitTesting(!isFrozen)
     }

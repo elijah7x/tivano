@@ -8,6 +8,18 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ## [Unreleased]
 
+### English
+
+### Refinements
+
+- Refined the Home back row at the top of the Settings sidebar so it matches the sidebar’s body size and secondary text color until hovered, uses a rounded swallowtail mark aligned with the window controls while keeping “Home” aligned with the category labels below, and tightens the gap above the category list so the top of Settings lines up across both panes.
+
+### 简体中文
+
+### 优化改进
+
+- 调整「设置」左侧栏顶部的「主界面」返回行：字号与侧栏正文对齐、平时使用次要文字色并在悬停时提亮，换用左缘对齐窗口控制灯的圆润燕尾返回标并让「主界面」文字与下方分类标签纵向对齐，同时收紧与分类列表的间距，使左右两栏顶部横向齐平。
+
 ## [3.1.9] - 2026-12-02
 
 ### English
