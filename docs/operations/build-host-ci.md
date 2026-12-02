@@ -1,10 +1,12 @@
 # Build-host CI
 
-After the owner merges into local `dev`, a dedicated build-host checkout polls
-`owner/dev` over SSH every five minutes. A new commit runs
+Build-host CI on Thor is an **optional, on-demand** verification path tracking
+`owner/main` by default. When enabled or triggered, a dedicated build-host
+checkout polls `owner/main` over SSH (or runs queued requests) and executes
 `scripts/verify.py --all`, with `--gui` enabled by default. Results are keyed by
-the full commit hash. Before a release, the owner's `scripts/ci_gate.py` queries
-that exact hash over SSH; a result for a different commit does not cover it.
+the full commit hash. `scripts/ship.sh` does not block on build-host CI by
+default; set `TIVANO_REQUIRE_CI_GATE=1` to enforce `scripts/ci_gate.py` for that
+exact commit hash over SSH before shipping.
 
 The executor uses Python 3.9's standard library. It never pushes, fetches
 `origin`, packages, installs or publishes. GUI checks may run isolated apps as
@@ -20,18 +22,24 @@ All angle-bracket values below are placeholders; checkout and repository paths
 must be absolute.
 
 ```sh
-git clone --no-hardlinks --origin owner --branch dev \
+git clone --no-hardlinks --origin owner --branch main \
   '<owner-ssh-alias>:<owner-repository>' '<ci-checkout>'
 git -C '<ci-checkout>' config tivano.ci.owned true
 ```
 
 Cloning with `--origin owner` sets the owner remote directly and leaves `origin`
-unused. Keep the local `dev` branch created by this clone: `verify.py --all` still
-resolves its default `dev` baseline.
+unused. Keep the local `main` branch created by this clone: `verify.py --all`
+resolves its default `main` baseline.
+
+> **Migration note:** If an existing Thor CI checkout previously ran
+> `git config tivano.ci.branch dev`, switch it to `main`
+> (`git -C '<ci-checkout>' config tivano.ci.branch main`) or unset it
+> (`git -C '<ci-checkout>' config --unset tivano.ci.branch`) so it tracks the
+> new `main` default.
 
 Every run checks out the commit under test, so install the executor outside the
 checkout and point it at the checkout with `TIVANO_CI_REPO`. Copy it again after
-`scripts/thor_ci.py` changes on dev:
+`scripts/thor_ci.py` changes on `main`:
 
 ```sh
 install -m 0755 '<ci-checkout>/scripts/thor_ci.py' '<executor-directory>/thor_ci.py'
@@ -43,7 +51,7 @@ each `poll` or `run`:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `tivano.ci.remote` | `owner` | Configured fetch remote; `origin` is rejected |
-| `tivano.ci.branch` | `dev` | Branch on that remote |
+| `tivano.ci.branch` | `main` | Branch on that remote (if previously set to `dev`, update to `main` or `--unset`) |
 | `tivano.ci.owned` | `false` | Must be exactly `true` (case-insensitive) to modify this checkout |
 | `tivano.ci.gui` | `true` | Include `--gui`; accepts `true` or `false` |
 | `tivano.ci.timeout` | `10800` | Positive verification timeout in seconds |
@@ -107,17 +115,18 @@ git -C '<owner-repository>' config tivano.ci.executor '<executor-directory>/thor
 git -C '<owner-repository>' config tivano.ci.label '<launch-agent-label>'
 ```
 
-These keys are consumed by `scripts/ci_gate.py`. `ci_gate.py kick [rev]` queues
-that exact commit with `thor_ci.py request` and starts the launch agent with
-`launchctl kickstart`, so the run gets the agent's session and PATH, and reports
-whether the build host was idle (started) or busy (queued behind the running
-SHA). `ci_gate.py rerun [rev] --only a,b` uses the same path to queue a
-per-check rerun for a failed commit whose build passed. `poll` drains queued
-requests and the configured branch tip in a loop while holding the lock until
-nothing new remains. `ci_gate.py check --wait` tolerates up to 5 consecutive SSH
-failures before aborting and prints state changes with elapsed time once per
-change. SSH must work without interactive prompts in both directions: build host
-→ owner for fetch, and owner → build host for status.
+These keys are consumed by `scripts/ci_gate.py` (whose optional `[rev]` argument
+defaults to `main`). `ci_gate.py kick [rev]` queues that exact commit with
+`thor_ci.py request` and starts the launch agent with `launchctl kickstart`, so
+the run gets the agent's session and PATH, and reports whether the build host
+was idle (started) or busy (queued behind the running SHA). `ci_gate.py rerun
+[rev] --only a,b` uses the same path to queue a per-check rerun for a failed
+commit whose build passed. `poll` drains queued requests and the configured
+branch tip in a loop while holding the lock until nothing new remains.
+`ci_gate.py check [rev] --wait` tolerates up to 5 consecutive SSH failures
+before aborting and prints state changes with elapsed time once per change. SSH
+must work without interactive prompts in both directions: build host → owner for
+fetch, and owner → build host for status.
 
 ## Results and manual commands
 
@@ -232,15 +241,16 @@ busy executor does not mark records stale. `poll`/`run` exit 1 for a new
 verification failure or setup error; the JSON result is the release gate's source
 of truth.
 
-## Verification runner (`scripts/verify.py`) and release gate
+## Verification runner (`scripts/verify.py`) and optional release gate
 
-- Before merging into `dev`, run `python3 scripts/verify.py` in the integration
-  worktree. It selects the fast checks touched by the change and builds only
-  when app inputs changed; slow and GUI checks run on the build host (`--slow`
-  or `--all` locally when the change targets them). Any `FAIL`, `TIMEOUT`, or
-  missing prerequisite blocks the merge.
+- Before merging into `main` or finalizing a release, run
+  `python3 scripts/verify.py` locally. It selects the fast checks touched by the
+  change and builds only when app inputs changed; slow and GUI checks can run on
+  the build host on demand (`--slow` or `--all` locally when the change targets
+  them). Any `FAIL`, `TIMEOUT`, or missing prerequisite blocks the merge or
+  release.
 - `--base` auto-detection: `scripts/verify.py` automatically chooses `preview`
-  when `HEAD` carries unmerged preview commits, and `dev` otherwise.
+  when `HEAD` carries unmerged preview commits, and `main` otherwise.
 - Shared DerivedData cache: local worktrees reuse a lock-guarded shared
   `<artifact-root>/private-artifacts/verify-derived.noindex`, falling back to
   worktree-local `build.noindex/verify-derived` when the lock is busy or when
@@ -249,35 +259,36 @@ of truth.
   with `nice 10` and reserve 2 CPU cores. Pass `--full-speed`, set
   `TIVANO_VERIFY_FULL_SPEED=1`, or set `git config tivano.verify.fullSpeed true`
   to run unthrottled. (Build-host CI runs at normal scheduling priority.)
-- Long runs and reruns: run long checks in the background with an output file so
-  results survive the session, and wait on build-host CI with
-  `python3 scripts/ci_gate.py check --wait` rather than sleep loops. After
-  fast-forwarding `dev`, run `python3 scripts/ci_gate.py kick` to trigger the
-  build host immediately. Rerun a flaky build-host check alone with
+- Long runs and on-demand reruns: run long checks in the background with an
+  output file so results survive the session. When using build-host CI on
+  demand, run `python3 scripts/ci_gate.py kick` (defaults to `main`, or pass an
+  explicit `<rev>`) to trigger the build host immediately, and wait with
+  `python3 scripts/ci_gate.py check --wait` rather than sleep loops. Rerun a
+  flaky build-host check alone with
   `python3 scripts/ci_gate.py rerun <rev> --only <check>`; the record keeps the
   `reruns` history so recurring flakes get fixed rather than retried forever.
-- Release gate: `scripts/ship.sh` refuses to release a `dev` commit without a
-  passing build-host record (including `reused_from` passes for
-  version/changelog-only diffs). `TIVANO_SKIP_CI_GATE=1` overrides this gate
-  only on an explicit owner instruction for that specific release.
+- Optional release gate: Thor CI is optional and does not block `scripts/ship.sh`
+  by default. Set `TIVANO_REQUIRE_CI_GATE=1` to require a passing build-host
+  record for the `main` commit (including `reused_from` passes for
+  version/changelog-only diffs) before shipping.
 
 ## Dispatched coding tasks on the build host
 
-- The build host handles heavy builds and dispatched tasks; the owner host is
-  the only machine that reviews, merges, packages, or releases (`dev` lives
-  there). SSH aliases, repository roots, and worktree roots come from local task
-  configuration and are never hardcoded in public documentation.
+- The build host handles heavy builds, optional CI, and dispatched tasks; the
+  owner host is the only machine that reviews, merges, packages, or releases
+  (`main` lives there). SSH aliases, repository roots, and worktree roots come
+  from local task configuration and are never hardcoded in public documentation.
 - Remotes and base: the build host fetches and never pushes. Configure `origin`
   for GitHub and `owner` for the owner host's repository root. Before every
   task, run `git fetch origin --prune && git fetch owner`, then branch from the
-  named base (default `owner/dev`; `origin/main` only when told). If the base is
-  behind `origin/main`'s tree, report it instead of guessing.
+  named base (default `owner/main`; `origin/main` only when told). If the base
+  is behind `origin/main`, report it instead of guessing.
 - Branching and rework: use one worktree per task under
   `<worktrees-dir>/<slug>` on `build/<slug>`. Commit the result there (one
   commit, plain message); the owner host fetches its configured build-host
-  remote and squashes the task into `dev`. A rework request ("打回") continues
-  on the same task branch with a new commit; never rebase or force-reset a
-  branch the owner host has already fetched.
+  remote and merges or squashes the task into `main`. A rework request ("打回")
+  continues on the same task branch with a new commit; never rebase or
+  force-reset a branch the owner host has already fetched.
 - Execution boundaries: the build host may build, run, and debug its own Dev
   build (and isolated capture instances used for validation) within task
   authorization; it never runs `scripts/package_local.sh`, `scripts/ship.sh`,

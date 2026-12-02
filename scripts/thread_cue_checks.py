@@ -417,39 +417,68 @@ def check_static_invariants() -> None:
             failures.append(f"{RUNTIME_TEXT_GEN_PATH}: missing {token!r}")
 
     current_runtime_lines = len(runtime_src.splitlines())
-    dev_runtime_lines = 6562
+    main_runtime_lines = 6373
     try:
         git_env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
             git_env.pop(var, None)
-        hotspot_floor = "5d5a74dfa"
-        for candidate_ref in ("dev", "owner/dev", "HEAD^"):
-            anc = subprocess.run(
-                ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", hotspot_floor, candidate_ref],
+        head_res = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "HEAD^{commit}"],
+            env=git_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        head_sha = head_res.stdout.strip() if head_res.returncode == 0 else None
+        dirty_res = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--quiet", "HEAD", "--", str(RUNTIME_PATH)],
+            env=git_env,
+            capture_output=True,
+            timeout=10,
+        )
+        runtime_dirty = dirty_res.returncode != 0
+        hotspot_floors = ("63ec603d8", "5d5a74dfa")
+        for candidate_ref in ("main", "owner/main", "HEAD^", "origin/main"):
+            cand_res = subprocess.run(
+                ["git", "-C", str(ROOT), "rev-parse", "--verify", f"{candidate_ref}^{{commit}}"],
                 env=git_env,
                 capture_output=True,
                 text=True,
                 timeout=10,
             )
-            if anc.returncode != 0:
+            if cand_res.returncode != 0:
                 continue
-            dev_blob = subprocess.run(
-                ["git", "-C", str(ROOT), "show", f"{candidate_ref}:{RUNTIME_PATH}"],
+            cand_sha = cand_res.stdout.strip()
+            if head_sha and cand_sha == head_sha and not runtime_dirty:
+                continue
+            if not any(
+                subprocess.run(
+                    ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", floor, cand_sha],
+                    env=git_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).returncode == 0
+                for floor in hotspot_floors
+            ):
+                continue
+            base_blob = subprocess.run(
+                ["git", "-C", str(ROOT), "show", f"{cand_sha}:{RUNTIME_PATH}"],
                 env=git_env,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 timeout=10,
             )
-            if dev_blob.returncode == 0:
-                dev_runtime_lines = len(dev_blob.stdout.splitlines())
+            if base_blob.returncode == 0:
+                main_runtime_lines = len(base_blob.stdout.splitlines())
                 break
     except (OSError, subprocess.SubprocessError):
         pass
 
-    if current_runtime_lines > dev_runtime_lines:
+    if current_runtime_lines > main_runtime_lines:
         failures.append(
-            f"{RUNTIME_PATH}: line count {current_runtime_lines} exceeds dev baseline {dev_runtime_lines} "
+            f"{RUNTIME_PATH}: line count {current_runtime_lines} exceeds main baseline {main_runtime_lines} "
             f"(hotspot file must not grow net lines)"
         )
 

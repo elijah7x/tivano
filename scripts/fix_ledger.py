@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Monthly bug-fix ledger and Fix-Class trailer validator.
 
-Bug-fix commits on dev carry a blank line after the subject followed by a
+Bug-fix commits on main carry a blank line after the subject followed by a
 `Fix-Class: <bucket>` trailer, where `<bucket>` is one of:
     render, lifecycle, vendor, storage, checks, other
 

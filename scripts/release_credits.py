@@ -43,63 +43,32 @@ def project_version():
 def previous_tag():
     version = project_version()
     public_head = run_git(["rev-parse", "origin/main^{commit}"]).strip()
-    if is_ancestor("HEAD", public_head):
-        rev = "HEAD"
-        if version and f"v{version}" in run_git(["tag", "--points-at", "HEAD"]).split():
-            rev = "HEAD^"
-        tags = run_git(["tag", "--merged", rev, "--list", "v*"]).split()
-        stable_tags = [tag for tag in tags if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)]
-        if not stable_tags:
-            return None
-        matches = [arg for tag in stable_tags for arg in ("--match", tag)]
-        return run_git(["describe", "--tags", "--abbrev=0", *matches, rev]).strip()
-
-    # dev has a different history: select the public tag first, then map its tree.
-    dev_text = (ROOT / "config/dev.xcconfig").read_text(encoding="utf-8")
-    match = VERSION_RE.search(dev_text)
-    if not match:
-        raise RuntimeError("Cannot determine Dev version for the public release boundary")
-    target = tuple(map(int, match.group(1).split(".")))
-    tags = run_git(["tag", "--merged", "origin/main", "--list", "v*"]).split()
-    versions = [(tuple(map(int, tag[1:].split("."))), tag) for tag in tags
-                if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)]
-    older = [(number, tag) for number, tag in versions if number < target]
-    if not older:
-        raise RuntimeError("No previous public release tag before Dev's version; cannot bound contributor history")
-    return max(older)[1]
+    if not (is_ancestor(public_head, "HEAD") or is_ancestor("HEAD", public_head)):
+        raise RuntimeError("HEAD does not share history with origin/main; switch to or rebase onto main first")
+    rev = "HEAD"
+    if version and f"v{version}" in run_git(["tag", "--points-at", "HEAD"]).split():
+        rev = "HEAD^"
+    public_tags = set(run_git(["tag", "--merged", public_head, "--list", "v*"]).split())
+    rev_tags = run_git(["tag", "--merged", rev, "--list", "v*"]).split()
+    stable_tags = [
+        tag for tag in rev_tags
+        if tag in public_tags and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
+    ]
+    if not stable_tags:
+        return None
+    matches = [arg for tag in stable_tags for arg in ("--match", tag)]
+    return run_git(["describe", "--tags", "--abbrev=0", *matches, rev]).strip()
 
 
 def range_base(tag, head="HEAD"):
     if tag is None:
-        if not is_ancestor(head, "origin/main"):
-            raise RuntimeError("No public release boundary for dev; refusing to scan all history")
+        public_head = run_git(["rev-parse", "origin/main^{commit}"]).strip()
+        if not (is_ancestor(public_head, head) or is_ancestor(head, public_head)):
+            raise RuntimeError("HEAD does not share history with origin/main; refusing to scan all history")
         return None
     if is_ancestor(tag, head):
         return tag
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise RuntimeError(f"{tag} is not an ancestor or a public version tag")
-    if not is_ancestor(tag, "origin/main"):
-        raise RuntimeError(f"{tag} is not in public main history")
-    public_tree = run_git(["rev-parse", f"{tag}^{{tree}}"]).strip()
-    subject = f"Prepare Tivano {tag[1:]}"
-    candidates = [line.split("\x1f") for line in run_git(["log", "--format=%H%x1f%T%x1f%s", head]).splitlines()]
-
-    def released_versions(sha):
-        for edition in ("dev", "release"):
-            match = VERSION_RE.search(run_git(["show", f"{sha}:config/{edition}.xcconfig"]))
-            if not match or match.group(1) != tag[1:]:
-                return False
-        return True
-
-    matching = [sha for sha, tree, title in candidates
-                if title == subject and tree == public_tree and released_versions(sha)]
-    if not matching:
-        # A fix that landed after the Prepare commit ships in the same release: the dev
-        # commit carrying the tag's exact tree and versions is then the boundary.
-        matching = [sha for sha, tree, _ in candidates if tree == public_tree and released_versions(sha)]
-    if len(matching) != 1:
-        raise RuntimeError(f"Expected one {subject} ancestor with {tag}'s exact tree and versions; found {len(matching)}. Cannot bound contributor history")
-    return matching[0]
+    raise RuntimeError(f"{tag} is not an ancestor of {head}; cannot bound contributor history")
 
 
 def commits_in_range(tag):

@@ -5,16 +5,22 @@ team. Their bundle IDs remain distinct and stable: `dev.tivano.Tivano.dev`
 and `dev.tivano.Tivano`. See [packaging](packaging.md) for the package-and-install
 contract and independently versioned editions.
 
-Keep one long-lived source checkout; it always stays on local `dev`—never
-switch or create branches in it, never code directly in it, and fast-forward it
-whenever `dev` moves (`git -C <checkout> merge --ff-only <commit>`). On the
-owner host, develop each task in its own worktree based on local `dev` or an
-explicitly agreed base, squash it in a detached integration worktree
-(`git switch --detach dev`) into one commit with the user-facing `[Unreleased]`
-entry and Dev version bump, and fast-forward `dev` in the long-lived checkout.
-The owner host does not keep a permanent `Tivano Dev.app` installed: for visual
-checks, use `scripts/quick_run.sh` (only when explicitly requested) to launch a
-temporary isolated Debug instance. Run `scripts/ship.sh` only for an explicit
+Keep one long-lived source checkout; it always stays on local `main` (the legacy
+`dev` branch and `integrate-dev` worktree are retired; never check out `main`
+elsewhere). On the owner host, when the long-lived checkout is clean and there
+is no concurrent conflict, single-task changes may be made directly on local
+`main`. When multiple tasks or agents run concurrently, the main checkout has
+unfinished changes, or the change is large, develop in an isolated worktree
+branched from `main` (such as `worktrees.noindex/<task>` or a Tivano session
+worktree). Before merging or finalizing changes, run `python3 scripts/verify.py`,
+which automatically uses `main` as its baseline (or `preview` when `HEAD`
+carries unmerged preview commits), then merge finished worktree changes back
+into local `main` (updating `## [Unreleased]` for user-facing changes and
+optionally bumping the local Dev version with
+`python3 scripts/set_version.py dev patch` or `<x.y.z>`). The owner host does
+not keep a permanent `Tivano Dev.app` installed: for visual checks, use
+`scripts/quick_run.sh` (only when explicitly requested) to launch a temporary
+isolated Debug instance. Run `scripts/ship.sh [x.y.z]` only for an explicit
 public release request. This source-layout contract does not mean a physical
 directory migration has already been completed.
 

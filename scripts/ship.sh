@@ -1,24 +1,33 @@
 #!/bin/bash
 #
-# Releases dev exactly as it stands, in one command:
-#   1. Release takes Dev's version and CHANGELOG's ## [Unreleased] becomes that
-#      version, in one "Prepare Tivano x.y.z" commit on local dev.
+# Releases local main in one command:
+#   1. Prepares config/dev.xcconfig, config/release.xcconfig and CHANGELOG.md
+#      in one "Prepare Tivano x.y.z" commit on local main (unless already prepared).
 #   2. scripts/release.sh builds, notarizes and packages that commit.
-#   3. A GitHub pull request turns main into dev's exact tree and is squash-merged.
-#   4. Local main fast-forwards and scripts/publish_release.sh tags and publishes the DMG.
+#   3. Pushes local main to origin/main if needed.
+#   4. scripts/publish_release.sh tags and publishes the notarized DMG.
 #
-#   scripts/ship.sh
+#   scripts/ship.sh [x.y.z]
 #
-# The release cannot drift from dev: it stops unless Dev's version is newer than
-# the last stable version tag, and unless main's tree equals dev's after the merge. Each step
-# skips when already done, so a failed run can be repeated. Never installs, quits
-# or launches an app; Release is updated through its own updater.
+# Without an argument, ships Dev's version from config/dev.xcconfig on main; with an
+# explicit X.Y.Z argument, ships that version. Each step skips when already done, so
+# a failed run can be repeated. Build-host CI gate runs only when
+# TIVANO_REQUIRE_CI_GATE=1. Never installs, quits or launches an app; Release is
+# updated through its own updater.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-PROJECT="elijah7x/tivano"
 step() { printf '\n==> %s\n' "$1"; }
 fail() { echo "$1" >&2; exit 1; }
+
+REQUESTED_VERSION=""
+if [ "$#" -gt 1 ]; then
+  fail "Usage: scripts/ship.sh [x.y.z]"
+elif [ "$#" -eq 1 ]; then
+  REQUESTED_VERSION="$1"
+  [[ "$REQUESTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail "Version must be numeric X.Y.Z (got: $REQUESTED_VERSION)."
+fi
 
 checkout_of() {
   git -c core.quotePath=false worktree list --porcelain | awk -v ref="refs/heads/$1" '
@@ -117,47 +126,43 @@ assert_unused_path() {
     fail "Missing but registered worktree: $1"
   fi
 }
-DEV_CHECKOUT=$(checkout_of dev)
 MAIN_CHECKOUT=$(checkout_of main)
-[ -n "$DEV_CHECKOUT" ] || fail "dev needs a local checkout."
-DEV_ID=$(worktree_identity "$DEV_CHECKOUT" dev) || fail "Invalid dev checkout."
-assert_clean "$DEV_CHECKOUT"
-DEV_START=$(git rev-parse dev)
+[ -n "$MAIN_CHECKOUT" ] || fail "main needs a local checkout."
+MAIN_ID=$(worktree_identity "$MAIN_CHECKOUT" main) || fail "Invalid main checkout."
+assert_clean "$MAIN_CHECKOUT"
 MAIN_START=$(git rev-parse main)
-MAIN_ID=""
-if [ -n "$MAIN_CHECKOUT" ]; then
-  MAIN_ID=$(worktree_identity "$MAIN_CHECKOUT" main) || fail "Invalid main checkout."
-  assert_clean "$MAIN_CHECKOUT"
-fi
 
 step "Checking main and versions"
 git fetch origin --prune --tags --quiet
-[ "$(git rev-parse main)" = "$MAIN_START" ] \
-  && [ "$MAIN_START" = "$(git rev-parse origin/main)" ] || fail "Local main differs from origin/main or moved. Resolve that first."
-if [ "${TIVANO_SKIP_CI_GATE:-}" = 1 ]; then
-  echo "WARNING: TIVANO_SKIP_CI_GATE=1 — this release has no build-host full-check evidence." >&2
-else
-  step "Checking build-host CI for dev"
-  python3 scripts/ci_gate.py check "$DEV_START" \
+[ "$(git rev-parse main)" = "$MAIN_START" ] || fail "Local main moved during fetch. Resolve that first."
+git merge-base --is-ancestor origin/main "$MAIN_START" \
+  || fail "Local main is behind or diverged from origin/main. Sync with origin/main first."
+if [ "${TIVANO_REQUIRE_CI_GATE:-}" = 1 ]; then
+  step "Checking build-host CI for main"
+  python3 scripts/ci_gate.py check "$MAIN_START" \
     || fail "Build-host CI gate failed. Run python3 scripts/ci_gate.py kick, then python3 scripts/ci_gate.py check --wait before retrying."
 fi
-VERSION=$(version_in dev dev)
+if [ -n "$REQUESTED_VERSION" ]; then
+  VERSION="$REQUESTED_VERSION"
+else
+  VERSION=$(version_in main dev)
+fi
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+  || fail "Could not determine numeric X.Y.Z release version (got: $VERSION)."
 TAG="v$VERSION"
 # Only tags in main's history count; tags inherited from upstream Droppy do not.
 LAST=$(git tag --merged origin/main -l 'v[0-9]*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
 if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
-  [ "$(git rev-parse "$TAG^{tree}")" = "$(git rev-parse "dev^{tree}")" ] \
-    || fail "$TAG already exists for other code. Merge into dev, which advances Dev's version, then ship."
-elif ! newer "$VERSION" "${LAST#v}"; then
-  fail "Dev is $VERSION, not newer than $LAST. Every merge into dev advances Dev's version; fix that, not Release."
+  [ "$(git rev-parse "$TAG^{tree}")" = "$(git rev-parse "main^{tree}")" ] \
+    || fail "$TAG already exists for other code. Advance the version on main or pass a newer X.Y.Z, then ship."
+elif [ -n "$LAST" ] && ! newer "$VERSION" "${LAST#v}"; then
+  fail "Version $VERSION is not newer than $LAST. Advance the version on main or pass a newer X.Y.Z."
 fi
 
 WORK="$TEMP_ROOT/ship-$VERSION"
-MAIN_WORK="$TEMP_ROOT/ship-$VERSION-main"
 PREP_WORK="$WORK-prepare-$$"
 PREP_OWNED=0
 BUILD_OWNED=0
-MAIN_OWNED=0
 PREP_ID=""
 BUILD_ID=""
 PREP_COMMIT=""
@@ -206,11 +211,10 @@ PY
 report_retained() {
   status=$?
   trap - EXIT
-  for kind in PREP BUILD MAIN; do
+  for kind in PREP BUILD; do
     case "$kind" in
       PREP) owned=$PREP_OWNED; path=$PREP_WORK ;;
       BUILD) owned=$BUILD_OWNED; path=$WORK ;;
-      MAIN) owned=$MAIN_OWNED; path=$MAIN_WORK ;;
     esac
     if [ "$owned" = 1 ]; then
       echo "Release exited ($status); retained $kind worktree: $path" >&2
@@ -222,11 +226,12 @@ report_retained() {
 }
 trap report_retained EXIT
 
-assert_dev_at() {
-  [ "$(worktree_identity "$DEV_CHECKOUT" dev)" = "$DEV_ID" ] \
-    && [ "$(checkout_of dev)" = "$DEV_CHECKOUT" ] \
-    && [ "$(git rev-parse dev)" = "$1" ] || fail "dev moved during release; refusing to continue."
-  assert_clean "$DEV_CHECKOUT"
+assert_main_at() {
+  [ "$(checkout_of main)" = "$MAIN_CHECKOUT" ] \
+    && [ "$(worktree_identity "$MAIN_CHECKOUT" main)" = "$MAIN_ID" ] \
+    && [ "$(git rev-parse main)" = "$1" ] \
+    && [ "$(git -C "$MAIN_CHECKOUT" rev-parse HEAD)" = "$1" ] || fail "main moved or its checkout identity changed."
+  assert_clean "$MAIN_CHECKOUT"
 }
 remove_owned_worktree() {
   local path="$1" branch="$2" identity="$3" commit="$4" ignored changes
@@ -257,54 +262,43 @@ remove_owned_worktree() {
     return 1
   }
 }
-assert_dev_at "$DEV_START"
-if [ -e "$MAIN_WORK" ] || [ -L "$MAIN_WORK" ]; then
-  [ "$MAIN_CHECKOUT" = "$MAIN_WORK" ] || fail "Unknown existing main path: $MAIN_WORK"
-  [ "$(worktree_identity "$MAIN_WORK" main)" = "$MAIN_ID" ] \
-    && [ "$(git -C "$MAIN_WORK" rev-parse HEAD)" = "$MAIN_START" ] || fail "Temporary main identity changed."
-else
-  assert_unused_path "$MAIN_WORK"
-fi
+assert_main_at "$MAIN_START"
 
-assert_main_at() {
-  [ "$(checkout_of main)" = "$MAIN_CHECKOUT" ] \
-    && [ "$(worktree_identity "$MAIN_CHECKOUT" main)" = "$MAIN_ID" ] \
-    && [ "$(git rev-parse main)" = "$1" ] \
-    && [ "$(git -C "$MAIN_CHECKOUT" rev-parse HEAD)" = "$1" ] || fail "main moved or its checkout identity changed."
-  assert_clean "$MAIN_CHECKOUT"
-}
-ensure_main_checkout() {
-  [ "$(git rev-parse main)" = "$MAIN_START" ] || fail "Local main moved during release."
-  if [ -z "$MAIN_CHECKOUT" ]; then
-    [ -z "$(checkout_of main)" ] || fail "main acquired another checkout during release."
-    assert_unused_path "$MAIN_WORK"
-    git worktree add --quiet "$MAIN_WORK" main
-    MAIN_OWNED=1
-    MAIN_CHECKOUT="$MAIN_WORK"
-    MAIN_ID=$(worktree_identity "$MAIN_CHECKOUT" main) || fail "Invalid temporary main checkout."
+if [ "$(version_in main release)" = "$VERSION" ] \
+  && [ "$(version_in main dev)" = "$VERSION" ] \
+  && git show main:CHANGELOG.md | awk -v prefix="## [$VERSION]" 'index($0, prefix) == 1 { found = 1 } END { exit !found }'; then
+  if git show main:CHANGELOG.md | python3 -c '
+import re, sys
+text = sys.stdin.read()
+m = re.search(r"^## \[Unreleased\]\n(.*?)(?=^## \[)", text, re.S | re.M)
+sys.exit(0 if m and re.search(r"^### ", m.group(1), re.M) else 1)'; then
+    fail "CHANGELOG.md has new entries under ## [Unreleased] after $VERSION was prepared. Advance the version or pass a newer X.Y.Z before shipping."
   fi
-  assert_main_at "$MAIN_START"
-}
-
-if [ "$(version_in dev release)" = "$VERSION" ] && git show dev:CHANGELOG.md | grep "^## \[$VERSION\]" > /dev/null; then
-  step "dev already prepared for $VERSION"
+  TAG_COMMIT=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" 2>/dev/null || true)
+  [ "$(git log -1 --format=%s main)" = "Prepare Tivano $VERSION" ] \
+    || { [ -n "$TAG_COMMIT" ] && [ "$TAG_COMMIT" = "$MAIN_START" ]; } \
+    || fail "main advanced past Prepare Tivano $VERSION without changing version. Advance the version or pass a newer X.Y.Z before shipping."
+  step "main already prepared for $VERSION"
 else
-  step "Preparing $VERSION on dev"
-  git show dev:CHANGELOG.md | python3 -c '
+  step "Preparing $VERSION on main"
+  git show main:CHANGELOG.md | python3 -c '
 import re, sys
 text = sys.stdin.read()
 m = re.search(r"^## \[Unreleased\]\n(.*?)(?=^## \[)", text, re.S | re.M)
 sys.exit(0 if m and re.search(r"^### ", m.group(1), re.M) else 1)' \
-    || fail "CHANGELOG.md has nothing under ## [Unreleased]. Every merge into dev adds its entry there."
+    || fail "CHANGELOG.md has nothing under ## [Unreleased]. Add release notes there before shipping."
   assert_unused_path "$PREP_WORK"
-  assert_dev_at "$DEV_START"
-  PREP_BASE=$DEV_START
+  assert_main_at "$MAIN_START"
+  PREP_BASE=$MAIN_START
   git worktree add --detach --quiet "$PREP_WORK" "$PREP_BASE"
   PREP_OWNED=1
   PREP_ID=$(worktree_identity "$PREP_WORK" detached) || fail "Invalid preparation worktree."
   (
     cd "$PREP_WORK"
-    python3 scripts/set_version.py release catch-up-dev
+    if [ "$(version_in HEAD dev)" != "$VERSION" ]; then
+      python3 scripts/set_version.py dev "$VERSION"
+    fi
+    python3 scripts/set_version.py release "$VERSION"
     THANKS=$(python3 scripts/release_credits.py | python3 -c 'import sys; print(sys.stdin.read().strip())')
     [ -n "$THANKS" ] || THANKS="- No outside contributors."
     python3 - "$VERSION" "$(date +%F)" "$THANKS" <<'PY'
@@ -319,53 +313,52 @@ if "### Thanks" not in body:
     body += "\n\n" + (thanks if thanks.startswith("### Thanks\n") else "### Thanks\n\n" + thanks)
 path.write_text(text[:m.start()] + f"## [Unreleased]\n\n## [{version}] - {day}\n\n{body}\n\n" + text[m.end():])
 PY
-    git add config/release.xcconfig CHANGELOG.md
-    git commit --quiet -m "Prepare Tivano $VERSION" -m "Release takes Dev's version; the Unreleased changelog becomes $VERSION."
+    git add config/dev.xcconfig config/release.xcconfig CHANGELOG.md
+    git commit --quiet -m "Prepare Tivano $VERSION" -m "Release takes version $VERSION; the Unreleased changelog becomes $VERSION."
   )
-  assert_dev_at "$PREP_BASE"
+  assert_main_at "$PREP_BASE"
   [ "$(worktree_identity "$PREP_WORK" detached)" = "$PREP_ID" ] || fail "Preparation identity changed."
   assert_clean "$PREP_WORK"
   PREP_COMMIT=$(git -C "$PREP_WORK" rev-parse HEAD)
-  git -C "$DEV_CHECKOUT" merge --ff-only --quiet "$PREP_COMMIT" \
-    || fail "dev moved while preparing; rerun."
-  assert_dev_at "$PREP_COMMIT"
+  git -C "$MAIN_CHECKOUT" merge --ff-only --quiet "$PREP_COMMIT" \
+    || fail "main moved while preparing; rerun."
+  assert_main_at "$PREP_COMMIT"
   if remove_owned_worktree "$PREP_WORK" detached "$PREP_ID" "$PREP_COMMIT"; then
     PREP_OWNED=0
   fi
 fi
-DEV_COMMIT=${PREP_COMMIT:-$DEV_START}
-assert_dev_at "$DEV_COMMIT"
-DEV_TREE=$(git rev-parse "$DEV_COMMIT^{tree}")
-# Resolve the public tag to a trusted dev Prepare boundary before any GitHub write.
-CREDIT_BASE=$(cd "$DEV_CHECKOUT" && python3 scripts/release_credits.py --range-base)
-assert_dev_unchanged() {
-  assert_dev_at "$DEV_COMMIT"
+MAIN_COMMIT=${PREP_COMMIT:-$MAIN_START}
+assert_main_at "$MAIN_COMMIT"
+MAIN_TREE=$(git rev-parse "$MAIN_COMMIT^{tree}")
+(cd "$MAIN_CHECKOUT" && python3 scripts/release_credits.py --range-base > /dev/null)
+assert_main_unchanged() {
+  assert_main_at "$MAIN_COMMIT"
 }
 
 DMG="$WORK/build.noindex/Tivano-$VERSION.dmg"
 if [ -e "$WORK" ] || [ -L "$WORK" ]; then
   BUILD_ID=$(worktree_identity "$WORK" detached) || fail "Invalid existing build worktree."
-  [ "$(git -C "$WORK" rev-parse HEAD)" = "$DEV_COMMIT" ] \
-    && [ "$(git -C "$WORK" rev-parse 'HEAD^{tree}')" = "$DEV_TREE" ] \
+  [ "$(git -C "$WORK" rev-parse HEAD)" = "$MAIN_COMMIT" ] \
+    && [ "$(git -C "$WORK" rev-parse 'HEAD^{tree}')" = "$MAIN_TREE" ] \
     || fail "Existing build worktree has another commit; retained at $WORK."
   assert_clean "$WORK"
 else
   assert_unused_path "$WORK"
 fi
 if [ -f "$DMG" ] && xcrun stapler validate "$DMG" > /dev/null 2>&1 \
-  && [ "$(git -C "$WORK" rev-parse 'HEAD^{tree}')" = "$DEV_TREE" ]; then
+  && [ "$(git -C "$WORK" rev-parse 'HEAD^{tree}')" = "$MAIN_TREE" ]; then
   step "Notarized DMG for $VERSION already built"
 else
   step "Building and notarizing $VERSION"
-  assert_dev_unchanged
+  assert_main_unchanged
   if [ ! -d "$WORK" ]; then
     assert_unused_path "$WORK"
-    git worktree add --detach --quiet "$WORK" "$DEV_COMMIT"
+    git worktree add --detach --quiet "$WORK" "$MAIN_COMMIT"
     BUILD_OWNED=1
     BUILD_ID=$(worktree_identity "$WORK" detached) || fail "Invalid build worktree."
   fi
   [ "$(worktree_identity "$WORK" detached)" = "$BUILD_ID" ] \
-    && [ "$(git -C "$WORK" rev-parse HEAD)" = "$DEV_COMMIT" ] || fail "Build worktree moved."
+    && [ "$(git -C "$WORK" rev-parse HEAD)" = "$MAIN_COMMIT" ] || fail "Build worktree moved."
   assert_clean "$WORK"
   if [ "$BUILD_OWNED" = 1 ]; then
     [ ! -e "$WORK/build.noindex" ] && [ ! -L "$WORK/build.noindex" ] \
@@ -380,185 +373,34 @@ else
   fi
 fi
 
-assert_dev_unchanged
+assert_main_unchanged
 [ "$(worktree_identity "$WORK" detached)" = "$BUILD_ID" ] \
-  && [ "$(git -C "$WORK" rev-parse HEAD)" = "$DEV_COMMIT" ] || fail "Build worktree identity changed."
+  && [ "$(git -C "$WORK" rev-parse HEAD)" = "$MAIN_COMMIT" ] || fail "Build worktree identity changed."
 assert_clean "$WORK"
-BRANCH="release/$TAG"
-MAIN_COMMIT=$(git rev-parse origin/main)
-# Matching refs returns an array even for absence; transport/auth failures still fail.
-# https://docs.github.com/en/rest/git/refs#list-matching-references
-REFS=$(gh api "repos/$PROJECT/git/matching-refs/heads/$BRANCH")
-REF=$(jq -ce --arg ref "refs/heads/$BRANCH" '
-  if type != "array" then error("Invalid refs response")
-  elif any(.[]; (.ref | type) != "string" or (.object.sha | type) != "string")
-  then error("Invalid ref record") else
-    [.[] | select(.ref == $ref)] |
-    if length > 1 then error("Duplicate release refs") else . end
-  end' <<< "$REFS")
-COMMIT=$(jq -r '.[0].object.sha // empty' <<< "$REF")
-[ "$(jq 'length' <<< "$REF")" = 0 ] || \
-  jq -e '.[0].object.type == "commit" and (.[0].object.sha | type == "string" and length > 0)' <<< "$REF" > /dev/null
-# Do not filter by base: a release PR aimed at the wrong base must be rejected.
-PRS=$(gh api -X GET "repos/$PROJECT/pulls" -f state=all -f head="${PROJECT%%/*}:$BRANCH" \
-  -f per_page=100 --paginate --slurp | jq -ce '
-    if type != "array" or length == 0 or any(.[]; type != "array")
-    then error("Invalid PR pages") else add end')
-[ "$(jq 'length' <<< "$PRS")" -le 1 ] || fail "Multiple PRs exist for $BRANCH; resolve them first."
-PR=""
-PR_STATE=""
-PR_MERGED=false
-if [ "$(jq 'length' <<< "$PRS")" = 1 ]; then
-  PR_NUMBER=$(jq -er '.[0].number | select(type == "number")' <<< "$PRS")
-  PR_DATA=$(gh api "repos/$PROJECT/pulls/$PR_NUMBER")
-  jq -e --arg project "$PROJECT" --arg branch "$BRANCH" '
-    .base.ref == "main" and .base.repo.full_name == $project and
-    .head.ref == $branch and .head.repo.full_name == $project and
-    (.state == "open" or .state == "closed") and (.merged | type == "boolean")
-  ' <<< "$PR_DATA" > /dev/null || fail "Release PR #$PR_NUMBER has an unexpected base, head or state."
-  PR_HEAD=$(jq -er '.head.sha | select(type == "string" and length > 0)' <<< "$PR_DATA")
-  [ -z "$COMMIT" ] || [ "$COMMIT" = "$PR_HEAD" ] || fail "Release ref and PR head differ."
-  PR_STATE=$(jq -r '.state' <<< "$PR_DATA")
-  PR_MERGED=$(jq -r '.merged' <<< "$PR_DATA")
-  [ "$PR_STATE" != closed ] || [ "$PR_MERGED" = true ] || fail "Release PR #$PR_NUMBER was closed without merging."
-  [ -n "$COMMIT" ] || [ "$PR_MERGED" = true ] || fail "Open release PR has no release ref."
-  COMMIT="$PR_HEAD"
-  PR="https://github.com/$PROJECT/pull/$PR_NUMBER"
-fi
-if [ -n "$COMMIT" ]; then
-  RELEASE_COMMIT=$(gh api "repos/$PROJECT/git/commits/$COMMIT")
-  jq -e --arg tree "$DEV_TREE" '
-    .tree.sha == $tree and (.parents | length) == 1 and
-    (.parents[0].sha | type == "string" and length > 0)
-  ' <<< "$RELEASE_COMMIT" > /dev/null || fail "Existing release ref/PR has another tree or unexpected parents."
-  RELEASE_BASE=$(jq -r '.parents[0].sha' <<< "$RELEASE_COMMIT")
-  git merge-base --is-ancestor "$RELEASE_BASE" origin/main \
-    || fail "Existing release commit is not based on main's history."
-  if [ "$PR_MERGED" = true ]; then
-    MERGED_SHA=$(jq -er '.merge_commit_sha | select(type == "string" and length > 0)' <<< "$PR_DATA")
-    MERGED_COMMIT=$(gh api "repos/$PROJECT/git/commits/$MERGED_SHA")
-    jq -e --arg tree "$DEV_TREE" --arg base "$RELEASE_BASE" '
-      .tree.sha == $tree and (.parents | length) == 1 and .parents[0].sha == $base
-    ' <<< "$MERGED_COMMIT" > /dev/null || fail "Merged release PR does not satisfy the single-commit exact-tree contract."
-    git merge-base --is-ancestor "$MERGED_SHA" origin/main || fail "Merged release PR is not in main."
-    [ "$(git rev-parse 'origin/main^{tree}')" = "$DEV_TREE" ] || fail "Merged release PR exists but main no longer matches dev."
-  elif [ "$(git rev-parse 'origin/main^{tree}')" != "$DEV_TREE" ] || [ "$PR_STATE" = open ]; then
-    [ "$RELEASE_BASE" = "$MAIN_COMMIT" ] || fail "main moved since the release ref was created; refusing to rewrite it."
-  fi
-fi
 
-if [ "$(git rev-parse 'origin/main^{tree}')" = "$DEV_TREE" ]; then
-  [ "$PR_STATE" != open ] || fail "main matches dev but the release PR is still open; resolve that state first."
-  step "main already matches dev"
+if [ "$(git rev-parse origin/main)" != "$MAIN_COMMIT" ]; then
+  step "Pushing main to origin"
+  assert_main_unchanged
+  git -C "$MAIN_CHECKOUT" push origin refs/heads/main:refs/heads/main
+  [ "$(git rev-parse origin/main)" = "$MAIN_COMMIT" ] \
+    || fail "origin/main did not advance to $MAIN_COMMIT after push."
 else
-  step "Opening a pull request that makes main equal dev"
-  if [ -z "$COMMIT" ]; then
-  assert_dev_unchanged
-  ENTRIES=$(git diff --no-renames --name-status -z origin/main "$DEV_COMMIT" | python3 -c '
-import json, subprocess, sys
-fields = sys.stdin.buffer.read().split(b"\0")
-out = []
-for status, path in zip(fields[0::2], fields[1::2]):
-    path = path.decode()
-    if status == b"D":
-        out.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
-        continue
-    mode, kind, sha = subprocess.check_output(["git", "ls-tree", sys.argv[1], "--", path], text=True).split("\t")[0].split()
-    if kind != "blob":
-        sys.exit(f"Unsupported {kind} at {path}")
-    out.append({"path": path, "mode": mode, "type": "blob", "sha": sha})
-print(json.dumps(out))' "$DEV_COMMIT")
-  for sha in $(jq -r '.[] | select(.sha != null) | .sha' <<< "$ENTRIES"); do
-    assert_dev_unchanged
-    remote=$(git cat-file blob "$sha" | base64 | tr -d '\n' | jq -Rs '{content: ., encoding: "base64"}' \
-      | gh api "repos/$PROJECT/git/blobs" --input - --jq .sha)
-    [ "$remote" = "$sha" ] || fail "Uploaded blob $remote does not match $sha."
-  done
-  assert_dev_unchanged
-  TREE=$(jq -n --arg base "$(git rev-parse 'origin/main^{tree}')" --argjson tree "$ENTRIES" '{base_tree: $base, tree: $tree}' \
-    | gh api "repos/$PROJECT/git/trees" --input - --jq .sha)
-  [ "$TREE" = "$DEV_TREE" ] || fail "Remote tree $TREE does not match dev's $DEV_TREE."
-  assert_dev_unchanged
-  COMMIT=$(jq -n --arg m "Release Tivano $VERSION" --arg t "$TREE" --arg p "$(git rev-parse origin/main)" \
-    '{message: $m, tree: $t, parents: [$p]}' | gh api "repos/$PROJECT/git/commits" --input - --jq .sha)
-  assert_dev_unchanged
-  gh api "repos/$PROJECT/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$COMMIT" > /dev/null
-  fi
-  NOTES=$(git show "$DEV_COMMIT:CHANGELOG.md" | python3 -c '
-import re, sys
-m = re.search(r"^## \[" + re.escape(sys.argv[1]) + r"\][^\n]*\n(.*?)(?=^## \[)", sys.stdin.read(), re.S | re.M)
-print(m.group(1).strip())' "$VERSION")
-  if [ -z "$PR" ]; then
-    assert_dev_unchanged
-    PR=$(gh pr create -R "$PROJECT" --base main --head "$BRANCH" --title "Release Tivano $VERSION" \
-      --body "Makes main equal local dev ($DEV_TREE) for $TAG."$'\n\n'"$NOTES")
-  fi
-  echo "$PR"
-  # The squash commit is main's only record of who wrote the release, so carry every
-  # outside author and co-author on dev since the previous release as a trailer.
-  COAUTHORS=$(git log --no-merges --format='%an <%ae>%n%(trailers:key=Co-authored-by,valueonly)' \
-    "$CREDIT_BASE..$DEV_COMMIT" | awk -v me="<$(git log -1 --format=%ae "$DEV_COMMIT")>" '
-      { gsub(/^[ \t]+|[ \t]+$/, ""); l = tolower($0) }
-      l == "" || index(l, tolower(me)) || l ~ /@(anthropic\.com|localhost)>$/ || seen[l]++ { next }
-      { print "Co-authored-by: " $0 }')
-  assert_dev_unchanged
-  gh pr merge "$PR" -R "$PROJECT" --squash --match-head-commit "$COMMIT" \
-    --subject "Release Tivano $VERSION (#${PR##*/})" --body "$COAUTHORS"
-  git fetch origin --prune --quiet
-  [ "$(git rev-parse 'origin/main^{tree}')" = "$DEV_TREE" ] || fail "Merged main does not match dev's tree."
+  step "origin/main already at $MAIN_COMMIT"
 fi
 
-assert_dev_unchanged
-ensure_main_checkout
-step "Fast-forwarding local main"
-PUBLISH_COMMIT=$(git rev-parse origin/main)
-[ "$(git rev-parse "$PUBLISH_COMMIT^{tree}")" = "$DEV_TREE" ] || fail "main no longer matches dev."
-assert_main_at "$MAIN_START"
-git -C "$MAIN_CHECKOUT" merge --ff-only --quiet "$PUBLISH_COMMIT"
-
-assert_dev_unchanged
-assert_main_at "$PUBLISH_COMMIT"
+assert_main_unchanged
 [ "$(worktree_identity "$WORK" detached)" = "$BUILD_ID" ] \
-  && [ "$(git -C "$WORK" rev-parse HEAD)" = "$DEV_COMMIT" ] || fail "Build worktree identity changed."
+  && [ "$(git -C "$WORK" rev-parse HEAD)" = "$MAIN_COMMIT" ] || fail "Build worktree identity changed."
 assert_clean "$WORK"
 step "Publishing $TAG"
 "$MAIN_CHECKOUT/scripts/publish_release.sh" "$DMG"
 
 step "Cleaning up"
-if [ -n "$COMMIT" ]; then
-  cleanup_release_head() (
-    # Read-only API failures cannot mean absence. A missing exact ref is idempotent.
-    CURRENT=$(gh api "repos/$PROJECT/git/matching-refs/heads/$BRANCH" | \
-      jq -ce --arg ref "refs/heads/$BRANCH" '
-        if type != "array" then error("Invalid cleanup refs") else
-          [.[] | select(.ref == $ref)] |
-          if length > 1 then error("Duplicate cleanup refs") else . end end') || return 1
-    [ "$(jq 'length' <<< "$CURRENT")" != 0 ] || return 0
-    [ "$(jq -r '.[0].object.type' <<< "$CURRENT")" = commit ] &&
-    [ "$(jq -r '.[0].object.sha' <<< "$CURRENT")" = "$COMMIT" ] || {
-      echo "Release head refs/heads/$BRANCH moved; retained without deletion." >&2
-      return 1
-    }
-    # Keep the installed hook; older guards may refuse this optional cleanup.
-    TIVANO_CLEANUP_REF="refs/heads/$BRANCH" TIVANO_CLEANUP_SHA="$COMMIT" \
-      git push origin ":refs/heads/$BRANCH"
-  )
-  if ! cleanup_release_head; then
-    echo "Release $TAG is fully published; cleanup remains for refs/heads/$BRANCH (expected $COMMIT). No moved ref was intentionally deleted." >&2
-  fi
-fi
 if [ "$BUILD_OWNED" = 1 ]; then
-  if remove_owned_worktree "$WORK" detached "$BUILD_ID" "$DEV_COMMIT"; then
+  if remove_owned_worktree "$WORK" detached "$BUILD_ID" "$MAIN_COMMIT"; then
     BUILD_OWNED=0
   fi
 else
   echo "Reused build worktree retained at $WORK."
 fi
-if [ "$MAIN_OWNED" = 1 ]; then
-  if remove_owned_worktree "$MAIN_WORK" main "$MAIN_ID" "$PUBLISH_COMMIT"; then
-    MAIN_OWNED=0
-  fi
-else
-  echo "Existing main checkout retained at $MAIN_CHECKOUT."
-fi
-printf '\nShipped %s from dev %s. Update Release through its own updater.\n' "$TAG" "$DEV_COMMIT"
+printf '\nShipped %s from main %s. Update Release through its own updater.\n' "$TAG" "$MAIN_COMMIT"

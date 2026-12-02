@@ -1,12 +1,14 @@
 # AGENTS.md — Tivano agent workflow
 
-## Worktrees (mandatory for coding)
+## Worktrees & mainline
 
-- The long-lived checkout always stays on local `dev`: never switch/create branches or code directly in it;
-  fast-forward when `dev` moves (`git -C <checkout> merge --ff-only <commit>`). Every coding task gets its own
-  worktree first (`git fetch origin --prune && git worktree add -b <branch> <worktrees-dir>/<task> dev`).
-- Integration worktrees stay detached (`integrate-dev`, `integrate-preview`); never check out `dev` elsewhere.
-  On macOS, `<worktrees-dir>` should end with `.noindex` (e.g., `worktrees.noindex/<task>`) or `.metadata_never_index`.
+- The single mainline is local `main` (the legacy `dev` branch and `integrate-dev` worktree are retired).
+  The long-lived checkout always stays on local `main`; never check out `main` in another worktree.
+- When the long-lived checkout is clean and there is no concurrent conflict, single-task changes may be made
+  directly on `main` in the long-lived checkout. When multiple tasks or agents run concurrently, the main
+  checkout has unfinished changes, or the change is large, use an isolated worktree branched from `main`
+  (e.g., `worktrees.noindex/<task>` or a Tivano session worktree) and merge back into local `main` when done.
+  On macOS, `<worktrees-dir>` should end with `.noindex` or `.metadata_never_index`.
 - Ask before discarding a task worktree after merge; remove only authorized safe worktrees (`git worktree remove
   <path>`, never force-remove unfinished work), and never delete the long-lived checkout or another agent's worktree.
 
@@ -26,8 +28,8 @@
 
 ## Build host
 
-- Heavy builds, CI, and dispatched tasks run on the build host; only the owner host reviews, merges, packages,
-  or releases (`dev` lives there). Never hardcode SSH aliases or host paths in public docs.
+- Heavy builds, optional CI, and dispatched tasks can run on the build host; only the owner host reviews, merges,
+  packages, or releases (`main` lives there). Never hardcode SSH aliases or host paths in public docs.
 - The build host fetches only (`origin`, `owner`), never pushes or runs `package_local.sh`/`ship.sh`; rework
   ("打回") adds a new commit on the same `build/<slug>` branch without rebasing or force-resetting.
 - On Thor, quitting, launching, and relaunching task-related Dev or isolated capture instances for builds or
@@ -45,13 +47,14 @@
 
 ## Checks
 
-- Run `python3 scripts/verify.py` in the integration worktree before merging into `dev`; any `FAIL`, `TIMEOUT`,
-  or missing prerequisite blocks merge. Never weaken assertions, timeouts, or thresholds.
+- Run `python3 scripts/verify.py` locally before merging into `main` or finalizing a release; any `FAIL`,
+  `TIMEOUT`, or missing prerequisite blocks merge or release. Never weaken assertions, timeouts, or thresholds.
 - For bugs an offline check can catch, add or extend that check and register its covered files in `verify.py`
   in the same commit. Check scripts must fail explicitly on mismatched markers/targets and never fall back to
   real network, Keychain, or user data.
-- `scripts/ship.sh` requires a passing build-host CI record (`TIVANO_SKIP_CI_GATE=1` only on explicit owner
-  instruction for that release). See `docs/operations/build-host-ci.md` for `verify.py`, `ci_gate.py`, and `reused_from`.
+- Thor build-host CI (`ci_gate.py` / `thor_ci.py`, tracking `main` by default) is an optional on-demand
+  capability and does not block `scripts/ship.sh` by default; set `TIVANO_REQUIRE_CI_GATE=1` to enforce a
+  passing build-host CI record. See `docs/operations/build-host-ci.md` for `verify.py`, `ci_gate.py`, and `reused_from`.
 
 ## Refactoring, provider quirks and fix ledger
 
@@ -64,9 +67,9 @@
 - Any change to library load, partition, or recovery paths (`Storage.loadLibraryRecovering`,
   `Storage.recoverLibraryElements`, `LibraryPartitionStore.swift`) must add or extend a
   `scripts/library_split_checks.py` case in the same commit.
-- Every bug-fix commit on `dev` carries a `Fix-Class: <bucket>` trailer (`render`, `lifecycle`, `vendor`,
-  `storage`, `checks`, `other`), validated by `python3 scripts/fix_ledger.py --check`. Do not start proactive
-  structural refactors; see `docs/architecture/maintenance-triggers.md`.
+- Bug-fix commits on `main` should carry a `Fix-Class: <bucket>` trailer (`render`, `lifecycle`, `vendor`,
+  `storage`, `checks`, `other`), with bucket names validated by `python3 scripts/fix_ledger.py --check`. Do not
+  start proactive structural refactors; see `docs/architecture/maintenance-triggers.md`.
 
 ## Performance work
 
@@ -93,16 +96,20 @@
   ID Application signing with stable bundle IDs and hardened runtime — never ad hoc (`CODE_SIGN_IDENTITY=-`),
   unsigned, or local dev signing. Release, Preview, and Dev own isolated stores and Keychain services; never
   auto-import production data or share stores with Droppy Code (`docs/shared-library.md`).
-- **Merging & remote boundaries:** Daily mainline is local `dev`. Each task squashes into one commit with its
-  `## [Unreleased]` CHANGELOG entry and Dev patch bump (`scripts/set_version.py dev x.y.z`); Release never
-  chooses its own version. "Merge" and "package" authorize local work only — pushing, PRs, promoting `main`,
-  creating/pushing/deleting `preview`, or publishing require separate explicit authorization. Never rewrite
-  history, force-push unprompted, or bypass the pre-push guard.
-- **Releasing:** Explicit "发版" authorizes `scripts/ship.sh` (all of `dev`, never installs Release); explicit
-  "发 preview" authorizes `scripts/ship_preview.sh`. Public GitHub Releases upload only one installer
-  (`Tivano-<version>.dmg`, never an App ZIP) and credit contributors via `### Thanks` + `release_credits.py --check`.
-- Runbooks: `docs/packaging.md` (packaging, versions, Preview, integration worktrees, outside-PR credits,
-  release-note prose) and `docs/public-release.md` (notarization, static update feeds, publication).
+- **Merging, committing & remote boundaries:** Daily changes land on local `main` by default; NEVER run
+  `git commit` or `git push` without explicit authorization. When landing user-facing changes, update
+  `## [Unreleased]` in `CHANGELOG.md` and optionally advance the local Dev version (`python3 scripts/set_version.py
+  dev patch` or `x.y.z`) to distinguish incremental builds. "Merge" and "package" authorize local work only —
+  pushing, PRs, creating/pushing/deleting `preview`, or publishing require separate explicit authorization.
+  Never rewrite history, force-push unprompted, or bypass the pre-push guard.
+- **Releasing:** Explicit "发版" authorizes `scripts/ship.sh [x.y.z]` (uses the current `config/dev.xcconfig`
+  version by default or an explicit `x.y.z`; creates the `Prepare` commit on `main`, builds and notarizes the
+  DMG, fast-forward pushes `origin/main`, tags `vX.Y.Z`, and publishes the GitHub Release and static update
+  feeds; never overwrites or installs local Release). Explicit "发 preview" authorizes `scripts/ship_preview.sh`.
+  Public GitHub Releases upload only one installer (`Tivano-<version>.dmg`, never an App ZIP) and credit
+  contributors via `### Thanks` + `release_credits.py --check`.
+- Runbooks: `docs/packaging.md` (editions, packaging, versions, Preview, outside-PR credits, release-note prose)
+  and `docs/public-release.md` (single-mainline release pipeline, notarization, static update feeds, publication).
 
 ## Project contracts
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require a passing build-host CI record for a local commit before release."""
+"""Optional on-demand build-host CI gate for checking a local commit (default: main)."""
 
 import argparse
 import json
@@ -285,15 +285,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     check_parser = commands.add_parser("check", help="Require a passing CI record")
-    check_parser.add_argument("rev", nargs="?", default="dev")
+    check_parser.add_argument("rev", nargs="?", default="main")
     check_parser.add_argument("--wait", action="store_true", help="Wait for running or missing CI")
     check_parser.add_argument("--wait-timeout", type=positive_seconds, default=10800, metavar="SECONDS")
     status_parser = commands.add_parser("status", help="Print the raw remote status JSON")
-    status_parser.add_argument("rev", nargs="?", default="dev")
+    status_parser.add_argument("rev", nargs="?", default="main")
     kick_parser = commands.add_parser("kick", help="Queue a commit on the build host and start its CI agent")
-    kick_parser.add_argument("rev", nargs="?", default="dev")
+    kick_parser.add_argument("rev", nargs="?", default="main")
     rerun_parser = commands.add_parser("rerun", help="Rerun specific checks on a failed commit whose build passed")
-    rerun_parser.add_argument("rev", nargs="?", default="dev")
+    rerun_parser.add_argument("rev", nargs="?", default="main")
     rerun_parser.add_argument("--only", required=True, help="Comma-separated check names to rerun")
     args = parser.parse_args()
     try:

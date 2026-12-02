@@ -143,7 +143,7 @@ def commit_and_push(seed_repo, ci_checkout, message, updates, fetch=True):
     git(seed_repo, 'add', *updates.keys())
     git(seed_repo, 'commit', '-q', '-m', message)
     sha = git(seed_repo, 'rev-parse', 'HEAD')
-    git(seed_repo, 'push', '-q', 'owner', 'dev')
+    git(seed_repo, 'push', '-q', 'owner', 'main')
     if fetch:
         git(ci_checkout, 'fetch', '-q', 'owner', '--prune')
     return sha
@@ -189,10 +189,10 @@ def setup_repos(temp_root):
 
     owner_repo.mkdir()
     git(owner_repo, 'init', '--bare', '-q')
-    git(owner_repo, 'symbolic-ref', 'HEAD', 'refs/heads/dev')
+    git(owner_repo, 'symbolic-ref', 'HEAD', 'refs/heads/main')
 
     seed_repo.mkdir()
-    git(seed_repo, 'init', '-q', '-b', 'dev')
+    git(seed_repo, 'init', '-q', '-b', 'main')
     git(seed_repo, 'config', 'user.name', 'CI Runner Check')
     git(seed_repo, 'config', 'user.email', 'ci-runner-check@example.invalid')
     git(seed_repo, 'config', 'commit.gpgsign', 'false')
@@ -210,13 +210,13 @@ def setup_repos(temp_root):
     git(seed_repo, 'add', '.')
     git(seed_repo, 'commit', '-q', '-m', 'Initial commit')
     git(seed_repo, 'remote', 'add', 'owner', str(owner_repo))
-    git(seed_repo, 'push', '-q', 'owner', 'dev')
+    git(seed_repo, 'push', '-q', 'owner', 'main')
 
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
     for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
         env.pop(key, None)
     clone = subprocess.run(
-        ['git', 'clone', '-q', '--no-hardlinks', '--origin', 'owner', '--branch', 'dev',
+        ['git', 'clone', '-q', '--no-hardlinks', '--origin', 'owner', '--branch', 'main',
          str(owner_repo), str(ci_checkout)],
         env=env,
         capture_output=True,
@@ -478,7 +478,7 @@ def test_queue_drain(thor_ci, ci_gate, seed_repo, ci_checkout, artifacts_root, r
     set_verify_control(artifacts_root)
     req_sha_1 = commit_and_push(seed_repo, ci_checkout, 'Queued commit 1', {'src/app.txt': 'q1\n'}, fetch=False)
     req_sha_2 = commit_and_push(seed_repo, ci_checkout, 'Queued commit 2', {'src/app.txt': 'q2\n'}, fetch=False)
-    tip_sha = commit_and_push(seed_repo, ci_checkout, 'Dev tip commit', {'src/app.txt': 'q3\n'}, fetch=False)
+    tip_sha = commit_and_push(seed_repo, ci_checkout, 'Main tip commit', {'src/app.txt': 'q3\n'}, fetch=False)
     missing_sha = 'e' * 40
 
     requests_dir = results / 'requests'
@@ -596,7 +596,7 @@ def test_verify_selection(real_verify):
 def test_verify_local_ergonomics(real_verify, temp_root):
     r = temp_root / 'base-detect'
     r.mkdir()
-    git(r, 'init', '-q', '-b', 'dev')
+    git(r, 'init', '-q', '-b', 'main')
     git(r, 'config', 'user.name', 'CI Runner Check')
     git(r, 'config', 'user.email', 'ci-runner-check@example.invalid')
     git(r, 'config', 'commit.gpgsign', 'false')
@@ -609,9 +609,9 @@ def test_verify_local_ergonomics(real_verify, temp_root):
         return git(r, 'rev-parse', 'HEAD')
 
     # Auto-base detection.
-    commit_file('dev.txt', 'dev0\n', 'c_dev0')
+    commit_file('main.txt', 'main0\n', 'c_main0')
     base = real_verify.resolve_default_base(repo=r)
-    expect(base == 'dev', f'expected dev on initial dev branch, got {base!r}')
+    expect(base == 'main', f'expected main on initial main branch, got {base!r}')
 
     git(r, 'checkout', '-q', '-b', 'preview')
     commit_file('pre.txt', 'pre1\n', 'c_pre1')
@@ -623,18 +623,26 @@ def test_verify_local_ergonomics(real_verify, temp_root):
     base = real_verify.resolve_default_base(repo=r)
     expect(base == 'preview', f'expected preview on task-pre branch, got {base!r}')
 
-    git(r, 'checkout', '-q', 'dev')
-    commit_file('dev.txt', 'dev1\n', 'c_dev1')
-    git(r, 'checkout', '-q', '-b', 'task-dev', 'dev')
-    commit_file('dev.txt', 'dev2\n', 'c_dev2')
+    git(r, 'checkout', '-q', 'main')
+    commit_file('main.txt', 'main1\n', 'c_main1')
     base = real_verify.resolve_default_base(repo=r)
-    expect(base == 'dev', f'expected dev on task-dev branch, got {base!r}')
+    expect(base == 'main~1', f'expected main~1 on clean main with parent commit, got {base!r}')
+    (r / 'dirty.txt').write_text('dirty\n', encoding='utf-8')
+    try:
+        base = real_verify.resolve_default_base(repo=r)
+        expect(base == 'main', f'expected main on dirty main checkout, got {base!r}')
+    finally:
+        (r / 'dirty.txt').unlink()
+    git(r, 'checkout', '-q', '-b', 'task-main', 'main')
+    commit_file('main.txt', 'main2\n', 'c_main2')
+    base = real_verify.resolve_default_base(repo=r)
+    expect(base == 'main', f'expected main on task-main branch, got {base!r}')
 
-    git(r, 'checkout', '-q', '-b', 'squash-to-dev', 'dev')
+    git(r, 'checkout', '-q', '-b', 'squash-to-main', 'main')
     git(r, 'merge', '-q', '--squash', 'preview')
-    git(r, 'commit', '-q', '-m', 'squash preview onto dev')
+    git(r, 'commit', '-q', '-m', 'squash preview onto main')
     base = real_verify.resolve_default_base(repo=r)
-    expect(base == 'dev', f'expected dev after squash-merging preview onto dev, got {base!r}')
+    expect(base == 'main', f'expected main after squash-merging preview onto main, got {base!r}')
 
     # Throttle policy on non-CI repo.
     default_policy = real_verify.resolve_throttle_policy(

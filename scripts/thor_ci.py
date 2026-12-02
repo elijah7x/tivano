@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Poll an owner remote and record full verification results (Python 3.9+)."""
+"""Poll an owner remote (default owner/main via tivano.ci.branch) and record full verification results (Python 3.9+)."""
 
 import argparse
 from datetime import datetime, timezone
@@ -99,7 +99,7 @@ def settings():
     if (remote == 'origin' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', remote)
             or config('remote.' + remote + '.url') is None):
         raise ValueError('tivano.ci.remote must name a configured remote other than origin')
-    branch = config('tivano.ci.branch', 'dev')
+    branch = config('tivano.ci.branch', 'main')
     git('check-ref-format', 'refs/heads/' + branch)
     gui = config('tivano.ci.gui', 'true').lower()
     if gui not in ('true', 'false'):

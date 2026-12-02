@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set an edition's version, advance Preview, or let Release catch up to Dev."""
+"""Set an edition's version, bump a patch/preview version, or let Release catch up to Dev."""
 import argparse
 import re
 from pathlib import Path
@@ -7,7 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
 parser.add_argument("edition", choices=["dev", "release", "preview"])
-parser.add_argument("version", help="X.Y.Z, X.Y.Z-preview.N, 'next' for preview, or 'catch-up-dev' for release")
+parser.add_argument(
+    "version",
+    help="X.Y.Z, X.Y.Z-preview.N, 'patch'/'next' for dev/release, 'next' for preview, or 'catch-up-dev' for release",
+)
 args = parser.parse_args()
 path = ROOT / "config" / f"{args.edition}.xcconfig"
 version = args.version
@@ -16,9 +19,14 @@ if version == "catch-up-dev":
         parser.error("Only Release may catch up to Dev")
     version = re.search(r"^MARKETING_VERSION\s*=\s*(\d+\.\d+\.\d+)\s*$", (ROOT / "config/dev.xcconfig").read_text(), re.M)[1]
 text = path.read_text()
-if version == "next":
-    if args.edition != "preview":
-        parser.error("Only Preview supports 'next'")
+if version == "patch" and args.edition not in {"dev", "release"}:
+    parser.error("Only Dev and Release support 'patch'")
+if version in {"patch", "next"} and args.edition in {"dev", "release"}:
+    current_numeric = re.search(r"^MARKETING_VERSION\s*=\s*([0-9]+)\.([0-9]+)\.([0-9]+)\s*$", text, re.M)
+    if not current_numeric:
+        parser.error(f"{args.edition} config must contain numeric MARKETING_VERSION = X.Y.Z")
+    version = f"{current_numeric[1]}.{current_numeric[2]}.{int(current_numeric[3]) + 1}"
+elif version == "next":
     current = re.search(r"^TIVANO_RELEASE_VERSION\s*=\s*([0-9]+\.[0-9]+\.[0-9]+)-preview\.([1-9][0-9]*)\s*$", text, re.M)
     current_numeric = re.search(r"^MARKETING_VERSION\s*=\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", text, re.M)
     if not current or not current_numeric or current[1] != current_numeric[1]:

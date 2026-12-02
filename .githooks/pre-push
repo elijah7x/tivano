@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tivano publishes main, preview and reviewed tags; dev remains local.
+# Tivano publishes main, preview and reviewed tags; retired dev is never pushed.
 set -eu
 fail() { echo "$1" >&2; exit 1; }
 remote_url=${2:-}
@@ -22,11 +22,11 @@ main_sha=$(git ls-remote --exit-code "$remote_url" refs/heads/main | awk '
 git cat-file -e "$main_sha^{commit}" 2>/dev/null \
   || fail "Remote main is not available locally. Fetch the canonical origin and retry."
 while read -r local_ref local_sha remote_ref remote_sha; do
-  [ "$local_ref" != refs/heads/dev ] || fail "Refusing to push local dev; releases must go through reviewed main."
+  [ "$local_ref" != refs/heads/dev ] || fail "Refusing to push retired dev branch; use main instead."
   if [ "$local_sha" = 0000000000000000000000000000000000000000 ]; then
     [ "$remote_ref" = "${TIVANO_CLEANUP_REF:-}" ] &&
     [ "$remote_sha" = "${TIVANO_CLEANUP_SHA:-}" ] &&
-    # Release branches after shipping, and preview once its line has landed in dev,
+    # Retired release branches, and preview once its line has landed in main,
     # may be deleted only at their exact reviewed SHA.
     printf '%s\n' "$remote_ref" | grep -Eq '^refs/heads/(release/v[0-9]+\.[0-9]+\.[0-9]+|preview)$' \
       || fail "Refusing deletion of $remote_ref without its reviewed SHA."
@@ -91,7 +91,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   for root in $roots; do
     case "$root" in
       1ace4966d82d98cc9681b3484c7a3710fc0a508a|8a94bcdbfc1aa6a9ac9f892e4f28da8f0f0d2f9d) ;;
-      *) fail "Refusing pre-migration ancestry. Recreate this task from sanitized main/dev." ;;
+      *) fail "Refusing pre-migration ancestry. Recreate this task from sanitized main." ;;
     esac
   done
 done

@@ -94,7 +94,7 @@ step "Checking the reviewed main revision"
 REVISION=$(git rev-parse "${RELEASE_REF:-HEAD}^{commit}")
 MAIN_REVISION=$(git rev-parse "refs/heads/main^{commit}")
 [ "$REVISION" = "$MAIN_REVISION" ] && [ "$(git rev-parse HEAD)" = "$REVISION" ] || {
-  echo "Publish from the reviewed local main revision, not Dev or a task revision." >&2
+  echo "Publish from the local main branch HEAD, not a detached or task revision." >&2
   exit 1
 }
 [ -z "$(git status --porcelain)" ] || { echo "Commit or remove pending changes before publishing." >&2; exit 1; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local dev merge gate. Default mode runs matched fast checks and builds the app only when app-build inputs changed. Use --slow for matched slow checks, --all for all offline checks plus build, or --list to inspect selection without running checks."""
+"""Local main merge gate. Default mode runs matched fast checks and builds the app only when app-build inputs changed. Use --slow for matched slow checks, --all for all offline checks plus build, or --list to inspect selection without running checks."""
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -489,26 +489,30 @@ def resolve_default_base(head=None, repo=None):
         else:
             res = run_git('rev-parse', '--verify', 'HEAD^{commit}')
             if res.returncode != 0:
-                return 'dev'
+                return 'main'
             head_sha = res.stdout.strip()
-        dev_res = run_git('rev-parse', '--verify', '--quiet', 'refs/heads/dev^{commit}')
+        main_res = run_git('rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}')
         preview_res = run_git('rev-parse', '--verify', '--quiet', 'refs/heads/preview^{commit}')
-        dev_sha = dev_res.stdout.strip() if dev_res.returncode == 0 else None
+        main_sha = main_res.stdout.strip() if main_res.returncode == 0 else None
         preview_sha = preview_res.stdout.strip() if preview_res.returncode == 0 else None
-        if preview_sha and dev_sha:
+        if preview_sha and main_sha:
             mb = run_git('merge-base', preview_sha, head_sha)
             if mb.returncode == 0:
                 merge_base_sha = mb.stdout.strip()
-                anc = run_git('merge-base', '--is-ancestor', merge_base_sha, dev_sha)
+                anc = run_git('merge-base', '--is-ancestor', merge_base_sha, main_sha)
                 if anc.returncode == 1:
                     return 'preview'
-                if anc.returncode == 0:
-                    return 'dev'
-        elif preview_sha and not dev_sha:
+        elif preview_sha and not main_sha:
             return 'preview'
+        if main_sha and head_sha == main_sha:
+            status_res = run_git('status', '--porcelain', '-z', '--untracked-files=all')
+            if status_res.returncode == 0 and not status_res.stdout:
+                parent_res = run_git('rev-parse', '--verify', '--quiet', 'refs/heads/main~1^{commit}')
+                if parent_res.returncode == 0:
+                    return 'main~1'
     except (OSError, subprocess.SubprocessError):
-        return 'dev'
-    return 'dev'
+        return 'main'
+    return 'main'
 
 
 def resolve_throttle_policy(args, repo=None, environ=None, cpu_count=None, platform_name=None):
@@ -769,7 +773,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     if sys.flags.optimize:
         parser.error('run without -O or PYTHONOPTIMIZE; assertions must remain enabled')
-    parser.add_argument('--base', default=None, help='git base commit/ref for changed-file detection (default: auto-detect dev or preview)')
+    parser.add_argument('--base', default=None, help='git base commit/ref for changed-file detection (default: auto-detect main or preview)')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--all', action='store_true', help='run build and all fast and slow checks (plus GUI checks with --gui)')
     group.add_argument('--only', help='comma-separated check names to run; GUI checks also require --gui')
