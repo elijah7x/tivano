@@ -1600,20 +1600,20 @@ private struct ProviderSettingsSection: View {
     private var minimaxRows: some View {
         ChromeRowDivider()
         ChromeRow(title: "Authentication", detail: "Tivano uses the authentication route already selected in mcode. Token Plan uses your existing mcode sign-in; API-key users keep their configured key. Local checks and model lists do not verify server authentication.") {
-            Link(destination: URL(string: "https://agent.minimax.io/docs/cli/configuration")!) {
+            Link(destination: URL(string: "https://code.minimax.io/docs/cli/configuration")!) {
                 Text("Setup guide")
             }
             .chromePillButton()
         }
         ChromeRowDivider()
-        ChromeRow(title: "CLI updates", detail: "Update MiniMax Code with its official installer or the documented npm command.") {
+        ChromeRow(title: "CLI updates", detail: "Update MiniMax Code with mcode update, its official installer, or the documented npm command.") {
             Link(destination: provider.installURL) {
                 Text("Setup guide")
             }
             .chromePillButton()
         }
         ChromeRowDivider()
-        ChromeRow(title: "Attachments and usage", detail: "MiniMax Code currently uses text input in Tivano. Image attachments, plan balances and token-spend accounting are not enabled.") {
+        ChromeRow(title: "Attachments and usage", detail: "MiniMax Code supports image attachments and per-turn token usage in Tivano when advertised by the CLI (0.7.6+). Plan balances are not yet exposed by mcode ACP.") {
             EmptyView()
         }
     }

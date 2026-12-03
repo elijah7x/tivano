@@ -35,12 +35,12 @@ TASK_SOURCES = (
     'Tivano/Core/Support/Text.swift',
 )
 ACP_SOURCES = (
-    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+Kimi.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
+    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+Kimi.swift ACPSession+MiniMax.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
            'DshMarketplace.swift DshMarketplaceBootstrap.swift ACPQuestionForm.swift '
            'ProviderSession.swift SessionSupport.swift ProviderRegistry.swift'),
     *paths(SUPPORT, 'JSONRPC.swift StdioProcess.swift StdioFramer.swift JSONValue.swift '
            'StoragePaths.swift Text.swift Coding.swift'),
-    *paths(MODELS, 'Provider.swift ModelFamilies.swift DshAgentMode.swift ZaiRegion.swift '
+    *paths(MODELS, 'Provider.swift BYOKConfig.swift ModelFamilies.swift DshAgentMode.swift ZaiRegion.swift '
            'Requests.swift TokenSpend.swift Timeline.swift ProviderAccount.swift Voice.swift'),
 )
 SWIFT = ('macOS', 'xcrun')
@@ -78,7 +78,7 @@ CHECKS = (
            'Tivano/App/Runtime/VoiceController.swift', 'Tivano/Core/Models/Voice.swift')),
     check('standalone_task_checks', 'fast', (), 300, SWIFT, TASK_SOURCES),
     check('runtime_audit_checks', 'fast', (), 360, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift PiRPCSession.swift PiSession.swift OmpSession.swift ClaudeSession.swift '
+          (*paths(PROVIDERS, 'ACPSession.swift ACPSession+MiniMax.swift PiRPCSession.swift PiSession.swift OmpSession.swift ClaudeSession.swift '
                   'CopilotSession.swift TivanoCode/TivanoCodeTools.swift'),
            'Tivano/Core/Support/JSONValue.swift', 'Tivano/Services/MCP/MCPHub.swift',
            'Tivano/App/AppModel.swift', 'Tivano/App/AppModel+Hydra.swift',
@@ -503,6 +503,7 @@ CHECKS = (
            'Tivano/Services/Providers/ACPSession.swift',
            'Tivano/Services/Providers/ACPSession+Antigravity.swift',
            'Tivano/Services/Providers/ACPSession+Kimi.swift',
+           'Tivano/Services/Providers/ACPSession+MiniMax.swift',
            'Tivano/Services/Providers/AntigravitySession.swift',
            'Tivano/Services/Providers/ClaudeSession.swift',
            'Tivano/Services/Providers/CodexSession.swift',

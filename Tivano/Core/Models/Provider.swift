@@ -216,7 +216,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .omp: URL(string: "https://omp.sh")!
         case .kimi: URL(string: "https://www.kimi.com/code/docs/en/kimi-code-cli/")!
         case .dsh: URL(string: "https://www.deepseek.com/en/harness/")!
-        case .minimaxCode: URL(string: "https://agent.minimax.io/docs/cli/quick-start")!
+        case .minimaxCode: URL(string: "https://code.minimax.io/docs/cli/quick-start")!
         case .zcode: URL(string: "https://zcode.z.ai")!
         }
     }
@@ -267,10 +267,10 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Whether the provider's session accepts image attachments. Grok Build takes them when its
-    /// ACP `initialize` advertises them (1.0.92 and 2.x do); an older build refuses them before
-    /// the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
-    var supportsImages: Bool { self != .dsh && self != .minimaxCode && self != .zcode }
+    /// Whether the provider's session accepts image attachments. Grok Build and MiniMax Code
+    /// take them when their ACP `initialize` advertises them; a build that does not refuses
+    /// them before the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
+    var supportsImages: Bool { self != .dsh && self != .zcode }
 
     func supports(_ mode: RuntimeMode) -> Bool {
         switch self {

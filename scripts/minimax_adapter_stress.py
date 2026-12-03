@@ -4,6 +4,7 @@
 No app launch, installed provider, credentials or network. Reuses the existing
 ACP source extraction and fail-closed service shims; never rewrites source code.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -11,20 +12,52 @@ import runpy
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
-CASES = ('success', 'question', 'auth-required', 'permission-mismatch',
-         'invalid-json', 'invalid-envelope', 'missing-result', 'unknown-stop',
-         'eof', 'cancel-silent', 'internal-detail', 'internal-start',
-         'effort-discovery', 'effort-switch', 'effort-revoked', 'empty-variant', 'empty-variant-api')
+
+def _png_chunk(tag, body):
+    return (struct.pack('>I', len(body)) + tag + body
+            + struct.pack('>I', zlib.crc32(tag + body) & 0xffffffff))
+
+
+PNG_BYTES = (
+    b'\x89PNG\r\n\x1a\n'
+    + _png_chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+    + _png_chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00'))
+    + _png_chunk(b'IEND', b'')
+)
+
+
+def _valid_base64(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        return len(base64.b64decode(value, validate=True)) > 0
+    except Exception:
+        return False
+
+
+CASES = (
+    'success', 'question', 'auth-required', 'permission-mismatch',
+    'invalid-json', 'invalid-envelope', 'missing-result', 'unknown-stop',
+    'eof', 'cancel-silent', 'internal-detail', 'internal-start',
+    'effort-discovery', 'effort-switch', 'effort-revoked', 'empty-variant', 'empty-variant-api',
+    'auth-global', 'auth-provider-kinds',
+    'images-advertised', 'images-unsupported',
+    'token-spend', 'single-session-effort-probe', 'process-scoped-permission',
+    'resume-082', 'resume-legacy-load', 'local-exit-initialize',
+)
 
 PEER = r'''
 import json, os, pathlib, sys
 case = os.environ['DSH_TEST_CASE']
 root = pathlib.Path(os.environ['DSH_TEST_ROOT'])
 (root / 'peer.pid').write_text(str(os.getpid()))
+session_id = 'fixture-session'
 permission = 'bypassPermissions'
 model = 'm:fixture:offline:u'
 thinking_model = 'm:subscription:Flash%20%5Bpreview%5D:v:thinking%3Aextended'
@@ -32,18 +65,25 @@ plain_model = 'm:subscription:Flash%20%5Bpreview%5D:u'
 effort = 'deep'
 revoked = False
 pending = None
+v082_cases = {
+    'auth-global', 'images-advertised', 'images-unsupported',
+    'token-spend', 'single-session-effort-probe', 'process-scoped-permission', 'resume-082',
+}
 def send(value):
     print(json.dumps({'jsonrpc': '2.0', **value}), flush=True)
 def options():
-    ids = ['m:fixture:offline:u', thinking_model, plain_model] if case.startswith('effort-') or case.startswith('empty-variant') else [model]
+    ids = ['m:fixture:offline:u', thinking_model, plain_model] if case.startswith('effort-') or case.startswith('empty-variant') or case == 'single-session-effort-probe' else [model]
     if case.startswith('empty-variant'): ids.append('m:subscription:Flash%20%5Bpreview%5D:v:')
+    perm_option = {'type': 'select', 'id': 'permissionMode', 'category': '_permission', 'currentValue': permission,
+                   'options': [{'value': v, 'name': v} for v in ['default', 'auto', 'bypassPermissions']]}
+    if case == 'process-scoped-permission':
+        perm_option['_meta'] = {'minimax-code/scope': 'process'}
     result = [
       {'type': 'select', 'id': 'model', 'category': 'model', 'currentValue': model,
        'options': [{'value': value, 'name': value} for value in ids]},
       {'type': 'select', 'id': 'mode', 'category': 'mode', 'currentValue': 'code',
        'options': [{'value': 'code', 'name': 'Code'}, {'value': 'plan', 'name': 'Plan'}]},
-      {'type': 'select', 'id': 'permissionMode', 'category': '_permission', 'currentValue': permission,
-       'options': [{'value': v, 'name': v} for v in ['default', 'auto', 'bypassPermissions']]}]
+      perm_option]
     if model == thinking_model and not revoked:
         result.append({'type': 'select', 'id': 'thinkingEffort', 'category': 'thought_level',
                        'currentValue': effort,
@@ -56,9 +96,45 @@ for line in sys.stdin:
     method = message.get('method')
     ident = message.get('id')
     if method == 'initialize':
-        send({'id': ident, 'result': {'protocolVersion': 1,
-              'agentInfo': {'name': 'minimax-code', 'version': '0.6.12' if case.startswith('empty-variant') else 'offline'},
-              'agentCapabilities': {'loadSession': True}}})
+        if case == 'local-exit-initialize':
+            print('secret-stderr-token', file=sys.stderr, flush=True)
+            sys.exit(42)
+        if case.startswith('empty-variant') or case == 'resume-legacy-load':
+            version = '0.6.12'
+        elif case in v082_cases:
+            version = '0.8.2'
+        else:
+            version = 'offline'
+        caps = {'loadSession': True}
+        if case == 'images-advertised':
+            caps['promptCapabilities'] = {'image': True}
+        elif case == 'images-unsupported':
+            caps['promptCapabilities'] = {'image': False}
+        if case == 'resume-082':
+            caps['sessionCapabilities'] = {'resume': {}}
+        init_result = {'protocolVersion': 1,
+                       'agentInfo': {'name': 'minimax-code', 'version': version},
+                       'agentCapabilities': caps}
+        if case == 'auth-global':
+            client_caps = message.get('params', {}).get('clientCapabilities', {})
+            auth_caps = client_caps.get('auth') if isinstance(client_caps, dict) else None
+            if isinstance(auth_caps, dict) and auth_caps.get('terminal') is True:
+                init_result['authMethods'] = [
+                    {'id': 'minimax-code-login', 'name': 'MiniMax Code Login'},
+                    {'id': 'minimax-code-login-global', 'name': 'MiniMax Code Global Login'},
+                ]
+            else:
+                init_result['authMethods'] = []
+        send({'id': ident, 'result': init_result})
+    elif method == 'authenticate':
+        method_id = message.get('params', {}).get('methodId')
+        if case == 'auth-global':
+            if method_id == 'minimax-code-login-global':
+                send({'id': ident, 'result': {}})
+            else:
+                send({'id': ident, 'error': {'code': -32000, 'message': 'Authentication required'}})
+        else:
+            send({'id': ident, 'result': {}})
     elif method == 'session/new':
         if case == 'internal-start':
             send({'id': ident, 'error': {'code': -32603, 'message': 'Internal error',
@@ -66,7 +142,14 @@ for line in sys.stdin:
         elif case == 'auth-required':
             send({'id': ident, 'error': {'code': -32000, 'message': 'Authentication required: Run mcode login'}})
         else:
-            send({'id': ident, 'result': {'sessionId': 'fixture-session', 'configOptions': options()}})
+            session_id = 'fixture-session'
+            send({'id': ident, 'result': {'sessionId': session_id, 'configOptions': options()}})
+    elif method == 'session/resume':
+        session_id = message.get('params', {}).get('sessionId', 'fixture-session')
+        send({'id': ident, 'result': {'sessionId': session_id, 'configOptions': options()}})
+    elif method == 'session/load':
+        session_id = message.get('params', {}).get('sessionId', 'fixture-session')
+        send({'id': ident, 'result': {'sessionId': session_id, 'configOptions': options()}})
     elif method == 'session/set_config_option':
         if message['params']['configId'] == 'permissionMode' and case != 'permission-mismatch':
             permission = message['params']['value']
@@ -79,7 +162,7 @@ for line in sys.stdin:
                 continue
             effort = message['params']['value']
         # Real mcode sends the full snapshot both as a notification and in its reply.
-        send({'method': 'session/update', 'params': {'sessionId': 'fixture-session',
+        send({'method': 'session/update', 'params': {'sessionId': session_id,
               'update': {'sessionUpdate': 'config_option_update', 'configOptions': options()}}})
         send({'id': ident, 'result': {'configOptions': options()}})
     elif method == 'session/prompt':
@@ -101,17 +184,26 @@ for line in sys.stdin:
             pass
         elif case == 'question':
             send({'id': 'question-1', 'method': 'elicitation/create', 'params': {
-                'sessionId': 'fixture-session', 'mode': 'form', 'message': 'Choose',
+                'sessionId': session_id, 'mode': 'form', 'message': 'Choose',
                 'requestedSchema': {'type': 'object', 'required': ['answer'], 'properties': {
                     'answer': {'type': 'string', 'oneOf': [{'const': 'wire-value', 'title': 'Human label'}]}}}}})
         else:
             if case == 'effort-revoked':
                 revoked = True
-                send({'method': 'session/update', 'params': {'sessionId': 'fixture-session',
+                send({'method': 'session/update', 'params': {'sessionId': session_id,
                       'update': {'sessionUpdate': 'config_option_update', 'configOptions': options()}}})
-            send({'method': 'session/update', 'params': {'sessionId': 'fixture-session',
+            send({'method': 'session/update', 'params': {'sessionId': session_id,
                 'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'fixture reply'}}}})
-            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            prompt_result = {'stopReason': 'end_turn'}
+            if case == 'token-spend':
+                prompt_result['usage'] = {
+                    'totalTokens': 1500,
+                    'inputTokens': 1000,
+                    'outputTokens': 400,
+                    'thoughtTokens': 100,
+                    'cachedReadTokens': 250,
+                }
+            send({'id': ident, 'result': prompt_result})
     elif ident == 'question-1' and 'result' in message:
         valid = message['result'].get('content', {}).get('answer') == 'wire-value'
         send({'id': pending, 'result': {'stopReason': 'end_turn' if valid else 'refusal'}})
@@ -127,9 +219,11 @@ struct Failure: Error { let message: String }
         let environment = ProcessInfo.processInfo.environment
         let name = environment["DSH_TEST_CASE"]!
         let root = URL(fileURLWithPath: environment["DSH_TEST_ROOT"]!)
-        let configuration = SessionConfiguration(provider: .minimaxCode,
+        var configuration = SessionConfiguration(provider: .minimaxCode,
             executable: URL(fileURLWithPath: CommandLine.arguments[1]), workingDirectory: root,
             environment: environment, runtimeMode: .supervised, interactionMode: .build)
+        if name == "resume-082" { configuration.resumeID = "existing-session-082" }
+        if name == "resume-legacy-load" { configuration.resumeID = "legacy-session-0612" }
         let session = ACPSession(configuration: configuration)
         var ends: [TurnStatus] = []
         var text = ""
@@ -138,10 +232,29 @@ struct Failure: Error { let message: String }
         var failureDetails: [String] = []
         var exits = 0
         var latestModels: [ModelOption] = []
+        var tokenSpends: [TokenSpend] = []
         let thinkingModel = "m:subscription:Flash%20%5Bpreview%5D:v:thinking%3Aextended"
         let plainModel = "m:subscription:Flash%20%5Bpreview%5D:u"
         func require(_ condition: Bool, _ message: String) throws {
             if !condition { throw Failure(message: message) }
+        }
+        func makeImageAttachment() throws -> Attachment {
+            let pngData = Data([UInt8]([__PNG_BYTES__]))
+            let fileURL = root.appendingPathComponent("pixel.png")
+            try pngData.write(to: fileURL)
+            return Attachment(name: "pixel.png", path: fileURL.path, mimeType: "image/png")
+        }
+        func writeProviderList(_ json: String) throws {
+            try Data(json.utf8).write(to: root.appendingPathComponent("provider-list.json"))
+        }
+        func waitForPeerExit() async {
+            let pidURL = root.appendingPathComponent("peer.pid")
+            guard let raw = try? String(contentsOf: pidURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+                  let pid = Int32(raw), pid > 0 else { return }
+            let deadline = Date.now.addingTimeInterval(3)
+            while kill(pid, 0) == 0, Date.now < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
         }
         session.onEvent = { [weak session] event in
             switch event {
@@ -149,6 +262,7 @@ struct Failure: Error { let message: String }
                 ends.append(status)
                 if let error { failureDetails.append(error) }
             case .models(let list, _): latestModels = list
+            case .tokenSpend(let spend): tokenSpends.append(spend)
             case .exited: exits += 1
             case .messageDelta(_, let value): text += value
             case .question(let request):
@@ -158,7 +272,43 @@ struct Failure: Error { let message: String }
             }
         }
         do {
-            if name == "effort-discovery" || name.hasPrefix("empty-variant") {
+            if name == "auth-global" {
+                try writeProviderList(#"{"providers":[{"kind":"minimax-oauth","active":true}]}"#)
+                let prefDir = URL(fileURLWithPath: environment["HOME"]!)
+                    .appendingPathComponent(".minimax/preferences", isDirectory: true)
+                try FileManager.default.createDirectory(at: prefDir, withIntermediateDirectories: true)
+                try Data(#"{"version":1,"regions":{"prod":"en"}}"#.utf8)
+                    .write(to: prefDir.appendingPathComponent("mcode-region.json"))
+                let auth = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                await waitForPeerExit()
+                try require(auth.auth == .unknown, "Expected .unknown for auth-global, got \(auth.auth)")
+                try require(auth.message.contains("Token Plan"), "Expected Token Plan message, got '\(auth.message)'")
+                print("PASS \(name)")
+                exit(0)
+            }
+            if name == "auth-provider-kinds" {
+                try writeProviderList(#"{"providers":[{"kind":"subscription","active":true,"modelAccess":{"bindingKind":"subscription","status":"active"}}]}"#)
+                let sub = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                try require(sub.auth == .unknown, "Expected .unknown for subscription, got \(sub.auth)")
+                try require(sub.message.contains("Managed provider route"), "Expected Managed provider route message, got '\(sub.message)'")
+
+                try writeProviderList(#"{"providers":[{"kind":"public","active":true,"modelAccess":{"bindingKind":"public","status":"disconnected"}}]}"#)
+                let pub = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                try require(pub.auth == .signedOut, "Expected .signedOut for disconnected public, got \(pub.auth)")
+
+                try writeProviderList(#"{"providers":[{"kind":"codex-oauth","active":true,"status":{"state":"connected"}}]}"#)
+                let codex = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                try require(codex.auth == .unknown, "Expected .unknown for codex-oauth, got \(codex.auth)")
+                try require(codex.message.contains("OpenAI Codex OAuth"), "Expected OpenAI Codex OAuth message, got '\(codex.message)'")
+
+                print("PASS \(name)")
+                exit(0)
+            }
+            if name == "effort-discovery" || name == "single-session-effort-probe" || name.hasPrefix("empty-variant") {
                 let list = try await ACPSession.probeModels(provider: .minimaxCode,
                     executable: configuration.executable!, environment: environment)
                 try require(list.first { $0.id == thinkingModel }?.efforts == ["minimal", "deep"], "Missing exact advertised effort scale")
@@ -183,8 +333,9 @@ struct Failure: Error { let message: String }
                 exit(0)
             }
             var startError: Error?
-            do { _ = try await session.start() } catch { startError = error }
-            if name == "auth-required" || name == "permission-mismatch" || name == "internal-start" {
+            var startedSessionID: String?
+            do { startedSessionID = try await session.start() } catch { startError = error }
+            if name == "auth-required" || name == "permission-mismatch" || name == "internal-start" || name == "local-exit-initialize" {
                 try require(startError != nil, "Startup must fail before prompt")
                 try require(!session.isRunning, "Failed startup retained its connection")
                 if name == "internal-start" {
@@ -193,13 +344,38 @@ struct Failure: Error { let message: String }
                     try require(!detail.contains("fixture-secret") && !detail.contains("private-fixture"), "Leaked raw diagnostic")
                     try require(exits == 0, "Startup error also emitted an exit failure")
                 }
+                if name == "local-exit-initialize" {
+                    let detail = startError?.localizedDescription ?? ""
+                    try require(detail.contains("initialize") && detail.contains("42"), "Lost failure phase or exit code: \(detail)")
+                    try require(!detail.contains("-32000"), "Misreported local exit as ACP -32000: \(detail)")
+                    try require(!detail.contains("secret-stderr-token"), "Leaked stderr into error: \(detail)")
+                    try require(exits == 0, "Startup error also emitted an exit failure")
+                }
+            } else if name == "images-unsupported" {
+                if let startError { throw startError }
+                let attachment = try makeImageAttachment()
+                var imageError: Error?
+                do {
+                    try await session.send(TurnInput(text: "offline fixture", images: [attachment], model: nil,
+                        effort: nil, runtimeMode: .supervised, interactionMode: .build))
+                } catch { imageError = error }
+                let detail = imageError?.localizedDescription ?? ""
+                try require(detail.contains("does not accept images"), "Expected image rejection, got '\(detail)'")
+                try require(ends.isEmpty, "Rejected image input completed a turn")
             } else {
                 if let startError { throw startError }
+                if name == "resume-082" {
+                    try require(startedSessionID == "existing-session-082", "Wrong resumed session ID: \(String(describing: startedSessionID))")
+                }
+                if name == "resume-legacy-load" {
+                    try require(startedSessionID == "legacy-session-0612", "Wrong loaded session ID: \(String(describing: startedSessionID))")
+                }
                 let count = name == "effort-switch" ? 3 : name == "success" ? 2 : 1
                 for turn in 1...count {
                     let selected = name.hasPrefix("effort-") ? (turn == 2 ? plainModel : thinkingModel) : nil
                     let effort = selected == thinkingModel ? (turn == 3 ? "deep" : "minimal") : nil
-                    try await session.send(TurnInput(text: "offline fixture", images: [], model: selected,
+                    let images = name == "images-advertised" ? [try makeImageAttachment()] : []
+                    try await session.send(TurnInput(text: "offline fixture", images: images, model: selected,
                         effort: effort, runtimeMode: .supervised, interactionMode: .build))
                     if name == "cancel-silent" { await session.interrupt() }
                     let deadline = Date.now.addingTimeInterval(8)
@@ -208,17 +384,33 @@ struct Failure: Error { let message: String }
                     }
                     try require(ends.count == turn, "Missing or duplicate completion")
                 }
-                let expected = name == "success" || name == "question" || name.hasPrefix("effort-") ? "completed"
+                let completedCases: Set<String> = [
+                    "success", "question", "images-advertised", "token-spend",
+                    "process-scoped-permission", "resume-082", "resume-legacy-load",
+                ]
+                let expected = completedCases.contains(name) || name.hasPrefix("effort-") ? "completed"
                     : name == "cancel-silent" ? "interrupted" : "failed"
                 try require(ends.allSatisfy { String(describing: $0) == expected }, "Wrong turn status")
                 if name == "success" { try require(text == "fixture replyfixture reply", "Lost stream content") }
                 if name == "question" { try require(questionLabel == "Human label", "Wire ID shown as title") }
+                if name == "images-advertised" || name == "process-scoped-permission" || name == "resume-082" || name == "resume-legacy-load" {
+                    try require(text == "fixture reply", "Lost stream content")
+                }
                 if expected != "completed" { try require(!session.isRunning, "Failed turn retained connection") }
                 if name == "internal-detail" {
                     try require(failureDetails.count == 1 && exits == 0, "Duplicate failure")
                     let detail = failureDetails.first ?? ""
                     try require(detail.contains("session/prompt") && detail.contains("-32603") && detail.contains("network"), "Lost safe diagnostic")
                     try require(!detail.contains("fixture-secret") && !detail.contains("Bearer"), "Leaked secret")
+                }
+                if name == "token-spend" {
+                    try require(tokenSpends.count == 1, "Expected 1 tokenSpend event, got \(tokenSpends.count)")
+                    let spend = tokenSpends[0]
+                    try require(spend.provider == .minimaxCode, "Wrong tokenSpend provider: \(spend.provider)")
+                    try require(spend.totalTokens == 1500, "Wrong totalTokens: \(spend.totalTokens)")
+                    try require(spend.inputTokens == 1000, "Wrong inputTokens: \(String(describing: spend.inputTokens))")
+                    try require(spend.outputTokens == 400, "Wrong outputTokens: \(String(describing: spend.outputTokens))")
+                    try require(spend.cachedInputTokens == 250, "Wrong cachedInputTokens: \(String(describing: spend.cachedInputTokens))")
                 }
                 if name == "effort-revoked" {
                     try require(latestModels.first { $0.id == thinkingModel }?.efforts == [], "Revoked effort survived full snapshot")
@@ -252,7 +444,8 @@ def main():
     kit = out / 'kit'
     kit.mkdir()
     shutil.copy(root / 'scripts/fixtures/dsh_adapter/Shims.swift', kit)
-    (kit / 'Harness.swift').write_text(HARNESS)
+    png_literal = ', '.join(str(byte) for byte in PNG_BYTES)
+    (kit / 'Harness.swift').write_text(HARNESS.replace('__PNG_BYTES__', png_literal))
     (kit / 'peer.py').write_text(PEER)
     peer = kit / 'mcode-fixture'
     peer.write_text('#!/bin/sh\nexec ' + shlex.quote(str(Path(sys.executable).resolve()))
@@ -300,7 +493,12 @@ def main():
                              and event.get('params', {}).get('configId') == 'permissionMode'
                              and event['params'].get('value') == 'default']
             permission_order = all(any(j < i for j in confirmations) for i in prompts)
-            rejected = case in ('auth-required', 'permission-mismatch', 'internal-start', 'effort-discovery', 'empty-variant', 'empty-variant-api')
+            rejected = case in (
+                'auth-required', 'permission-mismatch', 'internal-start',
+                'effort-discovery', 'empty-variant', 'empty-variant-api',
+                'auth-global', 'auth-provider-kinds', 'images-unsupported',
+                'single-session-effort-probe', 'local-exit-initialize',
+            )
             pid_file = out / case / 'peer.pid'
             alive = False
             if pid_file.exists():
@@ -317,7 +515,60 @@ def main():
                               'm:subscription:Flash%20%5Bpreview%5D:u',
                               'm:subscription:Flash%20%5Bpreview%5D:v:'}
             exact_ids = all(value in allowed_models for value in selection_values)
-            passed = status == 0 and permission_order and not alive and exact_ids and (not rejected or not prompts)
+            extra_ok = True
+            if case == 'auth-global':
+                auth_calls = [event for event in wire if event.get('method') == 'authenticate']
+                extra_ok = any(event.get('params', {}).get('methodId') == 'minimax-code-login-global' for event in auth_calls)
+            elif case == 'images-advertised':
+                prompt_blocks = [
+                    block
+                    for i in prompts
+                    for block in (wire[i].get('params', {}).get('prompt') or [])
+                    if isinstance(block, dict)
+                ]
+                extra_ok = bool(prompts) and any(
+                    block.get('type') == 'image'
+                    and block.get('mimeType') == 'image/png'
+                    and _valid_base64(block.get('data'))
+                    for block in prompt_blocks
+                )
+            elif case == 'single-session-effort-probe':
+                init_calls = [event for event in wire if event.get('method') == 'initialize']
+                extra_ok = len(init_calls) == 1
+            elif case == 'process-scoped-permission':
+                restores = [
+                    event for event in wire
+                    if event.get('method') == 'session/set_config_option'
+                    and event.get('params', {}).get('configId') == 'permissionMode'
+                    and event.get('params', {}).get('value') == 'bypassPermissions'
+                ]
+                extra_ok = bool(prompts) and bool(confirmations) and not restores
+            elif case == 'resume-082':
+                resume_calls = [event for event in wire if event.get('method') == 'session/resume']
+                load_calls = [event for event in wire if event.get('method') == 'session/load']
+                new_calls = [event for event in wire if event.get('method') == 'session/new']
+                extra_ok = (
+                    len(resume_calls) == 1
+                    and resume_calls[0].get('params', {}).get('sessionId') == 'existing-session-082'
+                    and not load_calls
+                    and not new_calls
+                    and bool(prompts)
+                )
+            elif case == 'resume-legacy-load':
+                load_calls = [event for event in wire if event.get('method') == 'session/load']
+                resume_calls = [event for event in wire if event.get('method') == 'session/resume']
+                new_calls = [event for event in wire if event.get('method') == 'session/new']
+                extra_ok = (
+                    len(load_calls) == 1
+                    and load_calls[0].get('params', {}).get('sessionId') == 'legacy-session-0612'
+                    and not resume_calls
+                    and not new_calls
+                    and bool(prompts)
+                )
+            elif case == 'local-exit-initialize':
+                init_calls = [event for event in wire if event.get('method') == 'initialize']
+                extra_ok = len(init_calls) == 1
+            passed = status == 0 and permission_order and not alive and exact_ids and (not rejected or not prompts) and extra_ok
             results.append({'case': case, 'exit': status, 'passed': passed, 'peerAlive': alive})
     summary = {'artifacts': str(out), 'passed': len(results) == len(CASES) and all(r['passed'] for r in results),
                'results': results, 'providerEvidence': 'simulated ACP peer; no authenticated model calls'}

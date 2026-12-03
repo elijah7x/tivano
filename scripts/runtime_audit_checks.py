@@ -207,7 +207,7 @@ struct Attachment: Sendable {
 enum RuntimeMode { case supervised, fullAccess }
 enum InteractionMode { case build, plan }
 enum ProviderKind { case acp, minimaxCode, dsh, kimi, antigravity }
-struct ACPCapabilities { var requiresAdvertisedImages = false }
+struct ACPCapabilities { var requiresAdvertisedImages = false; var rejectsFinalReport = false }
 extension ProviderKind {
     var acpCapabilities: ACPCapabilities { ACPCapabilities() }
     var agentName: String { "Fixture Agent" }
@@ -233,7 +233,7 @@ enum ProviderEvent {
     case notice(Notice)
     case tokenSpend(TokenSpend)
 }
-struct TokenSpend { var provider: ProviderKind; var totalTokens: Int; var model: String? }
+struct TokenSpend { var provider: ProviderKind; var totalTokens: Int; var inputTokens: Int? = nil; var outputTokens: Int? = nil; var cachedInputTokens: Int? = nil; var model: String? = nil }
 @MainActor final class TokenLedger { static let shared = TokenLedger(); func record(spend: Int) {} }
 final class AntigravityLogTailer { func setTurnActive(_ active: Bool) {}; func shutDown() {} }
 @MainActor enum AntigravitySession { static func loginHint(in text: String) -> String? { nil } }
@@ -336,6 +336,8 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     }
     func cancelQuestions(_ connection: JSONRPCConnection) {}
     func restoreMiniMaxPermission(_ original: String) async {}
+    func stopMiniMaxPermissionGuard() -> Bool { false }
+    func emitMiniMaxTokenSpend(_ usage: JSONValue?) {}
     static func miniMaxFailure(_ error: RPCError, operation: String) -> String { error.message }
     static func dshFailure(_ error: Error) -> String { error.localizedDescription }
     static func isDshBridgeDisposed(_ error: Error) -> Bool { false }
