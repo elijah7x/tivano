@@ -245,6 +245,7 @@ CHECKS = (
            'Tivano/App/QuickChat/QuickChatPanel.swift',
            'Tivano/App/QuickChat/QuickChatView.swift',
            'Tivano/App/Runtime/ThreadRuntime.swift',
+           'Tivano/App/Runtime/ThreadRuntime+ContextRefs.swift',
            'Tivano/App/Views/Chat/TimelineRows.swift')),
     check('markdown_typography_checks', 'fast', (), 120, SWIFT,
           ('Tivano/UI/Theme/TypeScale.swift',
