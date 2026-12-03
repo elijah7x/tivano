@@ -12,6 +12,7 @@ struct MiniMaxACPState {
     /// the persisted permission mode.
     var appliesPermission: Bool = false
     var permissionGuarded: Bool = false
+    var checkedLegacyPermissionRestore: Bool = false
     var restoreTask: Task<Void, Never>?
 
     init() {}
@@ -317,6 +318,7 @@ extension ACPSession {
         }
         if Self.miniMaxVersion(miniMaxState.agentVersion, isAtLeast: 0, 7, 7),
            miniMaxState.permissionIsProcessScoped {
+            reconcileLegacyMiniMaxPermissionGuard()
             if miniMaxState.currentPermission != wanted {
                 try await setConfigOption(id, value: wanted)
             }
@@ -335,6 +337,29 @@ extension ACPSession {
         }
         guard miniMaxState.currentPermission == wanted else {
             throw ProviderError.failed(AppText.localized("MiniMax Code did not confirm the requested permission mode. No prompt was sent."))
+        }
+    }
+
+    /// Checks for an unrestored pre-0.7.7 permission record against the initial mode mcode
+    /// loaded from `~/.minimax/config.yaml` (before this process mutates its own mode).
+    /// Clears the record once the persisted mode matches `original`; otherwise warns the user
+    /// because 0.7.7+ ACP setters are strictly per-process and cannot rewrite `config.yaml`.
+    private func reconcileLegacyMiniMaxPermissionGuard() {
+        guard !miniMaxState.checkedLegacyPermissionRestore else { return }
+        miniMaxState.checkedLegacyPermissionRestore = true
+        guard let original = MiniMaxPermissionGuard.recordedOriginal,
+              let reported = miniMaxState.currentPermission else { return }
+        if reported == original {
+            MiniMaxPermissionGuard.clear()
+        } else {
+            onEvent?(.notice(Notice(
+                level: .warning,
+                message: String(
+                    format: AppText.localized("An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode."),
+                    reported,
+                    original
+                )
+            )))
         }
     }
 

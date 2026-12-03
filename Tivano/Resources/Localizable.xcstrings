@@ -13336,6 +13336,17 @@
         }
       }
     },
+    "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先前的 MiniMax Code 会话将 CLI 已保存的权限模式留在了 %@（原为 %@）。MiniMax Code 0.7.7+ 的 ACP 权限更改仅对当前进程生效，请在终端 mcode 中恢复你偏好的权限模式。"
+          }
+        }
+      }
+    },
     "An emoji or symbol for each project, drawn before the thread's name in the activity list and on the project's own row": {
       "extractionState": "manual",
       "localizations": {

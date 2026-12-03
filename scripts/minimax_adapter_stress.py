@@ -49,6 +49,7 @@ CASES = (
     'auth-global', 'auth-provider-kinds',
     'images-advertised', 'images-unsupported',
     'token-spend', 'single-session-effort-probe', 'process-scoped-permission',
+    'legacy-permission-restore-upgrade',
     'resume-082', 'resume-legacy-load', 'local-exit-initialize',
 )
 
@@ -58,7 +59,7 @@ case = os.environ['DSH_TEST_CASE']
 root = pathlib.Path(os.environ['DSH_TEST_ROOT'])
 (root / 'peer.pid').write_text(str(os.getpid()))
 session_id = 'fixture-session'
-permission = 'bypassPermissions'
+permission = (root / 'initial-permission.txt').read_text().strip() if (root / 'initial-permission.txt').exists() else 'bypassPermissions'
 model = 'm:fixture:offline:u'
 thinking_model = 'm:subscription:Flash%20%5Bpreview%5D:v:thinking%3Aextended'
 plain_model = 'm:subscription:Flash%20%5Bpreview%5D:u'
@@ -67,7 +68,8 @@ revoked = False
 pending = None
 v082_cases = {
     'auth-global', 'images-advertised', 'images-unsupported',
-    'token-spend', 'single-session-effort-probe', 'process-scoped-permission', 'resume-082',
+    'token-spend', 'single-session-effort-probe', 'process-scoped-permission',
+    'legacy-permission-restore-upgrade', 'resume-082',
 }
 def send(value):
     print(json.dumps({'jsonrpc': '2.0', **value}), flush=True)
@@ -76,7 +78,7 @@ def options():
     if case.startswith('empty-variant'): ids.append('m:subscription:Flash%20%5Bpreview%5D:v:')
     perm_option = {'type': 'select', 'id': 'permissionMode', 'category': '_permission', 'currentValue': permission,
                    'options': [{'value': v, 'name': v} for v in ['default', 'auto', 'bypassPermissions']]}
-    if case == 'process-scoped-permission':
+    if case in ('process-scoped-permission', 'legacy-permission-restore-upgrade'):
         perm_option['_meta'] = {'minimax-code/scope': 'process'}
     result = [
       {'type': 'select', 'id': 'model', 'category': 'model', 'currentValue': model,
@@ -233,6 +235,7 @@ struct Failure: Error { let message: String }
         var exits = 0
         var latestModels: [ModelOption] = []
         var tokenSpends: [TokenSpend] = []
+        var notices: [Notice] = []
         let thinkingModel = "m:subscription:Flash%20%5Bpreview%5D:v:thinking%3Aextended"
         let plainModel = "m:subscription:Flash%20%5Bpreview%5D:u"
         func require(_ condition: Bool, _ message: String) throws {
@@ -263,6 +266,7 @@ struct Failure: Error { let message: String }
                 if let error { failureDetails.append(error) }
             case .models(let list, _): latestModels = list
             case .tokenSpend(let spend): tokenSpends.append(spend)
+            case .notice(let notice): notices.append(notice)
             case .exited: exits += 1
             case .messageDelta(_, let value): text += value
             case .question(let request):
@@ -329,6 +333,40 @@ struct Failure: Error { let message: String }
                     try require(rejected, "Saved broken selection did not receive recovery guidance")
                     await session.stopAndWait(timeout: 5)
                 }
+                print("PASS \(name)")
+                exit(0)
+            }
+            if name == "legacy-permission-restore-upgrade" {
+                UserDefaults.standard.set("default", forKey: "miniMaxOriginalPermissionMode")
+                _ = try await session.start()
+                for turn in 1...2 {
+                    try await session.send(TurnInput(text: "offline fixture", images: [], model: nil,
+                        effort: nil, runtimeMode: .supervised, interactionMode: .build))
+                    let deadline = Date.now.addingTimeInterval(8)
+                    while ends.count < turn, Date.now < deadline {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    try require(ends.count == turn, "Missing completion on turn \(turn)")
+                }
+                try require(notices.count == 1, "Expected 1 legacy-permission warning, got \(notices.count)")
+                try require(notices[0].message.contains("bypassPermissions") && notices[0].message.contains("default"),
+                            "Legacy-permission warning missing modes: '\(notices[0].message)'")
+                try require(UserDefaults.standard.string(forKey: "miniMaxOriginalPermissionMode") == "default",
+                            "In-process switch falsely cleared unrestored legacy permission record")
+                await session.stopAndWait(timeout: 5)
+
+                // Now simulate the user restoring config.yaml back to "default" in terminal mcode.
+                try Data("default\n".utf8).write(to: root.appendingPathComponent("initial-permission.txt"))
+                let restoredSession = ACPSession(configuration: configuration)
+                var secondNotices: [Notice] = []
+                restoredSession.onEvent = { event in
+                    if case .notice(let notice) = event { secondNotices.append(notice) }
+                }
+                _ = try await restoredSession.start()
+                try require(secondNotices.isEmpty, "Unexpected warning after user restored mode: \(secondNotices)")
+                try require(UserDefaults.standard.string(forKey: "miniMaxOriginalPermissionMode") == nil,
+                            "Restored mode did not clear legacy permission record")
+                await restoredSession.stopAndWait(timeout: 5)
                 print("PASS \(name)")
                 exit(0)
             }
@@ -535,7 +573,7 @@ def main():
             elif case == 'single-session-effort-probe':
                 init_calls = [event for event in wire if event.get('method') == 'initialize']
                 extra_ok = len(init_calls) == 1
-            elif case == 'process-scoped-permission':
+            elif case in ('process-scoped-permission', 'legacy-permission-restore-upgrade'):
                 restores = [
                     event for event in wire
                     if event.get('method') == 'session/set_config_option'
