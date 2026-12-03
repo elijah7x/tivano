@@ -69,6 +69,12 @@ struct SessionConfiguration: Sendable {
     var appendSystemPrompt: String? = nil
     /// Optional extra absolute directories this session may access alongside `workingDirectory`.
     var additionalDirectories: [String] = []
+    /// The thread's identifier, used by Tivano Code to persist and reload its native transcript.
+    var threadID: UUID? = nil
+    /// Configured BYOK endpoints available to a Tivano Code session.
+    var byokEndpoints: [BYOKEndpoint] = []
+    /// Resolves the live credential for a BYOK endpoint without coupling the session to Settings.
+    var byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)? = nil
 }
 
 /// One exchange of a conversation, for replaying it into a session that starts over.

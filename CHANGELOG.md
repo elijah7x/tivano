@@ -10,6 +10,10 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### English
 
+### New features
+
+- Redesigned **Tivano Code** as Tivano's unified built-in BYOK coding engine (`OpenAI Chat` and `Anthropic Messages`), consolidating the separate DeepSeek, Meta, and Z.ai API-key entries into one standalone row in Settings › Active providers with an inline multi-endpoint manager in Settings › Provider management › Tivano Code. You can configure built-in presets (DeepSeek, Meta, Z.ai with region and GLM Coding Plan limits, Anthropic, OpenAI, OpenRouter, Gemini, and keyless local endpoints such as Ollama) or custom endpoints, authenticate via macOS Keychain, shell environment variables, or keyless local URLs, fetch `/models` or add custom model IDs with context window, vision, and reasoning effort metadata, and mix Tivano Code freely with external agent CLIs in Hydra 2 and Adaptive roles. Existing DeepSeek, Meta, and Z.ai API keys, chats, pinned models, model preferences, and sub-agent pairings carry over automatically.
+
 ### Bug fixes
 
 - Claude chats with Hydra on, and Claude sessions that run without shell access, now pass their blocked tools to Claude Code as one comma-separated list, so they keep starting on Claude Code 2.1.333 and later, which may refuse a tool list given as several values.
@@ -24,6 +28,10 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 - Moved the Token Usage freshness timestamp and circular Refresh button to the top period row in Settings › Token usage, leaving the Data source card focused on Token Taken version and sync warnings, and added automatic background refresh when opening or returning to the page after 15 minutes or across a new calendar day.
 
 ### 简体中文
+
+### 新功能
+
+- 重构内置极简智能体 **Tivano Code** 为统一的 BYOK 多端点编码引擎（原生支持 `OpenAI Chat` 与 `Anthropic Messages` 协议），将原先独立的 DeepSeek、Meta 与 Z.ai 三个 API 密钥入口收敛为「设置 › 启用服务商」底部的独立开关行，并在「设置 › 服务商管理 › Tivano Code」提供内联多端点配置抽屉：支持一键添加预设（DeepSeek 余额查询、Meta、带区域与 GLM Coding Plan 用量/重置卡的 Z.ai、Anthropic、OpenAI、OpenRouter、Gemini 以及 Ollama 等免密钥本地端点）或自定义端点，支持 macOS Keychain、环境变量或无密钥鉴权、`/models` 自动拉取与手动添加模型（含上下文窗口、视觉能力与推理档位），并可在 Hydra 2 与自适应角色中与外部智能体 CLI 无缝混编；原有 DeepSeek、Meta 与 Z.ai 的密钥、对话、置顶模型、档位偏好与子代理组合均自动延续。
 
 ### 问题修复
 

@@ -88,7 +88,7 @@ struct ModelEffortButton: View {
                         .foregroundStyle(.yellow)
                 }
                 if !compact {
-                    Text(verbatim: current?.chipName ?? fallbackName)
+                    Text(verbatim: current?.chipName(for: thread.provider) ?? fallbackName)
                         .foregroundStyle(Chrome.primaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -96,7 +96,10 @@ struct ModelEffortButton: View {
                         Text(verbatim: "·")
                             .foregroundStyle(Chrome.secondaryText)
                             .fixedSize()
-                        Text(verbatim: Chrome.localized(ModelOption.effortTitle((thread.provider == .minimaxCode ? thread.effort.flatMap { current.efforts.contains($0) ? $0 : nil } : thread.effort) ?? current.defaultEffort ?? "")))
+                        let clampedEffort = (thread.provider == .minimaxCode || thread.provider == .tivanoCode)
+                            ? thread.effort.flatMap { current.efforts.contains($0) ? $0 : nil }
+                            : thread.effort
+                        Text(verbatim: Chrome.localized(ModelOption.effortTitle(clampedEffort ?? current.defaultEffort ?? "")))
                             .foregroundStyle(Chrome.primaryText.opacity(0.72))
                             .lineLimit(1)
                             .fixedSize()
@@ -175,7 +178,7 @@ struct ModelEffortButton: View {
         #endif
         .task(id: thread.provider) { await registry.loadCatalog(thread.provider) }
         .onChange(of: current, initial: true) { _, current in
-            guard thread.provider == .minimaxCode, let current,
+            guard thread.provider == .minimaxCode || thread.provider == .tivanoCode, let current,
                   let effort = model.thread(thread.id)?.effort,
                   !current.efforts.contains(effort) else { return }
             model.updateThread(thread.id) { $0.effort = nil }
@@ -186,7 +189,10 @@ struct ModelEffortButton: View {
     private func helpText(current: ModelOption?, isHydra: Bool, isChimera: Bool, pair: HydraPair?) -> String {
         var parts = [current?.shortName ?? fallbackName]
         if let current, !current.efforts.isEmpty {
-            parts.append(Chrome.localized(ModelOption.effortTitle((thread.provider == .minimaxCode ? thread.effort.flatMap { current.efforts.contains($0) ? $0 : nil } : thread.effort) ?? current.defaultEffort ?? "")))
+            let clampedEffort = (thread.provider == .minimaxCode || thread.provider == .tivanoCode)
+                ? thread.effort.flatMap { current.efforts.contains($0) ? $0 : nil }
+                : thread.effort
+            parts.append(Chrome.localized(ModelOption.effortTitle(clampedEffort ?? current.defaultEffort ?? "")))
         }
         parts.append(thread.provider.routeSummary)
         if let pair {
@@ -324,6 +330,7 @@ private struct ModelEffortPanel: View {
         return EffortSliderCard(
             modelName: option.map { $0.label(among: model.pinnedOptions(for: thread.provider)) } ?? fallbackName,
             provider: thread.provider,
+            modelID: thread.model,
             pair: pairLook,
             efforts: option?.efforts ?? [],
             defaultEffort: option?.defaultEffort,
@@ -533,8 +540,9 @@ struct ModelList: View {
         let leadsWithPair = leadsWithTemporaryPair || pairs.contains { model.leadsWithHydraPair($0, thread: thread) }
         let currentModelID = model.providers.model(thread.model, for: thread.provider)?.id ?? thread.model
         let showsProviders = Set(entries.map(\.provider)).count > 1
+        let showsEndpointGroups = entries.contains { $0.provider == .tivanoCode && !($0.option.group?.trimmed.isEmpty ?? true) }
         // Fixed row heights let the popover size itself in one pass instead of measuring and resizing.
-        let rowHeight: CGFloat = showsProviders || (hasHistory && entries.contains { $0.provider != thread.provider }) ? 42 : 32
+        let rowHeight: CGFloat = showsProviders || showsEndpointGroups || (hasHistory && entries.contains { $0.provider != thread.provider }) ? 42 : 32
         let hasUserGroups = !model.settings.modelSections.isEmpty
         let showsPairs = !pairs.isEmpty || (hasUserGroups && activeTemporaryPair != nil) || (!hasHistory && model.hydraIsOn(thread))
 
@@ -1593,6 +1601,9 @@ struct ModelList: View {
     /// The route a row names under its model, when the picker also holds the same model of
     /// that provider on another route.
     private func routeShown(_ entry: ModelCatalog.Entry, in rows: [DisplayRow], allEntries: [ModelCatalog.Entry]) -> String? {
+        if entry.provider == .tivanoCode {
+            return entry.option.group?.trimmed.nilIfEmpty
+        }
         var others = allEntries.filter { $0.provider == entry.provider }.map(\.option)
         for row in rows {
             if case .entry(let other, _) = row, other.provider == entry.provider,
@@ -2012,6 +2023,7 @@ struct EffortPairLook: Hashable {
 struct EffortSliderCard: View {
     let modelName: String
     let provider: ProviderKind?
+    var modelID: String? = nil
     /// The pair the chat leads with, if one: the card is the lead's then.
     var pair: EffortPairLook? = nil
     let efforts: [String]
@@ -2043,7 +2055,7 @@ struct EffortSliderCard: View {
 
     private var isFast: Bool { supportsFast && fastMode }
 
-    private var brand: EffortBrand { EffortBrand(provider: provider) }
+    private var brand: EffortBrand { EffortBrand(provider: provider, model: modelID) }
 
     /// The title takes the slider's colour: the provider's brand at maximum, gold in
     /// fast mode, and both blended when the two are on together. In a pair it runs from
@@ -2853,13 +2865,20 @@ enum EffortBrand: Hashable {
     /// The stock purple, for a slider with no provider behind it.
     case purple
 
-    init(provider: ProviderKind?) {
+    init(provider: ProviderKind?, model: String? = nil) {
         self = switch provider {
         case .claude: .claude
-        case .deepseek, .dsh: .deepseek
-        case .meta: .meta
+        case .dsh: .deepseek
+        case .tivanoCode:
+            if model?.hasPrefix("deepseek/") == true {
+                .deepseek
+            } else if model?.hasPrefix("meta/") == true {
+                .meta
+            } else {
+                .silver
+            }
         case .antigravity: .antigravity
-        case .codex, .grok, .opencode, .devin, .copilot, .commandcode, .pi, .omp, .zai, .zcode, .kimi, .minimaxCode: .silver
+        case .codex, .grok, .opencode, .devin, .copilot, .commandcode, .pi, .omp, .zcode, .kimi, .minimaxCode: .silver
         case nil: .purple
         }
     }
@@ -2941,7 +2960,7 @@ struct EffortPairBrand: Hashable {
 
     init(_ pair: HydraPair) {
         if pair.sendsHeadsElsewhere {
-            let brand = EffortBrand(provider: pair.headsProvider)
+            let brand = EffortBrand(provider: pair.headsProvider, model: pair.workerModel)
             switch brand {
             case .antigravity: colors = EffortBrand.gemini
             case .silver: colors = [Color(white: 0.8), Color(white: 0.95)]

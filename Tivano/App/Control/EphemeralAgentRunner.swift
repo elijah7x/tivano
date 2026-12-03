@@ -1025,19 +1025,37 @@ import Foundation
             }
         }
 
+        let byokEndpoints = provider == .tivanoCode ? app.settings.byokEndpoints : []
+        let byokKeys = Dictionary(uniqueKeysWithValues: byokEndpoints.map { ($0.id, app.settings.byokAPIKey(for: $0)) })
+        let byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)?
+        if provider == .tivanoCode {
+            byokKeyResolver = { @Sendable endpoint in byokKeys[endpoint.id] ?? "" }
+        } else {
+            byokKeyResolver = nil
+        }
+
         let executable: URL?
         let apiKey: String?
         if provider.isAPIKeyBased {
-            let key = app.settings.apiKey(for: provider)
-            guard !key.isEmpty else { throw ProviderError.notInstalled(provider) }
-            executable = nil
-            apiKey = key
+            if provider == .tivanoCode {
+                guard app.providers.status(.tivanoCode).isInstalled
+                    || byokEndpoints.contains(where: { BYOKCatalog.isUsable($0, keyResolver: { byokKeys[$0.id] ?? "" }) }) else {
+                    throw ProviderError.notInstalled(.tivanoCode)
+                }
+                executable = nil
+                apiKey = nil
+            } else {
+                let key = app.settings.apiKey(for: provider)
+                guard !key.isEmpty else { throw ProviderError.notInstalled(provider) }
+                executable = nil
+                apiKey = key
+            }
         } else {
             guard let found = app.providers.executable(for: provider) else {
                 throw ProviderError.notInstalled(provider)
             }
             executable = found
-            apiKey = provider == .zcode ? app.settings.apiKey(for: .zai) : nil
+            apiKey = provider == .zcode ? app.settings.zaiAPIKey : nil
         }
 
         await app.mcp.ensureReady()
@@ -1073,7 +1091,10 @@ import Foundation
             deniesShell: !allowShell,
             isEphemeral: true,
             appendSystemPrompt: effectiveSystemPrompt,
-            additionalDirectories: addDirs
+            additionalDirectories: addDirs,
+            threadID: nil,
+            byokEndpoints: byokEndpoints,
+            byokKeyResolver: byokKeyResolver
         )
 
         return switch provider {
@@ -1085,9 +1106,7 @@ import Foundation
         case .omp: OmpSession(configuration: configuration)
         case .zcode: ZCodeSession(configuration: configuration)
         case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
-        case .deepseek: DeepSeekSession(configuration: configuration)
-        case .meta: MetaSession(configuration: configuration)
-        case .zai: ZaiSession(configuration: configuration)
+        case .tivanoCode: TivanoCodeSession(configuration: configuration)
         }
     }
 
@@ -1381,7 +1400,7 @@ import Foundation
 
     private static func supportsNativeAppendSystemPrompt(_ provider: ProviderKind) -> Bool {
         switch provider {
-        case .claude, .codex, .copilot, .omp, .pi, .deepseek, .meta, .zai:
+        case .claude, .codex, .copilot, .omp, .pi, .tivanoCode:
             return true
         case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode, .zcode:
             return false
@@ -1628,11 +1647,21 @@ import Foundation
     private func sanitizeText(_ raw: String, maxLength: Int, fallback: String) -> String {
         var cleaned = TextCleanup.stripANSI(raw)
         if let settings = app?.settings {
+            var secrets: Set<String> = []
             for provider in ProviderKind.allCases where provider.acceptsAPIKey {
                 let key = settings.apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
-                if key.count >= 6 {
-                    cleaned = cleaned.replacingOccurrences(of: key, with: "[redacted]")
-                }
+                if key.count >= 6 { secrets.insert(key) }
+            }
+            for endpoint in settings.byokEndpoints {
+                let key = settings.byokAPIKey(for: endpoint).trimmingCharacters(in: .whitespacesAndNewlines)
+                if key.count >= 6 { secrets.insert(key) }
+            }
+            for extra in [settings.deepSeekAPIKey, settings.zaiAPIKey] {
+                let key = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+                if key.count >= 6 { secrets.insert(key) }
+            }
+            for key in secrets.sorted(by: { $0.count > $1.count }) {
+                cleaned = cleaned.replacingOccurrences(of: key, with: "[redacted]")
             }
         }
         for regex in Self.secretRegexes {

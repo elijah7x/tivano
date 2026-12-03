@@ -30,7 +30,9 @@ extension AppModel {
         )
         if let cached = PickerModelsCache.shared.value(for: key) { return cached }
         let result = ModelFamilies.simplified(sorted, knownVersions: knownVersions, protecting: { option in
-            protected.contains(option.id) || option.variants.contains { protected.contains($0.id) }
+            (provider == .tivanoCode && option.isCustom)
+                || protected.contains(option.id)
+                || option.variants.contains { protected.contains($0.id) }
         })
         PickerModelsCache.shared.store(result, for: key)
         return result
@@ -53,7 +55,7 @@ extension AppModel {
     }
 
     private func catalogueSignature(_ models: [ModelOption]) -> String {
-        "\(models.count)\u{0}\(models.map(\.id).joined(separator: "\u{0}"))"
+        "\(models.count)\u{0}\(models.map { $0.isCustom ? "\($0.id)\u{2}1" : $0.id }.joined(separator: "\u{0}"))"
     }
 
     /// The ids a trimmed picker keeps for `provider`: `ids` first, then the ones the

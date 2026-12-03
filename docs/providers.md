@@ -2,7 +2,7 @@
 
 ## Vocabulary
 
-- Agent: the program that runs the tool loop, tools, approvals and session state—a vendor CLI or Tivano Code, Tivano's own agent in `OpenAICompatibleSession` for DeepSeek, Meta and Z.ai.
+- Agent: the program that runs the tool loop, tools, approvals and session state—either a vendor CLI or **Tivano Code**, Tivano's own built-in BYOK engine (`TivanoCodeSession`) that talks directly to OpenAI Chat and Anthropic Messages endpoints.
 - Account: what the user signs in with or pays for—a subscription, prepaid credits, or an API key.
 - Model: what the account offers; many agents offer other vendors' models.
 
@@ -11,11 +11,11 @@
 ## Groups
 
 - **Agent CLIs**: the tool loop runs in a program the user installs, which Tivano starts and relays. This covers the vendors' own agents (Codex, Claude Code, Grok Build, Devin, Kimi Code, Antigravity, Copilot, Command Code), OpenCode and the community agents Pi and omp. OpenCode needs the `opencode` CLI: models are probed from `opencode acp`, sessions run through it, and sign-in is read from its credential list. Grok Build, Devin and Antigravity are started as `grok agent stdio`, `devin acp` and `agy acp` (Antigravity requires `agy` 1.5.0+); Tivano advertises no file-system or terminal capability to them, so it executes none of their tools. Antigravity's model list, plan limits and one-shot reviews still use `agy models`, `agy -p /usage`/`/credits` and headless stream-json.
-- **Tivano Code**: Tivano's own agent for providers that need no CLI and talk to an API with a key (DeepSeek, Meta, Z.ai).
+- **Tivano Code**: Tivano's unified built-in BYOK engine (`ProviderKind.tivanoCode`) for providers that need no external CLI and talk directly to OpenAI Chat or Anthropic Messages APIs with user-supplied keys. Ships with built-in presets for DeepSeek, Meta, and Z.ai, optional starter templates (Anthropic, OpenAI, OpenRouter, Gemini, Ollama), and custom endpoints.
 
-The Settings list and the Choose providers popover share one order: the two groups in that order, then A-Z by display name inside each group, never by sign-in state. Every other list of providers is A-Z too. Model catalogue lists are A-Z by name (numbers in natural order) at display time; the stored catalogue keeps the provider's order because default and newest-model logic depends on it; the pinned model list keeps the user's own order.
+The Settings provider list keeps the Agent CLIs A-Z by display name followed by Tivano Code; Choose providers renders the Agent CLIs in a 3-column grid with Tivano Code as a standalone row beneath. Every other list of providers is A-Z too. Model catalogue lists are A-Z by name (numbers in natural order) at display time; the stored catalogue keeps the provider's order because default and newest-model logic depends on it; the pinned model list keeps the user's own order.
 
-An API-only route to a plan that today needs a CLI (OpenCode's Zen or Go) would be a new Tivano Code provider, not a regrouping.
+An API-only route to a plan that today needs a CLI (OpenCode's Zen or Go) can be added as an endpoint inside Tivano Code rather than a separate provider.
 
 ## Where the UI shows it
 
@@ -35,9 +35,7 @@ Verified against vendor documentation on 2026-10-16 (ZCode row: 2026-10-28).
 | Claude Code | Claude Code CLI | Claude plan or API key | Claude Pro, Max, Team or Enterprise subscription, or a Console/API key; also Bedrock, Vertex, Foundry | https://code.claude.com/docs/en/authentication |
 | OpenCode | OpenCode CLI | Set up in OpenCode | Whatever the user set up in the opencode CLI: OpenCode Zen (prepaid pay-as-you-go balance, models opencode/), OpenCode Go (flat monthly subscription with optional pay-as-you-go overage, models opencode-go/) or any other provider. The entry lists every model the CLI reports; signed in means the CLI holds any credential. Rows keep the CLI's names, so Zen and Go rows of one model stay distinguishable. | https://opencode.ai/docs/zen/ and https://opencode.ai/docs/go/ |
 | Grok Build | Grok Build CLI | Grok, Cursor or X plan, or API key | Browser or device login (`grok login`), a Cursor account carried over from the Cursor CLI, enterprise OIDC, or `XAI_API_KEY`; subscription and xAI API billing are separate | https://docs.grok.com/build/whats-new |
-| DeepSeek | Tivano Code | API key | API key, prepaid balance deducted per token | https://api-docs.deepseek.com/quick_start/pricing |
-| Meta | Tivano Code | API key | Model API key, pay-as-you-go | https://dev.meta.ai/docs/pricing-rate-limits |
-| Z.ai | Tivano Code | GLM Coding Plan | Tivano calls the Coding Plan endpoint (`/api/coding/paas/v4`) on z.ai or open.bigmodel.cn by region; the standard pay-as-you-go API is a different endpoint | https://docs.z.ai/devpack/tool/others |
+| Tivano Code | Tivano Code | API keys | Built-in BYOK engine supporting OpenAI Chat and Anthropic Messages endpoints with Keychain keys, shell environment variables, or unauthenticated local servers (e.g. Ollama). Includes built-in presets for DeepSeek (prepaid credits), Meta Model API (pay-as-you-go), and Z.ai GLM Coding Plan (`/api/coding/paas/v4` by region, with plan windows and reset cards), starter templates (Anthropic, OpenAI, OpenRouter, Gemini, Ollama), and custom endpoints. Models use composite `<endpoint>/<model>` IDs. | https://api-docs.deepseek.com/quick_start/pricing, https://dev.meta.ai/docs/pricing-rate-limits, and https://docs.z.ai/devpack/tool/others |
 | Devin | Devin CLI | Devin account | Devin account login or token; `WINDSURF_API_KEY` for ACP | https://docs.devin.ai/cli/reference/commands |
 | Antigravity | Antigravity CLI | Google account or API key | Google account (Free, AI Pro, Ultra) or a Gemini API key with separate billing; chats run over `agy acp` (requires `agy` 1.5.0+), while model list, plan limits and one-shot reviews still use `agy models`, `agy -p /usage`/`/credits` and headless stream-json | https://antigravity.google/docs/install?tab=cli |
 | Copilot | Copilot CLI | Copilot plan or API key | GitHub Copilot plan, or the user's own model-provider keys (BYOK) | https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli |
@@ -47,7 +45,13 @@ Verified against vendor documentation on 2026-10-16 (ZCode row: 2026-10-28).
 | omp | omp CLI | Set up in omp | Configured inside omp (subscription logins, API keys, custom providers); models are `provider/model-id` | https://omp.sh/docs/providers |
 | DeepSeek Harness | dsh CLI | API key | DeepSeek account or API key in external DSH home (`DSH_HOME`, otherwise `~/.dsh`, `records[deepseek-account-platform/default]`); default-home login opens the installed app and custom-home login uses a web-login process (no CLI login command), driven over ACP by `dsh` | https://www.deepseek.com/en/harness/, https://github.com/deepseek-ai/deepseek-harness, and npm `@deepseek-ai/dsh` |
 | MiniMax Code | MiniMax Code CLI | Token Plan or API key | CLI-owned credentials via `mcode`: Token Plan login (`mcode login` / `mcode login --region global`) or BYOK/API key (`mcode provider set-minimax-key`, persisted in `config.yaml`); runs `@minimax-ai/code` over `mcode acp` | https://code.minimax.io/docs/cli/quick-start, https://code.minimax.io/docs/changelog.md, and npm `@minimax-ai/code` |
-| ZCode | ZCode CLI | GLM Coding Plan | Uses the GLM Coding Plan key configured for the Z.ai provider (no separate `zcode login`); the CLI is bundled inside the ZCode desktop app (`ZCode.app/Contents/Resources/glm/zcode.cjs`) and models come from the Coding Plan endpoint by region | https://zcode.z.ai |
+| ZCode | ZCode CLI | GLM Coding Plan | Uses the GLM Coding Plan key configured for the Z.ai preset inside Tivano Code (no separate `zcode login`); the CLI is bundled inside the ZCode desktop app (`ZCode.app/Contents/Resources/glm/zcode.cjs`) and models come from the Coding Plan endpoint by region | https://zcode.z.ai |
+
+### Tivano Code (BYOK)
+
+Tivano Code unifies Tivano's built-in direct-API agent under a single provider (`ProviderKind.tivanoCode`), replacing the separate DeepSeek, Meta, and Z.ai provider entries. Each configured endpoint carries its own base URL, wire protocol (`OpenAI Chat` or `Anthropic Messages`), authentication source (`Keychain`, shell `Environment variable`, or `None` for local servers such as Ollama), and model list. Models are addressed as `<endpoint>/<model>` and grouped by endpoint name across Settings, model pickers, and combos.
+
+Existing DeepSeek, Meta, and Z.ai chats, pinned models, Keychain API keys, and region settings map directly onto the built-in `deepseek`, `meta`, and `zai` endpoints. DeepSeek prepaid credits and Z.ai GLM Coding Plan windows and banked resets remain available both inline inside their Settings › Provider management › Tivano Code drawers and in the chat usage popover when the active thread uses a model from those presets.
 
 ### Grok Build and the retired Cursor CLI
 

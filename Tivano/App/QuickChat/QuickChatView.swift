@@ -9,7 +9,7 @@ struct QuickChatView: View {
         let preview = model.newThreadPreview(overridingModel: state.modelOverride)
         let previewPair = preview.hydraPairID.flatMap { id in model.hydraPickerPairs.first { $0.id == id } }
             ?? model.settings.hydraPair(preview.hydraPairID)
-        let modelName = model.providers.model(preview.model, for: preview.provider)?.chipName
+        let modelName = model.providers.model(preview.model, for: preview.provider)?.chipName(for: preview.provider)
             ?? preview.model.map { ModelPin(provider: preview.provider, modelID: $0).displayName }
             ?? preview.provider.displayName
         let chipTitle = previewPair.map { HydraPairSummary.title($0, registry: model.providers) } ?? modelName

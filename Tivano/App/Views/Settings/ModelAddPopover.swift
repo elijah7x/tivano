@@ -22,11 +22,13 @@ struct ModelAddPopover: View {
 
     private enum DisplayRow: Identifiable {
         case providerHeader(ProviderKind, isFirst: Bool)
+        case groupHeader(ProviderKind, name: String, index: Int)
         case model(ProviderKind, ModelOption, label: String)
 
         var id: String {
             switch self {
             case .providerHeader(let provider, _): "header/\(provider.rawValue)"
+            case .groupHeader(let provider, let name, let index): "group/\(provider.rawValue)/\(index)/\(name)"
             case .model(let provider, let option, _): "\(provider.rawValue)/\(option.id)"
             }
         }
@@ -42,21 +44,24 @@ struct ModelAddPopover: View {
         let availableProviders: [ProviderKind] = sortedAvailableProviders()
         let sections: [(provider: ProviderKind, models: [ModelOption])] = displaySections(availableProviders: availableProviders, searchQuery: searchQuery)
         let rows: [DisplayRow] = buildRows(from: sections)
-        let allPins: [ModelPin] = sections.flatMap { (section: (provider: ProviderKind, models: [ModelOption])) -> [ModelPin] in
-            section.models.map { (option: ModelOption) -> ModelPin in
-                ModelPin(provider: section.provider, modelID: option.id)
+        let allPins: [ModelPin] = rows.compactMap { row -> ModelPin? in
+            if case .model(let provider, let option, _) = row {
+                return ModelPin(provider: provider, modelID: option.id)
             }
+            return nil
         }
         let addablePins: [ModelPin] = isFull ? [] : allPins.filter { (pin: ModelPin) -> Bool in !pinned.contains(pin) }
         let rowHeight: CGFloat = TypeScale.shared.ui(32)
         let firstHeaderHeight: CGFloat = TypeScale.shared.ui(24)
         let headerHeight: CGFloat = TypeScale.shared.ui(30)
+        let groupHeaderHeight: CGFloat = TypeScale.shared.ui(22)
         let emptyHeight: CGFloat = TypeScale.shared.ui(56)
         let listHeight: CGFloat = estimatedListHeight(
             rows: rows,
             rowHeight: rowHeight,
             firstHeaderHeight: firstHeaderHeight,
             headerHeight: headerHeight,
+            groupHeaderHeight: groupHeaderHeight,
             emptyHeight: emptyHeight
         )
         let headerTitle: String = if let sectionName, !sectionName.isEmpty {
@@ -88,6 +93,7 @@ struct ModelAddPopover: View {
                     rowHeight: rowHeight,
                     firstHeaderHeight: firstHeaderHeight,
                     headerHeight: headerHeight,
+                    groupHeaderHeight: groupHeaderHeight,
                     listHeight: listHeight
                 )
             }
@@ -157,6 +163,7 @@ struct ModelAddPopover: View {
         rowHeight: CGFloat,
         firstHeaderHeight: CGFloat,
         headerHeight: CGFloat,
+        groupHeaderHeight: CGFloat,
         listHeight: CGFloat
     ) -> some View {
         ScrollViewReader { (proxy: ScrollViewProxy) in
@@ -170,7 +177,8 @@ struct ModelAddPopover: View {
                             isFull: isFull,
                             rowHeight: rowHeight,
                             firstHeaderHeight: firstHeaderHeight,
-                            headerHeight: headerHeight
+                            headerHeight: headerHeight,
+                            groupHeaderHeight: groupHeaderHeight
                         )
                     }
                 }
@@ -194,11 +202,14 @@ struct ModelAddPopover: View {
         isFull: Bool,
         rowHeight: CGFloat,
         firstHeaderHeight: CGFloat,
-        headerHeight: CGFloat
+        headerHeight: CGFloat,
+        groupHeaderHeight: CGFloat
     ) -> some View {
         switch row {
         case .providerHeader(let provider, let isFirst):
             providerHeader(provider, isFirst: isFirst, height: isFirst ? firstHeaderHeight : headerHeight)
+        case .groupHeader(_, let name, _):
+            groupHeader(name, height: groupHeaderHeight)
         case .model(let provider, let option, let label):
             let pin = ModelPin(provider: provider, modelID: option.id)
             let isAdded: Bool = pinned.contains(pin)
@@ -287,6 +298,19 @@ struct ModelAddPopover: View {
         .accessibilityAddTraits(.isHeader)
     }
 
+    private func groupHeader(_ name: String, height: CGFloat) -> some View {
+        Text(verbatim: name)
+            .font(.ui(.caption, weight: .semibold))
+            .foregroundStyle(Chrome.secondaryText)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 1)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func sortedAvailableProviders() -> [ProviderKind] {
         let available = Set(model.providers.availableProviders)
         return ProviderKind.alphabetical.filter { available.contains($0) }
@@ -316,8 +340,37 @@ struct ModelAddPopover: View {
         var rows: [DisplayRow] = []
         for (index, section) in sections.enumerated() {
             rows.append(.providerHeader(section.provider, isFirst: index == 0))
-            for option in section.models {
-                rows.append(.model(section.provider, option, label: option.label(among: section.models)))
+            if section.provider == .tivanoCode,
+               section.models.contains(where: { !($0.group?.trimmed.isEmpty ?? true) }) {
+                var rankByGroup: [String: Int] = [:]
+                for option in model.providers.models(for: .tivanoCode) {
+                    if let group = option.group?.trimmed.nilIfEmpty, rankByGroup[group] == nil {
+                        rankByGroup[group] = rankByGroup.count
+                    }
+                }
+                let ordered = section.models.enumerated()
+                    .sorted { lhs, rhs in
+                        let lRank = lhs.element.group?.trimmed.nilIfEmpty.flatMap { rankByGroup[$0] } ?? rankByGroup.count
+                        let rRank = rhs.element.group?.trimmed.nilIfEmpty.flatMap { rankByGroup[$0] } ?? rankByGroup.count
+                        return (lRank, lhs.offset) < (rRank, rhs.offset)
+                    }
+                    .map(\.element)
+                var currentGroup: String?
+                var groupIndex = 0
+                for option in ordered {
+                    let group = option.group?.trimmed.nilIfEmpty
+                    if let group, group != currentGroup {
+                        rows.append(.groupHeader(section.provider, name: group, index: groupIndex))
+                        currentGroup = group
+                        groupIndex += 1
+                    }
+                    let label = group != nil ? option.shortName : option.label(among: section.models)
+                    rows.append(.model(section.provider, option, label: label))
+                }
+            } else {
+                for option in section.models {
+                    rows.append(.model(section.provider, option, label: option.label(among: section.models)))
+                }
             }
         }
         return rows
@@ -328,12 +381,14 @@ struct ModelAddPopover: View {
         rowHeight: CGFloat,
         firstHeaderHeight: CGFloat,
         headerHeight: CGFloat,
+        groupHeaderHeight: CGFloat,
         emptyHeight: CGFloat
     ) -> CGFloat {
         guard !rows.isEmpty else { return emptyHeight }
         let itemsHeight = rows.reduce(CGFloat.zero) { sum, row in
             switch row {
             case .providerHeader(_, let isFirst): sum + (isFirst ? firstHeaderHeight : headerHeight)
+            case .groupHeader: sum + groupHeaderHeight
             case .model: sum + rowHeight
             }
         }
@@ -344,8 +399,11 @@ struct ModelAddPopover: View {
     private func currentAllPins() -> [ModelPin] {
         let searchQuery = query.trimmed.lowercased(with: .current)
         let sections = displaySections(availableProviders: sortedAvailableProviders(), searchQuery: searchQuery)
-        return sections.flatMap { section in
-            section.models.map { ModelPin(provider: section.provider, modelID: $0.id) }
+        return buildRows(from: sections).compactMap { row in
+            if case .model(let provider, let option, _) = row {
+                return ModelPin(provider: provider, modelID: option.id)
+            }
+            return nil
         }
     }
 

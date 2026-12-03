@@ -8,7 +8,7 @@ import tempfile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 FRAMER = ROOT / 'Tivano/Core/Support/SSEByteFramer.swift'
-PROVIDER = ROOT / 'Tivano/Services/Providers/OpenAICompatibleSession.swift'
+PROVIDER = ROOT / 'Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift'
 WIRE = ROOT / 'Tivano/Services/MCP/MCPWire.swift'
 PROXY = ROOT / 'Tivano/Services/MCP/MCPProxy.swift'
 

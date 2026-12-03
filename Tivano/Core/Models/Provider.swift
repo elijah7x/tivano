@@ -21,9 +21,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case claude
     case opencode
     case grok
-    case deepseek
-    case meta
-    case zai
+    case tivanoCode
     case devin
     case antigravity
     case copilot
@@ -35,15 +33,35 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case minimaxCode
     case zcode
 
-    /// A raw value read from storage. The retired `opencodeGo` means `opencode`, and the
-    /// retired `cursor` means `grok`: the Cursor CLI became part of Grok Build 2.x
-    /// (https://docs.grok.com/build/whats-new), so Cursor chats, pins and settings carry on there.
+    /// A raw value read from storage. The retired `opencodeGo` means `opencode`, the
+    /// retired `cursor` means `grok` (the Cursor CLI became part of Grok Build 2.x,
+    /// https://docs.grok.com/build/whats-new), and the retired `deepseek`, `meta`, and `zai`
+    /// API-key providers now live under `tivanoCode`.
     init?(storedValue raw: String) {
         self.init(rawValue: Self.retiredRawValues[raw] ?? raw)
     }
 
+    /// Default model ids for the retired API-key providers folded into `tivanoCode`.
+    static let retiredTivanoCodeDefaults: [String: String] = [
+        "deepseek": "deepseek-v4-pro",
+        "meta": "muse-spark-1.3",
+        "zai": "glm-5.3",
+    ]
+
     /// Stored raw values of providers merged into another one, and the provider each now is.
-    static let retiredRawValues = ["opencodeGo": "opencode", Self.retiredCursorRawValue: "grok"]
+    static let retiredRawValues = ["opencodeGo": "opencode", Self.retiredCursorRawValue: "grok", "deepseek": "tivanoCode", "meta": "tivanoCode", "zai": "tivanoCode"]
+
+    /// Rewrites a stored model id for a retired API-key provider into `<endpoint>/<model>`.
+    static func migratedTivanoCodeModel(_ model: String?, fromRawProvider raw: String?, fillDefault: Bool) -> String? {
+        guard let raw, let defaultModel = retiredTivanoCodeDefaults[raw] else { return model }
+        let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            return fillDefault ? "\(raw)/\(defaultModel)" : nil
+        }
+        let prefix = "\(raw)/"
+        if trimmed.hasPrefix(prefix) { return trimmed }
+        return "\(prefix)\(trimmed)"
+    }
 
     /// The Cursor CLI's stored raw value. A chat stored under it has a Cursor session and
     /// model ids Grok Build cannot open (see `ChatThread.cursorChatHandoffPending`).
@@ -69,9 +87,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: "Claude Code"
         case .opencode: "OpenCode"
         case .grok: "Grok Build"
-        case .deepseek: "DeepSeek"
-        case .meta: "Meta"
-        case .zai: "Z.ai"
+        case .tivanoCode: "Tivano Code"
         case .devin: "Devin"
         case .antigravity: "Antigravity"
         case .copilot: "Copilot"
@@ -92,9 +108,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: "Claude Code CLI"
         case .opencode: "OpenCode CLI"
         case .grok: "Grok Build CLI"
-        case .deepseek: "Tivano Code"
-        case .meta: "Tivano Code"
-        case .zai: "Tivano Code"
+        case .tivanoCode: "Tivano Code"
         case .devin: "Devin CLI"
         case .antigravity: "Antigravity CLI"
         case .copilot: "Copilot CLI"
@@ -111,7 +125,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Grouped by where the tool loop runs: an agent CLI the user installs, or Tivano Code.
     var group: ProviderGroup {
         switch self {
-        case .deepseek, .meta, .zai: .tivanoCode
+        case .tivanoCode: .tivanoCode
         case .codex, .claude, .opencode, .grok, .devin, .antigravity, .copilot, .commandcode, .pi, .kimi, .omp, .dsh, .minimaxCode, .zcode: .agentCLI
         }
     }
@@ -123,9 +137,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: "Claude plan or API key"
         case .opencode: "Set up in OpenCode"
         case .grok: "Grok, Cursor or X plan, or API key"
-        case .deepseek: "API key"
-        case .meta: "API key"
-        case .zai: "GLM Coding Plan"
+        case .tivanoCode: "API keys"
         case .devin: "Devin account"
         case .antigravity: "Google account or API key"
         case .copilot: "Copilot plan or API key"
@@ -148,9 +160,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: "claude"
         case .opencode: "opencode"
         case .grok: "grok"
-        case .deepseek: ""
-        case .meta: ""
-        case .zai: ""
+        case .tivanoCode: ""
         case .devin: "devin"
         case .antigravity: "agy"
         case .copilot: "copilot"
@@ -167,7 +177,6 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var iconName: String {
         switch self {
         case .dsh: "provider-deepseek"
-        case .zai: "provider-zcode"
         default: "provider-\(rawValue)"
         }
     }
@@ -178,9 +187,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: "claude auth login"
         case .opencode: "opencode auth login"
         case .grok: "grok login"
-        case .deepseek: "DEEPSEEK_API_KEY=sk-..."
-        case .meta: "MODEL_API_KEY=..."
-        case .zai: "ZAI_API_KEY=..."
+        case .tivanoCode: ""
         case .devin: "devin auth login"
         case .antigravity: "agy"
         case .copilot: "copilot login"
@@ -200,9 +207,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: URL(string: "https://claude.com/product/claude-code")!
         case .opencode: URL(string: "https://opencode.ai")!
         case .grok: URL(string: "https://docs.grok.com/build/whats-new")!
-        case .deepseek: URL(string: "https://platform.deepseek.com/api_keys")!
-        case .meta: URL(string: "https://dev.meta.ai/")!
-        case .zai: ZaiRegion.current.keyPageURL
+        case .tivanoCode: URL(string: "https://openrouter.ai/keys")!
         case .devin: URL(string: "https://cli.devin.ai")!
         case .antigravity: URL(string: "https://antigravity.google/docs/cli/overview")!
         case .copilot: URL(string: "https://github.com/github/copilot-cli")!
@@ -219,33 +224,23 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// API-key providers talk to their cloud API directly instead of a local CLI.
     var restoresFromTextTranscript: Bool { isAPIKeyBased }
 
-    var isAPIKeyBased: Bool { self == .deepseek || self == .meta || self == .zai }
+    var isAPIKeyBased: Bool { self == .tivanoCode }
 
     /// Driven over the Agent Client Protocol by `ACPSession` with the catalog its sessions
     /// report. Antigravity also runs on `ACPSession` but keeps the `agy models` catalog.
     var usesACP: Bool { self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode }
 
-    /// Providers with an API key field in Settings: the API-key providers, which need one,
-    /// and Command Code, whose CLI takes a Studio key through `COMMAND_CODE_API_KEY` as an
-    /// alternative to `cmd login`.
-    var acceptsAPIKey: Bool { isAPIKeyBased || self == .commandcode }
+    /// Providers with a single API key field in Settings: Command Code, whose CLI takes
+    /// a Studio key through `COMMAND_CODE_API_KEY` as an alternative to `cmd login`.
+    /// Tivano Code manages per-endpoint keys in its own BYOK configuration.
+    var acceptsAPIKey: Bool { self == .commandcode }
 
-    /// Host shown in Settings for API-key providers, e.g. "api.meta.ai/v1".
-    var apiHost: String? {
-        switch self {
-        case .deepseek: "api.deepseek.com"
-        case .meta: "api.meta.ai/v1"
-        case .zai: ZaiRegion.current.apiHost
-        default: nil
-        }
-    }
+    /// Host shown in Settings for API-key providers, when a single host applies.
+    var apiHost: String? { nil }
 
     /// Where the dashboard key lives, for the Settings detail line.
     var apiKeySource: String? {
         switch self {
-        case .deepseek: "platform.deepseek.com"
-        case .meta: "dev.meta.ai"
-        case .zai: ZaiRegion.current.apiKeySource
         case .commandcode: "commandcode.ai/studio"
         default: nil
         }
@@ -254,9 +249,6 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Env var fallback read when no key is stored in Settings.
     var apiKeyEnvVar: String? {
         switch self {
-        case .deepseek: "DEEPSEEK_API_KEY"
-        case .meta: "MODEL_API_KEY"
-        case .zai: "ZAI_API_KEY"
         case .commandcode: "COMMAND_CODE_API_KEY"
         default: nil
         }
@@ -270,7 +262,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// goes to the tool, which knows what to do with it.
     var supportsCompact: Bool {
         switch self {
-        case .codex, .claude, .copilot, .deepseek, .meta, .zai, .pi, .omp: true
+        case .codex, .claude, .copilot, .tivanoCode, .pi, .omp: true
         default: false
         }
     }
@@ -382,6 +374,10 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
     /// name stays the model's own; lists set the routes apart under headings, and plain
     /// menus and the pinned list through `label(among:)`.
     var group: String?
+    var contextWindow: Int?
+    var maxOutputTokens: Int?
+    var supportsVision: Bool?
+    var isCustom: Bool
 
     init(
         id: String,
@@ -392,7 +388,11 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         isDefault: Bool = false,
         fastTier: String? = nil,
         variants: [ModelVariant] = [],
-        group: String? = nil
+        group: String? = nil,
+        contextWindow: Int? = nil,
+        maxOutputTokens: Int? = nil,
+        supportsVision: Bool? = nil,
+        isCustom: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -403,6 +403,10 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         self.fastTier = fastTier
         self.variants = variants
         self.group = group
+        self.contextWindow = contextWindow
+        self.maxOutputTokens = maxOutputTokens
+        self.supportsVision = supportsVision
+        self.isCustom = isCustom
     }
 
     init(from decoder: Decoder) throws {
@@ -416,6 +420,10 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         fastTier = try container.decodeIfPresent(String.self, forKey: .fastTier)
         variants = try container.decodeIfPresent([ModelVariant].self, forKey: .variants) ?? []
         group = try container.decodeIfPresent(String.self, forKey: .group)
+        contextWindow = try container.decodeIfPresent(Int.self, forKey: .contextWindow)
+        maxOutputTokens = try container.decodeIfPresent(Int.self, forKey: .maxOutputTokens)
+        supportsVision = try container.decodeIfPresent(Bool.self, forKey: .supportsVision)
+        isCustom = try container.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
     }
 
     var supportsFast: Bool { fastTier != nil }
@@ -453,6 +461,10 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
     /// The name as the picker shows it, such as "5.6 Terra" for "GPT-5.6-Terra".
     var shortName: String {
         var trimmed = name
+        if name == id, let slash = trimmed.firstIndex(of: "/") {
+            let tail = trimmed[trimmed.index(after: slash)...]
+            if !tail.isEmpty { trimmed = String(tail) }
+        }
         if trimmed.lowercased().hasPrefix("gpt-") { trimmed = String(trimmed.dropFirst(4)) }
         return trimmed.replacingOccurrences(of: "-", with: " ")
     }
@@ -477,10 +489,28 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         return cleaned.isEmpty ? shortName : cleaned
     }
 
+    /// The composer chip label for `provider`. For `.tivanoCode`, where one icon serves
+    /// every BYOK endpoint, vendor prefixes (`claude`, `gpt`, `gemini`, `deepseek`, `glm`,
+    /// `meta`, `muse`) stay intact while parentheticals and separators are trimmed.
+    func chipName(for provider: ProviderKind) -> String {
+        guard provider.rawValue == "tivanoCode" else { return chipName }
+        var text = name
+        if name == id, let slash = text.firstIndex(of: "/") {
+            let tail = text[text.index(after: slash)...]
+            if !tail.isEmpty { text = String(tail) }
+        }
+        for separator in [" (", " · ", " — ", " – ", " - ", ": "] {
+            if let range = text.range(of: separator) { text = String(text[..<range.lowerBound]) }
+        }
+        text = text.replacingOccurrences(of: "-", with: " ")
+        let cleaned = text.trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? shortName : cleaned
+    }
+
     /// Where an effort sits on the scale, low to high; nil for a level the scale does not know.
     static func effortRank(_ effort: String) -> Int? {
         [
-            "none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4,
+            "off": -1, "none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4,
             "xhigh": 5, "extra-high": 5, "extra_high": 5, "extra high": 5, "max": 6, "ultra": 6,
         ][effort.lowercased()]
     }
@@ -502,7 +532,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
 
     static func effortTitle(_ effort: String) -> String {
         switch effort {
-        case "xhigh", "extra-high": "Extra High"
+        case "xhigh", "extra-high", "extra_high": "Extra High"
         case "": "Default"
         default: effort.prefix(1).uppercased() + effort.dropFirst()
         }

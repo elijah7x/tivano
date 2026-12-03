@@ -97,8 +97,8 @@ enum WebsiteCaptures {
             ModelPin(provider: .claude, modelID: "opus"),
             ModelPin(provider: .claude, modelID: "sonnet"),
             ModelPin(provider: .antigravity, modelID: "gemini-3.8-flash"),
-            ModelPin(provider: .deepseek, modelID: "deepseek-v4-pro"),
-            ModelPin(provider: .meta, modelID: "muse-spark-1.3"),
+            ModelPin(provider: .tivanoCode, modelID: "deepseek/deepseek-v4-pro"),
+            ModelPin(provider: .tivanoCode, modelID: "meta/muse-spark-1.3"),
         ]
         if let data = try? JSONEncoder().encode(pins) { defaults.set(data, forKey: "modelList") }
         defaults.synchronize()

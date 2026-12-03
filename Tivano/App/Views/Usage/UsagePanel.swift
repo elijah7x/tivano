@@ -9,23 +9,39 @@ struct UsagePanel: View {
     @Environment(AppModel.self) private var model
     let usage: ContextUsage?
     let provider: ProviderKind
+    let modelID: String?
     /// The pair's heads provider, when it differs from the lead's. Nil keeps the panel
     /// to the chat's own provider, exactly as before.
     let headsProvider: ProviderKind?
     let threadID: UUID?
-    init(usage: ContextUsage?, provider: ProviderKind, headsProvider: ProviderKind? = nil, threadID: UUID? = nil) {
+    init(usage: ContextUsage?, provider: ProviderKind, modelID: String? = nil, headsProvider: ProviderKind? = nil, threadID: UUID? = nil) {
         self.usage = usage
         self.provider = provider
+        self.modelID = modelID
         self.headsProvider = headsProvider
         self.threadID = threadID
+    }
+
+    private var activeModel: String? {
+        modelID ?? threadID.flatMap { model.thread($0)?.model }
+    }
+
+    private var activeHeadsModel: String? {
+        guard let threadID, let thread = model.thread(threadID) else { return nil }
+        if let pair = model.hydraPair(for: thread) {
+            return pair.workerModel
+        }
+        return model.hydraHeads(of: threadID).first?.model
     }
 
     var body: some View {
         let registry: ProviderRegistry = model.providers
         // A second provider only when the pair's heads go out on one of their own.
         let heads: ProviderKind? = (headsProvider != nil && headsProvider != provider) ? headsProvider : nil
-        let showsLimits: Bool = PlanLimitsReader.exposesLimits(provider)
-        let showsCredits: Bool = CreditsReader.exposesCredits(provider)
+        let leadModel = activeModel
+        let headsModel = activeHeadsModel
+        let showsLimits: Bool = PlanLimitsReader.exposesLimits(provider, model: leadModel)
+        let showsCredits: Bool = CreditsReader.exposesCredits(provider, model: leadModel)
         let showsContext: Bool = usage?.fraction != nil && usage?.windowTokens != nil
         VStack(alignment: .leading, spacing: 0) {
             if let usage, let fraction = usage.fraction, let window = usage.windowTokens {
@@ -33,17 +49,17 @@ struct UsagePanel: View {
             }
 
             if let heads {
-                providerSection(provider, role: "Lead", needsDivider: showsContext)
+                providerSection(provider, modelID: leadModel, role: "Lead", needsDivider: showsContext)
                 // No leading divider when neither the context nor the lead showed anything.
-                providerSection(heads, role: "Sub-agents", needsDivider: showsContext || showsLimits || showsCredits)
+                providerSection(heads, modelID: headsModel, role: "Sub-agents", needsDivider: showsContext || showsLimits || showsCredits)
             } else {
-                singleProviderSection(showsContext: showsContext, showsLimits: showsLimits, showsCredits: showsCredits)
+                singleProviderSection(modelID: leadModel, showsContext: showsContext, showsLimits: showsLimits, showsCredits: showsCredits)
             }
         }
         .padding(16)
         .frame(width: 360)
         .onAppear {
-            refreshUsage(registry: registry, heads: heads)
+            refreshUsage(registry: registry, heads: heads, leadModel: leadModel, headsModel: headsModel)
         }
     }
 
@@ -67,28 +83,36 @@ struct UsagePanel: View {
     }
 
     @ViewBuilder
-    private func singleProviderSection(showsContext: Bool, showsLimits: Bool, showsCredits: Bool) -> some View {
+    private func singleProviderSection(modelID: String?, showsContext: Bool, showsLimits: Bool, showsCredits: Bool) -> some View {
         if showsLimits {
             if showsContext {
                 Divider().padding(.vertical, 14)
             }
-            PlanLimitsView(provider: provider, isChat: true, claudeAccountID: claudeAccountID)
+            PlanLimitsView(provider: provider, modelID: modelID, isChat: true, claudeAccountID: claudeAccountID)
         }
 
         if showsCredits {
-            if showsContext {
+            if showsContext || showsLimits {
                 Divider().padding(.vertical, 14)
             }
-            CreditsView(provider: provider)
+            CreditsView(provider: provider, modelID: modelID)
         }
     }
 
-    private func refreshUsage(registry: ProviderRegistry, heads: ProviderKind?) {
-        if provider != .claude { registry.refreshPlanLimits(provider) }
-        registry.refreshCredits(provider)
+    private func refreshUsage(registry: ProviderRegistry, heads: ProviderKind?, leadModel: String?, headsModel: String?) {
+        if provider != .claude, PlanLimitsReader.exposesLimits(provider, model: leadModel) {
+            registry.refreshPlanLimits(provider)
+        }
+        if CreditsReader.exposesCredits(provider, model: leadModel) {
+            registry.refreshCredits(provider)
+        }
         if let heads {
-            if heads != .claude { registry.refreshPlanLimits(heads) }
-            registry.refreshCredits(heads)
+            if heads != .claude, PlanLimitsReader.exposesLimits(heads, model: headsModel) {
+                registry.refreshPlanLimits(heads)
+            }
+            if CreditsReader.exposesCredits(heads, model: headsModel) {
+                registry.refreshCredits(heads)
+            }
         }
     }
 
@@ -111,9 +135,9 @@ struct UsagePanel: View {
     /// One provider's limits and credits under a small Lead/Heads header. A provider
     /// that reports neither gets no section at all.
     @ViewBuilder
-    private func providerSection(_ p: ProviderKind, role: String, needsDivider: Bool) -> some View {
-        let showsLimits = PlanLimitsReader.exposesLimits(p)
-        let showsCredits = CreditsReader.exposesCredits(p)
+    private func providerSection(_ p: ProviderKind, modelID providerModel: String?, role: String, needsDivider: Bool) -> some View {
+        let showsLimits = PlanLimitsReader.exposesLimits(p, model: providerModel)
+        let showsCredits = CreditsReader.exposesCredits(p, model: providerModel)
         if showsLimits || showsCredits {
             if needsDivider {
                 Divider().padding(.vertical, 14)
@@ -128,17 +152,17 @@ struct UsagePanel: View {
             if showsLimits {
                 if p == .claude, p != provider, !claudeHeadsAccountIDs.isEmpty {
                     ForEach(claudeHeadsAccountIDs, id: \.self) { accountID in
-                        PlanLimitsView(provider: p, isChat: true, claudeAccountID: accountID)
+                        PlanLimitsView(provider: p, modelID: providerModel, isChat: true, claudeAccountID: accountID)
                     }
                 } else {
-                    PlanLimitsView(provider: p, isChat: true, claudeAccountID: p == provider ? claudeAccountID : nil)
+                    PlanLimitsView(provider: p, modelID: providerModel, isChat: true, claudeAccountID: p == provider ? claudeAccountID : nil)
                 }
             }
             if showsLimits && showsCredits {
                 Divider().padding(.vertical, 14)
             }
             if showsCredits {
-                CreditsView(provider: p)
+                CreditsView(provider: p, modelID: providerModel)
             }
         }
     }

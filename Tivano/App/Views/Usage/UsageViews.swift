@@ -7,11 +7,22 @@ import SwiftUI
 struct PlanLimitsView: View {
     @Environment(AppModel.self) private var model
     let provider: ProviderKind
+    var modelID: String? = nil
     var isChat = false
     var claudeAccountID: UUID? = nil
     @State private var loginError: String?
 
+    private var sourceDisplayName: String {
+        provider == .tivanoCode ? "Z.ai" : provider.displayName
+    }
+
     var body: some View {
+        if !isChat || PlanLimitsReader.exposesLimits(provider, model: modelID) {
+            limitsContent
+        }
+    }
+
+    private var limitsContent: some View {
         let registry = model.providers
         let scoped = provider == .claude && isChat
         let account = claudeAccountID.flatMap { registry.accounts.account(id: $0) }
@@ -19,7 +30,7 @@ struct PlanLimitsView: View {
         let state = claudeAccountID.flatMap { registry.accounts.states[$0] }
         let limits = scoped ? (eligible ? state?.limits : nil) : registry.planLimits[provider]
         let isLoading = scoped ? (eligible && state?.isChecking == true) : registry.loadingLimits.contains(provider)
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             if scoped {
                 ChromeRow(title: account.map { registry.accounts.title(of: $0) } ?? Chrome.localized("No Claude account bound"),
                           detail: account.map { Chrome.localized($0.requiresClaudeCleanup
@@ -98,7 +109,7 @@ struct PlanLimitsView: View {
                     .padding(.top, 14)
                 }
             } else if !isLoading && (!scoped || eligible) {
-                Text(verbatim: String(format: Chrome.localized("%@ did not report plan limits."), provider.displayName))
+                Text(verbatim: String(format: Chrome.localized("%@ did not report plan limits."), sourceDisplayName))
                     .font(.ui(.callout))
                     .foregroundStyle(Chrome.secondaryText)
                     .padding(.top, 8)
@@ -126,12 +137,23 @@ struct PlanLimitsView: View {
 struct CreditsView: View {
     @Environment(AppModel.self) private var model
     let provider: ProviderKind
+    var modelID: String? = nil
+
+    private var sourceDisplayName: String {
+        provider == .tivanoCode ? "DeepSeek" : provider.displayName
+    }
 
     var body: some View {
+        if modelID == nil || CreditsReader.exposesCredits(provider, model: modelID) {
+            creditsContent
+        }
+    }
+
+    private var creditsContent: some View {
         let registry = model.providers
         let credits = registry.credits[provider]
         let isLoading = registry.loadingCredits.contains(provider)
-        HStack(alignment: .center, spacing: 16) {
+        return HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Remaining credits")
                     .font(.ui(.body))
@@ -168,10 +190,10 @@ struct CreditsView: View {
     /// consequence once there is none, and what happened when nothing came back.
     private func note(for credits: ProviderCredits?, isLoading: Bool) -> String? {
         guard let credits else {
-            return isLoading ? nil : String(format: Chrome.localized("%@ did not report a balance."), provider.displayName)
+            return isLoading ? nil : String(format: Chrome.localized("%@ did not report a balance."), sourceDisplayName)
         }
         if credits.isDepleted {
-            return String(format: Chrome.localized("%@ declines turns until the balance is topped up."), provider.displayName)
+            return String(format: Chrome.localized("%@ declines turns until the balance is topped up."), sourceDisplayName)
         }
         return credits.breakdownText
     }

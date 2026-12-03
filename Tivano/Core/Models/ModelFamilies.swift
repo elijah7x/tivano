@@ -31,8 +31,9 @@ enum ModelFamilies {
                 continue
             }
             let parsed = parse(option.name)
-            if groups[parsed.base] == nil { order.append(parsed.base) }
-            groups[parsed.base, default: []].append((option, parsed.effort, parsed.isFast))
+            let key = (option.group?.isEmpty == false ? option.group! + "\u{1}" : "") + parsed.base
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append((option, parsed.effort, parsed.isFast))
         }
         var result: [ModelOption] = []
         for key in order {
@@ -42,7 +43,8 @@ enum ModelFamilies {
                 result.append(contentsOf: members.map(\.option))
                 continue
             }
-            result.append(family(named: key, members))
+            let baseName = key.split(separator: "\u{1}", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init) ?? key
+            result.append(family(named: baseName, members))
         }
         // A family takes the stem its variants share as its id; should that be another
         // row's id, it takes its first variant's instead, which is unique by construction.
@@ -81,7 +83,12 @@ enum ModelFamilies {
             defaultEffort: defaultEffort,
             isDefault: members.contains { $0.option.isDefault },
             fastTier: variants.contains(where: \.isFast) ? "fast" : nil,
-            variants: variants
+            variants: variants,
+            group: lead.option.group,
+            contextWindow: lead.option.contextWindow,
+            maxOutputTokens: lead.option.maxOutputTokens,
+            supportsVision: lead.option.supportsVision,
+            isCustom: members.contains { $0.option.isCustom }
         )
     }
 
@@ -186,7 +193,13 @@ enum ModelFamilies {
         var order: [String] = []
         var groups: [String: [Entry]] = [:]
         for (offset, option) in list.enumerated() {
-            let key = lineageKey(option.name)
+            let baseKey = lineageKey(option.name)
+            let key: String
+            if let group = option.group, !group.isEmpty {
+                key = group + "\u{0}" + baseKey
+            } else {
+                key = baseKey
+            }
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append(Entry(offset: offset, option: option, isTrial: isTrial(option.name), version: version(option.name)))
         }

@@ -55,12 +55,14 @@ struct TokenSpend: Codable, Hashable, Sendable {
     /// these fields still reads as the observation it was.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawProvider = try? container.decodeIfPresent(String.self, forKey: .provider)
         provider = try container.decode(ProviderKind.self, forKey: .provider)
         totalTokens = container.value(.totalTokens, default: 0)
         inputTokens = container.value(.inputTokens, default: nil)
         outputTokens = container.value(.outputTokens, default: nil)
         cachedInputTokens = container.value(.cachedInputTokens, default: nil)
-        model = container.value(.model, default: nil)
+        let decodedModel: String? = container.value(.model, default: nil)
+        model = RetiredTivanoCodeMigration.migratedModel(decodedModel, fromRawProvider: rawProvider, fillDefault: false)
         agentID = container.value(.agentID, default: nil)
     }
 }

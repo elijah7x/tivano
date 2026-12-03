@@ -830,7 +830,7 @@ private struct ComposerControls: View {
             // A floating panel's box (compact chip) leaves the ring out: a head's context
             // is not what the panel is for, and the row is short of room as it is.
             if !compact {
-                ContextMeter(runtime: runtime, provider: thread.provider, headsProvider: headsProvider)
+                ContextMeter(runtime: runtime, provider: thread.provider, modelID: thread.model, headsProvider: headsProvider)
             }
             VoiceComposerButton(thread: thread)
             SendButton(runtime: runtime, send: onSend)
@@ -934,6 +934,7 @@ private struct ContextMeter: View {
     @Environment(AppModel.self) private var model
     let runtime: ThreadRuntime
     let provider: ProviderKind
+    let modelID: String?
     let headsProvider: ProviderKind?
 
     @State private var isPresented = false
@@ -941,10 +942,12 @@ private struct ContextMeter: View {
     var body: some View {
         let usage = runtime.usage
         let fraction = usage?.fraction
+        let activeModel = modelID ?? runtime.thread?.model
         // A key with credit behind it has something to show from the first turn, before any
         // usage has been reported, so the ring is not waiting on a context window to exist.
-        let hasCredits = CreditsReader.exposesCredits(provider) && model.settings.hasAPIKey(for: provider)
-        if fraction != nil || PlanLimitsReader.exposesLimits(provider) || hasCredits {
+        let hasCredits = CreditsReader.exposesCredits(provider, model: activeModel) && hasCreditsKey(for: provider)
+        let exposesLimits = PlanLimitsReader.exposesLimits(provider, model: activeModel)
+        if fraction != nil || exposesLimits || hasCredits {
             Button {
                 isPresented.toggle()
             } label: {
@@ -978,11 +981,19 @@ private struct ContextMeter: View {
                     }
                     .padding(.top, 10)
                     .padding(.horizontal, 16)
-                    UsagePanel(usage: usage, provider: provider, headsProvider: headsProvider, threadID: runtime.thread?.id)
+                    UsagePanel(usage: usage, provider: provider, modelID: activeModel, headsProvider: headsProvider, threadID: runtime.thread?.id)
                 }
                 .presentedChrome()
             }
         }
+    }
+
+    private func hasCreditsKey(for provider: ProviderKind) -> Bool {
+        if provider == .tivanoCode,
+           let deepseek = model.settings.byokEndpoints.first(where: { $0.presetKind == .deepseek }) {
+            return !model.settings.byokAPIKey(for: deepseek).trimmed.isEmpty
+        }
+        return model.settings.hasAPIKey(for: provider)
     }
 
     private func helpText(fraction: Double?, hasCredits: Bool) -> String {

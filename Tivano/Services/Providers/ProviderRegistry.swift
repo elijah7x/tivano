@@ -14,8 +14,10 @@ struct ProviderStatus: Equatable, Sendable {
     var authMessage: String?
     var isChecking = false
     var catalogError: String?
-    /// Native API providers (DeepSeek, Meta, Z.ai) have no CLI; they are installed once an API key exists.
+    /// Tivano Code has no CLI; it is installed once at least one enabled BYOK endpoint is usable.
     var apiKeyConfigured = false
+    /// True when every usable BYOK endpoint failed credential validation.
+    var keyRejected = false
 
     var isInstalled: Bool { executable != nil || apiKeyConfigured }
 
@@ -193,15 +195,11 @@ final class ProviderRegistry {
         return list.isEmpty || list.allSatisfy { earlierSeedIDs.contains($0.id) }
     }
 
-    // Seeds come from the same tables the live fetch uses, so the two can never disagree.
-    static let deepseekSeed = ["deepseek-v4-pro", "deepseek-flash"].compactMap(DeepSeekAPI.option(for:))
+    // Seeds come from the same tables as the live parsers so names, details and efforts never drift.
     static let dshSeed = ["deepseek-flash", "deepseek-v4-pro"].map { model in
         let id = "[\"deepseek-account\",\"\(model)\"]"
         return ModelOption(id: id, name: DshCLI.displayName(forModelID: id), efforts: ["off", "low", "high", "max"], defaultEffort: "high", isDefault: model == "deepseek-flash")
     }
-    static let metaSeed = ["muse-spark-1.3", "muse-spark-1.3-contributor", "muse-spark-1.2", "muse-spark-1.2-contributor", "muse-spark-1.1"]
-        .compactMap(MetaAPI.option(for:))
-    static let zaiSeed = ZaiAPI.markDefault(["glm-5.3", "glm-5.3-flash"].compactMap(ZaiAPI.option(for:)))
 
     /// From `agy models`: base models with their supported effort levels.
     /// Effort is adjusted via the effort slider, not separate duplicate rows.
@@ -255,7 +253,7 @@ final class ProviderRegistry {
                     return option
                 }
                 // A list cached before variants were merged is merged on the way in.
-                var restored = provider.namesModelVariants ? ModelFamilies.collapsed(ordered) : ordered
+                var restored = (provider.namesModelVariants || provider == .tivanoCode) ? ModelFamilies.collapsed(ordered) : ordered
                 // A Pi list cached before account routes were merged keeps one row per route.
                 if provider == .pi { restored = ModelFamilies.mergedRoutes(restored) }
                 initialCatalogs[provider] = restored
@@ -269,13 +267,19 @@ final class ProviderRegistry {
             }
         }
         if Self.isStaleClaudeSeed(initialCatalogs[.claude] ?? []) { initialCatalogs[.claude] = Self.claudeSeed }
-        if initialCatalogs[.deepseek]?.isEmpty ?? true { initialCatalogs[.deepseek] = Self.deepseekSeed }
+        if initialCatalogs[.tivanoCode]?.isEmpty ?? true {
+            let endpoints = settings.byokEndpoints
+            let configured = BYOKCatalog.buildCatalog(endpoints: endpoints, keyResolver: { settings.byokAPIKey(for: $0) })
+            if !configured.isEmpty {
+                initialCatalogs[.tivanoCode] = ModelFamilies.collapsed(configured)
+            } else {
+                initialCatalogs[.tivanoCode] = ModelFamilies.collapsed(Self.tivanoCodeStaticCatalog(endpoints: endpoints))
+            }
+        }
         if initialCatalogs[.dsh]?.isEmpty ?? true {
             initialCatalogs[.dsh] = Self.dshSeed
             catalogFetchedAt[.dsh] = nil
         }
-        if initialCatalogs[.meta]?.isEmpty ?? true { initialCatalogs[.meta] = Self.metaSeed }
-        if initialCatalogs[.zai]?.isEmpty ?? true { initialCatalogs[.zai] = Self.zaiSeed }
         if initialCatalogs[.antigravity]?.isEmpty ?? true || initialCatalogs[.antigravity]?.contains(where: { row in AntigravitySession.efforts.contains { row.id.hasSuffix("-\($0)") } }) == true {
             initialCatalogs[.antigravity] = Self.antigravitySeed
         }
@@ -284,9 +288,37 @@ final class ProviderRegistry {
         if initialCatalogs[.pi]?.isEmpty ?? true { initialCatalogs[.pi] = Self.piSeed }
         if initialCatalogs[.omp]?.isEmpty ?? true { initialCatalogs[.omp] = Self.ompSeed }
         if catalogs != initialCatalogs { catalogs = initialCatalogs }
-        for provider in ProviderKind.allCases where provider.namesModelVariants || provider == .dsh {
+        for provider in ProviderKind.allCases where provider.namesModelVariants || provider == .dsh || provider == .tivanoCode {
             if let list = catalogs[provider] { settings.adoptModelFamilies(list, for: provider) }
         }
+    }
+
+    private static func tivanoCodeStaticCatalog(endpoints: [BYOKEndpoint]) -> [ModelOption] {
+        let source = endpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : endpoints
+        let seeded = BYOKCatalog.buildCatalog(endpoints: source, keyResolver: { _ in "seed" })
+        if !seeded.isEmpty { return seeded }
+        return BYOKCatalog.buildCatalog(endpoints: BYOKCatalog.defaultEndpoints(), keyResolver: { _ in "seed" })
+    }
+
+    private func enabledPresetAPIKey(for preset: BuiltInPresetKind, fallbackID: String) -> String {
+        guard let endpoint = settings.byokEndpoints.first(where: {
+            $0.isEnabled && ($0.presetKind == preset || $0.id == fallbackID)
+        }) else {
+            return ""
+        }
+        return settings.byokAPIKey(for: endpoint).trimmed
+    }
+
+    private func deepSeekAPIKeyForDsh() -> String {
+        let direct = settings.apiKey(for: .dsh).trimmed
+        if !direct.isEmpty { return direct }
+        return enabledPresetAPIKey(for: .deepseek, fallbackID: "deepseek")
+    }
+
+    private func zaiAPIKeyForZCode() -> String {
+        let direct = settings.apiKey(for: .zcode).trimmed
+        if !direct.isEmpty { return direct }
+        return enabledPresetAPIKey(for: .zai, fallbackID: "zai")
     }
 
     /// Starts watching DeepSeek key changes after the Keychain has been loaded off the
@@ -298,7 +330,7 @@ final class ProviderRegistry {
 
     private func observeDeepSeekKey() {
         let fingerprint = withObservationTracking {
-            settings.apiKey(for: .deepseek).hashValue
+            deepSeekAPIKeyForDsh().hashValue
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeDeepSeekKey() }
         }
@@ -313,9 +345,9 @@ final class ProviderRegistry {
             guard !Task.isCancelled else { return }
             await self.loadCatalog(.dsh, force: true)
             guard !Task.isCancelled else { return }
-            await self.refresh(.deepseek)
+            await self.refresh(.tivanoCode)
             guard !Task.isCancelled else { return }
-            await self.loadCatalog(.deepseek, force: true)
+            await self.loadCatalog(.tivanoCode, force: true)
         }
     }
 
@@ -485,7 +517,7 @@ final class ProviderRegistry {
             if !key.isEmpty { environment["COMMAND_CODE_API_KEY"] = key }
         }
         if provider == .dsh {
-            DshCLI.applyBaseEnvironment(&environment, apiKey: settings.apiKey(for: .deepseek))
+            DshCLI.applyBaseEnvironment(&environment, apiKey: deepSeekAPIKeyForDsh())
         }
         // OpenCode takes its MCP servers as config content in the environment,
         // so the connected servers reach it without a line written into its config files.
@@ -553,7 +585,7 @@ final class ProviderRegistry {
         defer { isRefreshing = false }
         await LoginEnvironment.load(force: true)
         await refreshAll()
-        // Credits were already re-read when the key proved itself in `refreshAPIProvider`.
+        // Credits were already re-read when the key proved itself in `refreshTivanoCode`.
         if settings.showsProviderUsage {
             for provider in ProviderKind.allCases where status(provider).auth != .signedOut {
                 refreshPlanLimits(provider, force: true)
@@ -613,8 +645,8 @@ final class ProviderRegistry {
         var status = statuses[provider] ?? ProviderStatus()
         status.isChecking = true
         setStatus(status, for: provider)
-        if provider.isAPIKeyBased {
-            await refreshAPIProvider(provider)
+        if provider == .tivanoCode {
+            await refreshTivanoCode()
             return
         }
         await LoginEnvironment.load()
@@ -641,7 +673,7 @@ final class ProviderRegistry {
             return
         }
         if provider == .zcode {
-            let auth: ProviderStatus.Auth = settings.apiKey(for: .zai).isEmpty
+            let auth: ProviderStatus.Auth = zaiAPIKeyForZCode().isEmpty
                 ? .signedOut : .signedIn(AppText.localized("GLM Coding Plan key"))
             let authMessage = auth == .signedOut
                 ? AppText.localized("ZCode signs in with your GLM Coding Plan key. Add it in Settings › Provider management › Z.ai.") : nil
@@ -680,55 +712,78 @@ final class ProviderRegistry {
         setStatus(ProviderStatus(executable: executable, version: version, auth: auth, authMessage: authMessage, catalogError: statuses[provider]?.catalogError), for: provider)
     }
 
-    /// API-key providers have no binary: presence (and validity) of the key is the install state.
-    private func refreshAPIProvider(_ provider: ProviderKind) async {
-        if provider == .zai { await refresh(.zcode) }
-        let apiKey = settings.apiKey(for: provider)
-        guard !apiKey.isEmpty else {
-            setStatus(ProviderStatus(auth: .signedOut), for: provider)
+    /// Tivano Code has no binary: usable BYOK endpoints (key configured or auth == .none) are the install state.
+    private func refreshTivanoCode() async {
+        let endpoints = settings.byokEndpoints
+        let resolvedKeys = Dictionary(endpoints.map { ($0.id, settings.byokAPIKey(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        let keyResolver: @Sendable (BYOKEndpoint) -> String = { resolvedKeys[$0.id] ?? "" }
+        let usable = endpoints.filter { BYOKCatalog.isUsable($0, keyResolver: keyResolver) }
+        if usable.isEmpty {
+            setStatus(ProviderStatus(auth: .signedOut, apiKeyConfigured: false, keyRejected: false), for: .tivanoCode)
+            if credits[.tivanoCode] != nil { credits[.tivanoCode] = nil }
+            creditsFetchedAt[.tivanoCode] = nil
+            resetPlanLimits(.tivanoCode)
+            let staticCatalog = Self.tivanoCodeStaticCatalog(endpoints: endpoints)
+            if !staticCatalog.isEmpty {
+                updateCatalog(ModelFamilies.collapsed(staticCatalog), for: .tivanoCode)
+            }
             return
         }
-        if provider == .deepseek {
-            let valid = await DeepSeekAPI.validate(apiKey: apiKey)
-            setStatus(ProviderStatus(
-                version: "API",
-                auth: valid ? .signedIn(nil) : .signedOut,
-                apiKeyConfigured: true
-            ), for: provider)
-            // The key just proved itself, so read the balance behind it right away: the
-            // usage panel has it from launch, and a rejected key must not leave a stale one.
-            if valid {
-                refreshCredits(.deepseek, force: true)
-            } else {
-                if credits[.deepseek] != nil { credits[.deepseek] = nil }
-                creditsFetchedAt[.deepseek] = nil
+
+        let validationResults: [(endpoint: BYOKEndpoint, valid: Bool)] = await withTaskGroup(
+            of: (BYOKEndpoint, Bool).self
+        ) { group in
+            for endpoint in usable {
+                let key = endpoint.auth == .none ? "" : (resolvedKeys[endpoint.id] ?? "")
+                group.addTask {
+                    let valid = await BYOKCatalog.validateEndpoint(endpoint, apiKey: key)
+                    return (endpoint, valid)
+                }
             }
-        } else if provider == .meta {
-            let valid = await MetaAPI.validate(apiKey: apiKey)
-            setStatus(ProviderStatus(
-                version: "API",
-                auth: valid ? .signedIn(nil) : .signedOut,
-                apiKeyConfigured: true
-            ), for: provider)
-        } else if provider == .zai {
-            let valid = await ZaiAPI.validate(apiKey: apiKey)
-            setStatus(ProviderStatus(
-                version: "API",
-                auth: valid ? .signedIn(nil) : .signedOut,
-                apiKeyConfigured: true
-            ), for: provider)
-            if valid {
-                refreshPlanLimits(.zai, force: true)
-            } else {
-                limitReadGenerations[.zai] = nil
-                limitReadTasks[.zai]?.cancel()
-                limitReadTasks[.zai] = nil
-                if loadingLimits.contains(.zai) { loadingLimits.remove(.zai) }
-                if planLimits[.zai] != nil { planLimits[.zai] = nil }
-                limitsFetchedAt[.zai] = nil
+            var results: [(BYOKEndpoint, Bool)] = []
+            for await result in group {
+                results.append(result)
             }
+            return results
+        }
+
+        let anyValid = validationResults.contains(where: \.valid)
+        setStatus(ProviderStatus(
+            version: "API",
+            auth: anyValid ? .signedIn(nil) : .signedOut,
+            apiKeyConfigured: anyValid,
+            keyRejected: !anyValid
+        ), for: .tivanoCode)
+
+        if let deepSeekResult = validationResults.first(where: { $0.endpoint.presetKind == .deepseek || $0.endpoint.id == "deepseek" }),
+           deepSeekResult.valid {
+            refreshCredits(.tivanoCode, force: true)
         } else {
-            setStatus(ProviderStatus(auth: .signedIn(nil), apiKeyConfigured: true), for: provider)
+            if credits[.tivanoCode] != nil { credits[.tivanoCode] = nil }
+            creditsFetchedAt[.tivanoCode] = nil
+        }
+
+        if let zaiResult = validationResults.first(where: { $0.endpoint.presetKind == .zai || $0.endpoint.id == "zai" }),
+           zaiResult.valid {
+            refreshPlanLimits(.tivanoCode, force: true)
+        } else {
+            resetPlanLimits(.tivanoCode)
+        }
+
+        let discovered = await BYOKCatalog.discoverAndBuildCatalog(endpoints: endpoints, keyResolver: keyResolver)
+        let list = discovered.isEmpty
+            ? BYOKCatalog.buildCatalog(endpoints: endpoints, keyResolver: keyResolver)
+            : discovered
+        let collapsed = ModelFamilies.collapsed(list)
+        if !collapsed.isEmpty {
+            let changed = collapsed != catalogs[.tivanoCode]
+            updateCatalog(collapsed, for: .tivanoCode)
+            if !changed {
+                settings.adoptModelFamilies(collapsed, for: .tivanoCode)
+            }
+            catalogFetchedAt[.tivanoCode] = .now
+            storeCatalogDates()
+            attemptedCatalogs.insert(.tivanoCode)
         }
     }
 
@@ -761,6 +816,9 @@ final class ProviderRegistry {
         if let match = Self.match(id, in: list) { return match }
         // Pi drops all but each model's first account route; an id pinned or saved under a removed route resolves to it.
         if provider == .pi { return list.first { ModelFamilies.routeTail($0.id) == ModelFamilies.routeTail(id) } }
+        if provider == .tivanoCode, BYOKModelRef.parse(id) == nil {
+            return list.first { BYOKModelRef.parse($0.id)?.modelID == id }
+        }
         return nil
     }
 
@@ -821,8 +879,8 @@ final class ProviderRegistry {
         }
         guard !loadingCatalogs.contains(provider) else { return }
         guard force || !attemptedCatalogs.contains(provider) else { return }
-        if provider.isAPIKeyBased {
-            await loadAPICatalog(provider, force: force)
+        if provider == .tivanoCode {
+            await loadTivanoCodeCatalog(force: force)
             return
         }
         // Copilot's seed is only its Auto row, and Command Code's a handful of its seventy
@@ -861,7 +919,7 @@ final class ProviderRegistry {
             await loadMiniMaxCodeCatalog(executable: executable, environment: environment)
         case .grok, .devin, .kimi, .dsh: try? await ACPSession.probeModels(provider: provider, executable: executable, environment: environment)
         case .opencode: await openCodeCatalog(force: force, executable: executable, environment: environment)
-        case .deepseek, .meta, .zai: nil
+        case .tivanoCode: nil
         }
         guard provider != .claude || accounts.selectionRevision == observedRevision else {
             Task { await self.loadCatalog(provider, force: true) }
@@ -971,30 +1029,29 @@ final class ProviderRegistry {
         return list
     }
 
-    private func loadAPICatalog(_ provider: ProviderKind, force: Bool) async {
-        // The seed keeps API providers usable offline; a live fetch only refines it.
-        let seed: [ModelOption]? = switch provider {
-        case .deepseek: Self.deepseekSeed
-        case .meta: Self.metaSeed
-        case .zai: Self.zaiSeed
-        default: nil
+    private func loadTivanoCodeCatalog(force: Bool) async {
+        let endpoints = settings.byokEndpoints
+        let resolvedKeys = Dictionary(endpoints.map { ($0.id, settings.byokAPIKey(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        let keyResolver: @Sendable (BYOKEndpoint) -> String = { resolvedKeys[$0.id] ?? "" }
+        let usable = endpoints.filter { BYOKCatalog.isUsable($0, keyResolver: keyResolver) }
+        if usable.isEmpty {
+            let staticCatalog = Self.tivanoCodeStaticCatalog(endpoints: endpoints)
+            if !staticCatalog.isEmpty {
+                updateCatalog(ModelFamilies.collapsed(staticCatalog), for: .tivanoCode)
+            }
+            return
         }
-        guard let seed else { return }
-        if models(for: provider).isEmpty { updateCatalog(seed, for: provider) }
-        loadingCatalogs.insert(provider)
-        defer { loadingCatalogs.remove(provider) }
-        let apiKey = settings.apiKey(for: provider)
-        guard !apiKey.isEmpty else { return }
-        attemptedCatalogs.insert(provider)
-        let list: [ModelOption]? = switch provider {
-        case .deepseek: try? await DeepSeekAPI.listModels(apiKey: apiKey)
-        case .meta: try? await MetaAPI.listModels(apiKey: apiKey)
-        case .zai: try? await ZaiAPI.listModels(apiKey: apiKey)
-        default: nil
-        }
-        if let list, !list.isEmpty {
-            updateCatalog(list, for: provider)
-            catalogFetchedAt[provider] = .now
+        loadingCatalogs.insert(.tivanoCode)
+        defer { loadingCatalogs.remove(.tivanoCode) }
+        attemptedCatalogs.insert(.tivanoCode)
+        let discovered = await BYOKCatalog.discoverAndBuildCatalog(endpoints: endpoints, keyResolver: keyResolver)
+        let list = discovered.isEmpty
+            ? BYOKCatalog.buildCatalog(endpoints: endpoints, keyResolver: keyResolver)
+            : discovered
+        let collapsed = ModelFamilies.collapsed(list)
+        if !collapsed.isEmpty {
+            updateCatalog(collapsed, for: .tivanoCode)
+            catalogFetchedAt[.tivanoCode] = .now
             storeCatalogDates()
         }
     }
@@ -1145,6 +1202,13 @@ final class ProviderRegistry {
             }
             return
         }
+        if provider == .tivanoCode {
+            let apiKey = enabledPresetAPIKey(for: .zai, fallbackID: "zai")
+            guard !apiKey.isEmpty else {
+                resetPlanLimits(.tivanoCode)
+                return
+            }
+        }
         guard force || !loadingLimits.contains(provider) else { return }
         if !force, let fetched = limitsFetchedAt[provider], Date.now.timeIntervalSince(fetched) < 60 { return }
         let requestedAccount = accounts.activeAccount(for: provider)
@@ -1165,14 +1229,16 @@ final class ProviderRegistry {
         limitReadTasks[provider] = Task {
             defer { watchdog.cancel() }
             let limits: PlanLimits
-            if provider.isAPIKeyBased {
-                let apiKey = settings.apiKey(for: provider)
-                if apiKey.isEmpty {
-                    limits = PlanLimitsReader.failure("No API key is configured.", kind: .authentication)
-                } else {
-                    limits = await PlanLimitsReader.read(provider, apiKey: apiKey)
-                        ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
+            if provider == .tivanoCode {
+                let apiKey = enabledPresetAPIKey(for: .zai, fallbackID: "zai")
+                guard !apiKey.isEmpty else {
+                    if limitReadGenerations[.tivanoCode] == generation {
+                        resetPlanLimits(.tivanoCode)
+                    }
+                    return
                 }
+                limits = await PlanLimitsReader.read(.tivanoCode, apiKey: apiKey)
+                    ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
             } else {
                 await LoginEnvironment.load()
                 guard limitReadGenerations[provider] == generation, !Task.isCancelled else { return }
@@ -1220,11 +1286,11 @@ final class ProviderRegistry {
             let outcome = try await CodexSession.consumeResetCredit(executable: executable, environment: environment, creditID: creditID)
             refreshPlanLimits(.codex, force: true)
             return outcome
-        case .zai:
-            let apiKey = settings.apiKey(for: .zai)
+        case .tivanoCode:
+            let apiKey = enabledPresetAPIKey(for: .zai, fallbackID: "zai")
             guard !apiKey.isEmpty, let creditID else { throw ResetCreditError.unknownOutcome }
             let outcome = try await ZaiAPI.consumeResetCredit(apiKey: apiKey, creditID: creditID)
-            refreshPlanLimits(.zai, force: true)
+            refreshPlanLimits(.tivanoCode, force: true)
             return outcome
         default:
             throw ResetCreditError.unknownOutcome
@@ -1237,11 +1303,15 @@ final class ProviderRegistry {
     func refreshCredits(_ provider: ProviderKind, force: Bool = false) {
         guard CreditsReader.exposesCredits(provider), !loadingCredits.contains(provider) else { return }
         // Command Code's key is the CLI's own login unless Settings holds one.
-        let apiKey = provider == .commandcode
-            ? (CommandCodeAPI.apiKey(environment: environment(for: .commandcode)) ?? "")
-            : settings.apiKey(for: provider)
+        // Tivano Code reads credits from its enabled DeepSeek endpoint.
+        let apiKey: String = switch provider {
+        case .commandcode: CommandCodeAPI.apiKey(environment: environment(for: .commandcode)) ?? ""
+        case .tivanoCode: enabledPresetAPIKey(for: .deepseek, fallbackID: "deepseek")
+        default: settings.apiKey(for: provider)
+        }
         guard !apiKey.isEmpty else {
             if credits[provider] != nil { credits[provider] = nil }
+            creditsFetchedAt[provider] = nil
             return
         }
         if !force, let fetched = creditsFetchedAt[provider], Date.now.timeIntervalSince(fetched) < 60 { return }
@@ -1281,6 +1351,7 @@ final class ProviderRegistry {
         case .minimaxCode: list
         // Pi lists every model once per account route; the first route stands for the model.
         case .pi: ModelFamilies.mergedRoutes(list)
+        case .tivanoCode: ModelFamilies.collapsed(list)
         case _ where provider.namesModelVariants: Self.mergedACPCatalog(ModelFamilies.collapsed(list), over: catalogs[provider] ?? [], provider: provider)
         case _ where provider.usesACP: Self.mergedACPCatalog(list, over: catalogs[provider] ?? [], provider: provider)
         default: list
@@ -1293,7 +1364,7 @@ final class ProviderRegistry {
         }
         guard (!list.isEmpty || provider == .minimaxCode), list != catalogs[provider] else { return }
         catalogs[provider] = list
-        if provider.namesModelVariants || provider == .dsh { settings.adoptModelFamilies(list, for: provider) }
+        if provider.namesModelVariants || provider == .dsh || provider == .tivanoCode { settings.adoptModelFamilies(list, for: provider) }
         guard !CaptureRun.isEnabled else { return }
         catalogsVersion &+= 1
         scheduleCatalogPersist()
@@ -1558,7 +1629,7 @@ final class ProviderRegistry {
             return .signedOut
         case .grok:
             return await grokAuth(executable: executable, environment: environment, version: version)
-        case .deepseek, .meta, .zai, .minimaxCode, .zcode:
+        case .tivanoCode, .minimaxCode, .zcode:
             return .unknown
         }
     }

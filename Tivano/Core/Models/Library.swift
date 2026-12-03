@@ -427,8 +427,9 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
         // Cursor's session and model ids mean nothing to Grok Build: the chat starts afresh on its
         // default model and carries its history over. Undoing a staged switch away from such a
         // chat lands on Grok Build the same way, and the undo rebuilds the handoff itself.
+        let rawProvider = try? container.decode(String.self, forKey: .provider)
         let retired = ProviderKind.retiredCursorRawValue
-        if (try? container.decode(String.self, forKey: .provider)) == retired {
+        if rawProvider == retired {
             model = nil
             effort = nil
             fastMode = false
@@ -436,6 +437,8 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
             providerResumeAt = nil
             providerForkPending = false
             cursorChatHandoffPending = hasStartedTurn
+        } else if let rawProvider, RetiredTivanoCodeMigration.defaults[rawProvider] != nil {
+            model = RetiredTivanoCodeMigration.migratedModel(model, fromRawProvider: rawProvider, fillDefault: true)
         }
         if (try? container.decode(StoredProvider.self, forKey: .pendingProviderSwitch))?.provider == retired {
             pendingProviderSwitch?.model = nil
@@ -469,8 +472,10 @@ extension ProviderSwitchOrigin {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         chimeraHydraSnapshot = try container.decodeIfPresent(ChimeraHydraSnapshot.self, forKey: .chimeraHydraSnapshot)
         chimeraEnabled = try container.decodeIfPresent(Bool.self, forKey: .chimeraEnabled) ?? false
+        let rawProvider = try? container.decode(String.self, forKey: .provider)
         provider = try container.decode(ProviderKind.self, forKey: .provider)
-        model = try container.decodeIfPresent(String.self, forKey: .model)
+        let decodedModel = try container.decodeIfPresent(String.self, forKey: .model)
+        model = RetiredTivanoCodeMigration.migratedModel(decodedModel, fromRawProvider: rawProvider, fillDefault: true)
         effort = try container.decodeIfPresent(String.self, forKey: .effort)
         fastMode = try container.decode(Bool.self, forKey: .fastMode)
         dshMode = try container.decodeIfPresent(DshAgentMode.self, forKey: .dshMode)

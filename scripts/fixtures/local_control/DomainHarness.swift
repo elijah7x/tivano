@@ -7,9 +7,34 @@ import UniformTypeIdentifiers
 // No App entry point, real Store, account, process, UI or user defaults is initialized.
 enum RuntimeMode: String, Codable, Sendable { case supervised, fullAccess, autoAcceptEdits }
 enum ProviderKind: String, Codable, CaseIterable, Sendable {
-    case codex, claude, opencode, grok, deepseek, meta, zai, devin, antigravity, copilot, commandcode, pi, kimi, omp, dsh
+    case codex, claude, opencode, grok, tivanoCode, minimaxCode, zcode, devin, antigravity, copilot, commandcode, pi, kimi, omp, dsh
     static let retiredCursorRawValue = "cursor"
-    var isAPIKeyBased: Bool { [.deepseek, .meta, .zai].contains(self) }
+    static let retiredTivanoCodeDefaults: [String: String] = [
+        "deepseek": "deepseek-v4-pro",
+        "meta": "muse-spark-1.3",
+        "zai": "glm-5.3",
+    ]
+    static let retiredRawValues = [
+        "opencodeGo": "opencode",
+        Self.retiredCursorRawValue: "grok",
+        "deepseek": "tivanoCode",
+        "meta": "tivanoCode",
+        "zai": "tivanoCode",
+    ]
+    init?(storedValue raw: String) {
+        self.init(rawValue: Self.retiredRawValues[raw] ?? raw)
+    }
+    static func migratedTivanoCodeModel(_ model: String?, fromRawProvider raw: String?, fillDefault: Bool) -> String? {
+        guard let raw, let defaultModel = retiredTivanoCodeDefaults[raw] else { return model }
+        let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            return fillDefault ? "\(raw)/\(defaultModel)" : nil
+        }
+        let prefix = "\(raw)/"
+        if trimmed.hasPrefix(prefix) { return trimmed }
+        return "\(prefix)\(trimmed)"
+    }
+    var isAPIKeyBased: Bool { self == .tivanoCode }
     func supports(_ mode: RuntimeMode) -> Bool { self != .dsh || mode != .supervised }
     func supported(_ mode: RuntimeMode) -> RuntimeMode { supports(mode) ? mode : .autoAcceptEdits }
 }
@@ -401,7 +426,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         }
         let typed: [(error: any Error, category: String)] = [
             (ProviderError.notInstalled(.codex), "not_installed"),
-            (ProviderError.notInstalled(.deepseek), "authentication"),
+            (ProviderError.notInstalled(.tivanoCode), "authentication"),
             (ProviderError.notRunning, "provider_or_transport"),
             (ClaudeAccountValidationError.settingsConflict, "authentication"),
             (ClaudeAccountValidationError.identityChanged, "provider_or_transport"),
@@ -675,7 +700,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         try check(try app.localControl.continuation(.automatic, standalone) == .fresh, "unsent automatic continuation is fresh")
         var resumed = standalone; resumed.hasStartedTurn = true
         try rejects(.continuationUnavailable, "exact continuation without session fails") { _ = try app.localControl.continuation(.providerSession, resumed) }
-        resumed.provider = .deepseek
+        resumed.provider = .tivanoCode
         try check(try app.localControl.continuation(.automatic, resumed) == .transcript, "API automatic continuation explicitly reconstructs transcript")
         try rejects(.continuationUnavailable, "API exact provider continuation fails explicitly") { _ = try app.localControl.continuation(.providerSession, resumed) }
         resumed.provider = .commandcode; resumed.providerSessionID = "synthetic"
