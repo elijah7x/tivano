@@ -21,6 +21,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 - Drafts added by local apps such as Markode now end on a new line so you can keep typing right away without stacking blank lines on repeated additions, and pressing Return to interrupt and send trims surrounding whitespace like an ordinary send.
 - Renamed the Grok and Claude providers to Grok Build and Claude Code (with agent subtitles Grok Build CLI and Claude Code CLI) across Settings, provider pickers, runtime and CLI notices, and Token Usage.
 - Unified Settings › Connections › Code hosts into a single parallel card covering GitHub, Cursor Origin, GitLab, and Gitea / Forgejo with matching monochrome platform icons, inline sign-in and install panels, CLI sign-out confirmation (including `origin auth logout`, `glab auth logout`, and `tea logout`), Cursor Origin Git credential setup, and self-hosted remote forge detection.
+- Moved the Token Usage freshness timestamp and circular Refresh button to the top period row in Settings › Token usage, leaving the Data source card focused on Token Taken version and sync warnings, and added automatic background refresh when opening or returning to the page after 15 minutes or across a new calendar day.
 
 ### 简体中文
 
@@ -35,6 +36,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 - Markode 等本机应用追加到当前对话草稿的文字现在会在末尾自动换行，方便直接接着输入且连续追加不会叠出多余空行；回复过程中按回车打断并发送也会像普通发送一样裁掉首尾空白。
 - 将 Grok 和 Claude 服务商在设置、服务商选择器、运行与 CLI 提示以及 Token 用量中统一改名为 Grok Build 与 Claude Code，并在副标题中统一标明 Grok Build CLI 与 Claude Code CLI。
 - 重构「设置 › 连接 › 代码托管」为单卡平行列表，统一管理 GitHub、Cursor Origin、GitLab 与 Gitea / Forgejo，补齐 Cursor Origin 与 Gitea 单色矢量图标、未安装平台的卡片内引导与登录面板、各 CLI 退出登录内联确认（含 `origin auth logout`、`glab auth logout`、`tea logout`）、Cursor Origin Git 凭据配置以及自托管远程地址的平台识别。
+- 将「设置 › 词元用量」的更新时间与圆形刷新按钮移至顶部周期选择栏右侧，底部「数据源」卡片仅保留 Token Taken 版本、打开入口与同步提醒；同时新增打开或切回页面时超过 15 分钟或跨自然日的后台自动刷新。
 
 ## [3.1.9] - 2026-12-02
 

@@ -29757,6 +29757,17 @@
         }
       }
     },
+    "Couldn't refresh" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法刷新"
+          }
+        }
+      }
+    },
     "Couldn't refresh token usage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -65409,6 +65420,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已取消重新整理"
+          }
+        }
+      }
+    },
+    "Refresh token usage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新 Token 用量"
           }
         }
       }
