@@ -50,6 +50,9 @@ struct TokenUsagePage: View {
         .onChange(of: model.refreshToken) { _, _ in updateRelativeTime() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             appIsActive = true
+            if isPresented, isActive {
+                model.onAppear()
+            }
             updateRelativeTime()
         }
         // Keeps "Updated …" current while the page is in front; stops when it is hidden or the app is inactive.

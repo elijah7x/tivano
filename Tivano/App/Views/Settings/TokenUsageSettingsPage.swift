@@ -92,7 +92,7 @@ struct TokenUsageSettingsPage: View {
             let stats = cached.stats
 
             VStack(alignment: .leading, spacing: 24) {
-                periodPicker
+                topControlsBar(snapshot: snapshot)
 
                 if stats.totalTokens > 0, !rangeDays.isEmpty {
                     heroBlock(stats: stats, range: range)
@@ -122,12 +122,19 @@ struct TokenUsageSettingsPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if case .failed(let error) = model.tokenUsage.phase {
             let key = error == .noData ? "No token usage in this range" : "Couldn't refresh token usage"
-            Text(verbatim: Chrome.localized(key))
-                .font(.ui(.body))
-                .foregroundStyle(Chrome.secondaryText)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
+            HStack(alignment: .center, spacing: 12) {
+                Text(verbatim: Chrome.localized(key))
+                    .font(.ui(.body))
+                    .foregroundStyle(Chrome.secondaryText)
+                Spacer(minLength: 12)
+                Button(Chrome.localized(error == .noData ? "Refresh" : "Retry")) {
+                    model.tokenUsage.refresh()
+                }
+                .chromePillButton()
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if model.tokenUsage.isFetching {
             HStack(spacing: 10) {
                 ProgressView()
                     .controlSize(.small)
@@ -137,7 +144,146 @@ struct TokenUsageSettingsPage: View {
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .center, spacing: 12) {
+                Text(verbatim: Chrome.localized("No token usage loaded"))
+                    .font(.ui(.body))
+                    .foregroundStyle(Chrome.secondaryText)
+                Spacer(minLength: 12)
+                Button("Refresh") {
+                    model.tokenUsage.refresh()
+                }
+                .chromePillButton()
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func topControlsBar(snapshot: TokenUsageSnapshot) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                periodPicker
+                Spacer(minLength: 12)
+                freshnessControl(snapshot: snapshot)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                periodPicker
+                freshnessControl(snapshot: snapshot)
+            }
+        }
+    }
+
+    private func freshnessControl(snapshot: TokenUsageSnapshot) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            freshnessStatusLabel(snapshot: snapshot)
+
+            Button {
+                model.tokenUsage.refresh()
+            } label: {
+                Label(Chrome.localized("Refresh token usage"), systemImage: "arrow.clockwise")
+            }
+            .chromePillButton(iconOnly: true)
+            .disabled(model.tokenUsage.isFetching)
+            .accessibilityLabel(Text(verbatim: Chrome.localized("Refresh token usage")))
+            .help(Text(verbatim: Chrome.localized(model.tokenUsage.isFetching ? "Refreshing…" : "Refresh token usage")))
+        }
+    }
+
+    @ViewBuilder
+    private func freshnessStatusLabel(snapshot: TokenUsageSnapshot) -> some View {
+        switch model.tokenUsage.phase {
+        case .fetching:
+            HStack(spacing: 6) {
+                MiniSpinner(cellSize: 2.0)
+                    .accessibilityHidden(true)
+                Text(verbatim: Chrome.localized("Refreshing…"))
+            }
+            .font(.ui(.subheadline))
+            .foregroundStyle(Chrome.secondaryText)
+            .lineLimit(1)
+        case .idle:
+            if FrontMonitor.shared.isVisible {
+                TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                    let _ = timeline.date
+                    idleFreshnessText(fetchedAt: snapshot.fetchedAt)
+                }
+            } else {
+                idleFreshnessText(fetchedAt: snapshot.fetchedAt)
+            }
+        case .failed(let error):
+            if FrontMonitor.shared.isVisible {
+                TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                    let _ = timeline.date
+                    failedFreshnessText(fetchedAt: snapshot.fetchedAt, error: error)
+                }
+            } else {
+                failedFreshnessText(fetchedAt: snapshot.fetchedAt, error: error)
+            }
+        }
+    }
+
+    private func idleFreshnessText(fetchedAt: Date) -> some View {
+        let relative = fetchedAt.formatted(.relative(presentation: .named).locale(locale))
+        return Text(verbatim: String(format: Chrome.localized("Updated %@"), relative))
+            .font(.ui(.subheadline))
+            .foregroundStyle(Chrome.secondaryText)
+            .monospacedDigit()
+            .lineLimit(1)
+            .help(Text(verbatim: absoluteTimestamp(fetchedAt)))
+    }
+
+    private func failedFreshnessText(fetchedAt: Date, error: TokenUsageFetchError) -> some View {
+        let relative = fetchedAt.formatted(.relative(presentation: .named).locale(locale))
+        let updated = String(format: Chrome.localized("Updated %@"), relative)
+        return Text(verbatim: String(
+            format: Chrome.localized("%@ · %@"),
+            Chrome.localized("Couldn't refresh"),
+            updated
+        ))
+        .font(.ui(.subheadline))
+        .foregroundStyle(Chrome.secondaryText)
+        .monospacedDigit()
+        .lineLimit(1)
+        .help(Text(verbatim: failedFreshnessTooltip(fetchedAt: fetchedAt, error: error)))
+    }
+
+    private func absoluteTimestamp(_ date: Date) -> String {
+        date.formatted(
+            .dateTime
+                .year()
+                .month()
+                .day()
+                .hour()
+                .minute()
+                .locale(locale)
+        )
+    }
+
+    private func failedFreshnessTooltip(fetchedAt: Date, error: TokenUsageFetchError) -> String {
+        let timestamp = absoluteTimestamp(fetchedAt)
+        let summaryKey = error == .noData ? "No token usage in this range" : "Couldn't refresh token usage"
+        let summary = Chrome.localized(summaryKey)
+        if let detail = conciseErrorNote(for: error) {
+            let line = String(format: Chrome.localized("%@ · %@"), summary, detail)
+            return "\(line)\n\(timestamp)"
+        }
+        return "\(summary)\n\(timestamp)"
+    }
+
+    private func conciseErrorNote(for error: TokenUsageFetchError) -> String? {
+        let raw: String
+        switch error {
+        case .failed(_, let message), .other(let message):
+            raw = message
+        case .cliMissing, .noData, .unsupportedSchema, .timedOut, .schemaChanged, .cancelled:
+            return nil
+        }
+        guard let firstLine = raw.trimmed.split(whereSeparator: \.isNewline).first else {
+            return nil
+        }
+        let cleaned = String(firstLine).trimmed
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     private var periodPicker: some View {
@@ -395,7 +541,7 @@ struct TokenUsageSettingsPage: View {
         }
         return ChromeSection(title: "Data source") {
             ChromeCard {
-                if FrontMonitor.shared.isVisible {
+                if FrontMonitor.shared.isVisible && !syncWarnings.isEmpty && areWarningsExpanded {
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
                         let _ = timeline.date
                         dataSourceCardContent(syncWarnings: syncWarnings)
@@ -412,20 +558,15 @@ struct TokenUsageSettingsPage: View {
     private func dataSourceCardContent(syncWarnings: [String]) -> some View {
         ChromeRow(
             title: "Token Taken",
-            detail: installedDetail,
+            detail: installedVersion,
             localizesDetail: false,
             localizesTitle: false
         ) {
-            HStack(spacing: 8) {
-                Button("Refresh") { model.tokenUsage.refresh() }
-                    .chromePillButton()
-                    .disabled(model.tokenUsage.isFetching)
-                if let appURL = TokenTakenSource.appURL() {
-                    Button("Open Token Taken") {
-                        NSWorkspace.shared.openApplication(at: appURL, configuration: .init())
-                    }
-                    .chromePillButton()
+            if let appURL = TokenTakenSource.appURL() {
+                Button("Open Token Taken") {
+                    NSWorkspace.shared.openApplication(at: appURL, configuration: .init())
                 }
+                .chromePillButton()
             }
         }
 
@@ -449,29 +590,6 @@ struct TokenUsageSettingsPage: View {
             }
             footerLinks
         }
-    }
-
-    private var installedDetail: String? {
-        switch model.tokenUsage.phase {
-        case .fetching:
-            let status = Chrome.localized("Refreshing…")
-            return joinedWithVersion(status)
-        case .failed:
-            let status = Chrome.localized("Couldn't refresh token usage")
-            return joinedWithVersion(status)
-        case .idle:
-            guard let fetchedAt = model.tokenUsage.snapshot?.fetchedAt else {
-                return installedVersion
-            }
-            let relative = fetchedAt.formatted(.relative(presentation: .named).locale(locale))
-            let updated = String(format: Chrome.localized("Updated %@"), relative)
-            return joinedWithVersion(updated)
-        }
-    }
-
-    private func joinedWithVersion(_ status: String) -> String {
-        guard let version = installedVersion else { return status }
-        return String(format: Chrome.localized("%@ · %@"), version, status)
     }
 
     private func warningsRow(_ warnings: [String]) -> some View {

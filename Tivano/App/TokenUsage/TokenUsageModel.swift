@@ -3,6 +3,8 @@ import Observation
 
 @MainActor @Observable
 final class TokenUsageModel {
+    static let autoRefreshInterval: TimeInterval = 15 * 60
+
     enum Phase: Equatable {
         case idle
         case fetching
@@ -19,6 +21,7 @@ final class TokenUsageModel {
             generation += 1
             fetchTask?.cancel()
             fetchTask = nil
+            lastRefreshAttemptAt = nil
             phase = .idle
         }
     }
@@ -41,10 +44,21 @@ final class TokenUsageModel {
     private(set) var watershedData = TokenWatershedData(rows: [])
     private(set) var summary = TokenUsageSummary(rows: [], selection: nil)
 
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let timeZone: @Sendable () -> TimeZone
+    @ObservationIgnored private var lastRefreshAttemptAt: Date? = nil
     @ObservationIgnored private var loadedCache = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
+
+    init(
+        now: @escaping @Sendable () -> Date = Date.init,
+        timeZone: @escaping @Sendable () -> TimeZone = { TimeZone.current }
+    ) {
+        self.now = now
+        self.timeZone = timeZone
+    }
 
     var isFetching: Bool {
         if case .fetching = phase { return true }
@@ -59,6 +73,34 @@ final class TokenUsageModel {
         return lower...min(max(lower, brush.upperBound), last)
     }
 
+    static func isSnapshotStale(_ snapshot: TokenUsageSnapshot, now: Date, timeZone: TimeZone) -> Bool {
+        if now.timeIntervalSince(snapshot.fetchedAt) >= autoRefreshInterval {
+            return true
+        }
+        return DayFormatterCache.shared.withFormatter(for: timeZone) { calendar, formatter in
+            let todayDay = formatter.string(from: now)
+            return !calendar.isDate(snapshot.fetchedAt, inSameDayAs: now)
+                || snapshot.to != todayDay
+        }
+    }
+
+    func shouldAutoRefresh(now: Date? = nil, timeZone: TimeZone? = nil) -> Bool {
+        guard !isFetching, case .installed = status else { return false }
+        let currentNow = now ?? self.now()
+        let currentTimeZone = timeZone ?? self.timeZone()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = currentTimeZone
+        if let lastAttempt = lastRefreshAttemptAt,
+           currentNow.timeIntervalSince(lastAttempt) < Self.autoRefreshInterval,
+           calendar.isDate(lastAttempt, inSameDayAs: currentNow) {
+            return false
+        }
+        if let snapshot {
+            return Self.isSnapshotStale(snapshot, now: currentNow, timeZone: currentTimeZone)
+        }
+        return true
+    }
+
     func onAppear() {
         loadTask?.cancel()
         loadTask = Task { [weak self] in
@@ -66,7 +108,7 @@ final class TokenUsageModel {
             await self.performLoadCacheIfNeeded()
             guard !Task.isCancelled else { return }
             self.loadTask = nil
-            if self.snapshot == nil, !self.isFetching, case .installed = self.status {
+            if self.shouldAutoRefresh() {
                 self.refresh()
             }
         }
@@ -114,6 +156,7 @@ final class TokenUsageModel {
         loadTask = nil
         fetchTask?.cancel()
         fetchTask = nil
+        lastRefreshAttemptAt = nil
         phase = .idle
         snapshot = nil
         isSaved = false
@@ -132,8 +175,9 @@ final class TokenUsageModel {
         generation += 1
         let request = generation
         fetchTask?.cancel()
+        lastRefreshAttemptAt = now()
         let requestedScope = scope
-        let timeZone = TimeZone.current
+        let timeZone = self.timeZone()
         phase = .fetching
         fetchTask = Task { [weak self] in
             let detected = await TokenTakenSource.detect()
