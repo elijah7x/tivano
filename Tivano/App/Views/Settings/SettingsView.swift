@@ -1550,23 +1550,7 @@ private struct ProviderSettingsSection: View {
     }
 
     private var cardHeaderRow: some View {
-        HStack(spacing: 12) {
-            ProviderIcon(provider: provider, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: provider.displayName)
-                    .font(.ui(.title3, weight: .semibold))
-                    .foregroundStyle(Chrome.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-                if !provider.routeSummary.isEmpty {
-                    Text(verbatim: provider.routeSummary)
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        ProviderCardHeader(provider: provider, subtitle: provider.routeSummary)
     }
 
     private func cardStatusRow(

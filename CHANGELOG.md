@@ -8,6 +8,18 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ## [Unreleased]
 
+### English
+
+### Bug fixes
+
+- Fixed the Tivano Code card header in Settings › Provider management so its icon matches the 28pt size used by other provider cards and Settings › Model selection, keeping its title and subtitle aligned flush with the cards above it.
+
+### 简体中文
+
+### 问题修复
+
+- 修复「设置 › 服务商配置」中 Tivano Code 卡片头部图标偏小且标题左偏的问题，统一使用与其他服务商卡片及「设置 › 模型选择」一致的 28pt 图标与左对齐排版。
+
 ## [3.2.0] - 2026-12-03
 
 ### English
