@@ -4,6 +4,7 @@ extension ThreadRuntime {
     func byokSignatureFingerprint(for thread: ChatThread, app: AppModel) -> Int? {
         guard thread.provider == .tivanoCode else { return nil }
         let endpoints = app.settings.byokEndpoints
+        let catalog = app.providers.models(for: .tivanoCode)
         let resolver: (BYOKEndpoint) -> String = { app.settings.byokAPIKey(for: $0) }
         var hasher = Hasher()
         hasher.combine(endpoints)
@@ -11,7 +12,7 @@ extension ThreadRuntime {
             hasher.combine(endpoint.id)
             hasher.combine(resolver(endpoint))
         }
-        if let resolved = BYOKCatalog.resolveModel(ref: thread.model, endpoints: endpoints, keyResolver: resolver) {
+        if let resolved = BYOKCatalog.resolveModel(ref: thread.model, endpoints: endpoints, catalog: catalog, keyResolver: resolver) {
             hasher.combine(resolved.endpoint)
             hasher.combine(resolved.spec)
             hasher.combine(resolver(resolved.endpoint))
@@ -65,6 +66,7 @@ extension ThreadRuntime {
             hydra: hydra,
             transcript: transcript,
             isHydraHead: thread.hydra?.kind == .tivano,
+            modelCatalog: app.providers.models(for: .tivanoCode),
             readOnlyFiles: readOnlyFiles,
             threadID: thread.id,
             byokEndpoints: byokEndpoints,

@@ -575,6 +575,7 @@ enum BYOKCatalog {
     nonisolated static func resolveModel(
         ref rawRef: String?,
         endpoints: [BYOKEndpoint],
+        catalog: [ModelOption] = [],
         keyResolver: (BYOKEndpoint) -> String
     ) -> (endpoint: BYOKEndpoint, spec: ModelSpec, ref: BYOKModelRef)? {
         let trimmedRef = rawRef?.trimmed ?? ""
@@ -586,26 +587,27 @@ enum BYOKCatalog {
                 guard let endpoint = endpoints.first(where: { $0.id == parsed.endpointID && $0.isEnabled }) else {
                     return nil
                 }
-                let spec = resolvedSpec(modelID: parsed.modelID, in: endpoint)
+                let spec = resolvedSpec(modelID: parsed.modelID, in: endpoint, catalog: catalog)
                 return (endpoint, spec, BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
             }
 
             // 2. Legacy bare model ID (e.g. "deepseek-v4-pro", "muse-spark-1.3", "glm-5.3").
             for endpoint in endpoints where endpoint.isEnabled {
-                if let matched = endpoint.models.first(where: { $0.id == trimmedRef }) {
-                    return (endpoint, matched, BYOKModelRef(endpointID: endpoint.id, modelID: matched.id))
+                if endpoint.models.contains(where: { $0.id == trimmedRef }) {
+                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint, catalog: catalog)
+                    return (endpoint, spec, BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
                 }
             }
             for endpoint in endpoints where endpoint.isEnabled {
                 switch endpoint.presetKind {
                 case .deepseek where DeepSeekAPI.option(for: trimmedRef) != nil && trimmedRef.hasPrefix("deepseek"):
-                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint)
+                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint, catalog: catalog)
                     return (endpoint, spec, BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
                 case .meta where MetaAPI.option(for: trimmedRef) != nil:
-                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint)
+                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint, catalog: catalog)
                     return (endpoint, spec, BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
                 case .zai where ZaiAPI.glmVersion(trimmedRef) != nil:
-                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint)
+                    let spec = resolvedSpec(modelID: trimmedRef, in: endpoint, catalog: catalog)
                     return (endpoint, spec, BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
                 default:
                     continue
@@ -613,16 +615,23 @@ enum BYOKCatalog {
             }
         }
 
-        // 3. Fallback: first enabled usable endpoint's default model.
-        if let usable = endpoints.first(where: { isUsable($0, keyResolver: keyResolver) && !$0.models.isEmpty }),
-           let spec = defaultSpec(in: usable) {
-            return (usable, spec, BYOKModelRef(endpointID: usable.id, modelID: spec.id))
+        // 3. Fallback: first enabled usable endpoint's default model (including catalog-discovered models).
+        for usable in endpoints where isUsable(usable, keyResolver: keyResolver) {
+            if let spec = defaultSpec(in: usable) {
+                return (usable, resolvedSpec(modelID: spec.id, in: usable, catalog: catalog), BYOKModelRef(endpointID: usable.id, modelID: spec.id))
+            }
+            let prefix = "\(usable.id)/"
+            if let catDefault = catalog.first(where: { $0.id.hasPrefix(prefix) && $0.isDefault }) ?? catalog.first(where: { $0.id.hasPrefix(prefix) }) {
+                let rawID = String(catDefault.id.dropFirst(prefix.count))
+                let spec = resolvedSpec(modelID: rawID, in: usable, catalog: catalog)
+                return (usable, spec, BYOKModelRef(endpointID: usable.id, modelID: spec.id))
+            }
         }
 
         // 4. Last resort: first enabled endpoint with a model (so key validation produces a helpful error).
         if let enabled = endpoints.first(where: { $0.isEnabled && !$0.models.isEmpty }),
            let spec = defaultSpec(in: enabled) {
-            return (enabled, spec, BYOKModelRef(endpointID: enabled.id, modelID: spec.id))
+            return (enabled, resolvedSpec(modelID: spec.id, in: enabled, catalog: catalog), BYOKModelRef(endpointID: enabled.id, modelID: spec.id))
         }
         return nil
     }
@@ -678,7 +687,7 @@ enum BYOKCatalog {
         return order.compactMap { byID[$0] }
     }
 
-    private nonisolated static func specFromDiscovered(
+    nonisolated static func specFromDiscovered(
         _ item: DiscoveredWireModel,
         in endpoint: BYOKEndpoint
     ) -> ModelSpec? {
@@ -748,15 +757,48 @@ enum BYOKCatalog {
         }
     }
 
-    private nonisolated static func resolvedSpec(modelID: String, in endpoint: BYOKEndpoint) -> ModelSpec {
-        if let configured = endpoint.models.first(where: { $0.id == modelID }) {
+    private nonisolated static func resolvedSpec(
+        modelID: String,
+        in endpoint: BYOKEndpoint,
+        catalog: [ModelOption] = []
+    ) -> ModelSpec {
+        let compositeID = "\(endpoint.id)/\(modelID)"
+        let catalogMatch = catalog.first { $0.id == compositeID || $0.variants.contains(where: { $0.id == compositeID }) }
+
+        if var configured = endpoint.models.first(where: { $0.id == modelID }) {
+            if !configured.isCustom, let liveWindow = catalogMatch?.contextWindow, liveWindow > 0 {
+                configured.contextWindow = liveWindow
+            }
             return configured
         }
+
         let discovered = DiscoveredWireModel(
             id: modelID,
-            displayName: nil,
-            contextWindow: nil
+            displayName: catalogMatch?.name,
+            contextWindow: catalogMatch?.contextWindow
         )
+        switch endpoint.presetKind {
+        case .deepseek, .meta, .zai:
+            if let presetSpec = specFromDiscovered(discovered, in: endpoint) {
+                return presetSpec
+            }
+        default:
+            break
+        }
+        if let catalogMatch {
+            return ModelSpec(
+                id: modelID,
+                name: catalogMatch.name,
+                detail: catalogMatch.detail,
+                contextWindow: catalogMatch.contextWindow ?? defaultFallbackContextWindow,
+                maxOutputTokens: catalogMatch.maxOutputTokens ?? defaultFallbackMaxOutputTokens,
+                supportsVision: catalogMatch.supportsVision ?? false,
+                reasoningEfforts: catalogMatch.efforts,
+                defaultEffort: catalogMatch.defaultEffort,
+                isDefault: catalogMatch.isDefault,
+                isCustom: catalogMatch.isCustom
+            )
+        }
         if let presetSpec = specFromDiscovered(discovered, in: endpoint) {
             return presetSpec
         }

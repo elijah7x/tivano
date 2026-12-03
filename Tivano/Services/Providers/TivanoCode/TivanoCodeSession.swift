@@ -72,12 +72,9 @@ final class TivanoCodeSession: ProviderSession {
 
         currentModelRef = resolved.ref.rawValue
         do {
-            if !configuration.isEphemeral {
-                if configuration.forkSession, let sourceID = configuration.resumeID?.trimmed.nilIfEmpty {
-                    try ThreadTranscriptStore.copyIfPresent(fromSessionID: sourceID, toSessionID: initialSessionID)
-                } else if configuration.resumeID?.trimmed.nilIfEmpty == nil, let threadID = configuration.threadID {
-                    ThreadTranscriptStore.deleteTranscripts(threadIDs: [threadID], keepingSessionID: initialSessionID)
-                }
+            if !configuration.isEphemeral, configuration.forkSession,
+               let sourceID = configuration.resumeID?.trimmed.nilIfEmpty {
+                try ThreadTranscriptStore.copyIfPresent(fromSessionID: sourceID, toSessionID: initialSessionID)
             }
             try await transcript.load(fallbackTranscript: configuration.transcript)
         } catch {
@@ -290,8 +287,9 @@ final class TivanoCodeSession: ProviderSession {
         let resolver: (BYOKEndpoint) -> String = { [weak self] endpoint in
             self?.resolveAPIKey(for: endpoint) ?? ""
         }
+        let catalog = configuration.modelCatalog
         if let raw = preferred?.trimmed.nilIfEmpty, let parsed = BYOKModelRef.parse(raw) {
-            guard let resolved = BYOKCatalog.resolveModel(ref: raw, endpoints: candidates, keyResolver: resolver) else {
+            guard let resolved = BYOKCatalog.resolveModel(ref: raw, endpoints: candidates, catalog: catalog, keyResolver: resolver) else {
                 if let disabled = candidates.first(where: { $0.id == parsed.endpointID && !$0.isEnabled }) {
                     throw ProviderError.failed(String(
                         format: AppText.localized("%@ is turned off in Settings › Provider management › Tivano Code. Turn it back on or choose another model."),
@@ -305,7 +303,7 @@ final class TivanoCodeSession: ProviderSession {
             }
             return resolved
         }
-        guard let resolved = BYOKCatalog.resolveModel(ref: preferred, endpoints: candidates, keyResolver: resolver) else {
+        guard let resolved = BYOKCatalog.resolveModel(ref: preferred, endpoints: candidates, catalog: catalog, keyResolver: resolver) else {
             throw ProviderError.notInstalled(.tivanoCode)
         }
         return resolved

@@ -663,6 +663,18 @@ func testThreadTranscriptStore() async throws {
     ThreadTranscriptStore.deleteTranscripts(threadIDs: [deletedThreadID], rootDirectory: tempRoot)
     try require(!FileManager.default.fileExists(atPath: orphanStore.fileURL.path), "deleteTranscripts must remove thread-scoped JSONL files")
 
+    // Corrupt middle record quarantines the original file and salvages surrounding valid records
+    let midStore = ThreadTranscriptStore(sessionID: "mid-corrupt-session", isEphemeral: false, rootDirectory: tempRoot)
+    try await midStore.appendMessage(m1)
+    var midBytes = try Data(contentsOf: midStore.fileURL)
+    midBytes.append(Data("{\"corrupt_middle\":\n".utf8))
+    try midBytes.write(to: midStore.fileURL)
+    try await midStore.appendMessage(m2)
+    let salvaged = try await ThreadTranscriptStore(sessionID: "mid-corrupt-session", isEphemeral: false, rootDirectory: tempRoot).load()
+    try require(salvaged.messages == [m1, m2], "corrupt middle line must salvage all valid surrounding messages")
+    let tempFiles = (try? FileManager.default.contentsOfDirectory(atPath: tempRoot.path)) ?? []
+    try require(tempFiles.contains(where: { $0.hasPrefix("mid-corrupt-session.corrupt-") }), "corrupt middle line must preserve quarantined original file")
+
     // Fallback seeding from [TranscriptMessage]
     let fallbackStore = ThreadTranscriptStore(sessionID: "seeded-session", isEphemeral: false, rootDirectory: tempRoot)
     let seeded = try await fallbackStore.load(fallbackTranscript: [
@@ -966,6 +978,27 @@ func testContextCompactor() async throws {
             && fallbackEntry.summary.contains("Turn 0 request"),
         "fallback compaction must snap to real .user boundary and emit deterministic structured summary"
     )
+
+    // Large (>48 KB) compaction segment summarizes across multiple bounded chunks before advancing boundary
+    FakeWireControl.shared.resetCount()
+    FakeWireControl.shared.setMode(.summary("Rolling summary chunk output."))
+    var hugeHistory: [AgentMessage] = []
+    let filler = String(repeating: "x", count: 2_300)
+    for i in 0..<28 {
+        hugeHistory.append(AgentMessage(id: UUID(), timestamp: baseDate.addingTimeInterval(Double(i * 2)), role: .user, blocks: [.text("Req \(i) \(filler)")]))
+        hugeHistory.append(AgentMessage(id: UUID(), timestamp: baseDate.addingTimeInterval(Double(i * 2 + 1)), role: .assistant, blocks: [.text("Ans \(i) \(filler)")]))
+    }
+    let keptTailUser = AgentMessage(id: UUID(), timestamp: baseDate.addingTimeInterval(999), role: .user, blocks: [.text("Recent kept turn")])
+    hugeHistory.append(keptTailUser)
+    let hugeCompacted = try await ContextCompactor.compact(
+        activeMessages: hugeHistory,
+        previousCompaction: nil,
+        endpoint: endpoint,
+        model: ModelSpec(id: "small", name: "Small", contextWindow: 16_000),
+        apiKey: "",
+        estimatedTokens: 40_000
+    )
+    try require(hugeCompacted != nil && FakeWireControl.shared.requestCount() >= 2, "segments exceeding 48 KB must summarize across multiple chunks")
 
     print("PASS ContextCompactor soft wire-only masking, JSONL preservation, and hard compaction .user boundary snapping")
 }

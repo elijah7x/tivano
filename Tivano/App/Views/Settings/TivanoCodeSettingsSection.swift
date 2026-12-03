@@ -834,21 +834,11 @@ private struct BYOKEndpointDrawer: View {
                     statusMessage = Chrome.localized("No models returned by this endpoint.")
                 } else {
                     var updated = model.settings.byokEndpoints.first(where: { $0.id == snapshot.id }) ?? snapshot
-                    let existingByID = Dictionary(updated.models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     var merged: [ModelSpec] = []
                     var seen: Set<String> = []
                     for item in discovered where seen.insert(item.id).inserted {
-                        if var existing = existingByID[item.id] {
-                            if let window = item.contextWindow, window > 0 {
-                                existing.contextWindow = window
-                            }
-                            merged.append(existing)
-                        } else {
-                            merged.append(ModelSpec(
-                                id: item.id,
-                                name: item.displayName?.trimmed.nilIfEmpty ?? item.id,
-                                contextWindow: item.contextWindow ?? BYOKCatalog.defaultFallbackContextWindow
-                            ))
+                        if let spec = BYOKCatalog.specFromDiscovered(item, in: updated) {
+                            merged.append(spec)
                         }
                     }
                     for spec in updated.models where spec.isCustom && seen.insert(spec.id).inserted {

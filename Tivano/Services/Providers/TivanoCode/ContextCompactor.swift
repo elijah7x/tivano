@@ -335,24 +335,34 @@ enum ContextCompactor {
         let firstKeptMessageID = activeMessages[cutIndex].id
         guard !toSummarize.isEmpty else { return nil }
 
-        let summaryText: String
-        do {
-            let generated = try await summarizeWithModel(
-                messages: toSummarize,
-                previousSummary: previousCompaction?.summary,
-                endpoint: endpoint,
-                model: model,
-                apiKey: apiKey
-            )
-            let cleaned = generated.trimmed
-            summaryText = cleaned.isEmpty
-                ? deterministicFallbackSummary(previousSummary: previousCompaction?.summary, messages: toSummarize)
-                : cleaned
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            summaryText = deterministicFallbackSummary(previousSummary: previousCompaction?.summary, messages: toSummarize)
+        let maxChunkBytes = max(8_000, summarizerInputMaxBytes - 6_000)
+        let chunks = buildSummarizerChunks(messages: toSummarize, maxChunkBytes: maxChunkBytes)
+        var runningSummary = previousCompaction?.summary
+
+        for chunk in chunks {
+            try Task.checkCancellation()
+            do {
+                let generated = try await summarizeWithModel(
+                    messages: chunk,
+                    previousSummary: runningSummary,
+                    endpoint: endpoint,
+                    model: model,
+                    apiKey: apiKey
+                )
+                let cleaned = generated.trimmed
+                runningSummary = cleaned.isEmpty
+                    ? deterministicFallbackSummary(previousSummary: runningSummary, messages: chunk)
+                    : cleaned
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                runningSummary = deterministicFallbackSummary(previousSummary: runningSummary, messages: chunk)
+            }
         }
+
+        let summaryText = (runningSummary?.trimmed.isEmpty == false)
+            ? runningSummary!.trimmed
+            : deterministicFallbackSummary(previousSummary: previousCompaction?.summary, messages: toSummarize)
 
         return CompactionEntry(
             id: UUID(),
@@ -443,47 +453,78 @@ enum ContextCompactor {
         return output
     }
 
+    private nonisolated static func serializeMessageSection(_ message: AgentMessage) -> String? {
+        let roleLabel: String = switch message.role {
+        case .user: "USER"
+        case .assistant: "ASSISTANT"
+        case .toolResult: "TOOL"
+        case .steering: "STEERING"
+        case .compactionSummary: "SUMMARY"
+        }
+        var lines: [String] = []
+        for block in message.blocks {
+            switch block {
+            case .text(let text):
+                let trimmed = text.trimmed
+                if !trimmed.isEmpty {
+                    lines.append(truncateUTF8(trimmed, maxBytes: 2_400))
+                }
+            case .thinking:
+                continue
+            case .image(let mimeType, _, let name):
+                lines.append("[attached image: \(name) (\(mimeType))]")
+            case .toolCall(_, let name, let argumentsJSON):
+                lines.append("call \(name)(\(truncateUTF8(argumentsJSON, maxBytes: 400)))")
+            case .toolResult(_, let name, let output, let isError):
+                let prefix = isError ? "result(error) \(name): " : "result \(name): "
+                lines.append(prefix + truncateUTF8(output, maxBytes: 800))
+            }
+        }
+        guard !lines.isEmpty else { return nil }
+        return "[\(roleLabel)]\n" + lines.joined(separator: "\n")
+    }
+
+    /// Partitions `messages` sequentially into bounded chunks so segments exceeding
+    /// `summarizerInputMaxBytes` are summarized completely chunk-by-chunk without dropping
+    /// later messages before `firstKeptMessageID`.
+    private nonisolated static func buildSummarizerChunks(
+        messages: [AgentMessage],
+        maxChunkBytes: Int
+    ) -> [[AgentMessage]] {
+        var chunks: [[AgentMessage]] = []
+        var current: [AgentMessage] = []
+        var currentBytes = 0
+
+        for message in messages {
+            let sectionBytes = serializeMessageSection(message)?.utf8.count ?? 0
+            if !current.isEmpty, currentBytes + sectionBytes + 2 > maxChunkBytes {
+                chunks.append(current)
+                current = [message]
+                currentBytes = sectionBytes
+            } else {
+                current.append(message)
+                currentBytes += (current.count > 1 ? 2 : 0) + sectionBytes
+            }
+        }
+        if !current.isEmpty {
+            chunks.append(current)
+        }
+        return chunks.isEmpty ? [messages] : chunks
+    }
+
     private nonisolated static func serializeForSummarizer(
         previousSummary: String?,
         messages: [AgentMessage]
     ) -> String {
         var sections: [String] = []
         if let previous = previousSummary?.trimmed, !previous.isEmpty {
-            sections.append("[Previous compaction summary]\n\(String(previous.prefix(4_000)))")
+            sections.append("[Previous compaction summary]\n\(truncateUTF8(previous, maxBytes: 5_500))")
         }
-
         for message in messages {
-            let roleLabel: String = switch message.role {
-            case .user: "USER"
-            case .assistant: "ASSISTANT"
-            case .toolResult: "TOOL"
-            case .steering: "STEERING"
-            case .compactionSummary: "SUMMARY"
-            }
-            var lines: [String] = []
-            for block in message.blocks {
-                switch block {
-                case .text(let text):
-                    let trimmed = text.trimmed
-                    if !trimmed.isEmpty {
-                        lines.append(truncateUTF8(trimmed, maxBytes: 2_400))
-                    }
-                case .thinking:
-                    continue
-                case .image(let mimeType, _, let name):
-                    lines.append("[attached image: \(name) (\(mimeType))]")
-                case .toolCall(_, let name, let argumentsJSON):
-                    lines.append("call \(name)(\(truncateUTF8(argumentsJSON, maxBytes: 400)))")
-                case .toolResult(_, let name, let output, let isError):
-                    let prefix = isError ? "result(error) \(name): " : "result \(name): "
-                    lines.append(prefix + truncateUTF8(output, maxBytes: 800))
-                }
-            }
-            if !lines.isEmpty {
-                sections.append("[\(roleLabel)]\n" + lines.joined(separator: "\n"))
+            if let rendered = serializeMessageSection(message) {
+                sections.append(rendered)
             }
         }
-
         let combined = sections.joined(separator: "\n\n")
         return truncateUTF8(combined, maxBytes: summarizerInputMaxBytes)
     }

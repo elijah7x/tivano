@@ -1061,7 +1061,7 @@ import Foundation
         await app.mcp.ensureReady()
         let launchAccount = provider == .claude ? claudeAccount : app.providers.accounts.activeAccount(for: provider)
         let environment = app.providers.environment(for: provider, account: launchAccount)
-        let needsCatalog = provider.namesModelVariants || provider == .dsh || provider == .minimaxCode || provider == .antigravity
+        let needsCatalog = provider.namesModelVariants || provider == .dsh || provider == .minimaxCode || provider == .antigravity || provider == .tivanoCode
 
         let configuration = SessionConfiguration(
             provider: provider,

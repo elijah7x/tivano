@@ -3411,11 +3411,11 @@ final class ThreadRuntime {
                     stopSession()
                 }
             default:
-                // A provider that cannot rewind a conversation of its own starts a new one:
-                // the files, the timeline and the draft are put back all the same, and the
-                // next turn opens from the shortened history rather than the one that was
-                // reverted away.
+                // A provider that cannot rewind its own conversation starts a new one: the files,
+                // timeline and draft go back all the same, and the next turn opens from the
+                // shortened history rather than the one that was reverted away.
                 releaseSession(stop: true)
+                if thread.provider == .tivanoCode { ThreadTranscriptStore.deleteTranscripts(threadIDs: [thread.id]) }
                 app.updateThread(threadID) {
                     $0.providerSessionID = nil
                     $0.providerResumeAt = nil

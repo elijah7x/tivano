@@ -74,6 +74,8 @@ actor ThreadTranscriptStore {
         var validLines: [Data] = []
         validLines.reserveCapacity(nonEmptyLines.count)
         var droppedCorruptTail = false
+        var droppedCorruptMiddle = false
+        var firstMiddleError: Error?
 
         for (index, lineData) in nonEmptyLines.enumerated() {
             do {
@@ -86,14 +88,32 @@ actor ThreadTranscriptStore {
                 }
                 validLines.append(lineData)
             } catch {
-                // A crash mid-append can leave a truncated final line; drop only that tail line
-                // and truncate/rewrite the file before any new record is appended.
                 if index == nonEmptyLines.count - 1 {
+                    // A crash mid-append can leave a truncated final line; drop only that tail line.
                     droppedCorruptTail = true
                     break
                 }
-                throw error
+                droppedCorruptMiddle = true
+                if firstMiddleError == nil {
+                    firstMiddleError = error
+                }
             }
+        }
+
+        if droppedCorruptMiddle {
+            // Preserve the untouched damaged file before salvaging or replacing it.
+            try quarantineOriginalFile()
+            if validLines.isEmpty {
+                guard !fallbackTranscript.isEmpty else {
+                    throw firstMiddleError ?? CocoaError(.coderReadCorrupt)
+                }
+                let bootstrapped = Self.bootstrapMessages(from: fallbackTranscript)
+                let encoded = try bootstrapped.map { try encoder.encode(Record.message($0)) }
+                try rewriteValidLines(encoded)
+                return (bootstrapped, nil)
+            }
+            try rewriteValidLines(validLines)
+            return (messages, latestCompaction)
         }
 
         if droppedCorruptTail || data.last != 0x0A {
@@ -152,6 +172,21 @@ actor ThreadTranscriptStore {
                 remaining -= written
             }
         }
+    }
+
+    private func quarantineOriginalFile() throws {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        try FileManager.default.createDirectory(
+            at: directoryURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        let stamp = Int(Date().timeIntervalSince1970)
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        let quarantineURL = directoryURL.appendingPathComponent("\(stem).corrupt-\(stamp)-\(suffix).jsonl", isDirectory: false)
+        try FileManager.default.copyItem(at: fileURL, to: quarantineURL)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: quarantineURL.path)
     }
 
     private func rewriteValidLines(_ validLines: [Data]) throws {
