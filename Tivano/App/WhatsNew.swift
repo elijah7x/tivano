@@ -168,10 +168,13 @@ final class WhatsNew {
     }
 
     private nonisolated static func matchingEntries(from entries: [Entry], current: AppVersion, previous: AppVersion?) -> [Entry] {
-        let includePrereleases = current.isPrerelease
         let eligible = entries
             .filter { entry in
-                (includePrereleases || !entry.version.isPrerelease) && entry.version <= current
+                guard entry.version <= current else { return false }
+                if let currentChannel = current.channel {
+                    return entry.version.channel.map(currentChannel.includes) ?? false
+                }
+                return current.isPrerelease || !entry.version.isPrerelease
             }
             .sorted { $0.version > $1.version }
 

@@ -7,6 +7,7 @@ struct VersionSettingsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isWhatsNewExpanded = false
     private let whatsNew = WhatsNew.shared
+    private var showsUpdateControls: Bool { AppInfo.allowsAppUpdates || CaptureRun.previewsAppUpdates }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -31,6 +32,12 @@ struct VersionSettingsPage: View {
             .clipped()
             ChromeSection(title: "Version information") {
                 appCard
+                if showsUpdateControls {
+                    Text(verbatim: Chrome.localized(UpdateChannel.comparisonFootnote))
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .padding(.horizontal, 4)
+                }
             }
         }
     }
@@ -56,9 +63,21 @@ struct VersionSettingsPage: View {
                 ChromeRowDivider()
                 WhatsNewRow(whatsNew: whatsNew, isExpanded: $isWhatsNewExpanded)
             }
-            if AppInfo.allowsAppUpdates {
+            if showsUpdateControls {
                 ChromeRowDivider()
                 AboutUpdateCheckRow()
+                ChromeRowDivider()
+                ChromeRow(
+                    title: "Update channel",
+                    detail: settings.updateChannel.detail(runningVersion: AppInfo.releaseVersion),
+                    localizesDetail: false
+                ) {
+                    GlassPickerButton(
+                        options: UpdateChannel.allCases.map { ($0, $0.title) },
+                        selection: $settings.updateChannel
+                    )
+                    .accessibilityLabel(Text("Update channel"))
+                }
                 ChromeRowDivider()
                 ChromeRow(title: "Automatically update", detail: "Downloads new versions in the background and installs them while you're away.") {
                     SettingsSwitch(isOn: $settings.autoUpdateEnabled)

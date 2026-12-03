@@ -134,10 +134,10 @@ The release build also requires Xcode and XcodeGen.
   (`<prev-stable-tag>..HEAD`) to list outside contributors, and
   `publish_release.sh` runs `release_credits.py --check` before publishing.
 - Review the local push policy: the tracked `.githooks/pre-push` guard enforces
-  fast-forward-only pushes on `main` (and optional `preview`), rejects history
-  rewrites and pre-migration root ancestry so legacy history cannot flow back,
-  and permits `v*` tags only when they point at `origin/main` (or a reviewed
-  preview commit). Do not disable the hook or use `--no-verify`.
+  fast-forward-only pushes on `main` (and optional `preview` or `beta`), rejects
+  history rewrites and pre-migration root ancestry so legacy history cannot flow
+  back, and permits `v*` tags only when they point at `origin/main` (or a
+  reviewed preview or beta commit). Do not disable the hook or use `--no-verify`.
 - Review the DMG appearance and run a first-install and update smoke check on
   a machine that has not trusted the local development certificate. Confirm
   launch, provider login, permissions, and localization. Changes
@@ -219,7 +219,8 @@ release artifact.
 Keep the tracked `.githooks/pre-push` guard installed
 (`scripts/install_git_hooks.sh --install` installs it on a fresh clone and
 refuses to overwrite a different existing hook). It enforces fast-forward-only
-pushes on `main` and `preview`, blocks pre-migration root ancestry so legacy
-history cannot flow back, validates `v*` version tags against `origin/main`, and
-allows remote branch cleanup deletion only with the exact reviewed ref and SHA
+pushes on `main`, `preview`, and `beta`, blocks pre-migration root ancestry so
+legacy history cannot flow back, validates `v*` version tags against
+`origin/main` (or reviewed preview/beta commits), and allows remote branch
+cleanup deletion only with the exact reviewed ref and SHA
 (`TIVANO_CLEANUP_REF` / `TIVANO_CLEANUP_SHA`).

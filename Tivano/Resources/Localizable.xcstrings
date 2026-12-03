@@ -112224,6 +112224,105 @@
           }
         }
       }
+    },
+    "Beta" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试版（Beta）"
+          }
+        }
+      }
+    },
+    "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通道按稳定版、预览版、测试版（Beta）递进。预览版用于验证即将进入正式版的改动；测试版（Beta）发布更快、最不稳定，其中的实验性功能可能在一段时间内不会合入正式版，也可能先递进到预览版再进入正式版。无论选择哪个通道，只要稳定版更新都会继续升级到更新的稳定版。"
+          }
+        }
+      }
+    },
+    "Currently running %@. Tivano won't downgrade and will switch once a newer %@ release arrives." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前运行 %@，不会自动降级；等有更新的%@发布后会自动切回。"
+          }
+        }
+      }
+    },
+    "Early builds of upcoming releases, plus newer Stable releases when available." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提前体验即将发布的新版本；当稳定版更新时也会继续升级到稳定版。"
+          }
+        }
+      }
+    },
+    "Fastest, least stable builds with experimental features that may not reach the next Stable release. Also receives newer Preview and Stable releases." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发布节奏最快、最不稳定，包含的实验性功能可能不会出现在下一个稳定版中；有更新的预览版或稳定版时也会跟随升级。"
+          }
+        }
+      }
+    },
+    "Official releases only. Recommended for everyday use." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅接收正式发布的稳定版本，推荐日常使用。"
+          }
+        }
+      }
+    },
+    "Preview" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览版"
+          }
+        }
+      }
+    },
+    "Stable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稳定版"
+          }
+        }
+      }
+    },
+    "Update channel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新通道"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -100,15 +100,16 @@
   `git commit` or `git push` without explicit authorization. When landing user-facing changes, update
   `## [Unreleased]` in `CHANGELOG.md` and optionally advance the local Dev version (`python3 scripts/set_version.py
   dev patch` or `x.y.z`) to distinguish incremental builds. "Merge" and "package" authorize local work only —
-  pushing, PRs, creating/pushing/deleting `preview`, or publishing require separate explicit authorization.
+  pushing, PRs, creating/pushing/deleting `preview` or `beta`, or publishing require separate explicit authorization.
   Never rewrite history, force-push unprompted, or bypass the pre-push guard.
 - **Releasing:** Explicit "发版" authorizes `scripts/ship.sh [x.y.z]` (uses the current `config/dev.xcconfig`
   version by default or an explicit `x.y.z`; creates the `Prepare` commit on `main`, builds and notarizes the
   DMG, fast-forward pushes `origin/main`, tags `vX.Y.Z`, and publishes the GitHub Release and static update
   feeds; never overwrites or installs local Release). Explicit "发 preview" authorizes `scripts/ship_preview.sh`.
+  Explicit "发 beta" authorizes `scripts/ship_beta.sh`.
   Public GitHub Releases upload only one installer (`Tivano-<version>.dmg`, never an App ZIP) and credit
   contributors via `### Thanks` + `release_credits.py --check`.
-- Runbooks: `docs/packaging.md` (editions, packaging, versions, Preview, outside-PR credits, release-note prose)
+- Runbooks: `docs/packaging.md` (editions, packaging, versions, Preview/Beta, outside-PR credits, release-note prose)
   and `docs/public-release.md` (single-mainline release pipeline, notarization, static update feeds, publication).
 
 ## Project contracts

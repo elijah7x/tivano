@@ -164,6 +164,7 @@ final class AppSettings {
         static let autoShelveDays = "autoShelveDays"
         static let showReasoning = "showReasoning"
         static let autoUpdateEnabled = "autoUpdateEnabled"
+        static let updateChannel = UpdateChannel.defaultsKey
         static let showsWorkingCard = "showsWorkingCard"
         static let uiFontSize = "uiFontSize"
         static let contentFontSize = "contentFontSize"
@@ -330,6 +331,15 @@ final class AppSettings {
         didSet {
             defaults.set(autoUpdateEnabled, forKey: Key.autoUpdateEnabled)
             AppUpdater.shared.autoUpdateSettingChanged()
+        }
+    }
+
+    var updateChannel: UpdateChannel {
+        didSet {
+            defaults.set(updateChannel.rawValue, forKey: Key.updateChannel)
+            if updateChannel != oldValue {
+                UpdateChecker.shared.channelChanged(to: updateChannel)
+            }
         }
     }
 
@@ -1124,6 +1134,7 @@ final class AppSettings {
         }
         showReasoning = defaults.object(forKey: Key.showReasoning) as? Bool ?? false
         autoUpdateEnabled = defaults.object(forKey: Key.autoUpdateEnabled) as? Bool ?? true
+        updateChannel = UpdateChannel.resolved(from: defaults.string(forKey: Key.updateChannel))
         showsWorkingCard = defaults.object(forKey: Key.showsWorkingCard) as? Bool ?? true
         zaiRegion = ZaiRegion(rawValue: defaults.string(forKey: Key.zaiRegion) ?? "") ?? .global
         uiFontSize = Self.clampedFontSize(defaults, key: Key.uiFontSize, stock: TypeScale.defaultUI, range: TypeScale.uiRange)

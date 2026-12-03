@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Set an edition's version, bump a patch/preview version, or let Release catch up to Dev."""
+"""Set an edition's version (including release X.Y.Z-preview.N / X.Y.Z-beta.N), bump a patch/preview version, or let Release catch up to Dev."""
+from __future__ import annotations
+
 import argparse
 import re
 from pathlib import Path
@@ -9,7 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("edition", choices=["dev", "release", "preview"])
 parser.add_argument(
     "version",
-    help="X.Y.Z, X.Y.Z-preview.N, 'patch'/'next' for dev/release, 'next' for preview, or 'catch-up-dev' for release",
+    help="X.Y.Z, X.Y.Z-preview.N (preview/release), X.Y.Z-beta.N (release), 'patch'/'next' for dev/release, 'next' for preview, or 'catch-up-dev' for release",
 )
 args = parser.parse_args()
 path = ROOT / "config" / f"{args.edition}.xcconfig"
@@ -32,13 +34,16 @@ elif version == "next":
     if not current or not current_numeric or current[1] != current_numeric[1]:
         parser.error("Preview config must contain matching numeric and full preview versions")
     version = f"{current[1]}-preview.{int(current[2]) + 1}"
-preview = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)-preview\.[1-9][0-9]*", version)
-if args.edition == "preview" and not preview:
+prerelease = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)-(preview|beta)\.[1-9][0-9]*", version)
+if args.edition == "preview" and not (prerelease and prerelease[2] == "preview"):
     parser.error("Preview version must be X.Y.Z-preview.N with a positive integer N, or 'next'")
-if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) and not (args.edition in {"release", "preview"} and preview):
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) and not (
+    (args.edition == "release" and prerelease)
+    or (args.edition == "preview" and prerelease and prerelease[2] == "preview")
+):
     parser.error("Version must be numeric x.y.z; the app adds Dev's prefix")
-numeric = preview[1] if preview else version
-full = version if preview else "$(MARKETING_VERSION)"
+numeric = prerelease[1] if prerelease else version
+full = version if prerelease else "$(MARKETING_VERSION)"
 build = int(re.search(r"^CURRENT_PROJECT_VERSION\s*=\s*(\d+)\s*$", text, re.M)[1]) + 1
 text = re.sub(r"^MARKETING_VERSION\s*=.*$", f"MARKETING_VERSION = {numeric}", text, flags=re.M)
 text = re.sub(r"^CURRENT_PROJECT_VERSION\s*=.*$", f"CURRENT_PROJECT_VERSION = {build}", text, flags=re.M)

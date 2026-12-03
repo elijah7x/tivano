@@ -369,6 +369,22 @@ CHECKS = (
            'Tivano/Services/TokenUsage/TokenTakenSource.swift',
            'Tivano/Services/TokenUsage/TokenUsageCache.swift',
            'Tivano/Resources/Localizable.xcstrings')),
+    check('update_channel_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/App/UpdateChecker.swift',
+           'Tivano/App/UpdateChannel+Display.swift',
+           'Tivano/App/AppUpdater.swift',
+           'Tivano/App/AppSettings.swift',
+           'Tivano/App/AppIconManager.swift',
+           'Tivano/App/WhatsNew.swift',
+           'Tivano/App/Views/Settings/VersionSettingsPage.swift',
+           'Tivano/Core/Support/CaptureRun.swift',
+           'Tivano/Core/Support/ISO8601.swift',
+           'Tivano/Resources/Localizable.xcstrings')),
+    check('beta_release_scripts_checks', 'fast', (), 60, (),
+          ('scripts/version.sh', 'scripts/set_version.py', 'scripts/build_changelog.py',
+           'scripts/publish_release.sh', 'scripts/ship_preview.sh', 'scripts/ship_beta.sh',
+           '.githooks/pre-push'),
+          'temporary directory'),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),
@@ -537,18 +553,43 @@ def resolve_default_base(head=None, repo=None):
                 return 'main'
             head_sha = res.stdout.strip()
         main_res = run_git('rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}')
-        preview_res = run_git('rev-parse', '--verify', '--quiet', 'refs/heads/preview^{commit}')
         main_sha = main_res.stdout.strip() if main_res.returncode == 0 else None
-        preview_sha = preview_res.stdout.strip() if preview_res.returncode == 0 else None
-        if preview_sha and main_sha:
-            mb = run_git('merge-base', preview_sha, head_sha)
-            if mb.returncode == 0:
-                merge_base_sha = mb.stdout.strip()
-                anc = run_git('merge-base', '--is-ancestor', merge_base_sha, main_sha)
-                if anc.returncode == 1:
-                    return 'preview'
-        elif preview_sha and not main_sha:
-            return 'preview'
+        branch_matches = []
+        for branch in ('preview', 'beta'):
+            branch_res = run_git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}^{{commit}}')
+            if branch_res.returncode != 0:
+                continue
+            branch_sha = branch_res.stdout.strip()
+            mb = run_git('merge-base', branch_sha, head_sha)
+            mb_sha = mb.stdout.strip() if mb.returncode == 0 else None
+            if main_sha:
+                if mb_sha is not None:
+                    anc = run_git('merge-base', '--is-ancestor', mb_sha, main_sha)
+                    if anc.returncode == 1:
+                        branch_matches.append((branch, branch_sha, mb_sha))
+            else:
+                branch_matches.append((branch, branch_sha, mb_sha))
+        if len(branch_matches) == 1:
+            return branch_matches[0][0]
+        if len(branch_matches) > 1:
+            sym = run_git('symbolic-ref', '--quiet', '--short', 'HEAD')
+            head_cur = run_git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
+            if (sym.returncode == 0 and head_cur.returncode == 0
+                    and head_cur.stdout.strip() == head_sha):
+                cur_branch = sym.stdout.strip()
+                if any(b == cur_branch for b, _, _ in branch_matches):
+                    return cur_branch
+            (b1, sha1, mb1), (b2, sha2, mb2) = branch_matches[0], branch_matches[1]
+            if mb1 and mb2 and mb1 != mb2:
+                if run_git('merge-base', '--is-ancestor', mb1, mb2).returncode == 0:
+                    return b2
+                if run_git('merge-base', '--is-ancestor', mb2, mb1).returncode == 0:
+                    return b1
+            if mb1 == sha1 and mb2 != sha2:
+                return b1
+            if mb2 == sha2 and mb1 != sha1:
+                return b2
+            return b1
         if main_sha and head_sha == main_sha:
             status_res = run_git('status', '--porcelain', '-z', '--untracked-files=all')
             if status_res.returncode == 0 and not status_res.stdout:
@@ -818,7 +859,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     if sys.flags.optimize:
         parser.error('run without -O or PYTHONOPTIMIZE; assertions must remain enabled')
-    parser.add_argument('--base', default=None, help='git base commit/ref for changed-file detection (default: auto-detect main or preview)')
+    parser.add_argument('--base', default=None, help='git base commit/ref for changed-file detection (default: auto-detect main, preview, or beta)')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--all', action='store_true', help='run build and all fast and slow checks (plus GUI checks with --gui)')
     group.add_argument('--only', help='comma-separated check names to run; GUI checks also require --gui')

@@ -62,6 +62,23 @@ enum CaptureRun {
         #endif
     }()
 
+    /// When launched with `--preview-updates` or `--settings-page-preview about`,
+    /// the capture run exposes update-channel controls while keeping real updates disabled.
+    nonisolated static let previewsAppUpdates: Bool = {
+        #if DEBUG
+        guard isEnabled else { return false }
+        let arguments = CommandLine.arguments
+        if arguments.contains("--preview-updates") { return true }
+        if let index = arguments.firstIndex(of: "--settings-page-preview"),
+           arguments.indices.contains(index + 1) {
+            return arguments[index + 1].lowercased() == "about"
+        }
+        return false
+        #else
+        return false
+        #endif
+    }()
+
     /// The library and thread files the run reads, under the output or replay folder.
     nonisolated static var storageRoot: URL? {
         (outputDirectory ?? replayDirectory)?.appendingPathComponent("storage", isDirectory: true)

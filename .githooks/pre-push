@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tivano publishes main, preview and reviewed tags; retired dev is never pushed.
+# Tivano publishes main, preview, beta and reviewed version tags; retired dev is never pushed.
 set -eu
 fail() { echo "$1" >&2; exit 1; }
 remote_url=${2:-}
@@ -26,9 +26,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   if [ "$local_sha" = 0000000000000000000000000000000000000000 ]; then
     [ "$remote_ref" = "${TIVANO_CLEANUP_REF:-}" ] &&
     [ "$remote_sha" = "${TIVANO_CLEANUP_SHA:-}" ] &&
-    # Retired release branches, and preview once its line has landed in main,
+    # Retired release branches, and preview/beta once their line has landed in main,
     # may be deleted only at their exact reviewed SHA.
-    printf '%s\n' "$remote_ref" | grep -Eq '^refs/heads/(release/v[0-9]+\.[0-9]+\.[0-9]+|preview)$' \
+    printf '%s\n' "$remote_ref" | grep -Eq '^refs/heads/(release/v[0-9]+\.[0-9]+\.[0-9]+|preview|beta)$' \
       || fail "Refusing deletion of $remote_ref without its reviewed SHA."
     continue
   fi
@@ -56,6 +56,23 @@ while read -r local_ref local_sha remote_ref remote_sha; do
           || fail "Refusing preview history rewrite; only a fast-forward is permitted."
       fi
       ;;
+    refs/heads/beta)
+      [ "$local_ref" = refs/heads/beta ] || fail "Push beta from the local beta branch only."
+      beta_ls=$(git ls-remote "$remote_url" refs/heads/beta) \
+        || fail "Cannot inspect remote beta."
+      beta_sha=$(printf '%s\n' "$beta_ls" | awk '
+        $2 == "refs/heads/beta" { n++; sha = $1 } END { if (n == 1) print sha }')
+      if [ -z "$beta_sha" ]; then
+        [ "$remote_sha" = 0000000000000000000000000000000000000000 ] \
+          || fail "Remote beta changed during push; fetch and review it again."
+      else
+        [ "$remote_sha" = "$beta_sha" ] || fail "Remote beta changed during push; fetch and review it again."
+        git cat-file -e "$beta_sha^{commit}" 2>/dev/null \
+          || fail "Remote beta is not available locally. Fetch the canonical origin and retry."
+        git merge-base --is-ancestor "$beta_sha" "$local_sha" \
+          || fail "Refusing beta history rewrite; only a fast-forward is permitted."
+      fi
+      ;;
     refs/tags/v1.0.1) expected=73219c3ed8d0b5434d446a98242dc853d7b04ada ;;
     refs/tags/v1.0.0) expected=b559cfcba99014e92929f566d52e8e6cbd3eb272 ;;
     refs/tags/v0.2.7) expected=4fe5d33cb4ad97fc66b9838249d10714829ee5b0 ;;
@@ -72,12 +89,25 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       [ "$(git rev-parse "$expected^{tree}")" = "$preview_tree" ] \
         || fail "Preview commit tree differs from local preview."
       ;;
+    refs/tags/v[0-9]*-beta.*)
+      printf '%s\n' "${remote_ref#refs/tags/}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$' \
+        || fail "Refusing invalid beta tag $remote_ref."
+      beta_tree=$(git rev-parse --verify 'refs/heads/beta^{tree}' 2>/dev/null) \
+        || fail "Local beta branch is missing; cannot approve beta tag."
+      expected=$(git rev-parse "$local_sha^{commit}") \
+        || fail "Beta tag must point to a commit."
+      parents=$(git show -s --format=%P "$expected")
+      [ "$parents" = "$main_sha" ] \
+        || fail "Beta commit must have exactly one parent equal to live remote main."
+      [ "$(git rev-parse "$expected^{tree}")" = "$beta_tree" ] \
+        || fail "Beta commit tree differs from local beta."
+      ;;
     refs/tags/v[0-9]*)
       printf '%s\n' "${remote_ref#refs/tags/}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' \
         || fail "Refusing invalid version tag $remote_ref."
       expected=$main_sha
       ;;
-    *) fail "Refusing to push $remote_ref. Only main, preview and reviewed version tags are published." ;;
+    *) fail "Refusing to push $remote_ref. Only main, preview, beta and reviewed version tags are published." ;;
   esac
   case "$remote_ref" in
     refs/tags/*)

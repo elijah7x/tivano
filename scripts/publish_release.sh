@@ -15,13 +15,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT="elijah7x/tivano"
 VERSION=$(scripts/version.sh release full)
-PREVIEW=false
+PRERELEASE=false
+PRERELEASE_BRANCH=""
+PRERELEASE_LABEL=""
 TITLE="Tivano $VERSION"
 CREATE_FLAGS=()
 FINAL_FLAGS=(--prerelease=false)
-if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-preview\.([1-9][0-9]*)$ ]]; then
-  PREVIEW=true
-  TITLE="Tivano ${BASH_REMATCH[1]} Preview ${BASH_REMATCH[2]}"
+if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-(preview|beta)\.([1-9][0-9]*)$ ]]; then
+  PRERELEASE=true
+  PRERELEASE_BRANCH="${BASH_REMATCH[2]}"
+  if [ "$PRERELEASE_BRANCH" = beta ]; then
+    PRERELEASE_LABEL="Beta"
+  else
+    PRERELEASE_LABEL="Preview"
+  fi
+  TITLE="Tivano ${BASH_REMATCH[1]} ${PRERELEASE_LABEL} ${BASH_REMATCH[3]}"
   CREATE_FLAGS=(--prerelease --latest=false)
   FINAL_FLAGS=(--prerelease=true --latest=false)
 fi
@@ -47,7 +55,7 @@ if ! grep -qE '^## (New features|Bug fixes|Refinements)' "$NOTES"; then
   exit 1
 fi
 
-if [ "$PREVIEW" = false ]; then
+if [ "$PRERELEASE" = false ]; then
 step "Checking every contributor is thanked"
 if ! python3 scripts/release_credits.py --check "$NOTES"; then
   echo "Add a ### Thanks section to the ## [$VERSION] entry in CHANGELOG.md naming them (python3 scripts/release_credits.py prints it), then publish again."
@@ -78,17 +86,17 @@ spctl --assess --type open --context context:primary-signature --ignore-cache --
 DMG_SIZE=$(stat -f %z "$DMG")
 DMG_DIGEST="sha256:$(shasum -a 256 "$DMG" | awk '{print $1}')"
 
-if [ "$PREVIEW" = true ]; then
-  step "Checking the public preview commit"
+if [ "$PRERELEASE" = true ]; then
+  step "Checking the public ${PRERELEASE_BRANCH} commit"
   REMOTE_MAIN=$(git ls-remote --exit-code origin refs/heads/main | awk '{print $1}')
-  REMOTE_PREVIEW_TAG=$(git ls-remote --exit-code origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
-  REVISION=$(awk '/\^\{\}$/ {print $1; found=1} END {if (!found) exit 1}' <<< "$REMOTE_PREVIEW_TAG") ||
-    REVISION=$(awk 'NR == 1 {print $1}' <<< "$REMOTE_PREVIEW_TAG")
-  [ -n "$REVISION" ] || { echo "Preview tag must already exist remotely." >&2; exit 1; }
+  REMOTE_PRERELEASE_TAG=$(git ls-remote --exit-code origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+  REVISION=$(awk '/\^\{\}$/ {print $1; found=1} END {if (!found) exit 1}' <<< "$REMOTE_PRERELEASE_TAG") ||
+    REVISION=$(awk 'NR == 1 {print $1}' <<< "$REMOTE_PRERELEASE_TAG")
+  [ -n "$REVISION" ] || { echo "${PRERELEASE_LABEL} tag must already exist remotely." >&2; exit 1; }
   PUBLIC_COMMIT=$(gh api "repos/$PROJECT/git/commits/$REVISION")
-  jq -e --arg main "$REMOTE_MAIN" --arg tree "$(git rev-parse 'refs/heads/preview^{tree}')" '
+  jq -e --arg main "$REMOTE_MAIN" --arg tree "$(git rev-parse "refs/heads/${PRERELEASE_BRANCH}^{tree}")" '
     (.parents | length) == 1 and .parents[0].sha == $main and .tree.sha == $tree
-  ' <<< "$PUBLIC_COMMIT" > /dev/null || { echo "Preview commit violates the public tree/parent contract." >&2; exit 1; }
+  ' <<< "$PUBLIC_COMMIT" > /dev/null || { echo "${PRERELEASE_LABEL} commit violates the public tree/parent contract." >&2; exit 1; }
 else
 step "Checking the reviewed main revision"
 REVISION=$(git rev-parse "${RELEASE_REF:-HEAD}^{commit}")
@@ -120,9 +128,9 @@ EXISTING=$(jq -ce --arg tag "$TAG" '
 RELEASE_STATE=missing
 if [ "$(jq 'length' <<< "$EXISTING")" = 1 ]; then
   RELEASE_STATE=$(jq -er --arg revision "$REVISION" --arg name "$DMG_NAME" \
-    --argjson preview "$PREVIEW" --argjson size "$DMG_SIZE" --arg digest "$DMG_DIGEST" '
+    --argjson prerelease "$PRERELEASE" --argjson size "$DMG_SIZE" --arg digest "$DMG_DIGEST" '
     .[0] |
-    if (.draft | type) != "boolean" or .prerelease != $preview or
+    if (.draft | type) != "boolean" or .prerelease != $prerelease or
        (.assets | type) != "array" or .target_commitish != $revision
     then error("Release target or draft/prerelease state does not match")
     elif .draft and (.assets | length) == 0 then "empty-draft"
@@ -159,18 +167,18 @@ elif [ "$RELEASE_STATE" != missing ] && [ "$RELEASE_STATE" != empty-draft ]; the
   exit 1
 fi
 REMOTE_MAIN=$(git ls-remote --exit-code origin refs/heads/main | awk '{print $1}')
-if [ "$PREVIEW" = true ]; then
+if [ "$PRERELEASE" = true ]; then
   [ "$(jq 'length' <<< "$REMOTE_TAG")" = 1 ] &&
   jq -e --arg main "$REMOTE_MAIN" '.parents[0].sha == $main' <<< "$PUBLIC_COMMIT" > /dev/null || {
-    echo "Remote preview tag is missing or main moved; refusing publication." >&2; exit 1;
+    echo "Remote ${PRERELEASE_BRANCH} tag is missing or main moved; refusing publication." >&2; exit 1;
   }
 fi
-[ "$PREVIEW" = true ] || [ "$REMOTE_MAIN" = "$REVISION" ] || {
+[ "$PRERELEASE" = true ] || [ "$REMOTE_MAIN" = "$REVISION" ] || {
   echo "Remote main no longer equals reviewed main $REVISION; refusing publication." >&2
   exit 1
 }
 
-if [ "$PREVIEW" = false ]; then
+if [ "$PRERELEASE" = false ]; then
 step "Tagging $TAG"
 if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
   git tag -a "$TAG" "$REVISION" -m "Tivano $VERSION"
@@ -199,8 +207,8 @@ if [ "$RELEASE_STATE" != published ]; then
     add | [.[] | select(.tag_name == $tag)] |
     if length == 1 then .[0] else error("Expected exactly one release") end')
   jq -e --arg revision "$REVISION" --arg name "$DMG_NAME" --argjson size "$DMG_SIZE" \
-    --argjson preview "$PREVIEW" --arg digest "$DMG_DIGEST" '
-    .target_commitish == $revision and .draft == true and .prerelease == $preview and
+    --argjson prerelease "$PRERELEASE" --arg digest "$DMG_DIGEST" '
+    .target_commitish == $revision and .draft == true and .prerelease == $prerelease and
     (.assets | length) == 1 and .assets[0].name == $name and
     .assets[0].size == $size and .assets[0].digest == $digest and .assets[0].state == "uploaded"
   ' <<< "$READY" > /dev/null || {
@@ -215,8 +223,8 @@ else
 fi
 
 printf '\nPublished: https://github.com/%s/releases/tag/%s\n' "$PROJECT" "$TAG"
-if [ "$PREVIEW" = true ]; then
-  echo "Previews are GitHub-only; no update feed or mirror is published."
+if [ "$PRERELEASE" = true ]; then
+  echo "${PRERELEASE_LABEL}s are GitHub-only; no update feed or mirror is published."
   exit 0
 fi
 step "Publishing the static update feed"

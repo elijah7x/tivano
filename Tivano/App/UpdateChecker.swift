@@ -4,9 +4,44 @@ import UserNotifications
 
 /// A release version with SemVer prerelease ordering.
 struct AppVersion: Comparable, Hashable, CustomStringConvertible, Sendable {
+    enum Channel: String, CaseIterable, Codable, Hashable, Sendable {
+        case stable
+        case preview
+        case beta
+
+        static let defaultsKey = "updateChannel"
+
+        static func resolved(from rawValue: String?) -> Channel {
+            rawValue.flatMap(Channel.init(rawValue:)) ?? .stable
+        }
+
+        func includes(_ releaseChannel: Channel) -> Bool {
+            switch self {
+            case .stable:
+                releaseChannel == .stable
+            case .preview:
+                releaseChannel == .stable || releaseChannel == .preview
+            case .beta:
+                true
+            }
+        }
+    }
+
     let components: [Int]
     let prerelease: [String]
     var isPrerelease: Bool { !prerelease.isEmpty }
+
+    var channel: Channel? {
+        guard let first = prerelease.first else { return .stable }
+        switch first.lowercased() {
+        case "preview":
+            return .preview
+        case "beta":
+            return .beta
+        default:
+            return nil
+        }
+    }
 
     init?(_ raw: String) {
         var text = raw.trimmed
@@ -44,6 +79,16 @@ struct AppVersion: Comparable, Hashable, CustomStringConvertible, Sendable {
         return text
     }
 
+    static func releaseChannel(for version: AppVersion, isGitHubPrerelease: Bool) -> Channel? {
+        guard let channel = version.channel else { return nil }
+        if channel == .stable && isGitHubPrerelease { return nil }
+        return channel
+    }
+
+    func isEligibleUpdate(over current: AppVersion, channel: Channel) -> Bool {
+        self > current && (self.channel.map(channel.includes) ?? false)
+    }
+
     static func < (lhs: AppVersion, rhs: AppVersion) -> Bool {
         if lhs.components != rhs.components {
             return lhs.components.lexicographicallyPrecedes(rhs.components)
@@ -61,6 +106,8 @@ struct AppVersion: Comparable, Hashable, CustomStringConvertible, Sendable {
         return lhs.prerelease.count < rhs.prerelease.count
     }
 }
+
+typealias UpdateChannel = AppVersion.Channel
 
 /// A newer release on GitHub: what the About page describes and the installer downloads.
 struct AvailableUpdate: Codable, Equatable, Sendable {
@@ -103,8 +150,8 @@ final class UpdateChecker {
     static let shared = UpdateChecker()
 
     /// The fork's repository on GitHub.
-    static let projectURL = URL(string: "https://github.com/elijah7x/tivano")!
-    private static let apiURL = URL(string: "https://api.github.com/repos/elijah7x/tivano/releases?per_page=20")!
+    nonisolated static let projectURL = URL(string: "https://github.com/elijah7x/tivano")!
+    private static let apiURL = URL(string: "https://api.github.com/repos/elijah7x/tivano/releases?per_page=50")!
     private static let feedURLs = [
         URL(string: "https://elijah.ac.cn/tivano/updates.json")!,
         URL(string: "https://elijah7x.github.io/tivano/updates.json")!,
@@ -124,22 +171,27 @@ final class UpdateChecker {
 
     let currentVersion = AppInfo.releaseVersion
 
+    private(set) var channel: UpdateChannel
     private(set) var update: AvailableUpdate?
     private(set) var isChecking = false
     private(set) var lastCheckedAt: Date?
     /// Why the last check found nothing, for the About page after a manual check.
     private(set) var lastError: String?
 
+    private var defaults: UserDefaults { CaptureRun.defaults ?? .standard }
+
     /// Only a version newer than the running one is an update; anything else the last check
     /// found is kept for the notes but reads as up to date.
     var updateAvailable: Bool {
         guard let update, let latest = AppVersion(update.version), let current = AppVersion(currentVersion) else { return false }
-        return latest > current && (current.isPrerelease || !latest.isPrerelease)
+        return latest.isEligibleUpdate(over: current, channel: channel)
     }
 
     @ObservationIgnored private var backgroundTask: Task<Void, Never>?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var previewVersion: String?
+    @ObservationIgnored private var checkGeneration: UInt64 = 0
+    @ObservationIgnored private var activeCheckTask: Task<Bool, Never>?
     @ObservationIgnored private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -152,9 +204,12 @@ final class UpdateChecker {
     }()
 
     private init() {
-        let defaults = UserDefaults.standard
+        let defaults = CaptureRun.defaults ?? .standard
+        let savedChannel = UpdateChannel.resolved(from: defaults.string(forKey: UpdateChannel.defaultsKey))
+        channel = savedChannel
         if let data = defaults.data(forKey: Keys.update),
-           let saved = try? JSONDecoder().decode(AvailableUpdate.self, from: data) {
+           let saved = try? JSONDecoder().decode(AvailableUpdate.self, from: data),
+           AppVersion(saved.version)?.channel.map(savedChannel.includes) == true {
             update = saved
         }
         lastCheckedAt = defaults.object(forKey: Keys.lastChecked) as? Date
@@ -195,43 +250,86 @@ final class UpdateChecker {
 
     // MARK: - Checking
 
+    func channelChanged(to newChannel: UpdateChannel) {
+        guard newChannel != channel else { return }
+        channel = newChannel
+        activeCheckTask?.cancel()
+        checkGeneration &+= 1
+        isChecking = false
+        activeCheckTask = nil
+        update = nil
+        lastError = nil
+        lastCheckedAt = nil
+        let defaults = self.defaults
+        defaults.removeObject(forKey: Keys.update)
+        defaults.removeObject(forKey: Keys.lastChecked)
+        AppUpdater.shared.updateChannelChanged(to: newChannel)
+        if AppInfo.allowsAppUpdates && !CaptureRun.isEnabled {
+            Task { [weak self] in
+                await self?.check(force: true)
+            }
+        }
+    }
+
     /// Reads the releases and updates the state. Returns whether an update is available
     /// afterwards. A background check also posts the one notification a new version gets.
     @discardableResult
-    func check(background: Bool = false) async -> Bool {
+    func check(background: Bool = false, force: Bool = false) async -> Bool {
         guard AppInfo.allowsAppUpdates else { return false }
-        guard !isChecking else { return updateAvailable }
-        isChecking = true
-        defer { isChecking = false }
-        do {
-            var found = try await fetchUpdate()
-            if let previewVersion {
-                found.version = previewVersion
-            }
-            if found.size == nil {
-                found.size = await downloadSize(of: found.downloadURL)
-            }
-            try Task.checkCancellation()
-            update = found
-            lastError = nil
-            lastCheckedAt = .now
-            persist()
-            if updateAvailable, !CaptureRun.isEnabled { AppUpdater.shared.prepareInBackground(found) }
-            if background, updateAvailable {
-                notifyOnce(about: found)
-            }
-        } catch is CancellationError {
-            return updateAvailable
-        } catch {
-            guard !Task.isCancelled else { return updateAvailable }
-            lastError = (error as? UpdateError)?.errorDescription ?? Chrome.localized("Couldn't reach any update source.")
-            lastCheckedAt = .now
-            UserDefaults.standard.set(lastCheckedAt, forKey: Keys.lastChecked)
+        if !force && isChecking { return updateAvailable }
+        if force {
+            activeCheckTask?.cancel()
         }
-        return updateAvailable
+        checkGeneration &+= 1
+        let generation = checkGeneration
+        let targetChannel = channel
+        let savedUpdate = update
+        isChecking = true
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            guard let self else { return false }
+            defer {
+                if self.checkGeneration == generation {
+                    self.isChecking = false
+                    self.activeCheckTask = nil
+                }
+            }
+            do {
+                var found = try await self.fetchUpdate(channel: targetChannel, saved: savedUpdate)
+                if let previewVersion = self.previewVersion {
+                    found.version = previewVersion
+                }
+                if found.size == nil {
+                    found.size = await self.downloadSize(of: found.downloadURL)
+                }
+                try Task.checkCancellation()
+                guard self.checkGeneration == generation && self.channel == targetChannel && !Task.isCancelled else {
+                    return self.updateAvailable
+                }
+                self.update = found
+                self.lastError = nil
+                self.lastCheckedAt = .now
+                self.persist()
+                if self.updateAvailable, !CaptureRun.isEnabled { AppUpdater.shared.prepareInBackground(found) }
+                if background, self.updateAvailable {
+                    self.notifyOnce(about: found)
+                }
+            } catch is CancellationError {
+                return self.updateAvailable
+            } catch {
+                guard self.checkGeneration == generation && self.channel == targetChannel && !Task.isCancelled else {
+                    return self.updateAvailable
+                }
+                self.lastError = (error as? UpdateError)?.errorDescription ?? Chrome.localized("Couldn't reach any update source.")
+                self.lastCheckedAt = .now
+                self.defaults.set(self.lastCheckedAt, forKey: Keys.lastChecked)
+            }
+            return self.updateAvailable
+        }
+        activeCheckTask = task
+        return await task.value
     }
 
-    private func fetchUpdate() async throws -> AvailableUpdate {
+    private func fetchUpdate(channel: UpdateChannel, saved: AvailableUpdate?) async throws -> AvailableUpdate {
         // A whole-resource deadline also bounds slow trickles, not only idle waits.
         // Verified in the SDK NSURLSession.h timeoutIntervalForResource contract.
         let configuration = URLSessionConfiguration.ephemeral
@@ -249,7 +347,7 @@ final class UpdateChecker {
                     do {
                         let (data, response) = try await feedSession.data(from: url)
                         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-                        return try await Self.updateFromFeed(data)
+                        return try Self.updateFromFeed(data, channel: channel)
                     } catch {
                         return nil
                     }
@@ -272,28 +370,31 @@ final class UpdateChecker {
             guard peers.allSatisfy({ $0.sha256 == found.sha256 && $0.size == found.size }) else {
                 throw UpdateError.invalidFeed
             }
-            let olderThanSaved = update.flatMap { AppVersion($0.version) }
+            let olderThanSaved = saved.flatMap { AppVersion($0.version) }
                 .map { $0 > AppVersion(found.version)! } ?? false
-            if !olderThanSaved, AppVersion(currentVersion)?.isPrerelease != true { return try Self.reconcile(found, with: update) }
+            if !olderThanSaved && channel == .stable {
+                return try Self.reconcile(found, with: saved)
+            }
         }
         let releases: [GitHubRelease]
         do {
             releases = try await fetchReleases()
         } catch {
             try Task.checkCancellation()
-            if let best { return try Self.reconcile(best, with: update) }
+            if let best, Self.canFallbackToFeed(best, current: currentVersion, saved: saved, channel: channel) {
+                return try Self.reconcile(best, with: saved)
+            }
             throw error
         }
         try Task.checkCancellation()
-        let apiCandidate = Self.newestRelease(in: releases, includingPrereleases: AppVersion(currentVersion)?.isPrerelease == true)
-        let found = [best, apiCandidate].compactMap { $0 }.max {
-            AppVersion($0.version)! < AppVersion($1.version)!
+        let apiCandidate = Self.newestRelease(in: releases, channel: channel)
+        guard let found = Self.pickPreferredUpdate(feed: best, api: apiCandidate) else {
+            throw UpdateError.noRelease
         }
-        guard let found else { throw UpdateError.noRelease }
-        return try Self.reconcile(found, with: update)
+        return try Self.reconcile(found, with: saved)
     }
 
-    private static func reconcile(_ found: AvailableUpdate, with saved: AvailableUpdate?) throws -> AvailableUpdate {
+    nonisolated static func reconcile(_ found: AvailableUpdate, with saved: AvailableUpdate?) throws -> AvailableUpdate {
         guard let saved, let old = AppVersion(saved.version), let new = AppVersion(found.version) else { return found }
         guard new >= old else { throw UpdateError.noRelease }
         if new == old, let knownDigest = saved.sha256 {
@@ -309,10 +410,10 @@ final class UpdateChecker {
         return found
     }
 
-    static func updateFromFeed(_ data: Data) throws -> AvailableUpdate {
+    nonisolated static func updateFromFeed(_ data: Data, channel: UpdateChannel = .stable, now: Date = .now) throws -> AvailableUpdate {
         guard data.count <= 1_048_576 else { throw UpdateError.invalidFeed }
         let feed = try JSONDecoder().decode(StaticUpdateFeed.self, from: data)
-        guard feed.schemaVersion == 1, let found = newestRelease(in: feed.releases),
+        guard feed.schemaVersion == 1, let found = newestRelease(in: feed.releases, channel: channel, now: now),
               found.releasedAt != nil, let digest = found.sha256, digest.count == 64,
               digest.allSatisfy({ "0123456789abcdef".contains($0) }),
               let size = found.size, size > 0 else { throw UpdateError.invalidFeed }
@@ -322,10 +423,39 @@ final class UpdateChecker {
         return found
     }
 
+    nonisolated static func pickPreferredUpdate(feed: AvailableUpdate?, api: AvailableUpdate?) -> AvailableUpdate? {
+        switch (feed, api) {
+        case (nil, nil):
+            return nil
+        case (let feed?, nil):
+            return feed
+        case (nil, let api?):
+            return api
+        case (let feed?, let api?):
+            guard let feedVersion = AppVersion(feed.version) else { return api }
+            guard let apiVersion = AppVersion(api.version) else { return feed }
+            return apiVersion > feedVersion ? api : feed
+        }
+    }
+
+    nonisolated static func canFallbackToFeed(
+        _ feed: AvailableUpdate?,
+        current currentVersion: String,
+        saved: AvailableUpdate?,
+        channel: UpdateChannel
+    ) -> Bool {
+        guard let feed, let feedVersion = AppVersion(feed.version) else { return false }
+        if let saved, let savedVersion = AppVersion(saved.version), savedVersion > feedVersion {
+            return false
+        }
+        if channel == .stable { return true }
+        return AppVersion(currentVersion).map { feedVersion.isEligibleUpdate(over: $0, channel: channel) } ?? false
+    }
+
     private func fetchReleases() async throws -> [GitHubRelease] {
         try Task.checkCancellation()
         var token = GitHubCredentials.storedToken()
-        if token == nil, !UserDefaults.standard.bool(forKey: "GitHubCLIDeclined") {
+        if token == nil, !defaults.bool(forKey: "GitHubCLIDeclined") {
             await LoginEnvironment.load()
             token = await GitHubCredentials.cliToken()
         }
@@ -352,12 +482,14 @@ final class UpdateChecker {
     }
 
     /// The newest eligible release that ships a disk image.
-    static func newestRelease(in releases: [GitHubRelease], includingPrereleases: Bool = false) -> AvailableUpdate? {
+    nonisolated static func newestRelease(in releases: [GitHubRelease], channel: UpdateChannel = .stable, now: Date = .now) -> AvailableUpdate? {
         var best: (AppVersion, AvailableUpdate)?
         for release in releases {
-            guard !release.isDraft, let version = AppVersion(release.tagName),
-                  includingPrereleases || (!release.isPrerelease && !version.isPrerelease) else { continue }
-            if let releasedAt = release.releasedAt, releasedAt > .now { continue }
+            guard !release.isDraft,
+                  let version = AppVersion(release.tagName),
+                  let releaseChannel = AppVersion.releaseChannel(for: version, isGitHubPrerelease: release.isPrerelease),
+                  channel.includes(releaseChannel) else { continue }
+            if let releasedAt = release.releasedAt, releasedAt > now { continue }
             guard let asset = release.assets.first(where: { $0.isDiskImage }) else { continue }
             guard let downloadURL = URL(string: asset.browserDownloadURL) else { continue }
             let candidate = AvailableUpdate(
@@ -387,7 +519,7 @@ final class UpdateChecker {
     }
 
     private func persist() {
-        let defaults = UserDefaults.standard
+        let defaults = self.defaults
         if let update, let data = try? JSONEncoder().encode(update) {
             defaults.set(data, forKey: Keys.update)
         } else {
@@ -401,7 +533,7 @@ final class UpdateChecker {
     /// One banner per version, the first time a background check finds it. Tapping it opens
     /// Settings on About, where the update installs.
     private func notifyOnce(about update: AvailableUpdate) {
-        let defaults = UserDefaults.standard
+        let defaults = self.defaults
         guard defaults.string(forKey: Keys.notifiedVersion) != update.version else { return }
         defaults.set(update.version, forKey: Keys.notifiedVersion)
         let content = UNMutableNotificationContent()

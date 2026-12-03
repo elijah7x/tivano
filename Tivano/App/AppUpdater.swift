@@ -264,6 +264,7 @@ final class AppUpdater {
     private static let handoffTimeout: TimeInterval = 25
 
     private var installTask: Task<Void, Never>?
+    @ObservationIgnored private var installingVersion: String?
     private var progress: UpdateInstallProgress { .shared }
 
     private(set) var autoUpdate: AutoUpdateState = .idle {
@@ -287,6 +288,9 @@ final class AppUpdater {
     private(set) var isSilentHandoff = false
     private var automaticEnabled: Bool {
         UserDefaults.standard.object(forKey: "autoUpdateEnabled") as? Bool ?? true
+    }
+    private var updateChannel: UpdateChannel {
+        UpdateChannel.resolved(from: UserDefaults.standard.string(forKey: UpdateChannel.defaultsKey))
     }
     private var updatesRoot: URL { StoragePaths.root.appending(path: "Updates") }
     private func stagedApp(_ version: String) -> URL {
@@ -876,6 +880,30 @@ final class AppUpdater {
         scheduleIdleInstall()
     }
 
+    func updateChannelChanged(to channel: UpdateChannel) {
+        let current = AppVersion(AppInfo.releaseVersion)
+        func isEligible(_ version: String) -> Bool {
+            guard let current, let target = AppVersion(version) else { return false }
+            return target.isEligibleUpdate(over: current, channel: channel)
+        }
+        if let pending = deferredPreparation, !isEligible(pending.version) {
+            deferredPreparation = nil
+        }
+        if let installing = installingVersion, !isEligible(installing) {
+            installTask?.cancel()
+        }
+        switch autoUpdate {
+        case .idle:
+            break
+        case .downloading(let version), .ready(let version), .failed(let version, _):
+            if !isEligible(version) {
+                prepareTask?.cancel()
+                autoUpdate = .idle
+            }
+        }
+        scheduleIdleInstall()
+    }
+
     private func scheduleIdleInstall() {
         idleTimer?.cancel()
         idleTimer = nil
@@ -895,6 +923,11 @@ final class AppUpdater {
         idleTimer = nil
         guard automaticEnabled, !handedOff, !isPoweringOff, !isClearingStorage,
               case .ready(let version) = autoUpdate else { return }
+        guard let current = AppVersion(AppInfo.releaseVersion),
+              AppVersion(version)?.isEligibleUpdate(over: current, channel: updateChannel) == true else {
+            autoUpdate = .idle
+            return
+        }
         guard WindowManager.shared.model.isIdleForUpdate else { scheduleIdleInstall(); return }
         do {
             try handOff(staged: stagedApp(version), version: version, silent: true)
@@ -904,19 +937,42 @@ final class AppUpdater {
     }
 
     func prepareInBackground(_ release: AvailableUpdate) {
+        let channel = AppVersion.Channel.resolved(from: UserDefaults.standard.string(forKey: AppVersion.Channel.defaultsKey))
         guard automaticEnabled, AppInfo.allowsAppUpdates, !CaptureRun.isEnabled,
-              prepareTask == nil, installTask == nil, !handedOff,
+              installTask == nil, !handedOff,
               let version = AppVersion(release.version), let current = AppVersion(AppInfo.releaseVersion),
-              version > current, (current.isPrerelease || !version.isPrerelease), !release.version.contains("/"), release.version != ".." else { return }
+              version.isEligibleUpdate(over: current, channel: channel), !release.version.contains("/"), release.version != ".." else { return }
         if isClearingStorage {
-            if let pending = deferredPreparation, let queued = AppVersion(pending.version), queued > version { return }
+            if let pending = deferredPreparation, let queued = AppVersion(pending.version),
+               queued.isEligibleUpdate(over: current, channel: channel), queued >= version { return }
             deferredPreparation = release
             return
         }
-        if case .ready(let ready) = autoUpdate, let existing = AppVersion(ready), existing >= version { return }
+        if prepareTask != nil {
+            if case .downloading(let active) = autoUpdate, let activeVersion = AppVersion(active) {
+                if activeVersion == version { return }
+                if activeVersion < version || !activeVersion.isEligibleUpdate(over: current, channel: channel) {
+                    prepareTask?.cancel()
+                } else {
+                    return
+                }
+            }
+            if let pending = deferredPreparation, let queued = AppVersion(pending.version),
+               queued.isEligibleUpdate(over: current, channel: channel), queued >= version { return }
+            deferredPreparation = release
+            return
+        }
+        if case .ready(let ready) = autoUpdate, let existing = AppVersion(ready),
+           existing.isEligibleUpdate(over: current, channel: channel), existing >= version { return }
         autoUpdate = .downloading(version: release.version)
         prepareTask = Task { [self] in
-            defer { prepareTask = nil }
+            defer {
+                prepareTask = nil
+                if !isClearingStorage, let pending = deferredPreparation {
+                    deferredPreparation = nil
+                    prepareInBackground(pending)
+                }
+            }
             var image: URL?
             var temporary: URL?
             var failure: AutoUpdateFailure = .download
@@ -930,6 +986,9 @@ final class AppUpdater {
                 if FileManager.default.fileExists(atPath: existing.path),
                    (try? await Task.detached(priority: .background) { try Self.verifySignature(of: existing) }.value) != nil,
                    Bundle(url: existing).flatMap({ AppInfo.releaseVersion(in: $0) }) == release.version {
+                    try Task.checkCancellation()
+                    let activeChannel = AppVersion.Channel.resolved(from: UserDefaults.standard.string(forKey: AppVersion.Channel.defaultsKey))
+                    guard version.isEligibleUpdate(over: current, channel: activeChannel) else { throw CancellationError() }
                     autoUpdate = .ready(version: release.version)
                     return
                 }
@@ -950,14 +1009,15 @@ final class AppUpdater {
                 let staged = try await stage(image: image, expectedVersion: release.version, background: true)
                 temporary = staged
                 try Task.checkCancellation()
-                guard automaticEnabled else { throw CancellationError() }
+                let activeChannel = AppVersion.Channel.resolved(from: UserDefaults.standard.string(forKey: AppVersion.Channel.defaultsKey))
+                guard automaticEnabled, version.isEligibleUpdate(over: current, channel: activeChannel) else { throw CancellationError() }
                 let destination = stagedApp(release.version)
                 try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
                 try FileManager.default.moveItem(at: staged, to: destination)
                 autoUpdate = .ready(version: release.version)
             } catch {
-                if Task.isCancelled { autoUpdate = .idle }
+                if Task.isCancelled || error is CancellationError { autoUpdate = .idle }
                 else { autoUpdate = .failed(version: release.version, reason: failure) }
             }
         }
@@ -967,6 +1027,11 @@ final class AppUpdater {
     func installStagedOnQuit() -> Bool {
         guard automaticEnabled, AppInfo.allowsAppUpdates, !CaptureRun.isEnabled, !handedOff, !isPoweringOff, !isClearingStorage,
               case .ready(let version) = autoUpdate else { return false }
+        guard let current = AppVersion(AppInfo.releaseVersion),
+              AppVersion(version)?.isEligibleUpdate(over: current, channel: updateChannel) == true else {
+            autoUpdate = .idle
+            return false
+        }
         do {
             try handOff(staged: stagedApp(version), version: version, relaunch: false)
             return true
@@ -987,6 +1052,11 @@ final class AppUpdater {
     func restartToInstallStaged() {
         guard AppInfo.allowsAppUpdates, !CaptureRun.isEnabled, !handedOff, !isClearingStorage,
               installTask == nil, case .ready(let version) = autoUpdate else { return }
+        guard let current = AppVersion(AppInfo.releaseVersion),
+              AppVersion(version)?.isEligibleUpdate(over: current, channel: updateChannel) == true else {
+            autoUpdate = .idle
+            return
+        }
         let model = WindowManager.shared.model
         model.updateTaskSleepPrevention()
         guard !model.hasActiveTurns else { return }
@@ -1018,9 +1088,13 @@ final class AppUpdater {
     func install(_ update: AvailableUpdate) {
         guard installTask == nil, prepareTask == nil, !handedOff, !isClearingStorage, AppInfo.allowsAppUpdates, !CaptureRun.isEnabled else { return }
         guard let target = AppVersion(update.version), let current = AppVersion(AppInfo.releaseVersion),
-              target > current, current.isPrerelease || !target.isPrerelease else { return }
+              target.isEligibleUpdate(over: current, channel: updateChannel) else { return }
+        installingVersion = update.version
         installTask = Task { [self] in
-            defer { installTask = nil }
+            defer {
+                installTask = nil
+                installingVersion = nil
+            }
             progress.begin()
             var downloadedImage: URL?
             defer {
@@ -1065,6 +1139,9 @@ final class AppUpdater {
                         try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
                         progress.fail()
                         return
+                    }
+                    guard target.isEligibleUpdate(over: current, channel: updateChannel) else {
+                        throw CancellationError()
                     }
                     try handOff(staged: staged, version: update.version)
                 } catch {

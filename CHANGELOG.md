@@ -12,6 +12,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### New features
 
+- Added a Software update channel selector in Settings › Version with Stable, Preview, and Beta channels (defaulting to Stable), along with notes explaining how the channels differ: Preview and Beta still update to newer Stable releases, while Beta follows faster experimental builds.
 - Added a unified `@` context picker on the right side of the composer and Quick Chat (leaving the left side exclusively for the model selector) covering workspace files, recent downloads, skills, and conversation references in one popover.
 - You can now reference other conversations inline with `@` across the current project, other projects, and standalone chats—with scope filters, clickable reference pills on sent messages, and per-session read-only context snapshots—and dock `/` skills even when typed mid-sentence.
 
@@ -32,6 +33,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### 新功能
 
+- 在「设置 › 版本」的「软件更新」中新增「更新通道」选择器，可在稳定版（默认）、预览版与测试版（Beta）之间切换，并在设置页内说明各通道差异：预览版与测试版（Beta）在稳定版更新时仍会继续升级到更新的稳定版，测试版（Beta）则跟进更快的实验性构建。
 - 在主输入框和快速对话右侧新增统一的 `@` 上下文选择器（左侧仅保留模型选择器），一站式添加工作区文件、最近下载、技能与对话引用。
 - 支持用 `@` 内联引用当前项目、其他项目及独立对话，提供范围筛选、已发消息上的可点击引用胶囊与按会话独立的只读上下文快照，并支持在句中输入 `/` 时直接停靠技能。
 

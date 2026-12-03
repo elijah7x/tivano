@@ -623,6 +623,16 @@ def test_verify_local_ergonomics(real_verify, temp_root):
     base = real_verify.resolve_default_base(repo=r)
     expect(base == 'preview', f'expected preview on task-pre branch, got {base!r}')
 
+    git(r, 'checkout', '-q', '-b', 'beta', 'main')
+    commit_file('beta.txt', 'beta1\n', 'c_beta1')
+    base = real_verify.resolve_default_base(repo=r)
+    expect(base == 'beta', f'expected beta on beta branch, got {base!r}')
+
+    git(r, 'checkout', '-q', '-b', 'task-beta', 'beta')
+    commit_file('beta.txt', 'beta2\n', 'c_beta2')
+    base = real_verify.resolve_default_base(repo=r)
+    expect(base == 'beta', f'expected beta on task-beta branch, got {base!r}')
+
     git(r, 'checkout', '-q', 'main')
     commit_file('main.txt', 'main1\n', 'c_main1')
     base = real_verify.resolve_default_base(repo=r)
@@ -643,6 +653,12 @@ def test_verify_local_ergonomics(real_verify, temp_root):
     git(r, 'commit', '-q', '-m', 'squash preview onto main')
     base = real_verify.resolve_default_base(repo=r)
     expect(base == 'main', f'expected main after squash-merging preview onto main, got {base!r}')
+
+    git(r, 'checkout', '-q', '-b', 'squash-beta-to-main', 'main')
+    git(r, 'merge', '-q', '--squash', 'beta')
+    git(r, 'commit', '-q', '-m', 'squash beta onto main')
+    base = real_verify.resolve_default_base(repo=r)
+    expect(base == 'main', f'expected main after squash-merging beta onto main, got {base!r}')
 
     # Throttle policy on non-CI repo.
     default_policy = real_verify.resolve_throttle_policy(

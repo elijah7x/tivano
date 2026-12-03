@@ -151,12 +151,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "labo", "laboratoire", "expérimental", "aperçu",
         ]
         case .about: [
-            "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog",
-            "版本", "关于", "更新",
-            "版本", "關於", "更新",
-            "バージョン", "情報", "アップデート", "更新",
-            "버전", "정보", "업데이트",
-            "version", "à propos", "mise à jour", "mises à jour",
+            "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
+            "版本", "关于", "更新", "通道", "稳定性", "稳定版", "预览版", "测试版",
+            "版本", "關於", "更新", "通道", "穩定版", "預覽版", "測試版",
+            "バージョン", "情報", "アップデート", "更新", "チャネル", "安定版", "プレビュー", "ベータ",
+            "버전", "정보", "업데이트", "채널", "안정", "프리뷰", "베타",
+            "version", "à propos", "mise à jour", "mises à jour", "canal", "stable", "aperçu", "bêta",
         ]
         case .credits: [
             "credits", "acknowledgements", "thanks", "license", "licenses", "droppy", "zeron", "swiftterm", "orbs", "trademark", "keepsake", "keepsakes", "early supporter",
