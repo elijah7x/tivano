@@ -2670,7 +2670,7 @@ final class ThreadRuntime {
                     interactionMode: thread.interactionMode,
                     apiKey: app.settings.apiKey(for: thread.provider),
                     hydra: hydra,
-                    transcript: apiTranscript(),
+                    transcript: apiTranscript(excludingTurnID: currentTurnID),
                     isHydraHead: thread.hydra?.kind == .tivano,
                     readOnlyFiles: snapshotFiles
                 )

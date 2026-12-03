@@ -136,10 +136,9 @@ extension ThreadRuntime {
     /// steered on after its session went, or any chat reopened later, still knows what
     /// was said and done. Tool calls stay out; the replies say what they did. Bounded, so
     /// a long thread does not send its whole past with every relaunch.
-    func apiTranscript() -> [TranscriptMessage] {
+    func apiTranscript(excludingTurnID exclude: UUID?) -> [TranscriptMessage] {
         // Walk from the newest entry back until the 40-message or 60,000-character cap
         // fills, so long histories do not allocate and join exchanges that will be dropped.
-        let exclude = currentTurnID
         let maxMessages = 40
         var reversedKept: [TranscriptMessage] = []
         reversedKept.reserveCapacity(min(entries.count, maxMessages))
