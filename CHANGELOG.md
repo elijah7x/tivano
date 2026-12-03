@@ -8,6 +8,8 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-03
+
 ### English
 
 ### New features
@@ -51,6 +53,10 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 - 将 Grok 和 Claude 服务商在设置、服务商选择器、运行与 CLI 提示以及 Token 用量中统一改名为 Grok Build 与 Claude Code，并在副标题中统一标明 Grok Build CLI 与 Claude Code CLI。
 - 重构「设置 › 连接 › 代码托管」为单卡平行列表，统一管理 GitHub、Cursor Origin、GitLab 与 Gitea / Forgejo，补齐 Cursor Origin 与 Gitea 单色矢量图标、未安装平台的卡片内引导与登录面板、各 CLI 退出登录内联确认（含 `origin auth logout`、`glab auth logout`、`tea logout`）、Cursor Origin Git 凭据配置以及自托管远程地址的平台识别。
 - 将「设置 › 词元用量」的更新时间与圆形刷新按钮移至顶部周期选择栏右侧，底部「数据源」卡片仅保留 Token Taken 版本、打开入口与同步提醒；同时新增打开或切回页面时超过 15 分钟或跨自然日的后台自动刷新。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.1.9] - 2026-12-02
 
