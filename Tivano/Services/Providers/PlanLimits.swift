@@ -65,10 +65,21 @@ enum ResetCreditError: LocalizedError {
 
 @MainActor
 enum PlanLimitsReader {
-    /// Codex, Claude, Antigravity, Copilot, Command Code and Z.ai report plan limits.
-    /// Pi, omp, Cursor, OpenCode, Grok, DeepSeek, Meta, Devin and Kimi expose none.
-    static func exposesLimits(_ provider: ProviderKind) -> Bool {
-        provider == .codex || provider == .claude || provider == .antigravity || provider == .copilot || provider == .commandcode || provider == .zai
+    /// Codex, Claude, Antigravity, Copilot, Command Code and Tivano Code (Z.ai) report plan limits.
+    /// Pi, omp, OpenCode, Grok, Devin, Kimi, DeepSeek Harness, MiniMax Code and ZCode expose none.
+    static func exposesLimits(_ provider: ProviderKind, model: String? = nil) -> Bool {
+        switch provider {
+        case .codex, .claude, .antigravity, .copilot, .commandcode:
+            return true
+        case .tivanoCode:
+            let trimmed = model?.trimmed ?? ""
+            if trimmed.isEmpty { return true }
+            return BYOKModelRef.parse(trimmed)?.endpointID == "zai"
+                || trimmed.hasPrefix("zai/")
+                || trimmed.hasPrefix("glm-")
+        default:
+            return false
+        }
     }
 
     static func read(_ provider: ProviderKind, executable: URL, environment: [String: String]) async -> PlanLimits? {
@@ -79,7 +90,7 @@ enum PlanLimitsReader {
             case .antigravity: try await AntigravitySession.readPlanLimits(executable: executable, environment: environment)
             case .copilot: try await CopilotSession.readPlanLimits(executable: executable, environment: environment)
             case .commandcode: await CommandCodeAPI.planLimits(environment: environment)
-            case .pi, .omp, .opencode, .grok, .deepseek, .meta, .zai, .devin, .kimi, .dsh, .minimaxCode, .zcode: nil
+            case .pi, .omp, .opencode, .grok, .tivanoCode, .devin, .kimi, .dsh, .minimaxCode, .zcode: nil
             }
             return classified(limits)
         } catch {
@@ -90,7 +101,7 @@ enum PlanLimitsReader {
     /// API-key subscriptions read their windows from the API instead of a CLI.
     static func read(_ provider: ProviderKind, apiKey: String) async -> PlanLimits? {
         switch provider {
-        case .zai: classified(await ZaiAPI.planLimits(apiKey: apiKey))
+        case .tivanoCode: classified(await ZaiAPI.planLimits(apiKey: apiKey))
         default: nil
         }
     }

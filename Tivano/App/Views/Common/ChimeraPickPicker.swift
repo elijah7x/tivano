@@ -43,8 +43,13 @@ struct ChimeraPickPicker: View {
             ))
         }
         let title = pick.map {
-            [showsProvider ? $0.provider.displayName : nil, option?.shortName ?? $0.model ?? Chrome.localized("Default model"), effortTitle]
-                .compactMap { $0 }.joined(separator: " · ")
+            [
+                showsProvider ? $0.provider.displayName : nil,
+                $0.provider == .tivanoCode ? option?.group?.trimmed.nilIfEmpty : nil,
+                option?.shortName ?? $0.model ?? Chrome.localized("Default model"),
+                effortTitle,
+            ]
+            .compactMap { $0 }.joined(separator: " · ")
         } ?? Chrome.localized("Follow the lead")
         let available = pick.map { model.chimeraCanRun($0) } ?? true
         let displayedTitle = available ? title : String(format: Chrome.localized("%@ (unavailable)"), title)

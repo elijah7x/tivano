@@ -55,11 +55,24 @@ struct ProviderCredits: Sendable, Equatable {
 /// Command Code shows both: its plan's rolling windows and the credits behind them.
 @MainActor
 enum CreditsReader {
-    static func exposesCredits(_ provider: ProviderKind) -> Bool { provider == .deepseek || provider == .commandcode }
+    static func exposesCredits(_ provider: ProviderKind, model: String? = nil) -> Bool {
+        switch provider {
+        case .commandcode:
+            return true
+        case .tivanoCode:
+            let trimmed = model?.trimmed ?? ""
+            if trimmed.isEmpty { return true }
+            return BYOKModelRef.parse(trimmed)?.endpointID == "deepseek"
+                || trimmed.hasPrefix("deepseek/")
+                || trimmed.hasPrefix("deepseek")
+        default:
+            return false
+        }
+    }
 
     static func read(_ provider: ProviderKind, apiKey: String) async -> ProviderCredits? {
         switch provider {
-        case .deepseek: await DeepSeekAPI.balance(apiKey: apiKey)
+        case .tivanoCode: await DeepSeekAPI.balance(apiKey: apiKey)
         case .commandcode: await CommandCodeAPI.credits(apiKey: apiKey)
         default: nil
         }
@@ -68,7 +81,7 @@ enum CreditsReader {
     /// Where the provider's dashboard tops the balance up.
     static func topUpURL(_ provider: ProviderKind) -> URL? {
         switch provider {
-        case .deepseek: URL(string: "https://platform.deepseek.com/top_up")
+        case .tivanoCode: URL(string: "https://platform.deepseek.com/top_up")
         case .commandcode: CommandCodeAPI.billingURL
         default: nil
         }

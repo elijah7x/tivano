@@ -78,6 +78,28 @@ struct NewThreadModelSelection: Codable, Hashable {
         self.modelID = modelID
         self.effort = effort
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case provider
+        case modelID
+        case effort
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawProvider = try container.decode(String.self, forKey: .provider)
+        guard let provider = ProviderKind(storedValue: rawProvider) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .provider,
+                in: container,
+                debugDescription: "Unknown provider: \(rawProvider)"
+            )
+        }
+        let rawModel = try container.decode(String.self, forKey: .modelID)
+        self.provider = provider
+        self.modelID = ProviderKind.migratedTivanoCodeModel(rawModel, fromRawProvider: rawProvider, fillDefault: true) ?? rawModel
+        self.effort = try container.decodeIfPresent(String.self, forKey: .effort)
+    }
 }
 
 enum NewThreadDefault: Codable, Hashable {
@@ -97,8 +119,39 @@ struct ModelPin: Codable, Hashable, Identifiable, Sendable {
     var provider: ProviderKind
     var modelID: String
 
+    init(provider: ProviderKind, modelID: String) {
+        self.provider = provider
+        self.modelID = modelID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case provider
+        case modelID
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawProvider = try container.decode(String.self, forKey: .provider)
+        guard let provider = ProviderKind(storedValue: rawProvider) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .provider,
+                in: container,
+                debugDescription: "Unknown provider: \(rawProvider)"
+            )
+        }
+        let rawModel = try container.decode(String.self, forKey: .modelID)
+        self.provider = provider
+        self.modelID = ProviderKind.migratedTivanoCodeModel(rawModel, fromRawProvider: rawProvider, fillDefault: true) ?? rawModel
+    }
+
     var id: String { "\(provider.rawValue)/\(modelID)" }
-    var displayName: String { provider == .dsh ? DshCLI.displayName(forModelID: modelID) : modelID }
+    var displayName: String {
+        if provider == .dsh { return DshCLI.displayName(forModelID: modelID) }
+        if provider == .tivanoCode, let parsed = BYOKModelRef.parse(modelID) {
+            return parsed.modelID
+        }
+        return modelID
+    }
 }
 
 /// A user-named heading in the picker's list. It sits before the pin at `position` in
@@ -198,6 +251,8 @@ final class AppSettings {
         static let appearanceMode = "appearanceMode"
         static let accentFamiliesMigrated = "accentFamiliesMigrated"
         static let retiredCursorMerged = "retiredCursorProviderMerged"
+        static let retiredTivanoCodeMerged = "retiredTivanoCodeProvidersMerged"
+        static let byokEndpoints = "byokEndpoints"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -305,6 +360,7 @@ final class AppSettings {
     @ObservationIgnored var onSleepPreventionChanged: (() -> Void)?
     @ObservationIgnored var onExternalControlChanged: (() -> Void)?
     @ObservationIgnored var onKeychainLoaded: (() -> Void)?
+    @ObservationIgnored var onBYOKChanged: (() -> Void)?
     @ObservationIgnored var onHydraAutoOpensPanelsChanged: (() -> Void)?
     @ObservationIgnored var onThreadCuesChanged: ((Bool) -> Void)?
 
@@ -739,39 +795,23 @@ final class AppSettings {
         }
     }
 
-    /// DeepSeek talks to its cloud API directly, so it needs an API key instead of a CLI login.
-    /// Stored in the Keychain; older plaintext defaults are migrated when read.
-    /// Read once, on the first ask, and cached: a Keychain query on every render made
-    /// Settings lag, and two of them before the window exists made launch wait on securityd.
-    var deepseekAPIKeyInput: String {
-        didSet {
-            storeAPIKeyChange(deepseekAPIKeyInput, from: oldValue, provider: .deepseek, fallbackKey: Key.deepseekAPIKey)
-        }
-    }
-
-    /// Meta Model API (Muse Spark) talks to https://api.meta.ai/v1 directly,
-    /// so it needs a MODEL_API_KEY instead of a CLI login.
-    /// Stored in the Keychain; older plaintext defaults are migrated when read.
-    var metaAPIKeyInput: String {
-        didSet {
-            storeAPIKeyChange(metaAPIKeyInput, from: oldValue, provider: .meta, fallbackKey: Key.metaAPIKey)
-        }
-    }
-
     var zaiRegion: ZaiRegion {
-        didSet { defaults.set(zaiRegion.rawValue, forKey: Key.zaiRegion) }
-    }
-
-    /// Z.ai's GLM Coding Plan talks to api.z.ai or open.bigmodel.cn by region,
-    /// so it needs a ZAI_API_KEY instead of a CLI login.
-    /// Stored in the Keychain; older plaintext defaults are migrated when read.
-    /// Read once, on the first ask, and cached: a Keychain query on every render made
-    /// Settings lag, and two of them before the window exists made launch wait on securityd.
-    var zaiAPIKeyInput: String {
         didSet {
-            storeAPIKeyChange(zaiAPIKeyInput, from: oldValue, provider: .zai, fallbackKey: Key.zaiAPIKey)
+            defaults.set(zaiRegion.rawValue, forKey: Key.zaiRegion)
+            guard zaiRegion != oldValue else { return }
+            syncZaiEndpointRegion()
         }
     }
+
+    var byokEndpoints: [BYOKEndpoint] {
+        didSet {
+            guard byokEndpoints != oldValue else { return }
+            store(byokEndpoints, forKey: Key.byokEndpoints)
+            onBYOKChanged?()
+        }
+    }
+
+    private var byokKeychainInputs: [String: String] = [:]
 
     /// Command Code signs in with `cmd login`; a Studio API key here is the alternative,
     /// handed to the CLI as `COMMAND_CODE_API_KEY`. Stored in the Keychain.
@@ -782,6 +822,7 @@ final class AppSettings {
     }
 
     private(set) var apiKeyStoreErrors: [ProviderKind: String] = [:]
+    private(set) var byokKeyStoreErrors: [String: String] = [:]
 
     enum APIKeySource {
         case settings
@@ -809,10 +850,40 @@ final class AppSettings {
     }
 
     private struct StoredKeys: Sendable {
-        var deepseek: StoredKey
-        var meta: StoredKey
-        var zai: StoredKey
         var commandcode: StoredKey
+        var byok: [String: StoredKey]
+    }
+
+    private static func legacyDefaultsKey(forBYOKAccount account: String) -> String? {
+        switch account {
+        case "DeepSeek API Key": Key.deepseekAPIKey
+        case "Meta API Key": Key.metaAPIKey
+        case "Z.ai API Key": Key.zaiAPIKey
+        default: nil
+        }
+    }
+
+    nonisolated static func presetEnvVar(for presetKind: BuiltInPresetKind?) -> String? {
+        switch presetKind {
+        case .deepseek: "DEEPSEEK_API_KEY"
+        case .meta: "MODEL_API_KEY"
+        case .zai: "ZAI_API_KEY"
+        case .anthropic: "ANTHROPIC_API_KEY"
+        case .openai: "OPENAI_API_KEY"
+        case .openrouter: "OPENROUTER_API_KEY"
+        case .gemini: "GEMINI_API_KEY"
+        case .ollama, nil: nil
+        }
+    }
+
+    private var byokKeychainAccounts: [String] {
+        var accounts: [String] = ["DeepSeek API Key", "Meta API Key", "Z.ai API Key"]
+        for endpoint in byokEndpoints {
+            if case .keychain(let account) = endpoint.auth, !account.isEmpty, !accounts.contains(account) {
+                accounts.append(account)
+            }
+        }
+        return accounts
     }
 
     private var keyFallbacks: (deepseek: String, meta: String, zai: String, commandcode: String) {
@@ -826,12 +897,24 @@ final class AppSettings {
     }
 
     /// Reads stored keys and migrates any legacy plaintext defaults.
-    private nonisolated static func readKeys(fallbacks: (deepseek: String, meta: String, zai: String, commandcode: String)) -> StoredKeys {
-        StoredKeys(
-            deepseek: storedKey(for: .deepseek, fallback: fallbacks.deepseek),
-            meta: storedKey(for: .meta, fallback: fallbacks.meta),
-            zai: storedKey(for: .zai, fallback: fallbacks.zai),
-            commandcode: storedKey(for: .commandcode, fallback: fallbacks.commandcode)
+    private nonisolated static func readKeys(
+        fallbacks: (deepseek: String, meta: String, zai: String, commandcode: String),
+        byokAccounts: [String]
+    ) -> StoredKeys {
+        let legacyFallbacks: [String: String] = [
+            "DeepSeek API Key": fallbacks.deepseek,
+            "Meta API Key": fallbacks.meta,
+            "Z.ai API Key": fallbacks.zai,
+        ]
+        var accounts = Set(legacyFallbacks.keys)
+        accounts.formUnion(byokAccounts)
+        var byok: [String: StoredKey] = [:]
+        for account in accounts where !account.isEmpty {
+            byok[account] = storedKey(account: account, fallback: legacyFallbacks[account] ?? "")
+        }
+        return StoredKeys(
+            commandcode: storedKey(for: .commandcode, fallback: fallbacks.commandcode),
+            byok: byok
         )
     }
 
@@ -852,11 +935,27 @@ final class AppSettings {
         }
     }
 
+    /// Sibling reader for BYOK Keychain accounts (`DeepSeek API Key`, `Meta API Key`,
+    /// `Z.ai API Key`, and any custom `.keychain(account:)` in `byokEndpoints`).
+    private nonisolated static func storedKey(account: String, fallback: String) -> StoredKey {
+        guard !CaptureRun.isEnabled else { return StoredKey(keychain: "", fallback: "") }
+        switch APIKeychain.readResult(account) {
+        case .value(let stored):
+            return StoredKey(keychain: stored.trimmingCharacters(in: .whitespacesAndNewlines), fallback: fallback)
+        case .missing:
+            var key = StoredKey(keychain: "", fallback: fallback)
+            key.keychainMissing = true
+            return key
+        case .invalid, .unavailable:
+            return StoredKey(keychain: "", fallback: fallback)
+        }
+    }
+
     /// The stored keys, from the Keychain the first time anything asks for one. The fill
     /// bypasses the observers above, which write edited keys back to the Keychain.
     private func readKeychainIfNeeded() {
         guard !didReadKeychain else { return }
-        fillKeys(Self.readKeys(fallbacks: keyFallbacks))
+        fillKeys(Self.readKeys(fallbacks: keyFallbacks, byokAccounts: byokKeychainAccounts))
     }
 
     /// Reads the keys off the main thread once the window is up, so neither the first
@@ -864,46 +963,188 @@ final class AppSettings {
     func loadKeychainInBackground() async {
         guard !didReadKeychain else { return }
         let fallbacks = keyFallbacks
-        let keys = await Task.detached(priority: .userInitiated) { Self.readKeys(fallbacks: fallbacks) }.value
+        let accounts = byokKeychainAccounts
+        let keys = await Task.detached(priority: .userInitiated) {
+            Self.readKeys(fallbacks: fallbacks, byokAccounts: accounts)
+        }.value
         fillKeys(keys)
     }
 
     private func fillKeys(_ keys: StoredKeys) {
         guard !didReadKeychain else { return }
         didReadKeychain = true
-        var resolved: [ProviderKind: String] = [:]
-        for (provider, key, fallbackKey) in [
-            (ProviderKind.deepseek, keys.deepseek, Key.deepseekAPIKey),
-            (.meta, keys.meta, Key.metaAPIKey),
-            (.zai, keys.zai, Key.zaiAPIKey),
-            (.commandcode, keys.commandcode, Key.commandcodeAPIKey),
-        ] {
-            var key = key
+
+        var commandKey = keys.commandcode
+        if commandKey.keychainMissing, !commandKey.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            switch APIKeychain.insertIfMissing(commandKey.value, for: .commandcode) {
+            case .inserted:
+                commandKey.inKeychain = true
+            case .existing:
+                // Saved elsewhere since the read: that key wins over the legacy one.
+                commandKey.value = APIKeychain.key(for: .commandcode, fallback: commandKey.value)
+                commandKey.inKeychain = true
+            case .failed(let error):
+                commandKey.migrationError = error
+            }
+        }
+        if commandKey.inKeychain { defaults.removeObject(forKey: Key.commandcodeAPIKey) }
+        if let error = commandKey.migrationError {
+            apiKeyStoreErrors[.commandcode] = error
+        }
+
+        var resolvedBYOK: [String: String] = [:]
+        for (account, stored) in keys.byok {
+            var key = stored
             if key.keychainMissing, !key.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                switch APIKeychain.insertIfMissing(key.value, for: provider) {
+                switch APIKeychain.insertIfMissing(key.value, account: account) {
                 case .inserted:
                     key.inKeychain = true
                 case .existing:
-                    // Saved elsewhere since the read: that key wins over the legacy one.
-                    key.value = APIKeychain.key(for: provider, fallback: key.value)
+                    key.value = APIKeychain.read(account) ?? key.value
                     key.inKeychain = true
                 case .failed(let error):
                     key.migrationError = error
                 }
             }
-            resolved[provider] = key.value
-            if key.inKeychain { defaults.removeObject(forKey: fallbackKey) }
+            resolvedBYOK[account] = key.value
+            if key.inKeychain, let fallbackKey = Self.legacyDefaultsKey(forBYOKAccount: account) {
+                defaults.removeObject(forKey: fallbackKey)
+            }
             if let error = key.migrationError {
-                apiKeyStoreErrors[provider] = error
+                byokKeyStoreErrors[account] = error
             }
         }
+
         isReadingKeychain = true
-        deepseekAPIKeyInput = resolved[.deepseek] ?? ""
-        metaAPIKeyInput = resolved[.meta] ?? ""
-        zaiAPIKeyInput = resolved[.zai] ?? ""
-        commandcodeAPIKeyInput = resolved[.commandcode] ?? ""
+        byokKeychainInputs = resolvedBYOK
+        commandcodeAPIKeyInput = commandKey.value
         isReadingKeychain = false
         onKeychainLoaded?()
+    }
+
+    private func syncZaiEndpointRegion() {
+        let knownHosts = Set(ZaiRegion.allCases.map(\.host))
+        let targetURL = "https://\(zaiRegion.host)/api/coding/paas/v4"
+        var updated = byokEndpoints
+        var changed = false
+        for index in updated.indices where updated[index].presetKind == .zai {
+            if let host = URL(string: updated[index].baseURL)?.host,
+               knownHosts.contains(host),
+               updated[index].baseURL != targetURL {
+                updated[index].baseURL = targetURL
+                changed = true
+            }
+        }
+        if changed {
+            byokEndpoints = updated
+        } else {
+            onBYOKChanged?()
+        }
+    }
+
+    func upsertBYOKEndpoint(_ endpoint: BYOKEndpoint) {
+        if case .keychain(let account) = endpoint.auth, didReadKeychain, byokKeychainInputs[account] == nil, !account.isEmpty {
+            byokKeychainInputs[account] = CaptureRun.isEnabled ? "" : (APIKeychain.read(account) ?? "")
+        }
+        var updated = byokEndpoints
+        if let index = updated.firstIndex(where: { $0.id == endpoint.id }) {
+            updated[index] = endpoint
+        } else {
+            updated.append(endpoint)
+        }
+        byokEndpoints = updated
+    }
+
+    func removeBYOKEndpoint(id: String) {
+        byokEndpoints.removeAll { $0.id == id }
+    }
+
+    func rawBYOKKeychainInput(account: String) -> String {
+        readKeychainIfNeeded()
+        if let cached = byokKeychainInputs[account] { return cached }
+        guard !CaptureRun.isEnabled, !account.isEmpty else { return "" }
+        let stored = APIKeychain.read(account) ?? ""
+        byokKeychainInputs[account] = stored
+        return stored
+    }
+
+    func setRawBYOKKeychainInput(_ value: String, account: String) {
+        readKeychainIfNeeded()
+        let oldValue = byokKeychainInputs[account] ?? ""
+        byokKeychainInputs[account] = value
+        guard !isReadingKeychain, (value != oldValue || byokKeyStoreErrors[account] != nil) else { return }
+        if !CaptureRun.isEnabled {
+            if let error = APIKeychain.store(value, account: account) {
+                byokKeyStoreErrors[account] = error
+            } else {
+                byokKeyStoreErrors.removeValue(forKey: account)
+                if let legacyKey = Self.legacyDefaultsKey(forBYOKAccount: account) {
+                    defaults.removeObject(forKey: legacyKey)
+                }
+            }
+        }
+        onBYOKChanged?()
+    }
+
+    func byokAPIKey(for endpoint: BYOKEndpoint) -> String {
+        switch endpoint.auth {
+        case .none:
+            return ""
+        case .env(let variable):
+            return (LoginEnvironment.current[variable] ?? "").trimmed
+        case .keychain(let account):
+            let cached = rawBYOKKeychainInput(account: account).trimmed
+            if !cached.isEmpty { return cached }
+            if let envVar = Self.presetEnvVar(for: endpoint.presetKind) {
+                return (LoginEnvironment.current[envVar] ?? "").trimmed
+            }
+            return ""
+        }
+    }
+
+    func byokKeySource(for endpoint: BYOKEndpoint) -> APIKeySource {
+        switch endpoint.auth {
+        case .none:
+            return .none
+        case .env(let variable):
+            let value = (LoginEnvironment.current[variable] ?? "").trimmed
+            return value.isEmpty ? .none : .environment(variable)
+        case .keychain(let account):
+            if !rawBYOKKeychainInput(account: account).trimmed.isEmpty {
+                return .settings
+            }
+            if let envVar = Self.presetEnvVar(for: endpoint.presetKind),
+               !(LoginEnvironment.current[envVar] ?? "").trimmed.isEmpty {
+                return .environment(envVar)
+            }
+            return .none
+        }
+    }
+
+    var deepSeekAPIKey: String {
+        if let endpoint = byokEndpoints.first(where: { $0.presetKind == .deepseek || $0.id == "deepseek" }) {
+            return byokAPIKey(for: endpoint)
+        }
+        let cached = rawBYOKKeychainInput(account: "DeepSeek API Key").trimmed
+        if !cached.isEmpty { return cached }
+        return (LoginEnvironment.current["DEEPSEEK_API_KEY"] ?? "").trimmed
+    }
+
+    var zaiAPIKey: String {
+        if let endpoint = byokEndpoints.first(where: { $0.presetKind == .zai || $0.id == "zai" }) {
+            return byokAPIKey(for: endpoint)
+        }
+        let cached = rawBYOKKeychainInput(account: "Z.ai API Key").trimmed
+        if !cached.isEmpty { return cached }
+        return (LoginEnvironment.current["ZAI_API_KEY"] ?? "").trimmed
+    }
+
+    var commandcodeAPIKey: String {
+        readKeychainIfNeeded()
+        let stored = commandcodeAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stored.isEmpty { return stored }
+        guard let envVar = ProviderKind.commandcode.apiKeyEnvVar else { return "" }
+        return (LoginEnvironment.current[envVar] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Failed writes keep the edited key in memory without creating a plaintext copy.
@@ -1136,7 +1377,8 @@ final class AppSettings {
         autoUpdateEnabled = defaults.object(forKey: Key.autoUpdateEnabled) as? Bool ?? true
         updateChannel = UpdateChannel.resolved(from: defaults.string(forKey: Key.updateChannel))
         showsWorkingCard = defaults.object(forKey: Key.showsWorkingCard) as? Bool ?? true
-        zaiRegion = ZaiRegion(rawValue: defaults.string(forKey: Key.zaiRegion) ?? "") ?? .global
+        let initialZaiRegion = ZaiRegion(rawValue: defaults.string(forKey: Key.zaiRegion) ?? "") ?? .global
+        zaiRegion = initialZaiRegion
         uiFontSize = Self.clampedFontSize(defaults, key: Key.uiFontSize, stock: TypeScale.defaultUI, range: TypeScale.uiRange)
         contentFontSize = Self.clampedFontSize(defaults, key: Key.contentFontSize, stock: TypeScale.defaultContent, range: TypeScale.contentRange)
         codeFontSize = Self.clampedFontSize(defaults, key: Key.codeFontSize, stock: TypeScale.defaultCode, range: TypeScale.codeRange)
@@ -1264,28 +1506,103 @@ final class AppSettings {
                 .flatMap(UUID.init(uuidString:)).map(ThreadAffiliation.project)
         }
         // Read from the Keychain later (see `loadKeychainInBackground`), not before the first frame.
-        deepseekAPIKeyInput = ""
-        metaAPIKeyInput = ""
-        zaiAPIKeyInput = ""
         commandcodeAPIKeyInput = ""
+        var loadedEndpoints: [BYOKEndpoint]
+        if defaults.object(forKey: Key.byokEndpoints) != nil,
+           let decoded = Self.load([Lenient<BYOKEndpoint>].self, forKey: Key.byokEndpoints)?.compactMap(\.value) {
+            loadedEndpoints = decoded
+        } else {
+            loadedEndpoints = BYOKCatalog.defaultEndpoints(zaiRegion: initialZaiRegion)
+        }
         binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
+        let rawDefaultProvider = defaults.string(forKey: Key.defaultProvider)
+        let rawLastModels = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
+        let rawLastEfforts = defaults.dictionary(forKey: Key.efforts) as? [String: String] ?? [:]
+        let rawPinProviders = (Self.load([StoredPin].self, forKey: Key.modelList) ?? []).map(\.provider)
         var disabled = defaults.stringArray(forKey: Key.disabledProviders) ?? []
         if !defaults.bool(forKey: Key.retiredCursorMerged) {
             defaults.set(true, forKey: Key.retiredCursorMerged)
             let merged = Self.enablingGrokForCursorUser(
-                disabled, defaultProvider: defaults.string(forKey: Key.defaultProvider),
-                lastModelProviders: Array((defaults.dictionary(forKey: Key.models) ?? [:]).keys),
-                pinProviders: (Self.load([StoredPin].self, forKey: Key.modelList) ?? []).map(\.provider))
+                disabled, defaultProvider: rawDefaultProvider,
+                lastModelProviders: Array(rawLastModels.keys),
+                pinProviders: rawPinProviders)
             if merged != disabled { defaults.set(merged, forKey: Key.disabledProviders) }
             disabled = merged
         }
+        if !defaults.bool(forKey: Key.retiredTivanoCodeMerged) {
+            defaults.set(true, forKey: Key.retiredTivanoCodeMerged)
+            let retired = ["deepseek", "meta", "zai"]
+            let disabledRetired = Set(disabled.filter { retired.contains($0) })
+            if !disabledRetired.isEmpty {
+                var endpointsChanged = false
+                for index in loadedEndpoints.indices {
+                    let key = loadedEndpoints[index].presetKind?.rawValue ?? loadedEndpoints[index].id
+                    if disabledRetired.contains(key), loadedEndpoints[index].isEnabled {
+                        loadedEndpoints[index].isEnabled = false
+                        endpointsChanged = true
+                    }
+                }
+                if endpointsChanged, let data = try? JSONEncoder().encode(loadedEndpoints) {
+                    defaults.set(data, forKey: Key.byokEndpoints)
+                }
+            }
+            var merged = disabled.filter { !retired.contains($0) }
+            let allThreeDisabled = retired.allSatisfy { disabledRetired.contains($0) }
+            let noneDefaultOrPinned = !retired.contains(rawDefaultProvider ?? "")
+                && !rawPinProviders.contains(where: { retired.contains($0) })
+            if allThreeDisabled && noneDefaultOrPinned, !merged.contains(ProviderKind.tivanoCode.rawValue) {
+                merged.append(ProviderKind.tivanoCode.rawValue)
+            }
+            if merged != disabled { defaults.set(merged, forKey: Key.disabledProviders) }
+            disabled = merged
+        }
+        byokEndpoints = loadedEndpoints
         disabledProviders = disabled
         unmonitoredProviders = defaults.stringArray(forKey: Key.unmonitoredProviders) ?? []
         showsProviderUsage = defaults.object(forKey: Key.showsProviderUsage) as? Bool ?? true
         checksCLIUpdates = defaults.object(forKey: Key.checksCLIUpdates) as? Bool ?? false
         showsProviderBinaryPaths = defaults.object(forKey: Key.showsProviderBinaryPaths) as? Bool ?? false
-        lastModels = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
-        lastEfforts = defaults.dictionary(forKey: Key.efforts) as? [String: String] ?? [:]
+        var migratedLastModels = rawLastModels
+        var migratedLastEfforts = rawLastEfforts
+        let retiredTivanoCode = ["deepseek", "meta", "zai"]
+        let tivanoCodeKey = ProviderKind.tivanoCode.rawValue
+        let preferredRetiredOrder: [String] = if let rawDefaultProvider, retiredTivanoCode.contains(rawDefaultProvider) {
+            [rawDefaultProvider] + retiredTivanoCode.filter { $0 != rawDefaultProvider }
+        } else {
+            retiredTivanoCode
+        }
+        if migratedLastModels[tivanoCodeKey] == nil {
+            for retired in preferredRetiredOrder {
+                if let rawModel = migratedLastModels[retired],
+                   let migratedModel = ProviderKind.migratedTivanoCodeModel(rawModel, fromRawProvider: retired, fillDefault: true) {
+                    migratedLastModels[tivanoCodeKey] = migratedModel
+                    if migratedLastEfforts[tivanoCodeKey] == nil, let effort = migratedLastEfforts[retired] {
+                        migratedLastEfforts[tivanoCodeKey] = effort
+                    }
+                    break
+                }
+            }
+        }
+        if migratedLastEfforts[tivanoCodeKey] == nil {
+            for retired in preferredRetiredOrder {
+                if let effort = migratedLastEfforts[retired] {
+                    migratedLastEfforts[tivanoCodeKey] = effort
+                    break
+                }
+            }
+        }
+        for retired in retiredTivanoCode {
+            migratedLastModels.removeValue(forKey: retired)
+            migratedLastEfforts.removeValue(forKey: retired)
+        }
+        if migratedLastModels != rawLastModels {
+            defaults.set(migratedLastModels, forKey: Key.models)
+        }
+        if migratedLastEfforts != rawLastEfforts {
+            defaults.set(migratedLastEfforts, forKey: Key.efforts)
+        }
+        lastModels = migratedLastModels
+        lastEfforts = migratedLastEfforts
         lastHydraPairID = defaults.string(forKey: Key.lastHydraPair).flatMap(UUID.init(uuidString:))
         let pinned = Self.uniquePins(
             Self.load([ModelPin].self, forKey: Key.modelList) ?? [],
@@ -1505,10 +1822,19 @@ final class AppSettings {
     static func movingRetiredPreferences(_ preferences: [String: ModelPreference]) -> [String: ModelPreference] {
         var moved = preferences
         for (key, preference) in preferences {
-            guard let slash = key.firstIndex(of: "/"),
-                  let successor = ProviderKind.retiredRawValues[String(key[..<slash])] else { continue }
+            guard let slash = key.firstIndex(of: "/") else { continue }
+            let rawProvider = String(key[..<slash])
+            guard let successor = ProviderKind.retiredRawValues[rawProvider] else { continue }
             moved[key] = nil
-            let target = successor + key[slash...]
+            let target: String
+            if successor == "tivanoCode" {
+                let modelPart = String(key[key.index(after: slash)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !modelPart.isEmpty else { continue }
+                let prefixed = modelPart.hasPrefix("\(rawProvider)/") ? modelPart : "\(rawProvider)/\(modelPart)"
+                target = "\(successor)/\(prefixed)"
+            } else {
+                target = successor + key[slash...]
+            }
             if moved[target] == nil, preferences[target] == nil { moved[target] = preference }
         }
         return moved
@@ -1784,22 +2110,16 @@ final class AppSettings {
         lastEfforts[provider.rawValue] = effort
     }
 
-    /// The API key Tivano sends to an API-key provider: the value from Settings,
-    /// falling back to the provider's env var from the login environment
-    /// (`DEEPSEEK_API_KEY` for DeepSeek, `MODEL_API_KEY` for Meta). Command Code's is
-    /// optional: the CLI's own `cmd login` serves when it is empty.
+    /// The API key Tivano sends to a provider with a single API key: Command Code's Studio key,
+    /// DeepSeek's key for DeepSeek Harness (`.dsh`), or Z.ai's key for ZCode (`.zcode`).
+    /// Tivano Code resolves per-endpoint credentials via `byokAPIKey(for:)`.
     func apiKey(for provider: ProviderKind) -> String {
-        readKeychainIfNeeded()
-        let stored: String = switch provider {
-        case .deepseek: deepseekAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .meta: metaAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .zai: zaiAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .commandcode: commandcodeAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch provider {
+        case .commandcode: commandcodeAPIKey
+        case .dsh: deepSeekAPIKey
+        case .zcode: zaiAPIKey
         default: ""
         }
-        if !stored.isEmpty { return stored }
-        guard provider.acceptsAPIKey, let envVar = provider.apiKeyEnvVar else { return "" }
-        return (LoginEnvironment.current[envVar] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func apiKeySource(for provider: ProviderKind) -> APIKeySource {
@@ -1817,13 +2137,10 @@ final class AppSettings {
         !apiKey(for: provider).isEmpty
     }
 
-    /// Settings-bound value for the Providers page, per API-key provider.
+    /// Settings-bound value for the Providers page, per single-key provider.
     func apiKeyInput(for provider: ProviderKind) -> String {
         readKeychainIfNeeded()
         return switch provider {
-        case .deepseek: deepseekAPIKeyInput
-        case .meta: metaAPIKeyInput
-        case .zai: zaiAPIKeyInput
         case .commandcode: commandcodeAPIKeyInput
         default: ""
         }
@@ -1833,9 +2150,6 @@ final class AppSettings {
         readKeychainIfNeeded()
         switch provider {
         case .commandcode: commandcodeAPIKeyInput = value
-        case .deepseek: deepseekAPIKeyInput = value
-        case .meta: metaAPIKeyInput = value
-        case .zai: zaiAPIKeyInput = value
         default: break
         }
     }

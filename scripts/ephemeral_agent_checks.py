@@ -38,7 +38,7 @@ SWIFT_TEMPLATE = r'''import Foundation
 enum ProviderKind: String, CaseIterable, Sendable {
     case codex, claude, copilot, commandcode, pi, omp, zcode
     case opencode, grok, devin, antigravity, kimi, dsh, minimaxCode
-    case deepseek, meta, zai
+    case tivanoCode
 }
 
 struct ToolCall: Sendable {
@@ -263,7 +263,7 @@ func jsonObject(_ line: ControlAgentLine) throws -> [String: Any] {
         precondition(RunnerHarness.testInitialPrompt("Do task", provider: .antigravity, effective: "Rules here", resumed: true) == "Do task", "resumed turn must not re-prepend <system_instructions>")
         precondition(RunnerHarness.testInitialPrompt("Do task", provider: .commandcode, effective: "Rules here", resumed: false).hasPrefix("<system_instructions>\n"), "commandcode must prepend <system_instructions>")
         precondition(RunnerHarness.testInitialPrompt("Do task", provider: .zcode, effective: "Rules here", resumed: false).hasPrefix("<system_instructions>\n"), "zcode must prepend <system_instructions>")
-        for native in [ProviderKind.claude, .codex, .copilot, .omp, .pi, .deepseek, .meta, .zai] {
+        for native in [ProviderKind.claude, .codex, .copilot, .omp, .pi, .tivanoCode] {
             precondition(
                 RunnerHarness.testInitialPrompt("Do task", provider: native, effective: "Rules here", resumed: false) == "Do task",
                 "native provider \(native.rawValue) must not prepend <system_instructions>"

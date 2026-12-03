@@ -1225,16 +1225,23 @@ private struct ModelDetailCard: View {
                     .frame(width: 28, height: 28)
                     .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
+                let subtitleParts: [String] = [
+                    pin.provider.displayName,
+                    option?.group?.trimmed.nilIfEmpty,
+                    option?.contextWindow.flatMap { $0 > 0 ? UsagePanel.tokens($0) : nil },
+                ].compactMap { $0 }
+
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: displayName)
                         .font(.ui(.body, weight: .semibold))
                         .foregroundStyle(Chrome.primaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(verbatim: pin.provider.displayName)
+                    Text(verbatim: subtitleParts.joined(separator: " · "))
                         .font(.ui(size: 11))
                         .foregroundStyle(Chrome.secondaryText)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 Spacer(minLength: 4)
@@ -1714,8 +1721,8 @@ private struct ProviderModelsSection: View {
 
     /// The lines showing their earlier versions, and whether the free and preview models show.
     @State private var openLineages: Set<String> = []
-    @State private var showsTrials = false
-    @State private var showsFusion = false
+    @State private var openTrialScopes: Set<String> = []
+    @State private var openFusionScopes: Set<String> = []
     @State private var lineages = LineageCache()
 
     /// A catalogue longer than this folds each line to its newest version and sets the
@@ -1725,17 +1732,17 @@ private struct ProviderModelsSection: View {
     private enum Row: Identifiable {
         /// A model; `earlier` counts the versions folded under it, `lineage` names its line.
         case model(ModelOption, earlier: Int = 0, lineage: String? = nil)
-        case trials(count: Int)
-        case fusion(count: Int)
-        /// The route the models below it are reached through (see `ModelOption.group`).
-        case group(String)
+        case trials(count: Int, scope: String)
+        case fusion(count: Int, scope: String)
+        /// The route or BYOK endpoint the models below it are reached through (see `ModelOption.group`).
+        case group(String, id: String)
 
         var id: String {
             switch self {
-            case .group(let name): "group/" + name
+            case .group(_, let id): id
             case .model(let option, _, _): "model/" + option.id
-            case .trials: "trials"
-            case .fusion: "fusion"
+            case .trials(_, let scope): "trials/" + scope
+            case .fusion(_, let scope): "fusion/" + scope
             }
         }
     }
@@ -1792,7 +1799,7 @@ private struct ProviderModelsSection: View {
                         rowDivider
                     }
                     switch row {
-                    case .group(let name):
+                    case .group(let name, _):
                         Text(verbatim: name)
                             .font(.ui(.subheadline, weight: .semibold))
                             .foregroundStyle(Chrome.secondaryText)
@@ -1803,16 +1810,16 @@ private struct ProviderModelsSection: View {
                             .accessibilityAddTraits(.isHeader)
                     case .model(let option, let earlier, let lineage):
                         modelRow(option, earlier: earlier, lineage: lineage, pinned: pinned, isFull: isFull, isFiltering: isFiltering)
-                    case .trials(let count):
+                    case .trials(let count, let scope):
                         ChromeRow(title: "Free and preview models", detail: String(format: Chrome.localized("%lld models"), count)) {
-                            disclosure(isOpen: showsTrials, label: nil, show: "Show free and preview models", hide: "Hide free and preview models") {
-                                showsTrials.toggle()
+                            disclosure(isOpen: openTrialScopes.contains(scope), label: nil, show: "Show free and preview models", hide: "Hide free and preview models") {
+                                if openTrialScopes.contains(scope) { openTrialScopes.remove(scope) } else { openTrialScopes.insert(scope) }
                             }
                         }
-                    case .fusion(let count):
+                    case .fusion(let count, let scope):
                         ChromeRow(title: "Fusion pairings", detail: String(format: Chrome.localized("%lld pairings"), count)) {
-                            disclosure(isOpen: showsFusion, label: nil, show: "Show Fusion pairings", hide: "Hide Fusion pairings") {
-                                showsFusion.toggle()
+                            disclosure(isOpen: openFusionScopes.contains(scope), label: nil, show: "Show Fusion pairings", hide: "Hide Fusion pairings") {
+                                if openFusionScopes.contains(scope) { openFusionScopes.remove(scope) } else { openFusionScopes.insert(scope) }
                             }
                         }
                     }
@@ -1845,12 +1852,13 @@ private struct ProviderModelsSection: View {
         return false
     }
 
-    /// The rows, with a heading over each route's models when the provider lists one model
-    /// per route; the routes keep the order the provider gave them.
+    /// The rows, grouped and folded per `option.group` so BYOK endpoints and multi-route
+    /// providers never collapse across one another and row IDs stay unique across providers.
     private func rows(_ catalogue: [ModelOption], pinned: Set<ModelPin>, isFiltering: Bool) -> [Row] {
-        // Headings only where the provider lists models on more than one route.
-        guard Set(catalogue.compactMap(\.group)).count > 1 else {
-            return ungroupedRows(catalogue, pinned: pinned, isFiltering: isFiltering)
+        let distinctGroups = Set(catalogue.compactMap(\.group))
+        let usesGroupHeadings = distinctGroups.count > 1 || (provider == .tivanoCode && !distinctGroups.isEmpty)
+        guard usesGroupHeadings else {
+            return ungroupedRows(catalogue, scope: provider.rawValue, pinned: pinned, isFiltering: isFiltering)
         }
         var rankByGroup: [String: Int] = [:]
         for option in model.providers.models(for: provider) {
@@ -1858,21 +1866,34 @@ private struct ProviderModelsSection: View {
                 rankByGroup[group] = rankByGroup.count
             }
         }
-        let rank = { (option: ModelOption) in option.group.flatMap { rankByGroup[$0] } ?? rankByGroup.count }
-        let sorted = catalogue.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
-        var out: [Row] = []
-        var current: String?
-        for row in ungroupedRows(sorted, pinned: pinned, isFiltering: isFiltering) {
-            if case .model(let option, _, _) = row, let group = option.group, group != current {
-                out.append(.group(group))
-                current = group
+        var bucketOrder: [String?] = []
+        var buckets: [String?: [ModelOption]] = [:]
+        let sorted = catalogue.enumerated()
+            .sorted { lhs, rhs in
+                let lRank = lhs.element.group.flatMap { rankByGroup[$0] } ?? rankByGroup.count
+                let rRank = rhs.element.group.flatMap { rankByGroup[$0] } ?? rankByGroup.count
+                return (lRank, lhs.offset) < (rRank, rhs.offset)
             }
-            out.append(row)
+            .map(\.element)
+        for option in sorted {
+            if buckets[option.group] == nil {
+                bucketOrder.append(option.group)
+            }
+            buckets[option.group, default: []].append(option)
+        }
+        var out: [Row] = []
+        for (groupIndex, group) in bucketOrder.enumerated() {
+            guard let groupModels = buckets[group], !groupModels.isEmpty else { continue }
+            let scope = "\(provider.rawValue)/\(groupIndex)/\(group ?? "")"
+            if let group {
+                out.append(.group(group, id: "group/\(scope)"))
+            }
+            out.append(contentsOf: ungroupedRows(groupModels, scope: scope, pinned: pinned, isFiltering: isFiltering))
         }
         return out
     }
 
-    private func ungroupedRows(_ catalogue: [ModelOption], pinned: Set<ModelPin>, isFiltering: Bool) -> [Row] {
+    private func ungroupedRows(_ catalogue: [ModelOption], scope: String, pinned: Set<ModelPin>, isFiltering: Bool) -> [Row] {
         let isPinned = { (option: ModelOption) in pinned.contains(ModelPin(provider: provider, modelID: option.id)) }
         if isFiltering {
             return catalogue.map { .model($0) }
@@ -1880,20 +1901,22 @@ private struct ProviderModelsSection: View {
         guard catalogue.count > Self.foldingThreshold else { return catalogue.map { .model($0) } }
         // Fusion pairings fold into one row of their own; a pinned one stays a normal row.
         let fusion = catalogue.filter { Self.isFusion($0) && !isPinned($0) }
-        let layout = lineages.layout(of: catalogue.filter { !Self.isFusion($0) || isPinned($0) })
+        let layout = lineages.layout(of: catalogue.filter { !Self.isFusion($0) || isPinned($0) }, scope: scope)
         var rows: [Row] = []
         for lineage in layout.lineages {
-            rows.append(.model(lineage.newest, earlier: lineage.earlier.count, lineage: lineage.key))
-            let isOpen = openLineages.contains(lineage.key)
+            let scopedKey = "\(scope)/\(lineage.key)"
+            rows.append(.model(lineage.newest, earlier: lineage.earlier.count, lineage: scopedKey))
+            let isOpen = openLineages.contains(scopedKey)
             rows += lineage.earlier.filter { isOpen || isPinned($0) }.map { .model($0) }
         }
         if !layout.trials.isEmpty {
-            rows.append(.trials(count: layout.trials.count))
-            rows += layout.trials.filter { showsTrials || isPinned($0) }.map { .model($0) }
+            rows.append(.trials(count: layout.trials.count, scope: scope))
+            let isOpen = openTrialScopes.contains(scope)
+            rows += layout.trials.filter { isOpen || isPinned($0) }.map { .model($0) }
         }
         if !fusion.isEmpty {
-            rows.append(.fusion(count: fusion.count))
-            if showsFusion {
+            rows.append(.fusion(count: fusion.count, scope: scope))
+            if openFusionScopes.contains(scope) {
                 // Grouped by lead model, leads sorted, catalogue order within each lead.
                 var order: [String] = []
                 var grouped: [String: [ModelOption]] = [:]
@@ -1994,18 +2017,18 @@ private struct ProviderModelsSection: View {
     }
 }
 
-/// The last catalogue folded into lines and its folding, so a page redrawn on every
-/// hover and keystroke reads the names once per catalogue rather than once per draw.
+/// The last catalogue folded into lines and its folding, keyed per group scope so a page
+/// redrawn on every hover and keystroke reads the names once per group rather than once per draw.
 @MainActor
 private final class LineageCache {
-    private var catalogue: [ModelOption] = []
-    private var cached = ModelFamilies.Layout(lineages: [], trials: [])
+    private var entries: [String: (catalogue: [ModelOption], layout: ModelFamilies.Layout)] = [:]
 
-    func layout(of catalogue: [ModelOption]) -> ModelFamilies.Layout {
-        if catalogue != self.catalogue {
-            self.catalogue = catalogue
-            cached = ModelFamilies.lineages(catalogue)
+    func layout(of catalogue: [ModelOption], scope: String) -> ModelFamilies.Layout {
+        if let existing = entries[scope], existing.catalogue == catalogue {
+            return existing.layout
         }
-        return cached
+        let built = ModelFamilies.lineages(catalogue)
+        entries[scope] = (catalogue, built)
+        return built
     }
 }

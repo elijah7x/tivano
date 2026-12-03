@@ -79,13 +79,13 @@ CHECKS = (
     check('standalone_task_checks', 'fast', (), 300, SWIFT, TASK_SOURCES),
     check('runtime_audit_checks', 'fast', (), 360, SWIFT,
           (*paths(PROVIDERS, 'ACPSession.swift PiRPCSession.swift PiSession.swift OmpSession.swift ClaudeSession.swift '
-                  'CopilotSession.swift OpenAICompatibleSession.swift'),
+                  'CopilotSession.swift TivanoCode/TivanoCodeTools.swift'),
            'Tivano/Core/Support/JSONValue.swift', 'Tivano/Services/MCP/MCPHub.swift',
            'Tivano/App/AppModel.swift', 'Tivano/App/AppModel+Hydra.swift',
            'Tivano/App/Runtime/ThreadRuntime.swift')),
     check('sse_framing_checks', 'fast', (), 480, SWIFT,
           (*paths(SUPPORT, 'SSEByteFramer.swift'),
-           'Tivano/Services/Providers/OpenAICompatibleSession.swift',
+           'Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift',
            'Tivano/Services/MCP/MCPWire.swift', 'Tivano/Services/MCP/MCPProxy.swift')),
     check('claude_accounts_checks', 'fast', (), 600, SWIFT,
           (*DOMAIN, *paths(PROVIDERS, 'ClaudeAccountCredentials.swift ProviderRegistry.swift '
@@ -164,7 +164,7 @@ CHECKS = (
            'Tivano/App/Control/EphemeralAgentRunner.swift',
            'TivanoCLI/main.swift',
            *paths(PROVIDERS, 'ProviderSession.swift ACPSession.swift ClaudeSession.swift '
-                  'CodexSession.swift OpenAICompatibleSession.swift NativeFileTools.swift '
+                  'CodexSession.swift TivanoCode/TivanoCodeSession.swift NativeFileTools.swift '
                   'CopilotSession.swift OmpSession.swift PiSession.swift')),
           'none (read-only)'),
     check('pi_catalog_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'PiCLI.swift PiCLISupport.swift'),), 'none (read-only)'),
@@ -177,8 +177,8 @@ CHECKS = (
     check('codex_one_shot_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'CodexSession.swift TextGeneration.swift'),), 'none (read-only)'),
     check('text_generation_cli_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'TextGeneration.swift ProviderRegistry.swift AntigravitySession.swift'),), 'none (read-only)'),
     check('zcode_protocol_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZCodeCLI.swift ZCodeSession.swift'),), 'none (read-only)'),
-    check('zai_model_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZaiAPI.swift ZaiSession.swift'),), 'none (read-only)'),
-    check('meta_model_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'MetaAPI.swift MetaSession.swift'),), 'none (read-only)'),
+    check('zai_model_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZaiAPI.swift TivanoCode/BYOKCatalog.swift'),), 'none (read-only)'),
+    check('meta_model_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'MetaAPI.swift TivanoCode/BYOKCatalog.swift'),), 'none (read-only)'),
     check('turn_continue_checks', 'fast', (), 60, (), ('Tivano/App/Runtime/ThreadRuntime.swift', 'Tivano/App/Runtime/AutoContinue.swift', 'Tivano/App/Views/Chat/TimelineRows.swift', 'Tivano/App/Views/Chat/ThreadTimeline.swift', 'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('hydra_head_retry_checks', 'fast', (), 60, (),
           ('Tivano/App/AppModel+Hydra.swift', 'Tivano/App/AppModel+Hydra2.swift',
@@ -236,7 +236,8 @@ CHECKS = (
            'Tivano/Services/Store/Storage.swift',
            'Tivano/Services/Providers/ProviderSession.swift',
            'Tivano/Services/Providers/NativeFileTools.swift',
-           'Tivano/Services/Providers/OpenAICompatibleSession.swift',
+           'Tivano/Services/Providers/TivanoCode/TivanoCodeSession.swift',
+           'Tivano/Services/Providers/TivanoCode/TivanoCodeTools.swift',
            'Tivano/Services/Providers/CopilotSession.swift',
            'Tivano/App/Views/Composer/FileMentionText.swift',
            'Tivano/App/Views/Composer/ComposerTextView.swift',
@@ -369,6 +370,33 @@ CHECKS = (
            'Tivano/Services/TokenUsage/TokenTakenSource.swift',
            'Tivano/Services/TokenUsage/TokenUsageCache.swift',
            'Tivano/Resources/Localizable.xcstrings')),
+    check('tivano_code_migration_checks', 'fast', (), 180, SWIFT,
+          (*paths(MODELS, 'BYOKConfig.swift Provider.swift ProviderSettings.swift ModelFamilies.swift '
+                  'Hydra.swift Chimera.swift Library.swift TokenSpend.swift'),
+           *paths(PROVIDERS, 'APIKeychain.swift ProviderCredits.swift PlanLimits.swift ProviderRegistry.swift '
+                  'TivanoCode/BYOKCatalog.swift TivanoCode/TivanoCodeSession.swift'),
+           'Tivano/App/AppSettings.swift',
+           'Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift',
+           'Tivano/App/Views/Settings/ProviderSelectionSection.swift',
+           'Tivano/App/Views/Settings/TivanoCodeSettingsSection.swift')),
+    check('tivano_code_compaction_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/Core/Models/BYOKConfig.swift',
+           *paths(PROVIDERS, 'TivanoCode/AgentMessage.swift TivanoCode/ContextCompactor.swift '
+                  'TivanoCode/MessageTransformer.swift TivanoCode/ThreadTranscriptStore.swift '
+                  'TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift'))),
+    check('tivano_code_transport_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/Core/Models/BYOKConfig.swift',
+           *paths(SUPPORT, 'SSEByteFramer.swift JSONValue.swift'),
+           *paths(PROVIDERS, 'TivanoCode/WireTransport.swift TivanoCode/OpenAIChatTransport.swift '
+                  'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/AgentMessage.swift '
+                  'TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift'))),
+    check('tivano_code_tools_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/Core/Models/BYOKConfig.swift',
+           'Tivano/Core/Models/Provider.swift',
+           'Tivano/Services/MCP/MCPHub.swift',
+           *paths(PROVIDERS, 'NativeFileTools.swift TivanoCode/TivanoCodeTools.swift '
+                  'TivanoCode/AgentMessage.swift TivanoCode/AgentLoop.swift '
+                  'TivanoCode/TivanoCodeSession.swift TivanoCode/WireTransport.swift'))),
     check('update_channel_checks', 'fast', (), 120, SWIFT,
           ('Tivano/App/UpdateChecker.swift',
            'Tivano/App/UpdateChannel+Display.swift',

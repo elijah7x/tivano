@@ -98,35 +98,85 @@ private struct ProviderSelectionGrid: View {
                     .foregroundStyle(Chrome.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Chrome.rowHorizontalPadding)
-                ForEach(ProviderGroup.allCases) { group in
-                    Text(verbatim: Chrome.localized(group.title))
-                        .font(.ui(.subheadline, weight: .semibold))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .padding(.horizontal, Chrome.rowHorizontalPadding)
-                        .padding(.top, 12)
-                        .padding(.bottom, 4)
-                        .accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: ChromeVisualTileMetrics.captionSpacing) {
-                        ForEach(group.providers) { provider in
-                            let enabled = isEnabled(provider)
-                            ChromeVisualTile(
-                                title: provider.displayName,
-                                isSelected: enabled,
-                                width: tileWidth,
-                                layout: .inline
-                            ) {
-                                withAnimation(Chrome.hover) { setEnabled(!enabled, provider) }
-                            } content: {
-                                ProviderIcon(provider: provider, size: Chrome.iconSize)
-                            }
-                            .accessibilityValue(Text(verbatim: Chrome.localized(enabled ? "Active" : "Hidden")))
+                    .padding(.bottom, 10)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: ChromeVisualTileMetrics.captionSpacing) {
+                    ForEach(ProviderGroup.agentCLI.providers) { provider in
+                        let enabled = isEnabled(provider)
+                        ChromeVisualTile(
+                            title: provider.displayName,
+                            isSelected: enabled,
+                            width: tileWidth,
+                            layout: .inline
+                        ) {
+                            withAnimation(Chrome.hover) { setEnabled(!enabled, provider) }
+                        } content: {
+                            ProviderIcon(provider: provider, size: Chrome.iconSize)
                         }
+                        .accessibilityValue(Text(verbatim: Chrome.localized(enabled ? "Active" : "Hidden")))
                     }
+                }
+                Divider()
+                    .padding(.horizontal, Chrome.rowHorizontalPadding)
+                    .padding(.vertical, 8)
+                TivanoCodeSelectionRow(
+                    isSelected: isEnabled(.tivanoCode)
+                ) {
+                    withAnimation(Chrome.hover) { setEnabled(!isEnabled(.tivanoCode), .tivanoCode) }
                 }
             }
             // Tiles and headers each add `rowHorizontalPadding` (8 pt), landing text and icons at 16 pt with `ChromeRow`.
             .padding(.horizontal, Chrome.rowHorizontalPadding)
             .padding(.vertical, 11)
         }
+    }
+}
+
+private struct TivanoCodeSelectionRow: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: Chrome.rowHorizontalPadding) {
+                ProviderIcon(provider: .tivanoCode, size: Chrome.iconSize)
+                    .foregroundStyle(isSelected ? Chrome.primaryText : Chrome.secondaryText)
+                    .frame(width: Chrome.iconSize)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: ProviderKind.tivanoCode.displayName)
+                        .font(.ui(.callout, weight: .medium))
+                        .foregroundStyle(isSelected ? Chrome.primaryText : Chrome.secondaryText)
+                        .lineLimit(1)
+                    Text(verbatim: Chrome.localized("Use your own third-party API keys with Tivano's built-in engine"))
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.ui(.body, weight: .medium))
+                    .foregroundStyle(Chrome.accent)
+                    .frame(width: Chrome.iconSize)
+                    .opacity(isSelected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .opacity(isSelected || isHovering ? 1 : 0.7)
+            .padding(.horizontal, Chrome.rowHorizontalPadding)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
+                    .fill(Chrome.overlay(isHovering ? 0.06 : 0))
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            guard isHovering != hovering else { return }
+            withAnimation(Chrome.hover) { isHovering = hovering }
+        }
+        .accessibilityLabel(Text(verbatim: ProviderKind.tivanoCode.displayName))
+        .accessibilityValue(Text(verbatim: Chrome.localized(isSelected ? "Active" : "Hidden")))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

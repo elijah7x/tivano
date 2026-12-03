@@ -87,8 +87,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "général", "conversation", "emplacement", "autorisations", "permissions", "espace de travail", "téléchargements récents", "raisonnement", "son", "prédictions", "veille", "titres", "supprimer", "mettre de côté", "voix", "micro", "microphone", "appel",
         ]
         case .providers: [
-            "providers", "provider", "setup", "management", "kimi", "pi", "codex", "claude", "claude code", "cursor", "opencode", "opencode zen", "opencode go", "zen", "grok", "grok build", "deepseek", "deepseek harness", "dsh", "meta", "muse", "spark", "zai", "z.ai", "zcode", "glm", "coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini", "copilot", "github", "command code", "commandcode", "cmd", "minimax", "mcode", "binary", "path", "sign in", "login", "api key", "usage", "limits", "limit", "plan", "quota", "credits", "balance",
-            "服务商", "管理",
+            "providers", "provider", "setup", "management", "tivano code", "byok", "endpoint", "endpoints", "anthropic", "openai", "openrouter", "ollama", "custom", "kimi", "pi", "codex", "claude", "claude code", "cursor", "opencode", "opencode zen", "opencode go", "zen", "grok", "grok build", "deepseek", "deepseek harness", "dsh", "meta", "muse", "spark", "zai", "z.ai", "zcode", "glm", "coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini", "copilot", "github", "command code", "commandcode", "cmd", "minimax", "mcode", "binary", "path", "sign in", "login", "api key", "usage", "limits", "limit", "plan", "quota", "credits", "balance",
+            "服务商", "管理", "端点", "自定义",
             "供應商", "提供者", "管理", "登入", "金鑰", "用量", "額度", "配額", "餘額", "路徑",
             "プロバイダー", "管理", "サインイン", "ログイン", "api キー", "使用量", "上限", "クォータ", "残高", "パス",
             "제공자", "공급자", "관리", "로그인", "api 키", "사용량", "한도", "할당량", "잔액", "경로",
@@ -879,7 +879,7 @@ struct NewThreadModelPicker: View {
         let selectedOption: ModelOption? = selection?.provider == provider
             ? options.first { (option: ModelOption) -> Bool in option.id == selectedModelID }
             : nil
-        let modelTitle: String = selectedOption?.name ?? Chrome.localized("Choose a model")
+        let modelTitle: String = selectedOption.map { Self.modelDisplayLabel($0, provider: provider, among: options) } ?? Chrome.localized("Choose a model")
         let selectedEffort: String? = selection?.effort.flatMap { (effort: String) -> String? in
             selectedOption?.efforts.contains(effort) == true ? effort : nil
         }
@@ -990,7 +990,9 @@ struct NewThreadModelPicker: View {
         modelTitle: String
     ) -> some View {
         let modelOptions: [(value: String?, title: String)] = [(value: nil, title: "Choose a model")]
-            + options.map { (option: ModelOption) -> (value: String?, title: String) in (value: Optional(option.id), title: option.label(among: options)) }
+            + options.map { (option: ModelOption) -> (value: String?, title: String) in
+                (value: Optional(option.id), title: Self.modelDisplayLabel(option, provider: provider, among: options))
+            }
         return editorRow("Model") {
             GlassPickerButton(
                 options: modelOptions,
@@ -1066,6 +1068,13 @@ struct NewThreadModelPicker: View {
                 )
             }
         }
+    }
+
+    private static func modelDisplayLabel(_ option: ModelOption, provider: ProviderKind?, among options: [ModelOption]) -> String {
+        if provider == .tivanoCode, let group = option.group?.trimmed.nilIfEmpty {
+            return "\(option.shortName) · \(group)"
+        }
+        return option.label(among: options)
     }
 
     private func editorRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
@@ -1217,7 +1226,15 @@ private struct ProvidersSettingsPage: View {
         let settings = model.settings
         let enabled = ProviderGroup.allCases.flatMap(\.providers).filter { settings.isEnabled($0) }
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = enabled.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
+        let visible = enabled.filter { provider in
+            if search.isEmpty || provider.displayName.localizedCaseInsensitiveContains(search) {
+                return true
+            }
+            if provider == .tivanoCode {
+                return settings.byokEndpoints.contains { $0.name.localizedCaseInsensitiveContains(search) }
+            }
+            return false
+        }
         let selected = selection.flatMap { visible.contains($0) ? $0 : nil }
         VStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
             ProviderSelectionSection(settings: settings)
@@ -1232,13 +1249,13 @@ private struct ProvidersSettingsPage: View {
                     }
                 } detail: {
                     if let selected {
-                        ProviderSettingsSection(provider: selected, alignsCardTop: true)
+                        providerCard(for: selected, alignsCardTop: true)
                             .id(selected)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else if !visible.isEmpty {
                         LazyVStack(alignment: .leading, spacing: Chrome.unitSpacing) {
                             ForEach(visible) { provider in
-                                ProviderSettingsSection(provider: provider, alignsCardTop: provider == visible.first)
+                                providerCard(for: provider, alignsCardTop: provider == visible.first)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1255,6 +1272,16 @@ private struct ProvidersSettingsPage: View {
             for provider in ProviderKind.allCases {
                 model.providers.cliMonitoringChanged(provider)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func providerCard(for provider: ProviderKind, alignsCardTop: Bool) -> some View {
+        if provider == .tivanoCode {
+            TivanoCodeSettingsSection()
+                .modifier(ProviderCardTopAlignment(enabled: alignsCardTop))
+        } else {
+            ProviderSettingsSection(provider: provider, alignsCardTop: alignsCardTop)
         }
     }
 }
@@ -1318,7 +1345,7 @@ private struct ProviderListColumn: View {
             + groupedProviders.map { entry in
                 SettingsIconRailSection(
                     id: entry.group.id,
-                    title: Chrome.localized(entry.group.title),
+                    title: nil,
                     rows: entry.providers.map(row)
                 )
             }
@@ -1404,14 +1431,8 @@ private struct ProviderSettingsSection: View {
            case .environment(let name) = settings.apiKeySource(for: provider) {
             return String(format: Chrome.localized("Using %@ from your shell environment."), name)
         }
-        return provider == .zai
-            ? String(format: Chrome.localized("Use a GLM Coding Plan key; Standard API keys will not work here. Stored in your Keychain. Get one at %@."), provider.apiKeySource ?? Chrome.localized("the provider dashboard"))
-            : provider.isAPIKeyBased
-            ? String(format: Chrome.localized("Stored in your Keychain. Get one at %@."), provider.apiKeySource ?? Chrome.localized("the provider dashboard"))
-            : String(format: Chrome.localized("Instead of “%@”: a Studio key from %@, stored in your Keychain and handed to the CLI."), provider.loginCommand, provider.apiKeySource ?? Chrome.localized("the provider dashboard"))
+        return String(format: Chrome.localized("Instead of “%@”: a Studio key from %@, stored in your Keychain and handed to the CLI."), provider.loginCommand, provider.apiKeySource ?? Chrome.localized("the provider dashboard"))
     }
-
-    private static let regionOptions = ZaiRegion.allCases.map { ($0, $0.title) }
 
     var body: some View {
         let settings: AppSettings = model.settings
@@ -1426,7 +1447,6 @@ private struct ProviderSettingsSection: View {
             && status.isInstalled && status.auth != .signedOut
         let showsSignIn: Bool = !status.isChecking && !isSignedIn && !provider.loginCommand.isEmpty
         let updateState: ProviderUpdateViewState? = makeUpdateState(settings: settings, registry: registry, status: status)
-        let watchedZaiRegion: ZaiRegion? = provider == .zai ? settings.zaiRegion : nil
         let watchedAPIKeyInput: String? = provider.acceptsAPIKey ? settings.apiKeyInput(for: provider) : nil
         VStack(alignment: .leading, spacing: Chrome.pageSectionHeaderSpacing) {
             Group {
@@ -1436,9 +1456,6 @@ private struct ProviderSettingsSection: View {
                     cardStatusRow(registry: registry, status: status, updateState: updateState)
                     if showsUsage {
                         cardUsageSection
-                    }
-                    if provider == .zai {
-                        zaiRegionRow(settings: settings)
                     }
                     if provider == .dsh || provider == .minimaxCode, let error = status.catalogError {
                         ChromeRowDivider()
@@ -1450,7 +1467,7 @@ private struct ProviderSettingsSection: View {
                         minimaxRows
                     }
                     if provider.acceptsAPIKey {
-                        apiKeySection(status: status)
+                        apiKeySection
                     }
                     if updateState != nil {
                         cliManagementRows(settings: settings, registry: registry, status: status, showsSignIn: showsSignIn)
@@ -1479,13 +1496,6 @@ private struct ProviderSettingsSection: View {
         .onChange(of: binaryPath) { (_: String, value: String) in
             guard value != settings.binaryPath(for: provider) else { return }
             settings.setBinaryPath(value, for: provider)
-        }
-        .onChange(of: watchedZaiRegion) { (_: ZaiRegion?, _: ZaiRegion?) in
-            guard provider == .zai else { return }
-            Task {
-                await registry.refresh(provider)
-                await registry.loadCatalog(provider, force: true)
-            }
         }
         .onChange(of: settings.isEnabled(provider)) { (_: Bool, enabled: Bool) in
             registry.cliMonitoringChanged(provider)
@@ -1571,10 +1581,6 @@ private struct ProviderSettingsSection: View {
                     .font(.ui(size: 13))
                 if status.isInstalled, let updateState {
                     ProviderUpdateSubtitle(state: updateState)
-                } else if provider.isAPIKeyBased, status.apiKeyConfigured, let host = provider.apiHost {
-                    Text(verbatim: String(format: Chrome.localized("Native API · %@"), host))
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
                 }
             }
             Spacer()
@@ -1607,17 +1613,6 @@ private struct ProviderSettingsSection: View {
     }
 
     @ViewBuilder
-    private func zaiRegionRow(settings: AppSettings) -> some View {
-        ChromeRowDivider()
-        ChromeRow(title: "Region", detail: "Where your key was issued. Global uses api.z.ai, China uses open.bigmodel.cn.") {
-            GlassPickerButton(options: Self.regionOptions, selection: Binding<ZaiRegion>(
-                get: { settings.zaiRegion },
-                set: { (region: ZaiRegion) in settings.zaiRegion = region }
-            ))
-        }
-    }
-
-    @ViewBuilder
     private var minimaxRows: some View {
         ChromeRowDivider()
         ChromeRow(title: "Authentication", detail: "Tivano uses the authentication route already selected in mcode. Token Plan uses your existing mcode sign-in; API-key users keep their configured key. Local checks and model lists do not verify server authentication.") {
@@ -1640,12 +1635,12 @@ private struct ProviderSettingsSection: View {
     }
 
     @ViewBuilder
-    private func apiKeySection(status: ProviderStatus) -> some View {
-        let placeholder: String = Chrome.localized(provider == .zai ? ZaiRegion.apiKeyPlaceholder : "sk-…")
+    private var apiKeySection: some View {
+        let placeholder: String = Chrome.localized("sk-…")
         let toggleHelp: String = Chrome.localized(showsAPIKey ? "Hide the API key" : "Show the API key")
         ChromeRowDivider()
         ChromeRow(
-            title: provider.isAPIKeyBased ? "API key" : "API key (optional)",
+            title: "API key (optional)",
             detail: apiKeyDetail
         ) {
             HStack(spacing: 8) {
@@ -1669,18 +1664,6 @@ private struct ProviderSettingsSection: View {
                 .foregroundStyle(Chrome.secondaryText)
                 .help(Text(verbatim: toggleHelp))
                 .accessibilityLabel(Text(verbatim: toggleHelp))
-            }
-        }
-        if provider.isAPIKeyBased, !status.isInstalled {
-            let getKeyDetail: String = provider == .zai
-                ? "Z.ai needs a GLM Coding Plan key. Standard API keys will not work here. Nothing to install."
-                : String(format: Chrome.localized("%@ needs an API key. Nothing to install."), provider.displayName)
-            ChromeRowDivider()
-            ChromeRow(title: "Get a key", detail: getKeyDetail) {
-                Link(destination: provider.installURL) {
-                    Text(verbatim: String(format: Chrome.localized("Get a %@ key"), provider.displayName))
-                }
-                .chromePillButton()
             }
         }
     }
@@ -1775,8 +1758,6 @@ private struct ProviderSettingsSection: View {
         // Only an edit counts: loading the stored key into the field must not save or check it.
         guard provider.acceptsAPIKey, value != settings.apiKeyInput(for: provider) else { return }
         settings.setAPIKeyInput(value, for: provider)
-        // The registry observes DeepSeek changes even when this page is closed.
-        guard provider != .deepseek else { return }
         keyCheck?.cancel()
         keyCheck = Task {
             try? await Task.sleep(for: .milliseconds(600))

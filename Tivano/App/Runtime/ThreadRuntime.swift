@@ -945,6 +945,8 @@ final class ThreadRuntime {
         var dshFinalReport = false
         var dshAuthenticationRevision: UUID?
         var dshKeyFingerprint: Int?
+        var zcodeKeyFingerprint: Int?
+        var byok: Int?
         /// Changing the team or switching Hydra restarts the session on every provider.
         var hydra: HydraLaunch?
         var hydraPairID: UUID?
@@ -2365,9 +2367,11 @@ final class ThreadRuntime {
             )
             phase = .running
             sending = (session, sessionEpoch, runtimeTurnGeneration)
+            let modelOption = app.providers.model(thread.model, for: thread.provider)
+            let acceptsImages = modelOption?.supportsVision ?? thread.provider.supportsImages
             try await session.send(TurnInput(
                 text: prompt,
-                images: thread.provider.supportsImages ? attachments.filter(\.isImage) : [],
+                images: acceptsImages ? attachments.filter(\.isImage) : [],
                 model: thread.model,
                 effort: thread.effort,
                 serviceTier: serviceTier(for: thread),
@@ -2432,6 +2436,13 @@ final class ThreadRuntime {
     /// it, and the switch-off holds for every turn and every relaunch.
     private static func keepsHydraPolicyInSystemPrompt(_ provider: ProviderKind) -> Bool {
         AppModel.hydraDefinesPolicyAtLaunch(provider) || provider.isAPIKeyBased
+    }
+
+    /// Whether the active thread's model accepts image attachments.
+    var supportsImages: Bool {
+        guard let thread else { return false }
+        let modelOption = app?.providers.model(thread.model, for: thread.provider)
+        return modelOption?.supportsVision ?? thread.provider.supportsImages
     }
 
     /// Codex takes fast mode per turn as a service tier; models without a fast tier send none.
@@ -2615,7 +2626,9 @@ final class ThreadRuntime {
             launchDshMode: thread.provider == .dsh ? (thread.dshMode ?? .standard) : nil,
             dshFinalReport: thread.provider == .dsh && dshFinalReport,
             dshAuthenticationRevision: thread.provider == .dsh ? app.providers.dshAuthenticationRevision : nil,
-            dshKeyFingerprint: thread.provider == .dsh ? app.settings.apiKey(for: .deepseek).hashValue : nil,
+            dshKeyFingerprint: thread.provider == .dsh ? app.settings.deepSeekAPIKey.hashValue : nil,
+            zcodeKeyFingerprint: thread.provider == .zcode ? app.settings.zaiAPIKey.hashValue : nil,
+            byok: byokSignatureFingerprint(for: thread, app: app),
             hydra: hydra,
             hydraPairID: hydra == nil ? nil : thread.hydraPairID,
             voiceContext: app.voiceContext(for: threadID),
@@ -2652,35 +2665,12 @@ final class ThreadRuntime {
         }
 
         if thread.provider.isAPIKeyBased {
-            guard !app.settings.apiKey(for: thread.provider).isEmpty else {
-                throw ProviderError.notInstalled(thread.provider)
-            }
+            try validateTivanoCodeReady(for: thread, app: app)
+            let transcript = apiTranscript(excludingTurnID: currentTurnID)
             func makeAPISession(resumeID: String?) -> any ProviderSession {
-                var configuration = SessionConfiguration(
-                    provider: thread.provider,
-                    executable: nil,
-                    workingDirectory: URL(fileURLWithPath: directory),
-                    environment: app.providers.environment(for: thread.provider),
-                    resumeID: resumeID,
-                    resumeAt: resumeID == nil ? nil : thread.providerResumeAt,
-                    model: thread.model,
-                    effort: thread.effort,
-                    fastMode: thread.fastMode,
-                    runtimeMode: thread.runtimeMode,
-                    interactionMode: thread.interactionMode,
-                    apiKey: app.settings.apiKey(for: thread.provider),
-                    hydra: hydra,
-                    transcript: apiTranscript(excludingTurnID: currentTurnID),
-                    isHydraHead: thread.hydra?.kind == .tivano,
-                    readOnlyFiles: snapshotFiles
-                )
-                configuration.forkSession = resumeID != nil && thread.providerForkPending
-                let created: any ProviderSession = switch thread.provider {
-                case .deepseek: DeepSeekSession(configuration: configuration)
-                case .meta: MetaSession(configuration: configuration)
-                case .zai: ZaiSession(configuration: configuration)
-                default: DeepSeekSession(configuration: configuration)
-                }
+                let created = TivanoCodeSession(configuration: makeTivanoCodeConfiguration(
+                    for: thread, app: app, directory: directory, hydra: hydra, transcript: transcript, resumeID: resumeID, readOnlyFiles: snapshotFiles
+                ))
                 observe(created)
                 return created
             }
@@ -2736,7 +2726,7 @@ final class ThreadRuntime {
                 fastMode: thread.fastMode,
                 runtimeMode: thread.runtimeMode,
                 interactionMode: thread.interactionMode,
-                apiKey: thread.provider == .zcode ? app.settings.apiKey(for: .zai) : nil,
+                apiKey: thread.provider == .zcode ? app.settings.zaiAPIKey : nil,
                 hydra: hydra,
                 isHydraHead: (thread.provider == .codex || thread.provider == .dsh) && thread.hydra?.kind == .tivano,
                 managesCodexHeadHistory: thread.provider == .codex && thread.hydra?.tracksProviderHistory == true
@@ -2765,9 +2755,7 @@ final class ThreadRuntime {
             case .omp: OmpSession(configuration: configuration)
             case .zcode: ZCodeSession(configuration: configuration)
             case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
-            case .deepseek: DeepSeekSession(configuration: configuration)
-            case .meta: MetaSession(configuration: configuration)
-            case .zai: ZaiSession(configuration: configuration)
+            case .tivanoCode: TivanoCodeSession(configuration: configuration)
             }
             observe(created)
             return created
@@ -3423,11 +3411,11 @@ final class ThreadRuntime {
                     stopSession()
                 }
             default:
-                // A provider that cannot rewind a conversation of its own starts a new one:
-                // the files, the timeline and the draft are put back all the same, and the
-                // next turn opens from the shortened history rather than the one that was
-                // reverted away.
+                // A provider that cannot rewind its own conversation starts a new one: the files,
+                // timeline and draft go back all the same, and the next turn opens from the
+                // shortened history rather than the one that was reverted away.
                 releaseSession(stop: true)
+                if thread.provider == .tivanoCode { ThreadTranscriptStore.deleteTranscripts(threadIDs: [thread.id]) }
                 app.updateThread(threadID) {
                     $0.providerSessionID = nil
                     $0.providerResumeAt = nil
@@ -4022,9 +4010,13 @@ final class ThreadRuntime {
             self.usage = usage
             saveRevision += 1
             // The turn just spent from the account, so the balance read before it is stale.
-            if let provider = thread?.provider {
-                app?.providers.invalidateCredits(provider)
-                app?.providers.invalidatePlanLimits(provider)
+            if let thread {
+                if CreditsReader.exposesCredits(thread.provider, model: thread.model) {
+                    app?.providers.invalidateCredits(thread.provider)
+                }
+                if PlanLimitsReader.exposesLimits(thread.provider, model: thread.model) {
+                    app?.providers.invalidatePlanLimits(thread.provider)
+                }
             }
         case .diff(let diff):
             if currentTurnID != nil { currentProviderDiff = diff }

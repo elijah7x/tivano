@@ -14,7 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 META_API = ROOT / 'Tivano/Services/Providers/MetaAPI.swift'
-META_SESSION = ROOT / 'Tivano/Services/Providers/MetaSession.swift'
+BYOK_CATALOG = ROOT / 'Tivano/Services/Providers/TivanoCode/BYOKCatalog.swift'
 
 failures = []
 
@@ -50,7 +50,7 @@ def function_body(text, signature, where):
 
 def main():
     api = META_API.read_text(encoding='utf-8')
-    session = META_SESSION.read_text(encoding='utf-8')
+    catalog = BYOK_CATALOG.read_text(encoding='utf-8')
 
     match = re.search(r'static let chatModelPrefixes = \[([^\]]*)\]', api)
     if not match:
@@ -97,8 +97,8 @@ def main():
     if re.search(r'static let standardEfforts = \[[^\]]*"max"', api):
         fail('MetaAPI.swift: standardEfforts must not include "max"')
 
-    # The session must not downgrade max for the models MetaAPI grants it to.
-    require(session, 'MetaAPI.efforts(for:', 'MetaSession.swift')
+    # The BYOK catalog must not downgrade max for the models MetaAPI grants it to.
+    require(catalog, 'MetaAPI.efforts(for:', 'BYOKCatalog.swift')
 
     if failures:
         for message in failures:

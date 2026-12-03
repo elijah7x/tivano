@@ -521,7 +521,7 @@ swift += r'''
     var interrupted = false
     var isStopping = false
 '''
-swift += methods("OpenAICompatibleSession.swift", "    private func discoverMCPTools(")
+swift += methods("TivanoCode/TivanoCodeTools.swift", "    private func discoverMCPTools(")
 swift += r'''
 }
 @MainActor final class SendOwnershipHarness {

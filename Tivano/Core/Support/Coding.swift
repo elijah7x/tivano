@@ -39,3 +39,24 @@ extension JSONDecoder {
         return decoder
     }()
 }
+
+/// Shared retired API-key provider model migration helper kept in `Core/Support` so
+/// standalone persistence checks can compile `Library.swift` and `TokenSpend.swift`
+/// without pulling in the full `Provider.swift` catalog.
+enum RetiredTivanoCodeMigration {
+    static let defaults: [String: String] = [
+        "deepseek": "deepseek-v4-pro",
+        "meta": "muse-spark-1.3",
+        "zai": "glm-5.3",
+    ]
+
+    static func migratedModel(_ model: String?, fromRawProvider raw: String?, fillDefault: Bool) -> String? {
+        guard let raw, let defaultModel = defaults[raw] else { return model }
+        let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            return fillDefault ? "\(raw)/\(defaultModel)" : nil
+        }
+        let prefix = "\(raw)/"
+        return trimmed.hasPrefix(prefix) ? trimmed : "\(prefix)\(trimmed)"
+    }
+}

@@ -33,6 +33,11 @@ actor MCPHub {
 
     nonisolated static var hasLiveProcesses: Bool { liveProcesses.hasLiveProcesses }
 
+    /// Configured MCP server IDs read from `MCPPaths.claudeConfigURL` without spawning any MCP process.
+    nonisolated static func configuredServerIDs() -> [String] {
+        readSpecs().keys.sorted()
+    }
+
     func shutdown() async {
         shuttingDown = true
         generation = UUID()

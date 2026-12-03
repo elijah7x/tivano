@@ -17,7 +17,20 @@ extension AppModel {
     /// Whether a cast pick can run on this Mac now: a remembered or preset pick may name a
     /// provider since switched off or uninstalled.
     func chimeraCanRun(_ pick: ChimeraPick) -> Bool {
-        settings.isEnabled(pick.provider) && providers.status(pick.provider).isInstalled
+        guard settings.isEnabled(pick.provider) else { return false }
+        if pick.provider == .tivanoCode {
+            if !CaptureRun.isEnabled, let model = pick.model, let parsed = BYOKModelRef.parse(model) {
+                guard let endpoint = settings.byokEndpoints.first(where: { $0.id == parsed.endpointID }),
+                      endpoint.isEnabled,
+                      BYOKCatalog.isUsable(endpoint, keyResolver: { settings.byokAPIKey(for: $0) }) else {
+                    return false
+                }
+                return providers.model(model, for: .tivanoCode) != nil
+            }
+            return providers.status(.tivanoCode).isInstalled
+                && pick.model.map { providers.model($0, for: .tivanoCode) != nil } ?? true
+        }
+        return providers.status(pick.provider).isInstalled
             && pick.model.map { providers.model($0, for: pick.provider) != nil } ?? true
     }
 

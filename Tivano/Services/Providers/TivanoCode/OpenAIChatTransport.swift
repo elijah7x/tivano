@@ -1,0 +1,515 @@
+import Foundation
+
+/// Wire transport for OpenAI Chat Completions (`/chat/completions`) and compatible endpoints
+/// (OpenAI, DeepSeek, Z.ai, Meta, OpenRouter, Ollama, vLLM, and custom gateways).
+struct OpenAIChatTransport: WireTransport {
+    private let retryPolicy: RetryPolicy
+
+    init(retryPolicy: RetryPolicy = .default) {
+        self.retryPolicy = retryPolicy
+    }
+
+    func stream(_ request: WireRequest) -> AsyncThrowingStream<WireStreamEvent, Error> {
+        let retryPolicy = self.retryPolicy
+        return AsyncThrowingStream { continuation in
+            let coalescer = StreamCoalescer(continuation: continuation)
+            let task = Task.detached(priority: .userInitiated) {
+                do {
+                    let urlRequest = try Self.buildChatRequest(request)
+                    let chunked = try await retryPolicy.execute {
+                        let response: SSEChunkedResponse
+                        do {
+                            response = try await SSEChunkReader.read(
+                                for: urlRequest,
+                                session: WireTransports.streamingSession
+                            )
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            throw WireError.transport(error)
+                        }
+
+                        if let http = response.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                            defer { response.task.cancel() }
+                            let rawBody = await WireErrorClassifier.readErrorBody(from: response.chunks)
+                            throw WireErrorClassifier.classify(statusCode: http.statusCode, response: http, rawBody: rawBody)
+                        }
+                        return response
+                    }
+                    defer { chunked.task.cancel() }
+
+                    try await Self.drainSSE(chunks: chunked.chunks, into: coalescer)
+                } catch is CancellationError {
+                    await coalescer.finish()
+                } catch let wireError as WireError {
+                    await coalescer.fail(wireError)
+                } catch {
+                    await coalescer.fail(WireError.transport(error))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func listModels(baseURL: String, apiKey: String, compat: WireCompat) async throws -> [DiscoveredWireModel] {
+        let url = try Self.modelsURL(from: baseURL)
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let trimmedKey = apiKey.trimmed
+        if !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await WireTransports.streamingSession.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw WireError.transport(error)
+        }
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let body = String(decoding: data.prefix(16_384), as: UTF8.self)
+            throw WireErrorClassifier.classify(statusCode: http.statusCode, response: http, rawBody: body)
+        }
+
+        guard let json = JSONValue.parse(data) else { return [] }
+        let items = json["data"]?.array ?? json["models"]?.array ?? json.array ?? []
+        var seen = Set<String>()
+        var discovered: [DiscoveredWireModel] = []
+        discovered.reserveCapacity(items.count)
+
+        for item in items {
+            guard let id = item["id"]?.string ?? item["name"]?.string, !id.isEmpty else { continue }
+            guard seen.insert(id).inserted else { continue }
+            let displayName = item["display_name"]?.string ?? item["name"]?.string
+            let contextWindow = item["context_length"]?.int
+                ?? item["context_window"]?.int
+                ?? item["max_context_length"]?.int
+                ?? item["max_model_len"]?.int
+            discovered.append(DiscoveredWireModel(
+                id: id,
+                displayName: displayName,
+                contextWindow: contextWindow
+            ))
+        }
+        return discovered
+    }
+
+    func validateKey(baseURL: String, apiKey: String, compat: WireCompat) async -> Bool {
+        guard let url = try? Self.modelsURL(from: baseURL) else { return false }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let trimmedKey = apiKey.trimmed
+        if !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
+
+        guard let (_, response) = try? await WireTransports.streamingSession.data(for: request),
+              let http = response as? HTTPURLResponse else {
+            return false
+        }
+        return (200...299).contains(http.statusCode)
+    }
+
+    // MARK: - SSE Framing & Parsing
+
+    /// Drains an OpenAI Chat Completions SSE byte stream off the main actor and forwards
+    /// coalesced `WireStreamEvent`s into `coalescer`.
+    static func drainSSE(chunks: AsyncThrowingStream<Data, Error>, into coalescer: StreamCoalescer) async throws {
+        struct ToolCallAccumulator {
+            var id = ""
+            var name = ""
+            var arguments = ""
+        }
+
+        var accumulators: [Int: ToolCallAccumulator] = [:]
+        var stopReason: String?
+        var sawDone = false
+
+        func handleJSON(_ json: JSONValue) async throws {
+            if let err = json["error"], !err.isNull {
+                let message = err["message"]?.string ?? err.displayText
+                if WireErrorClassifier.isContextLengthMessage(message) {
+                    throw WireError.contextLengthExceeded(message: message)
+                }
+                throw WireError.httpError(statusCode: 200, rawBody: message)
+            }
+            if let u = json["usage"], !u.isNull {
+                let input = u["prompt_tokens"]?.int ?? u["input_tokens"]?.int ?? 0
+                let output = u["completion_tokens"]?.int ?? u["output_tokens"]?.int ?? 0
+                let cached = u["prompt_tokens_details"]?["cached_tokens"]?.int
+                    ?? u["input_tokens_details"]?["cached_tokens"]?.int
+                    ?? u["prompt_cache_hit_tokens"]?.int
+                    ?? 0
+                if input > 0 || output > 0 || cached > 0 {
+                    await coalescer.emit(.usage(WireUsage(
+                        inputTokens: input,
+                        outputTokens: output,
+                        cachedInputTokens: cached
+                    )))
+                }
+            }
+            guard let choice = json["choices"]?.array?.first else { return }
+            if let finishReason = choice["finish_reason"]?.string, !finishReason.isEmpty {
+                stopReason = finishReason
+            }
+            let delta = choice["delta"] ?? .null
+            if let text = delta["content"]?.string, !text.isEmpty {
+                await coalescer.appendText(text)
+            }
+            if let think = (delta["reasoning_content"]?.string ?? delta["reasoning"]?.string), !think.isEmpty {
+                await coalescer.appendThinking(think)
+            }
+            for call in delta["tool_calls"]?.array ?? [] {
+                let index = call["index"]?.int ?? 0
+                var acc = accumulators.removeValue(forKey: index) ?? ToolCallAccumulator()
+                if let id = call["id"]?.string, !id.isEmpty { acc.id = id }
+                if let name = call["function"]?["name"]?.string, !name.isEmpty { acc.name = name }
+                if let args = call["function"]?["arguments"]?.string, !args.isEmpty { acc.arguments += args }
+                accumulators[index] = acc
+            }
+        }
+
+        func emitCompletedState() async throws {
+            for index in accumulators.keys.sorted() {
+                guard let acc = accumulators[index], !acc.name.isEmpty else { continue }
+                let argsJSON = acc.arguments.trimmed.isEmpty ? "{}" : acc.arguments
+                guard JSONValue.parse(argsJSON)?.object != nil else {
+                    throw WireError.httpError(statusCode: 200, rawBody: "The response stream ended with truncated tool call arguments for \(acc.name).")
+                }
+                let resolvedID = acc.id.isEmpty ? "call_\(index)_\(UUID().uuidString.prefix(8))" : acc.id
+                await coalescer.emit(.toolCallCompleted(WirePendingToolCall(
+                    id: resolvedID,
+                    name: acc.name,
+                    argumentsJSON: argsJSON
+                )))
+            }
+            await coalescer.emit(.completed(stopReason: stopReason))
+        }
+
+        var pending = ""
+        func handleLine(_ line: Data) async throws -> Bool {
+            if Task.isCancelled { throw CancellationError() }
+            var line = line
+            if line.last == UInt8(ascii: "\r") { line.removeLast() }
+            let trimmed = String(decoding: line, as: UTF8.self).trimmed
+            if trimmed.isEmpty {
+                pending = ""
+                return true
+            }
+            guard trimmed.hasPrefix("data:") else { return true }
+            let data = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if data == "[DONE]" {
+                sawDone = true
+                return false
+            }
+            // A complete value on its own line wins, so one stray non-JSON line cannot
+            // swallow every later event of a server that sends no blank lines.
+            if let json = JSONValue.parse(data) {
+                pending = ""
+                try await handleJSON(json)
+                return true
+            }
+            if pending.isEmpty {
+                pending = data.utf8.count <= 16 * 1024 * 1024 ? data : ""
+                return true
+            }
+            var payload = pending
+            pending = ""
+            payload += "\n"
+            payload += data
+            guard let json = JSONValue.parse(payload) else {
+                pending = payload.utf8.count <= 16 * 1024 * 1024 ? payload : ""
+                return true
+            }
+            try await handleJSON(json)
+            return true
+        }
+
+        do {
+            var framer = SSEByteFramer(byteLimit: 16 * 1024 * 1024, newlineMode: .lf)
+            for try await chunk in chunks {
+                if Task.isCancelled { throw CancellationError() }
+                for frame in try framer.append(chunk) {
+                    guard case .line(let line) = frame else { continue }
+                    guard try await handleLine(line.content) else {
+                        try await emitCompletedState()
+                        await coalescer.finish()
+                        return
+                    }
+                }
+            }
+            if let line = try framer.finish() {
+                _ = try await handleLine(line.content)
+            }
+            guard sawDone, pending.trimmed.isEmpty else {
+                throw WireError.httpError(statusCode: 200, rawBody: "The response stream ended prematurely before [DONE].")
+            }
+            try await emitCompletedState()
+            await coalescer.finish()
+        } catch is CancellationError {
+            await coalescer.finish()
+            throw CancellationError()
+        } catch is SSEByteFramer.Error {
+            let error = WireError.httpError(statusCode: 200, rawBody: "The server sent a stream line larger than 16 MB.")
+            await coalescer.fail(error)
+        } catch let wireError as WireError {
+            await coalescer.fail(wireError)
+        } catch {
+            await coalescer.fail(WireError.transport(error))
+        }
+    }
+
+    // MARK: - Request Construction
+
+    static func chatURL(from baseURL: String) throws -> URL {
+        let normalized = WireURL.normalizedBaseURL(baseURL)
+        let target = normalized.hasSuffix("/chat/completions") ? normalized : "\(normalized)/chat/completions"
+        guard let url = URL(string: target), url.scheme != nil else {
+            throw WireError.transport(URLError(.badURL))
+        }
+        return url
+    }
+
+    static func modelsURL(from baseURL: String) throws -> URL {
+        var normalized = WireURL.normalizedBaseURL(baseURL)
+        if normalized.hasSuffix("/chat/completions") {
+            normalized = String(normalized.dropLast("/chat/completions".count))
+        }
+        let target = normalized.hasSuffix("/models") ? normalized : "\(normalized)/models"
+        guard let url = URL(string: target), url.scheme != nil else {
+            throw WireError.transport(URLError(.badURL))
+        }
+        return url
+    }
+
+    static func buildChatRequest(_ request: WireRequest) throws -> URLRequest {
+        let url = try chatURL(from: request.baseURL)
+        var urlRequest = URLRequest(url: url, timeoutInterval: 300)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        let trimmedKey = request.apiKey.trimmed
+        if !trimmedKey.isEmpty {
+            urlRequest.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        WireURL.applyExtraHeaders(request.compat.extraHeaders, to: &urlRequest)
+
+        let payload = buildPayload(request)
+        urlRequest.httpBody = JSONValue.object(payload).data()
+        return urlRequest
+    }
+
+    static func buildPayload(_ request: WireRequest) -> [String: JSONValue] {
+        var wireMessages: [JSONValue] = []
+        if !request.systemPrompt.trimmed.isEmpty {
+            let roleName = request.compat.systemRole == .developer ? "developer" : "system"
+            wireMessages.append(["role": .string(roleName), "content": .string(request.systemPrompt)])
+        }
+
+        for message in request.messages {
+            wireMessages.append(contentsOf: serializeMessage(message, compat: request.compat))
+        }
+
+        var payload: [String: JSONValue] = [
+            "model": .string(request.model.id),
+            "messages": .array(wireMessages),
+            "stream": true,
+        ]
+
+        switch request.compat.maxTokensField {
+        case .maxTokens:
+            if let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
+                payload["max_tokens"] = .int(maxTokens)
+            }
+        case .maxCompletionTokens:
+            if let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
+                payload["max_completion_tokens"] = .int(maxTokens)
+            }
+        case .omit:
+            break
+        }
+
+        if request.compat.supportsStreamUsage {
+            payload["stream_options"] = ["include_usage": true]
+        }
+
+        applyThinkingConfig(&payload, compat: request.compat, effort: request.effort)
+
+        if !request.tools.isEmpty {
+            payload["tools"] = .array(request.tools.map { tool in
+                [
+                    "type": "function",
+                    "function": [
+                        "name": .string(tool.name),
+                        "description": .string(tool.description),
+                        "parameters": tool.inputSchema,
+                    ],
+                ]
+            })
+            payload["tool_choice"] = "auto"
+            if request.compat.supportsToolStream {
+                payload["tool_stream"] = true
+            }
+            if !request.compat.supportsParallelToolCalls {
+                payload["parallel_tool_calls"] = false
+            }
+        }
+
+        return payload
+    }
+
+    private static func serializeMessage(_ message: AgentMessage, compat: WireCompat) -> [JSONValue] {
+        switch message.role {
+        case .user, .compactionSummary, .steering:
+            let hasImage = message.blocks.contains { block in
+                if case .image = block { return true }
+                return false
+            }
+            if hasImage {
+                var parts: [JSONValue] = []
+                for block in message.blocks {
+                    switch block {
+                    case .text(let text):
+                        parts.append(["type": "text", "text": .string(text)])
+                    case .image(let mimeType, let base64, _):
+                        let dataURL = "data:\(mimeType);base64,\(base64)"
+                        parts.append(["type": "image_url", "image_url": ["url": .string(dataURL)]])
+                    default:
+                        break
+                    }
+                }
+                guard !parts.isEmpty else { return [] }
+                return [["role": "user", "content": .array(parts)]]
+            } else {
+                return [["role": "user", "content": .string(message.textContent)]]
+            }
+
+        case .assistant:
+            var object: [String: JSONValue] = [
+                "role": "assistant",
+                "content": .string(message.textContent),
+            ]
+            let thinking = message.thinkingText
+            switch compat.reasoningReplay {
+            case .reasoningContent:
+                object["reasoning_content"] = .string(thinking)
+            case .reasoning:
+                if !thinking.isEmpty || !message.toolCalls.isEmpty {
+                    object["reasoning"] = .string(thinking)
+                }
+            case .none, .anthropicSignature:
+                break
+            }
+            let toolCalls = message.toolCalls
+            if !toolCalls.isEmpty {
+                object["tool_calls"] = .array(toolCalls.map { call in
+                    [
+                        "id": .string(call.id),
+                        "type": "function",
+                        "function": [
+                            "name": .string(call.name),
+                            "arguments": .string(call.argumentsJSON),
+                        ],
+                    ]
+                })
+            }
+            return [.object(object)]
+
+        case .toolResult:
+            var results: [JSONValue] = []
+            for block in message.blocks {
+                if case .toolResult(let callID, _, let output, _) = block {
+                    results.append([
+                        "role": "tool",
+                        "tool_call_id": .string(callID),
+                        "content": .string(output),
+                    ])
+                }
+            }
+            return results
+        }
+    }
+
+    private static func applyThinkingConfig(
+        _ payload: inout [String: JSONValue],
+        compat: WireCompat,
+        effort: String?
+    ) {
+        let normalizedEffort = effort?.trimmed.lowercased()
+        let isExplicitOff = normalizedEffort == "off" || normalizedEffort == "none"
+
+        switch compat.thinkingFormat {
+        case .none, .anthropic:
+            break
+
+        case .openAIReasoningEffort:
+            guard !isExplicitOff, let mapped = openAIReasoningEffort(normalizedEffort) else { return }
+            payload["reasoning_effort"] = .string(mapped)
+
+        case .deepseek:
+            if isExplicitOff {
+                payload["thinking"] = ["type": "disabled"]
+                return
+            }
+            payload["thinking"] = ["type": "enabled"]
+            if let mapped = deepseekReasoningEffort(normalizedEffort) {
+                payload["reasoning_effort"] = .string(mapped)
+            }
+
+        case .zai:
+            if isExplicitOff {
+                payload["thinking"] = ["type": "disabled"]
+                return
+            }
+            payload["thinking"] = ["type": "enabled", "clear_thinking": false]
+            if let mapped = zaiReasoningEffort(normalizedEffort) {
+                payload["reasoning_effort"] = .string(mapped)
+            }
+        }
+    }
+
+    private static func openAIReasoningEffort(_ effort: String?) -> String? {
+        guard let effort, !effort.isEmpty else { return nil }
+        switch effort {
+        case "minimal", "low", "medium", "high", "xhigh", "max":
+            return effort
+        case "extra-high":
+            return "xhigh"
+        default:
+            return nil
+        }
+    }
+
+    private static func deepseekReasoningEffort(_ effort: String?) -> String? {
+        guard let effort, !effort.isEmpty else { return nil }
+        switch effort {
+        case "low", "high", "max":
+            return effort
+        case "medium", "xhigh", "extra-high":
+            return "high"
+        default:
+            return nil
+        }
+    }
+
+    private static func zaiReasoningEffort(_ effort: String?) -> String? {
+        guard let effort, !effort.isEmpty else { return nil }
+        switch effort {
+        case "low":
+            return "low"
+        case "medium", "high":
+            return "high"
+        case "xhigh", "extra-high", "max":
+            return "max"
+        default:
+            return nil
+        }
+    }
+}

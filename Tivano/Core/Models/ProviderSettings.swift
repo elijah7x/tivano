@@ -18,9 +18,13 @@ protocol ProviderSettings: AnyObject {
     /// Moves chosen models and their preferences from a variant's id to the row its
     /// variants were merged into (see `ModelFamilies.collapsed`), keeping its effort and speed.
     func adoptModelFamilies(_ families: [ModelOption], for provider: ProviderKind)
+    var byokEndpoints: [BYOKEndpoint] { get }
+    func byokAPIKey(for endpoint: BYOKEndpoint) -> String
 }
 
 extension ProviderSettings {
     func monitorsUpdates(_ provider: ProviderKind) -> Bool { true }
     var showsProviderUsage: Bool { true }
+    var byokEndpoints: [BYOKEndpoint] { [] }
+    func byokAPIKey(for endpoint: BYOKEndpoint) -> String { "" }
 }

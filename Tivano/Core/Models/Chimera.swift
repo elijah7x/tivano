@@ -5,6 +5,30 @@ struct ChimeraPick: Codable, Hashable, Sendable {
     var model: String?
     var effort: String?
     var briefLabel: String { [model, provider.displayName].compactMap { $0 }.joined(separator: " on ") }
+
+    init(provider: ProviderKind, model: String? = nil, effort: String? = nil) {
+        self.provider = provider
+        self.model = model
+        self.effort = effort
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawProvider = try? container.decodeIfPresent(String.self, forKey: .provider)
+        provider = try container.decode(ProviderKind.self, forKey: .provider)
+        let decodedModel = try container.decodeIfPresent(String.self, forKey: .model)
+        model = migratedChimeraTivanoCodeModel(decodedModel, rawProvider: rawProvider)
+        effort = try container.decodeIfPresent(String.self, forKey: .effort)
+    }
+}
+
+private func migratedChimeraTivanoCodeModel(_ model: String?, rawProvider: String?) -> String? {
+    let defaults = ["deepseek": "deepseek-v4-pro", "meta": "muse-spark-1.3", "zai": "glm-5.3"]
+    guard let rawProvider, let defaultModel = defaults[rawProvider] else { return model }
+    let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !trimmed.isEmpty else { return "\(rawProvider)/\(defaultModel)" }
+    let prefix = "\(rawProvider)/"
+    return trimmed.hasPrefix(prefix) ? trimmed : "\(prefix)\(trimmed)"
 }
 
 enum ChimeraDifficulty: Int, Codable, CaseIterable, Comparable, Sendable {
@@ -341,14 +365,10 @@ struct ChimeraRoleProposalItem: Codable, Hashable, Identifiable, Sendable {
                 debugDescription: "Custom role proposal requires both name and prompt"
             )
         }
-        if let decodedProvider = try? container.decodeIfPresent(ProviderKind.self, forKey: .provider) {
-            provider = decodedProvider
-        } else if let rawProvider = (try? container.decodeIfPresent(String.self, forKey: .provider))?.trimmed.nilIfEmpty {
-            provider = ProviderKind(rawValue: rawProvider)
-        } else {
-            provider = nil
-        }
-        model = (try? container.decodeIfPresent(String.self, forKey: .model))?.trimmed.nilIfEmpty
+        let rawProvider = (try? container.decodeIfPresent(String.self, forKey: .provider))?.trimmed.nilIfEmpty
+        provider = try? container.decodeIfPresent(ProviderKind.self, forKey: .provider)
+        let decodedModel = (try? container.decodeIfPresent(String.self, forKey: .model))?.trimmed.nilIfEmpty
+        model = migratedChimeraTivanoCodeModel(decodedModel, rawProvider: rawProvider)
         effort = (try? container.decodeIfPresent(String.self, forKey: .effort))?.trimmed.nilIfEmpty
         reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? ""
         enabled = (try? container.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true

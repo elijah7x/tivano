@@ -4,11 +4,22 @@ import Security
 /// One Keychain implementation for every native provider's API key. The accounts
 /// live in an edition-specific service, one item per provider.
 enum APIKeychain {
+    static let deepSeekAccount = "DeepSeek API Key"
+    static let metaAccount = "Meta API Key"
+    static let zaiAccount = "Z.ai API Key"
+
     /// The stored key for a provider, or `fallback` when nothing is stored.
     /// A capture run reads nothing, so recorded sessions keep working without
     /// touching the user's real credentials.
     static func key(for provider: ProviderKind, fallback: String) -> String {
         guard let account = account(for: provider) else { return fallback }
+        return key(account: account, fallback: fallback)
+    }
+
+    /// The stored key for an account name, or `fallback` when nothing is stored.
+    /// A capture run reads nothing, so recorded sessions keep working without
+    /// touching the user's real credentials.
+    static func key(account: String, fallback: String = "") -> String {
         guard !CaptureRun.isIsolated else { return "" }
         if let keychain = read(account), !keychain.isEmpty { return keychain }
         return fallback
@@ -41,12 +52,20 @@ enum APIKeychain {
 
     /// Adds a migrated key only where no item exists: unlike `store`, it never updates one.
     static func insertIfMissing(_ key: String, for provider: ProviderKind) -> InsertResult {
-        guard let account = account(for: provider), !CaptureRun.isIsolated else {
+        guard let account = account(for: provider) else {
+            return .failed(SecCopyErrorMessageString(errSecParam, nil) as String? ?? String(errSecParam))
+        }
+        return insertIfMissing(key, account: account)
+    }
+
+    /// Adds a migrated key for an account name only where no item exists: unlike `store`, it never updates one.
+    static func insertIfMissing(_ key: String, account: String, service: String = AppInfo.libraryName) -> InsertResult {
+        guard !CaptureRun.isIsolated else {
             return .failed(SecCopyErrorMessageString(errSecParam, nil) as String? ?? String(errSecParam))
         }
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: AppInfo.libraryName,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecValueData as String: Data(key.trimmed.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
@@ -67,9 +86,6 @@ enum APIKeychain {
     /// The accounts older builds stored keys under; changing one loses that key.
     private static func account(for provider: ProviderKind) -> String? {
         switch provider {
-        case .deepseek: "DeepSeek API Key"
-        case .meta: "Meta API Key"
-        case .zai: "Z.ai API Key"
         case .commandcode: "Command Code API Key"
         default: nil
         }

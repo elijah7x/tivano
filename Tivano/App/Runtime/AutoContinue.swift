@@ -228,7 +228,7 @@ final class AutoContinue {
         // No time in the message: read the account's spent window before showing anything,
         // so the tab does not flash "no reset time" while the answer is on its way.
         tasks[threadID] = Task { [weak self] in
-            let reset = await self?.readResetTime(thread.provider, claudeAccountID: offer.claudeAccountID)
+            let reset = await self?.readResetTime(thread.provider, model: thread.model, claudeAccountID: offer.claudeAccountID)
             // Clearing the offer cancels this task, so one that is not cancelled is still current.
             guard let self, !Task.isCancelled, self.applies(offer, to: threadID) else { return }
             self.tasks[threadID] = nil
@@ -376,14 +376,14 @@ final class AutoContinue {
     }
 
     /// The reset time of the account's most-spent window, read fresh.
-    private func readResetTime(_ provider: ProviderKind, claudeAccountID: UUID? = nil) async -> Date? {
-        guard let app, PlanLimitsReader.exposesLimits(provider) else { return nil }
+    private func readResetTime(_ provider: ProviderKind, model: String?, claudeAccountID: UUID? = nil) async -> Date? {
+        guard let app, PlanLimitsReader.exposesLimits(provider, model: model) else { return nil }
         let limits: PlanLimits?
         if provider == .claude {
             guard let claudeAccountID else { return nil }
             limits = await app.providers.refreshClaudePlanLimits(accountID: claudeAccountID, force: true)
         } else if provider.isAPIKeyBased {
-            let apiKey = app.settings.apiKey(for: provider)
+            let apiKey = provider == .tivanoCode ? app.settings.zaiAPIKey : app.settings.apiKey(for: provider)
             guard !apiKey.isEmpty else { return nil }
             limits = await PlanLimitsReader.read(provider, apiKey: apiKey)
         } else {

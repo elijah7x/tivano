@@ -1,0 +1,262 @@
+import Foundation
+
+enum WireProtocol: String, Codable, CaseIterable, Hashable, Sendable {
+    case openAIChat
+    case anthropicMessages
+    case openAIResponses
+}
+
+enum BuiltInPresetKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case deepseek
+    case meta
+    case zai
+    case anthropic
+    case openai
+    case openrouter
+    case gemini
+    case ollama
+}
+
+enum AuthSource: Codable, Hashable, Sendable {
+    case keychain(account: String)
+    case env(variable: String)
+    case none
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case account
+        case variable
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "keychain":
+            self = .keychain(account: try container.decode(String.self, forKey: .account))
+        case "env":
+            self = .env(variable: try container.decode(String.self, forKey: .variable))
+        case "none":
+            self = .none
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unknown auth source kind: \(kind)"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .keychain(let account):
+            try container.encode("keychain", forKey: .kind)
+            try container.encode(account, forKey: .account)
+        case .env(let variable):
+            try container.encode("env", forKey: .kind)
+            try container.encode(variable, forKey: .variable)
+        case .none:
+            try container.encode("none", forKey: .kind)
+        }
+    }
+}
+
+struct WireCompat: Codable, Hashable, Sendable {
+    enum MaxTokensField: String, Codable, Hashable, Sendable {
+        case maxTokens
+        case maxCompletionTokens
+        case omit
+    }
+
+    enum SystemRole: String, Codable, Hashable, Sendable {
+        case system
+        case developer
+    }
+
+    enum ThinkingFormat: String, Codable, Hashable, Sendable {
+        case none
+        case openAIReasoningEffort
+        case deepseek
+        case zai
+        case anthropic
+    }
+
+    enum ReasoningReplay: String, Codable, Hashable, Sendable {
+        case none
+        case reasoningContent
+        case reasoning
+        case anthropicSignature
+    }
+
+    var maxTokensField: MaxTokensField = .maxTokens
+    var systemRole: SystemRole = .system
+    var supportsStreamUsage: Bool = true
+    var thinkingFormat: ThinkingFormat = .openAIReasoningEffort
+    var reasoningReplay: ReasoningReplay = .none
+    var supportsToolStream: Bool = false
+    var supportsPromptCache: Bool = true
+    var requiresStrictToolOrdering: Bool = false
+    var supportsParallelToolCalls: Bool = true
+    var extraHeaders: [String: String] = [:]
+
+    init(
+        maxTokensField: MaxTokensField = .maxTokens,
+        systemRole: SystemRole = .system,
+        supportsStreamUsage: Bool = true,
+        thinkingFormat: ThinkingFormat = .openAIReasoningEffort,
+        reasoningReplay: ReasoningReplay = .none,
+        supportsToolStream: Bool = false,
+        supportsPromptCache: Bool = true,
+        requiresStrictToolOrdering: Bool = false,
+        supportsParallelToolCalls: Bool = true,
+        extraHeaders: [String: String] = [:]
+    ) {
+        self.maxTokensField = maxTokensField
+        self.systemRole = systemRole
+        self.supportsStreamUsage = supportsStreamUsage
+        self.thinkingFormat = thinkingFormat
+        self.reasoningReplay = reasoningReplay
+        self.supportsToolStream = supportsToolStream
+        self.supportsPromptCache = supportsPromptCache
+        self.requiresStrictToolOrdering = requiresStrictToolOrdering
+        self.supportsParallelToolCalls = supportsParallelToolCalls
+        self.extraHeaders = extraHeaders
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        maxTokensField = container.value(.maxTokensField, default: .maxTokens)
+        systemRole = container.value(.systemRole, default: .system)
+        supportsStreamUsage = container.value(.supportsStreamUsage, default: true)
+        thinkingFormat = container.value(.thinkingFormat, default: .openAIReasoningEffort)
+        reasoningReplay = container.value(.reasoningReplay, default: .none)
+        supportsToolStream = container.value(.supportsToolStream, default: false)
+        supportsPromptCache = container.value(.supportsPromptCache, default: true)
+        requiresStrictToolOrdering = container.value(.requiresStrictToolOrdering, default: false)
+        supportsParallelToolCalls = container.value(.supportsParallelToolCalls, default: true)
+        extraHeaders = container.value(.extraHeaders, default: [:])
+    }
+}
+
+struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var detail: String? = nil
+    var contextWindow: Int = 128_000
+    var maxOutputTokens: Int = 16_384
+    var supportsVision: Bool = false
+    var reasoningEfforts: [String] = []
+    var defaultEffort: String? = nil
+    var isDefault: Bool = false
+    var isCustom: Bool = false
+    var compatOverride: WireCompat? = nil
+
+    init(
+        id: String,
+        name: String,
+        detail: String? = nil,
+        contextWindow: Int = 128_000,
+        maxOutputTokens: Int = 16_384,
+        supportsVision: Bool = false,
+        reasoningEfforts: [String] = [],
+        defaultEffort: String? = nil,
+        isDefault: Bool = false,
+        isCustom: Bool = false,
+        compatOverride: WireCompat? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.detail = detail
+        self.contextWindow = contextWindow
+        self.maxOutputTokens = maxOutputTokens
+        self.supportsVision = supportsVision
+        self.reasoningEfforts = reasoningEfforts
+        self.defaultEffort = defaultEffort
+        self.isDefault = isDefault
+        self.isCustom = isCustom
+        self.compatOverride = compatOverride
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = container.value(.name, default: id)
+        detail = container.value(.detail, default: nil)
+        contextWindow = container.value(.contextWindow, default: 128_000)
+        maxOutputTokens = container.value(.maxOutputTokens, default: 16_384)
+        supportsVision = container.value(.supportsVision, default: false)
+        reasoningEfforts = container.value(.reasoningEfforts, default: [])
+        defaultEffort = container.value(.defaultEffort, default: nil)
+        isDefault = container.value(.isDefault, default: false)
+        isCustom = container.value(.isCustom, default: false)
+        compatOverride = container.value(.compatOverride, default: nil)
+    }
+}
+
+struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var presetKind: BuiltInPresetKind? = nil
+    var baseURL: String
+    var wireProtocol: WireProtocol
+    var auth: AuthSource
+    var compat: WireCompat = .init()
+    var models: [ModelSpec] = []
+    var isEnabled: Bool = true
+    var autoDiscoverModels: Bool = true
+
+    init(
+        id: String,
+        name: String,
+        presetKind: BuiltInPresetKind? = nil,
+        baseURL: String,
+        wireProtocol: WireProtocol,
+        auth: AuthSource,
+        compat: WireCompat = .init(),
+        models: [ModelSpec] = [],
+        isEnabled: Bool = true,
+        autoDiscoverModels: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.presetKind = presetKind
+        self.baseURL = baseURL
+        self.wireProtocol = wireProtocol
+        self.auth = auth
+        self.compat = compat
+        self.models = models
+        self.isEnabled = isEnabled
+        self.autoDiscoverModels = autoDiscoverModels
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = container.value(.name, default: id)
+        presetKind = container.value(.presetKind, default: nil)
+        baseURL = try container.decode(String.self, forKey: .baseURL)
+        wireProtocol = container.value(.wireProtocol, default: .openAIChat)
+        auth = container.value(.auth, default: .none)
+        compat = container.value(.compat, default: .init())
+        models = container.value(.models, default: [Lenient<ModelSpec>]()).compactMap(\.value)
+        isEnabled = container.value(.isEnabled, default: true)
+        autoDiscoverModels = container.value(.autoDiscoverModels, default: true)
+    }
+}
+
+struct BYOKModelRef: Hashable, Sendable {
+    var endpointID: String
+    var modelID: String
+
+    var rawValue: String { endpointID + "/" + modelID }
+
+    static func parse(_ raw: String?) -> BYOKModelRef? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let slash = trimmed.firstIndex(of: "/") else { return nil }
+        let endpointID = String(trimmed[..<slash])
+        let modelID = String(trimmed[trimmed.index(after: slash)...])
+        guard !endpointID.isEmpty, !modelID.isEmpty else { return nil }
+        return BYOKModelRef(endpointID: endpointID, modelID: modelID)
+    }
+}

@@ -346,10 +346,18 @@ struct HydraPairEditor: View {
         let leadEfforts: [String] = SubagentEditor.efforts(of: leadOption, fallback: SubagentEditor.allEfforts(options))
         // Sub-agents with no model chosen inherit the chat's, and its efforts; on another
         // provider they run its default model, so its efforts are the ones on offer.
+        // When a worker model is explicitly chosen and declares no efforts, do not fall back
+        // to the lead's effort scale.
         let workerFallbackEfforts: [String] = pair.sendsHeadsElsewhere
             ? SubagentEditor.efforts(of: registry.defaultModel(for: pair.headsProvider), fallback: SubagentEditor.allEfforts(headsOptions))
             : leadEfforts
-        let workerEfforts: [String] = SubagentEditor.efforts(of: workerOption, fallback: workerFallbackEfforts)
+        let workerEfforts: [String] = if let workerOption {
+            workerOption.efforts
+        } else if pair.workerModel != nil {
+            []
+        } else {
+            workerFallbackEfforts
+        }
         VStack(alignment: .leading, spacing: 0) {
             if showsName {
                 nameSection(registry: registry)
@@ -429,7 +437,10 @@ struct HydraPairEditor: View {
     ) -> some View {
         let providerOptions: [(ProviderKind, String)] = providers.map { ($0, $0.displayName) }
         let leadModelOptions: [(String?, String)] = [(String?.none, "Chat's model")]
-            + options.map { (option: ModelOption) -> (String?, String) in (Optional(option.id), option.label(among: options)) }
+            + options.map { (option: ModelOption) -> (String?, String) in
+                let label = pair.provider == .tivanoCode ? (option.group?.trimmed.nilIfEmpty.map { "\(option.shortName) · \($0)" } ?? option.label(among: options)) : option.label(among: options)
+                return (Optional(option.id), label)
+            }
         let dshModeOptions: [(DshAgentMode, String)] = DshAgentMode.allCases.map { ($0, $0.title) }
         SubagentEditor.sectionLabel("Lead")
         SubagentEditor.row("Provider") {
@@ -518,7 +529,10 @@ struct HydraPairEditor: View {
             ? String(format: Chrome.localized("%@'s default"), pair.headsProvider.displayName)
             : "Same as the chat"
         let workerModelOptions: [(String?, String)] = [(String?.none, defaultWorkerModelLabel)]
-            + headsOptions.map { (option: ModelOption) -> (String?, String) in (Optional(option.id), option.label(among: headsOptions)) }
+            + headsOptions.map { (option: ModelOption) -> (String?, String) in
+                let label = pair.headsProvider == .tivanoCode ? (option.group?.trimmed.nilIfEmpty.map { "\(option.shortName) · \($0)" } ?? option.label(among: headsOptions)) : option.label(among: headsOptions)
+                return (Optional(option.id), label)
+            }
         let dshModeOptions: [(DshAgentMode, String)] = DshAgentMode.allCases.map { ($0, $0.title) }
         SubagentEditor.sectionLabel("Sub-agents")
         SubagentEditor.row("Provider") {

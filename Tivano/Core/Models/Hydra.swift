@@ -29,6 +29,17 @@ struct HydraHeadProfile: Codable, Hashable, Identifiable, Sendable {
         self.name = name
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.value(.id, default: UUID())
+        name = container.value(.name, default: "")
+        let rawProvider = try? container.decodeIfPresent(String.self, forKey: .provider)
+        provider = container.value(.provider, default: nil)
+        let decodedModel: String? = container.value(.model, default: nil)
+        model = ProviderKind.migratedTivanoCodeModel(decodedModel, fromRawProvider: rawProvider, fillDefault: false)
+        effort = container.value(.effort, default: nil)
+    }
+
     /// The profile in words for the lead's brief: "deep (claude-opus-5 on Anthropic)".
     var briefLabel: String {
         let on = [model, provider?.displayName].compactMap { $0 }.joined(separator: " on ")
@@ -87,20 +98,62 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
         headProfiles = []
     }
 
+    private struct RawHeadProfileProvider: Decodable {
+        var provider: String?
+
+        private enum CodingKeys: String, CodingKey { case provider }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            provider = container.value(.provider, default: nil)
+        }
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = container.value(.id, default: UUID())
+        let rawProvider = try? container.decodeIfPresent(String.self, forKey: .provider)
+        let rawWorkerProvider = try? container.decodeIfPresent(String.self, forKey: .workerProvider)
         provider = try container.decode(ProviderKind.self, forKey: .provider)
-        orchestratorModel = container.value(.orchestratorModel, default: nil)
+        let decodedOrchestratorModel: String? = container.value(.orchestratorModel, default: nil)
+        orchestratorModel = ProviderKind.migratedTivanoCodeModel(
+            decodedOrchestratorModel,
+            fromRawProvider: rawProvider,
+            fillDefault: false
+        )
         orchestratorEffort = container.value(.orchestratorEffort, default: nil)
         workerProvider = container.value(.workerProvider, default: nil)
-        workerModel = container.value(.workerModel, default: nil)
+        let effectiveRawWorkerProvider = rawWorkerProvider ?? rawProvider
+        let decodedWorkerModel: String? = container.value(.workerModel, default: nil)
+        workerModel = ProviderKind.migratedTivanoCodeModel(
+            decodedWorkerModel,
+            fromRawProvider: effectiveRawWorkerProvider,
+            fillDefault: rawWorkerProvider != nil && rawWorkerProvider != rawProvider
+        )
         workerEffort = container.value(.workerEffort, default: nil)
         orchestratorDshMode = container.value(.orchestratorDshMode, default: nil)
         workerDshMode = container.value(.workerDshMode, default: nil)
         name = container.value(.name, default: nil)
         maxHeads = Self.clampedCap(container.value(.maxHeads, default: nil))
-        headProfiles = container.value(.headProfiles, default: [])
+        var decodedProfiles: [HydraHeadProfile] = container.value(.headProfiles, default: [])
+        let rawProfileProviders: [RawHeadProfileProvider] = container.value(.headProfiles, default: [])
+        for index in decodedProfiles.indices {
+            let rawProfileProvider = index < rawProfileProviders.count ? rawProfileProviders[index].provider : nil
+            let effectiveRawProfileProvider = rawProfileProvider ?? effectiveRawWorkerProvider
+            let shouldFillDefault = rawProfileProvider != nil
+                && rawProfileProvider != effectiveRawWorkerProvider
+                && rawProfileProvider.flatMap { ProviderKind.retiredTivanoCodeDefaults[$0] } != nil
+            let currentModel = decodedProfiles[index].model
+            if let currentModel, BYOKModelRef.parse(currentModel) != nil {
+                continue
+            }
+            decodedProfiles[index].model = ProviderKind.migratedTivanoCodeModel(
+                currentModel,
+                fromRawProvider: effectiveRawProfileProvider,
+                fillDefault: shouldFillDefault
+            )
+        }
+        headProfiles = decodedProfiles
         headsNote = container.value(.headsNote, default: nil)
     }
 

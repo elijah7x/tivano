@@ -289,16 +289,24 @@ extension AppModel {
             let model = providers.model(pair?.workerModel, for: headsProvider) ?? providers.defaultModel(for: headsProvider)
             label = "\(model?.shortName ?? pair?.workerModel ?? "the default model") on \(headsProvider.displayName)"
         }
-        let pairEffort = keepsModel ? pair?.workerEffort : nil
-        let workerEffort: String?
-        if let pairEffort {
-            workerEffort = pairEffort
-        } else if settings.hydraTempersHeadEffort, !elsewhere {
-            workerEffort = Self.hydraHeadsEffort(leadEffort: thread.effort, scale: providers.model(thread.model, for: thread.provider)?.efforts ?? [])
-        } else {
-            workerEffort = nil
-        }
         let workerModel = keepsModel ? pair?.workerModel : nil
+        let resolvedWorkerModelID = workerModel ?? (elsewhere ? providers.defaultModel(for: headsProvider)?.id : thread.model)
+        let resolvedWorkerOption = providers.model(resolvedWorkerModelID, for: headsProvider)
+        let pairEffort = keepsModel ? pair?.workerEffort : nil
+        let rawWorkerEffort: String?
+        if let pairEffort {
+            rawWorkerEffort = pairEffort
+        } else if settings.hydraTempersHeadEffort, !elsewhere {
+            let scale = resolvedWorkerOption?.efforts ?? providers.model(thread.model, for: thread.provider)?.efforts ?? []
+            rawWorkerEffort = Self.hydraHeadsEffort(leadEffort: thread.effort, scale: scale)
+        } else {
+            rawWorkerEffort = nil
+        }
+        let workerEffort: String? = if let candidate = rawWorkerEffort, let resolvedWorkerOption {
+            resolvedWorkerOption.efforts.contains(candidate) ? candidate : nil
+        } else {
+            rawWorkerEffort
+        }
         let headsMatchLead = headsProvider == thread.provider
             && (workerModel ?? thread.model) == thread.model
         return HydraLaunch(
@@ -775,14 +783,21 @@ extension AppModel {
         // effort mean nothing to it.
         let headsProvider = routed?.provider ?? launch?.headsProvider ?? parent.provider
         let elsewhere = headsProvider != parent.provider
+        let resolvedModel: String? = castProfile != nil ? (routed?.model ?? providers.defaultModel(for: headsProvider)?.id)
+            : routed?.model ?? launch?.workerModel ?? (elsewhere ? providers.defaultModel(for: headsProvider)?.id : parent.model)
+        let rawEffort: String? = castProfile != nil ? routed?.effort
+            : routed?.effort ?? launch?.workerEffort ?? (elsewhere ? nil : parent.effort)
+        let resolvedEffort: String? = if let candidate = rawEffort, let option = providers.model(resolvedModel, for: headsProvider) {
+            option.efforts.contains(candidate) ? candidate : nil
+        } else {
+            rawEffort
+        }
         var head = ChatThread(
             projectID: target?.id ?? parent.projectID,
             provider: headsProvider,
             // A Chimera pick left on the default means the provider's default, not the pair's or the lead's.
-            model: castProfile != nil ? (routed?.model ?? providers.defaultModel(for: headsProvider)?.id)
-                : routed?.model ?? launch?.workerModel ?? (elsewhere ? providers.defaultModel(for: headsProvider)?.id : parent.model),
-            effort: castProfile != nil ? routed?.effort
-                : routed?.effort ?? launch?.workerEffort ?? (elsewhere ? nil : parent.effort),
+            model: resolvedModel,
+            effort: resolvedEffort,
             // A Tivano-run head works in its own copy under a brief that forbids git and
             // build-output work, and its landing is a patch the lead reviews: nobody sits
             // at its chat to answer a permission prompt, so it runs with full access. Left

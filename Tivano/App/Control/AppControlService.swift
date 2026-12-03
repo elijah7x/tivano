@@ -355,7 +355,7 @@ final class AppControlService {
         // These adapters reconstruct transcripts, or only start a process without an
         // acknowledged resume boundary. Do not advertise that as exact continuation.
         switch provider {
-        case .deepseek, .meta, .zai, .commandcode: false
+        case .tivanoCode, .commandcode: false
         default: true
         }
     }

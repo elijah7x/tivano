@@ -259,6 +259,7 @@ final class AppModel {
     @ObservationIgnored private var freshThreadIDs: Set<UUID> = []
     @ObservationIgnored private var memoryPressureObserver: NSObjectProtocol?
     @ObservationIgnored private var idleSessionStops: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var byokRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lastLibrarySave: ContinuousClock.Instant?
     /// The repeating merge sweep started at bootstrap. A chat whose automatic merge never
@@ -300,6 +301,9 @@ final class AppModel {
         settings.onKeychainLoaded = { [weak self] in
             self?.providers.startObservingDeepSeekKey()
         }
+        settings.onBYOKChanged = { [weak self] in
+            self?.scheduleBYOKRefresh()
+        }
         settings.onSleepPreventionChanged = { [weak self] in
             self?.updateTaskSleepPrevention()
         }
@@ -329,6 +333,31 @@ final class AppModel {
             NotificationCenter.default.removeObserver(memoryPressureObserver)
         }
         hydraMergeSweepTask?.cancel()
+        byokRefreshTask?.cancel()
+    }
+
+    private func scheduleBYOKRefresh() {
+        guard !CaptureRun.isEnabled else { return }
+        byokRefreshTask?.cancel()
+        byokRefreshTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            await self.providers.refresh(.tivanoCode)
+            guard !Task.isCancelled else { return }
+            await self.providers.loadCatalog(.tivanoCode, force: true)
+            guard !Task.isCancelled else { return }
+            if self.providers.executable(for: .zcode) != nil {
+                await self.providers.refresh(.zcode)
+                guard !Task.isCancelled else { return }
+                await self.providers.loadCatalog(.zcode, force: true)
+            }
+            guard !Task.isCancelled else { return }
+            if self.providers.executable(for: .dsh) != nil {
+                await self.providers.refresh(.dsh)
+                guard !Task.isCancelled else { return }
+                await self.providers.loadCatalog(.dsh, force: true)
+            }
+        }
     }
 
     private func startAutoShelveSchedule() {
@@ -720,7 +749,7 @@ final class AppModel {
         // slash commands too, so the picker and the composer are complete before any turn.
         // ZCode's is a read of the app's bundled config, cheap enough to load up front.
         await withTaskGroup(of: Void.self) { group in
-            for provider in [ProviderKind.claude, .codex, .deepseek, .meta, .zai, .dsh, .zcode] where providers.status(provider).isInstalled && (provider != .dsh || settings.isEnabled(provider)) {
+            for provider in [ProviderKind.claude, .codex, .tivanoCode, .dsh, .zcode] where providers.status(provider).isInstalled && (provider != .dsh || settings.isEnabled(provider)) {
                 group.addTask { await self.providers.loadCatalog(provider) }
             }
         }
@@ -1107,11 +1136,19 @@ final class AppModel {
             idleSessionStops.removeValue(forKey: selectedThreadID)?.cancel()
         }
         guard let id, runtimes[id] != nil else { return }
+        if thread(id)?.provider == .tivanoCode {
+            idleSessionStops.removeValue(forKey: id)?.cancel()
+            return
+        }
         idleSessionStops[id]?.cancel()
         idleSessionStops[id] = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(600))
                 guard !Task.isCancelled, let self, self.selectedThreadID != id, let runtime = self.runtimes[id] else { return }
+                if self.thread(id)?.provider == .tivanoCode {
+                    self.idleSessionStops[id] = nil
+                    return
+                }
                 // A turn still working or waiting on background tasks keeps its session; check again after the next interval.
                 guard !runtime.isRunning, runtime.backgroundTasks.isEmpty, self.voice.threadID != id else { continue }
                 runtime.stopSession()
@@ -2242,8 +2279,12 @@ final class AppModel {
         if let selectedThreadID, ids.contains(selectedThreadID) { self.selectedThreadID = nil }
         for thread in removed { discardThreadState(thread, deletingDocument: false) }
         Storage.deleteDocuments(removed.map(\.id))
+        let sessionIDs = Set(removed.flatMap { thread in
+            [thread.providerSessionID, thread.pendingProviderSwitch?.providerSessionID].compactMap { $0 }
+        })
         let backups = StoragePaths.hydraBackupsRoot
         Task.detached {
+            ThreadTranscriptStore.deleteTranscripts(threadIDs: ids, sessionIDs: sessionIDs)
             for id in ids {
                 try? FileManager.default.removeItem(at: backups.appendingPathComponent(id.uuidString))
             }
