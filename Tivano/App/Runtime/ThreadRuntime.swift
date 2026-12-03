@@ -951,6 +951,7 @@ final class ThreadRuntime {
         var hydra: HydraLaunch?
         var hydraPairID: UUID?
         var voiceContext: VoiceOrchestratorContext?
+        var referencedSnapshotFiles: [String] = []
     }
 
     enum DeltaKind {
@@ -2236,6 +2237,11 @@ final class ThreadRuntime {
             // afterwards rather than handed back as a value, because a session is not
             // Sendable and this task is one of its own.
             if let warmup { await warmup.value }
+            let referencedThreadsBlock = await buildReferencedThreadsContext(
+                from: text,
+                currentDirectory: directory,
+                app: app
+            )
             let start = Task { () async throws -> Void in _ = try await self.ensureSession(allowNewSession: externalTurnID == nil, dshFinalReport: isFinalReport) }
             if await checkpoint.value {
                 updateTurn(turn.id) { $0.baseCheckpoint = checkpointRef }
@@ -2257,10 +2263,20 @@ final class ThreadRuntime {
             let command = SlashCommand.name(in: text).flatMap { name in
                 app.providers.commands[ProviderRegistry.commandKey(thread.provider, directory: directory)]?.first { $0.name == name }
             }
-            var prompt = text
+            let (leadingCommandToken, restOfText) = Self.splitLeadingCommandToken(in: text)
+            var promptBody = FileMentions.extractThreadMentions(from: restOfText).rewrittenText
+            var addedContextOrPrefix = false
             let files = attachments.filter { !$0.isImage }
             if !files.isEmpty {
-                prompt += "\n\nAttached files:\n" + files.map { "- \($0.path)" }.joined(separator: "\n")
+                let filesBlock = "Attached files:\n" + files.map { "- \($0.path)" }.joined(separator: "\n")
+                promptBody = promptBody.isEmpty ? filesBlock : promptBody + "\n\n" + filesBlock
+                addedContextOrPrefix = true
+            }
+            if let referencedThreadsBlock {
+                promptBody = promptBody.isEmpty
+                    ? referencedThreadsBlock
+                    : referencedThreadsBlock + "\n\n" + promptBody
+                addedContextOrPrefix = true
             }
             // Every lead's heads are Tivano-run, and it is told how to ask Tivano for them.
             // A session that keeps that policy in its system prompt (the API providers,
@@ -2282,28 +2298,42 @@ final class ThreadRuntime {
                 } : 0
                 if queued > 0 {
                     let cap = launch.maxHeads ?? HydraLaunch.uncappedConcurrency
-                    prompt = HydraPrompts.v2QueuedHeadsNote(queued: queued, maxHeads: cap) + "\n\n---\n\n" + prompt
+                    promptBody = HydraPrompts.v2QueuedHeadsNote(queued: queued, maxHeads: cap)
+                        + (promptBody.isEmpty ? "" : "\n\n---\n\n" + promptBody)
+                    addedContextOrPrefix = true
                 }
                 if Self.keepsHydraPolicyInSystemPrompt(thread.provider) {
                     if hydraHeads == nil || isReview {
-                        prompt = HydraPrompts.fallbackTurnNote(team: team, merge: merge) + prompt
+                        let note = HydraPrompts.fallbackTurnNote(team: team, merge: merge)
+                        if !note.isEmpty {
+                            promptBody = note + promptBody
+                            addedContextOrPrefix = true
+                        }
                     } else {
                         let note = HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall)
-                        prompt = note + prompt
+                        if !note.isEmpty {
+                            promptBody = note + promptBody
+                            addedContextOrPrefix = true
+                        }
                     }
                 } else {
                     if hydraHeads == nil || isReview {
                         let note = HydraPrompts.fallbackTurnNote(team: team, merge: merge)
-                        prompt = HydraPrompts.v2Policy(launch) + "\n\n" + (note.isEmpty ? "---\n\n" : note) + prompt
+                        promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + (note.isEmpty ? "---\n\n" : note) + promptBody
                     } else {
-                        prompt = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall) + prompt
+                        promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall) + promptBody
                     }
+                    addedContextOrPrefix = true
                 }
                 // Selecting Hydra is a request to delegate. Carry that request at the
                 // user-input boundary as well as keeping the routing policy in the session.
                 // Automatic reports retain their round limit and review-only instructions.
                 if hydraHeads == nil {
-                    prompt = HydraPrompts.v2DelegationRequest(launch) + prompt
+                    let request = HydraPrompts.v2DelegationRequest(launch)
+                    if !request.isEmpty {
+                        promptBody = request + promptBody
+                        addedContextOrPrefix = true
+                    }
                 }
             }
             // Forwarded context from the source thread precedes the first ordinary
@@ -2313,19 +2343,28 @@ final class ThreadRuntime {
             var injectedContinuation = false
             let continuationEpoch = sessionEpoch
             if let continuation, !continuationSent, SlashCommand.name(in: text) == nil {
-                prompt = continuation.prompt + "\n\n" + prompt
+                promptBody = continuation.prompt + "\n\n" + promptBody
                 injectedContinuation = true
+                addedContextOrPrefix = true
             }
             // A block dropped with no refusal turn left to say so still reaches the lead:
             // its notice rides on the front of whatever turn comes next. Taken here, with
             // the send about to run, so a turn that aborts while starting keeps it waiting.
             if let notice = hydraTargetNotice {
-                prompt = notice + "\n\n" + prompt
+                promptBody = notice + (promptBody.isEmpty ? "" : "\n\n" + promptBody)
                 hydraTargetNotice = nil
+                addedContextOrPrefix = true
             }
             if let notice = hydraBudget.takeDropNotice() {
-                prompt = notice + prompt
+                promptBody = notice + promptBody
+                addedContextOrPrefix = true
             }
+            let prompt = Self.assembleTurnPrompt(
+                originalText: text,
+                leadingCommandToken: leadingCommandToken,
+                promptBody: promptBody,
+                addedContextOrPrefix: addedContextOrPrefix
+            )
             phase = .running
             sending = (session, sessionEpoch, runtimeTurnGeneration)
             let modelOption = app.providers.model(thread.model, for: thread.provider)
@@ -2573,6 +2612,7 @@ final class ThreadRuntime {
                 throw error
             }
         }
+        let snapshotFiles = referencedSnapshotFiles()
         let launchAccount = thread.provider == .claude ? claudeAccount : app.providers.accounts.activeAccount(for: thread.provider)
         let signature = SessionSignature(
             provider: thread.provider,
@@ -2591,7 +2631,8 @@ final class ThreadRuntime {
             byok: byokSignatureFingerprint(for: thread, app: app),
             hydra: hydra,
             hydraPairID: hydra == nil ? nil : thread.hydraPairID,
-            voiceContext: app.voiceContext(for: threadID)
+            voiceContext: app.voiceContext(for: threadID),
+            referencedSnapshotFiles: snapshotFiles
         )
         if !thread.provider.isAPIKeyBased {
             await app.providers.waitWhileCLIUpdating(thread.provider)
@@ -2625,10 +2666,10 @@ final class ThreadRuntime {
 
         if thread.provider.isAPIKeyBased {
             try validateTivanoCodeReady(for: thread, app: app)
-            let transcript = apiTranscript()
+            let transcript = apiTranscript(excludingTurnID: currentTurnID)
             func makeAPISession(resumeID: String?) -> any ProviderSession {
                 let created = TivanoCodeSession(configuration: makeTivanoCodeConfiguration(
-                    for: thread, app: app, directory: directory, hydra: hydra, transcript: transcript, resumeID: resumeID
+                    for: thread, app: app, directory: directory, hydra: hydra, transcript: transcript, resumeID: resumeID, readOnlyFiles: snapshotFiles
                 ))
                 observe(created)
                 return created
@@ -2698,7 +2739,11 @@ final class ThreadRuntime {
                 dshMode: thread.dshMode ?? .standard,
                 dshFinalReport: signature.dshFinalReport,
                 claudeAccountID: claudeAccount?.id,
-                claudeIdentity: claudeIdentity
+                claudeIdentity: claudeIdentity,
+                additionalDirectories: thread.provider.isAPIKeyBased || snapshotFiles.isEmpty
+                    ? []
+                    : [StoragePaths.threadRefsDirectory(for: threadID).path],
+                readOnlyFiles: snapshotFiles
             )
             configuration.forkSession = resumeID != nil && thread.providerForkPending
             let created: any ProviderSession = switch thread.provider {
@@ -2991,97 +3036,6 @@ final class ThreadRuntime {
             continuation?.isProviderHandoff = true
         }
         continuationSent = false
-    }
-
-    /// The conversation before the current turn as plain exchanges, for an API session
-    /// that starts over: it keeps its history in memory only, so this is how a head
-    /// steered on after its session went, or any chat reopened later, still knows what
-    /// was said and done. Tool calls stay out; the replies say what they did. Bounded, so
-    /// a long thread does not send its whole past with every relaunch.
-    private func apiTranscript() -> [TranscriptMessage] {
-        // Walk from the newest entry back until the 40-message or 60,000-character cap
-        // fills, so long histories do not allocate and join exchanges that will be dropped.
-        let exclude = currentTurnID
-        let maxMessages = 40
-        var reversedKept: [TranscriptMessage] = []
-        reversedKept.reserveCapacity(min(entries.count, maxMessages))
-        var budget = 60_000
-        var index = entries.count - 1
-
-        while index >= 0, reversedKept.count < maxMessages, budget > 0 {
-            let entry = entries[index]
-            index -= 1
-            guard entry.item.turnID != exclude else { continue }
-            switch entry.item.content {
-            case .user(let message) where !message.text.isEmpty:
-                let length = message.text.count
-                if length <= budget {
-                    reversedKept.append(TranscriptMessage(role: .user, text: message.text))
-                    budget -= length
-                } else if budget > 200 {
-                    reversedKept.append(TranscriptMessage(role: .user, text: "…" + String(message.text.suffix(budget))))
-                    budget = 0
-                } else {
-                    budget = 0
-                }
-            case .assistant(let message) where !message.text.isEmpty:
-                // The status lines a turn streams between its tools read as one reply.
-                var runReversed = [message.text]
-                var runCharsLowerBound = message.text.count
-                var truncatedTail = false
-                runLoop: while index >= 0 {
-                    let earlier = entries[index]
-                    guard earlier.item.turnID != exclude else {
-                        index -= 1
-                        continue
-                    }
-                    switch earlier.item.content {
-                    case .assistant(let earlierMessage) where !earlierMessage.text.isEmpty:
-                        if runCharsLowerBound >= budget {
-                            // The collected tail already spans at least `budget` characters and
-                            // follows a `"\n\n"` separator (UAX #29 GB4 guarantees a grapheme
-                            // break after LF), so the full joined reply strictly exceeds `budget`
-                            // and has the exact same `suffix(budget)`.
-                            truncatedTail = true
-                            break runLoop
-                        }
-                        runReversed.append(earlierMessage.text)
-                        // Joining with `"\n\n"` adds at least 1 Character even when the earlier
-                        // fragment ends with `"\r"` (merging with the first `"\n"`).
-                        runCharsLowerBound += earlierMessage.text.count + 1
-                        index -= 1
-                    case .user(let earlierMessage) where !earlierMessage.text.isEmpty:
-                        // Leave `index` on this user entry for the outer loop.
-                        break runLoop
-                    default:
-                        index -= 1
-                    }
-                }
-                if truncatedTail {
-                    if budget > 200 {
-                        let tail = runReversed.count == 1 ? runReversed[0] : runReversed.reversed().joined(separator: "\n\n")
-                        reversedKept.append(TranscriptMessage(role: .assistant, text: "…" + String(tail.suffix(budget))))
-                    }
-                    budget = 0
-                    break
-                }
-                let joined = runReversed.count == 1 ? runReversed[0] : runReversed.reversed().joined(separator: "\n\n")
-                let length = joined.count
-                if length <= budget {
-                    reversedKept.append(TranscriptMessage(role: .assistant, text: joined))
-                    budget -= length
-                } else if budget > 200 {
-                    reversedKept.append(TranscriptMessage(role: .assistant, text: "…" + String(joined.suffix(budget))))
-                    budget = 0
-                } else {
-                    budget = 0
-                }
-            default:
-                break
-            }
-        }
-        reversedKept.reverse()
-        return reversedKept
     }
 
     // MARK: - Controls

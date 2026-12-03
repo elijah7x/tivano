@@ -67,6 +67,7 @@ struct SessionConfiguration: Sendable {
     var workingDirectory: URL
     var deniesShell: Bool = false
     var additionalDirectories: [String] = []
+    var readOnlyFiles: [String] = []
     var appendSystemPrompt: String? = nil
     var hydra: HydraLaunch? = nil
 }

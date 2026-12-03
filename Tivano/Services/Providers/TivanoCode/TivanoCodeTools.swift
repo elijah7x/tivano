@@ -48,6 +48,7 @@ final class TivanoCodeTools {
     init(
         workingDirectory: String,
         additionalDirectories: [String],
+        readOnlyFiles: [String] = [],
         deniesShell: Bool,
         runtimeMode: RuntimeMode,
         interactionMode: InteractionMode,
@@ -58,7 +59,8 @@ final class TivanoCodeTools {
         self.deniesShell = deniesShell
         self.fileTools = NativeFileTools(
             workingDirectory: workingDirectory,
-            additionalDirectories: additionalDirectories
+            additionalDirectories: additionalDirectories,
+            readOnlyFiles: readOnlyFiles
         )
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
@@ -319,8 +321,14 @@ final class TivanoCodeTools {
         if ["read_file", "write_file", "edit_file", "list_files", "search_text"].contains(tool.name) {
             let path = args["path"]?.string ?? ""
             let acceptsRoot = tool.name == "list_files" || tool.name == "search_text"
+            let isWrite = tool.name == "write_file" || tool.name == "edit_file"
+            let allowsReadOnly = tool.name == "read_file" || tool.name == "search_text"
             do {
-                _ = try fileTools.resolveURL(acceptsRoot && path.trimmed.isEmpty ? "." : path)
+                _ = try fileTools.resolveURL(
+                    acceptsRoot && path.trimmed.isEmpty ? "." : path,
+                    forWriting: isWrite,
+                    allowReadOnlyFiles: allowsReadOnly
+                )
             } catch {
                 guard !Task.isCancelled, !isCancelled() else {
                     return TivanoToolExecutionResult(callID: callID, name: tool.name, output: "Stopped.", isError: true)

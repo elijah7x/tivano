@@ -69,6 +69,8 @@ struct SessionConfiguration: Sendable {
     var appendSystemPrompt: String? = nil
     /// Optional extra absolute directories this session may access alongside `workingDirectory`.
     var additionalDirectories: [String] = []
+    /// Optional absolute file paths this session may read (and search) without write or directory-listing access.
+    var readOnlyFiles: [String] = []
     /// The thread's identifier, used by Tivano Code to persist and reload its native transcript.
     var threadID: UUID? = nil
     /// Configured BYOK endpoints available to a Tivano Code session.

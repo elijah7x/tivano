@@ -41,7 +41,8 @@ extension ThreadRuntime {
         directory: String,
         hydra: HydraLaunch?,
         transcript: [TranscriptMessage],
-        resumeID: String?
+        resumeID: String?,
+        readOnlyFiles: [String] = []
     ) -> SessionConfiguration {
         let byokEndpoints = app.settings.byokEndpoints
         let byokKeys = Dictionary(uniqueKeysWithValues: byokEndpoints.map { ($0.id, app.settings.byokAPIKey(for: $0)) })
@@ -64,6 +65,7 @@ extension ThreadRuntime {
             hydra: hydra,
             transcript: transcript,
             isHydraHead: thread.hydra?.kind == .tivano,
+            readOnlyFiles: readOnlyFiles,
             threadID: thread.id,
             byokEndpoints: byokEndpoints,
             byokKeyResolver: byokKeyResolver

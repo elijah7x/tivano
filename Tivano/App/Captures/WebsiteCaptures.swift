@@ -64,6 +64,14 @@ enum WebsiteCaptures {
         static let reviewDemoProject = UUID(uuidString: "A0000000-0000-4000-8000-000000000021")!
         static let reviewDemoThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000021")!
         static let reviewDemoFailedThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000022")!
+        static let mentionDemoCacheThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000023")!
+        static let mentionDemoAuthThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000024")!
+        static let mentionDemoCrossProjectThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000025")!
+        static let mentionDemoVenusProject = UUID(uuidString: "A0000000-0000-4000-8000-000000000022")!
+        static let mentionDemoVenusAudioThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000026")!
+        static let mentionDemoVenusMixThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000027")!
+        static let mentionDemoStandaloneRoadmapThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000028")!
+        static let mentionDemoStandaloneGlassThread = UUID(uuidString: "B0000000-0000-4000-8000-000000000029")!
     }
 
     /// Writes the library, the thread histories and the project folders the run opens, and
@@ -135,15 +143,42 @@ enum WebsiteCaptures {
         }
         if isMentionDemo {
             var library = Library()
+            var demoBinaryFiles: [String: Data] = [:]
+            if let samplePNG = makeMentionDemoPNG() {
+                demoBinaryFiles["Assets/welcome-preview.png"] = samplePNG
+                let sampleDir = output.appendingPathComponent("demo-attachments", isDirectory: true)
+                try? files.createDirectory(at: sampleDir, withIntermediateDirectories: true)
+                try? samplePNG.write(to: sampleDir.appendingPathComponent("welcome-preview.png"), options: .atomic)
+            }
             library.projects = [
-                project(ID.mentionDemoProject, "星河笔记", repos, mentionDemoFiles),
+                project(ID.mentionDemoProject, "星河笔记", repos, mentionDemoFiles, binaryFiles: demoBinaryFiles),
+                project(ID.tivanoApp, "Tivano", repos, [
+                    "Tivano/App/Views/Composer/ComposerView.swift": composerSource,
+                    "Tivano/Services/Store/Storage.swift": "// Storage thread persistence and cache lock ordering\n",
+                    "src/export/imagePathResolver.ts": reviewDemoFiles["src/export/imagePathResolver.ts"] ?? "",
+                ]),
+                project(ID.mentionDemoVenusProject, "Venus", repos, mentionDemoVenusFiles),
             ]
             let now = Date.now
             library.threads = [
-                thread(ID.mentionDemoThread, ID.mentionDemoProject, "新手引导文案", .claude, "opus", "high", age: 180, status: .completed, now),
+                thread(ID.mentionDemoThread, ID.mentionDemoProject, "统一上下文改版", .claude, "opus", "high", age: 180, status: .completed, now),
+                thread(ID.mentionDemoAuthThread, ID.mentionDemoProject, "登录态偶发失效排查", .codex, "gpt-5.5", nil, age: 420, status: .running, now),
+                thread(ID.mentionDemoCacheThread, ID.tivanoApp, "缓存死锁定位与修复", .claude, "opus", "high", age: 1_800, status: .completed, now),
+                thread(ID.mentionDemoCrossProjectThread, ID.tivanoApp, "导出图片路径解析", .claude, "sonnet", "medium", age: 3_600, status: .completed, now),
+                thread(ID.mentionDemoVenusAudioThread, ID.mentionDemoVenusProject, "音频低延迟环形缓冲设计", .claude, "opus", "high", age: 2_400, status: .completed, now),
+                thread(ID.mentionDemoVenusMixThread, ID.mentionDemoVenusProject, "多轨混音动态限幅调优", .antigravity, "gemini-3.8-flash", "high", age: 7_200, status: .completed, now),
+                thread(ID.mentionDemoStandaloneRoadmapThread, nil, "Q4 产品体验路线图速记", .claude, "opus", "high", age: 900, status: .completed, now),
+                thread(ID.mentionDemoStandaloneGlassThread, nil, "macOS 液态玻璃圆角曲率笔记", .claude, "sonnet", "medium", age: 5_400, status: .completed, now),
             ]
             write(library, to: root.appendingPathComponent("library.json"))
             write(mentionDemoHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoThread.uuidString).json"))
+            write(mentionDemoAuthHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoAuthThread.uuidString).json"))
+            write(mentionDemoCacheHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoCacheThread.uuidString).json"))
+            write(mentionDemoCrossProjectHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoCrossProjectThread.uuidString).json"))
+            write(mentionDemoVenusAudioHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoVenusAudioThread.uuidString).json"))
+            write(mentionDemoVenusMixHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoVenusMixThread.uuidString).json"))
+            write(mentionDemoStandaloneRoadmapHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoStandaloneRoadmapThread.uuidString).json"))
+            write(mentionDemoStandaloneGlassHistory(now), to: root.appendingPathComponent("threads/\(ID.mentionDemoStandaloneGlassThread.uuidString).json"))
             return
         }
         if isReviewDemo {
@@ -206,12 +241,23 @@ enum WebsiteCaptures {
         try? data.write(to: url, options: .atomic)
     }
 
-    private static func project(_ id: UUID, _ name: String, _ repos: URL, _ files: [String: String]) -> Project {
+    private static func project(
+        _ id: UUID,
+        _ name: String,
+        _ repos: URL,
+        _ files: [String: String],
+        binaryFiles: [String: Data] = [:]
+    ) -> Project {
         let folder = repos.appendingPathComponent(name, isDirectory: true)
         for (path, contents) in files {
             let url = folder.appendingPathComponent(path)
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+        for (path, data) in binaryFiles {
+            let url = folder.appendingPathComponent(path)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
         }
         // A real repository on `main`, so the chrome row has a branch to show.
         let git = Process()
@@ -225,23 +271,65 @@ enum WebsiteCaptures {
         return project
     }
 
+    private static func makeMentionDemoPNG() -> Data? {
+        let width = 320
+        let height = 200
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            let bounds = NSRect(x: 0, y: 0, width: width, height: height)
+            let gradient = NSGradient(
+                starting: NSColor(calibratedRed: 0.14, green: 0.22, blue: 0.36, alpha: 1),
+                ending: NSColor(calibratedRed: 0.27, green: 0.42, blue: 0.62, alpha: 1)
+            )
+            gradient?.draw(in: bounds, angle: -35)
+            NSColor.white.withAlphaComponent(0.14).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 24, y: 24, width: width - 48, height: height - 48), xRadius: 16, yRadius: 16).fill()
+            let titleAttributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 20, weight: .semibold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.94),
+            ]
+            let subtitleAttributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.75),
+            ]
+            ("星河笔记 · 欢迎页草图" as NSString).draw(at: NSPoint(x: 44, y: 108), withAttributes: titleAttributes)
+            ("Demo PNG attachment preview" as NSString).draw(at: NSPoint(x: 44, y: 78), withAttributes: subtitleAttributes)
+        }
+        return rep.representation(using: .png, properties: [:])
+    }
+
     static let composerThreadID = ID.composer
     static let freshThreadID = ID.fresh
 
     static func thread(
-        _ id: UUID, _ projectID: UUID, _ title: String, _ provider: ProviderKind, _ model: String?, _ effort: String?,
+        _ id: UUID, _ projectID: UUID?, _ title: String, _ provider: ProviderKind, _ model: String?, _ effort: String?,
         age: TimeInterval, status: TurnStatus?, _ now: Date, plan: Bool = false, unread: Bool = false
     ) -> ChatThread {
         var thread = ChatThread(projectID: projectID, provider: provider, model: model, effort: effort, runtimeMode: .supervised)
         thread.id = id
         thread.title = title
         thread.hasCustomTitle = true
+        thread.hasStartedTurn = status != nil
         thread.createdAt = now.addingTimeInterval(-age - 1_800)
         thread.updatedAt = now.addingTimeInterval(-age)
         thread.lastStatus = status
         thread.hasUnread = unread
         thread.interactionMode = plan ? .plan : .build
-        thread.branch = "main"
+        thread.branch = projectID == nil ? nil : "main"
         return thread
     }
 
@@ -411,6 +499,252 @@ enum WebsiteCaptures {
         document.turns = [turn]
         document.items = [user, answer, end]
         document.usage = ContextUsage(usedTokens: 6_400, windowTokens: 200_000)
+        return document
+    }
+
+    /// Completed multi-turn history in `Tivano` discussing `Storage.swift` lock-order inversion.
+    private static func mentionDemoCacheHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoCacheThread)
+
+        var turn0 = TurnRecord(index: 0)
+        turn0.startedAt = now.addingTimeInterval(-2_400)
+        turn0.completedAt = now.addingTimeInterval(-2_280)
+        turn0.status = .completed
+        let user0 = TimelineItem(turnID: turn0.id, date: turn0.startedAt, content: .user(UserMessage(
+            text: "最近偶发切线程时界面卡死，堆栈停在 `Storage.swift` 的缓存读写，帮我定位下是不是锁序问题")))
+        turn0.userItemID = user0.id
+        var read0 = ToolCall(kind: .read, title: "Read", detail: "Tivano/Services/Store/Storage.swift")
+        read0.status = .completed
+        read0.output = "Storage.swift: indexLock -> cacheLock in loadThreadDocument; cacheLock -> indexLock in flushPartition"
+        read0.startedAt = turn0.startedAt.addingTimeInterval(4)
+        read0.finishedAt = turn0.startedAt.addingTimeInterval(6)
+        let tool0 = TimelineItem(turnID: turn0.id, date: read0.startedAt, content: .tool(read0))
+        let answer0 = TimelineItem(turnID: turn0.id, date: turn0.startedAt.addingTimeInterval(42), content: .assistant(AssistantMessage(
+            text: "定位到了：`Storage.swift` 里存在典型的 AB-BA 锁序反转。`loadThreadDocument` 先拿 `indexLock` 再拿 `cacheLock`，而后台定时刷盘的 `flushPartition` 在持有 `cacheLock` 时回调重建索引并请求 `indexLock`。两条路径并发撞上时就会死锁。")))
+        let end0 = TimelineItem(turnID: turn0.id, date: turn0.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn0.id, status: .completed, duration: 120, filesChanged: 0, additions: 0, deletions: 0)))
+
+        var turn1 = TurnRecord(index: 1)
+        turn1.startedAt = now.addingTimeInterval(-1_960)
+        turn1.completedAt = now.addingTimeInterval(-1_800)
+        turn1.status = .completed
+        let user1 = TimelineItem(turnID: turn1.id, date: turn1.startedAt, content: .user(UserMessage(
+            text: "按统一锁序修掉，并把结论整理清楚方便后面复用")))
+        turn1.userItemID = user1.id
+        var edit1 = ToolCall(kind: .edit, title: "Edit", detail: "Tivano/Services/Store/Storage.swift")
+        edit1.status = .completed
+        edit1.startedAt = turn1.startedAt.addingTimeInterval(18)
+        edit1.finishedAt = turn1.startedAt.addingTimeInterval(26)
+        let tool1 = TimelineItem(turnID: turn1.id, date: edit1.startedAt, content: .tool(edit1))
+        let answer1 = TimelineItem(turnID: turn1.id, date: turn1.startedAt.addingTimeInterval(95), content: .assistant(AssistantMessage(
+            text: "已修复 `Storage.swift` 的缓存死锁，核心结论如下：\n\n1. **统一加锁顺序**：所有路径强制遵守 `indexLock -> cacheLock`，禁止反向嵌套。\n2. **快照后再落盘**：`flushPartition` 先在 `cacheLock` 下拷贝脏页快照并立即释放锁，再更新索引与写磁盘，避免持锁回调重入。\n3. **回归验证**：并发切换与定时刷盘压测 500 轮无阻塞。")))
+        let end1 = TimelineItem(turnID: turn1.id, date: turn1.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn1.id, status: .completed, duration: 160, filesChanged: 1, additions: 28, deletions: 14)))
+
+        document.turns = [turn0, turn1]
+        document.items = [user0, tool0, answer0, end0, user1, tool1, answer1, end1]
+        document.usage = ContextUsage(usedTokens: 19_200, windowTokens: 200_000)
+        return document
+    }
+
+    /// Running thread in project 1 with one in-flight investigation turn.
+    private static func mentionDemoAuthHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoAuthThread)
+        var turn = TurnRecord(index: 0)
+        turn.startedAt = now.addingTimeInterval(-420)
+        turn.status = .running
+        let user = TimelineItem(turnID: turn.id, date: turn.startedAt, content: .user(UserMessage(
+            text: "部分用户反馈电脑休眠唤醒后登录态偶发失效，帮我查下 refresh token 并发刷新逻辑")))
+        turn.userItemID = user.id
+        let reasoning = TimelineItem(turnID: turn.id, date: turn.startedAt.addingTimeInterval(8), content: .reasoning(ReasoningBlock(
+            text: "正在核对休眠唤醒后的时钟跳变与多个并发请求同时触发 refreshSession 时的竞态条件，检查旧 token 是否在第二次刷新中被服务端作废。")))
+        var search = ToolCall(kind: .search, title: "rg -n \"refreshSession\" src/", detail: nil)
+        search.status = .completed
+        search.exitCode = 0
+        search.output = "src/auth/sessionClient.ts:44:  if (expiresAt <= Date.now()) await refreshSession();\n"
+        search.startedAt = turn.startedAt.addingTimeInterval(14)
+        search.finishedAt = turn.startedAt.addingTimeInterval(16)
+        let tool = TimelineItem(turnID: turn.id, date: search.startedAt, content: .tool(search))
+        let partial = TimelineItem(turnID: turn.id, date: turn.startedAt.addingTimeInterval(25), content: .assistant(AssistantMessage(
+            text: "初步看到 `sessionClient.ts` 里没有对 `refreshSession()` 做 single-flight 合并，休眠唤醒瞬间多个请求同时判定过期并并发刷新，正在继续核对失败后的重试与清理分支……",
+            isStreaming: true)))
+        document.turns = [turn]
+        document.items = [user, reasoning, tool, partial]
+        document.usage = ContextUsage(usedTokens: 8_600, windowTokens: 200_000)
+        return document
+    }
+
+    /// Cross-project history in project 2 (`Tivano`) for testing cross-project thread references.
+    private static func mentionDemoCrossProjectHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoCrossProjectThread)
+        var turn = TurnRecord(index: 0)
+        turn.startedAt = now.addingTimeInterval(-3_720)
+        turn.completedAt = now.addingTimeInterval(-3_600)
+        turn.status = .completed
+        let user = TimelineItem(turnID: turn.id, date: turn.startedAt, content: .user(UserMessage(
+            text: "整理一下导出 Markdown 时图片路径解析的最终规则，特别是中文文件名和嵌套目录")))
+        turn.userItemID = user.id
+        var read = ToolCall(kind: .read, title: "Read", detail: "src/export/imagePathResolver.ts")
+        read.status = .completed
+        read.output = reviewDemoFiles["src/export/imagePathResolver.ts"] ?? ""
+        read.startedAt = turn.startedAt.addingTimeInterval(5)
+        read.finishedAt = turn.startedAt.addingTimeInterval(7)
+        let tool = TimelineItem(turnID: turn.id, date: read.startedAt, content: .tool(read))
+        let answer = TimelineItem(turnID: turn.id, date: turn.startedAt.addingTimeInterval(46), content: .assistant(AssistantMessage(
+            text: "图片路径解析最终敲定三条规则：\n\n- **外链直通**：`http://`、`https://` 与 `data:` 图片原样保留，不拷贝也不改写。\n- **相对笔记目录解析**：先按 `noteDir` 解析 `./assets/...` 再相对导出根目录生成 POSIX 斜杠路径。\n- **分段百分比编码**：对包含空格和中文的文件名按路径段做 `encodeURIComponent`，保证 CommonMark 渲染稳定。")))
+        let end = TimelineItem(turnID: turn.id, date: turn.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn.id, status: .completed, duration: 120, filesChanged: 1, additions: 14, deletions: 5)))
+        document.turns = [turn]
+        document.items = [user, tool, answer, end]
+        document.usage = ContextUsage(usedTokens: 11_400, windowTokens: 200_000)
+        return document
+    }
+
+    private static let mentionDemoVenusFiles: [String: String] = [
+        "Sources/Audio/RingBuffer.swift": """
+            import Synchronization
+
+            final class LockFreeRingBuffer {
+                let capacity: Int
+                private let mask: Int
+                private let storage: UnsafeMutableBufferPointer<Float>
+                private let readIndex = Atomic<Int>(0)
+                private let writeIndex = Atomic<Int>(0)
+
+                init(powerOfTwoCapacity: Int) {
+                    precondition(powerOfTwoCapacity > 0 && (powerOfTwoCapacity & (powerOfTwoCapacity - 1)) == 0)
+                    capacity = powerOfTwoCapacity
+                    mask = powerOfTwoCapacity - 1
+                    storage = .allocate(capacity: powerOfTwoCapacity)
+                    storage.initialize(repeating: 0)
+                }
+
+                deinit {
+                    storage.deallocate()
+                }
+            }
+
+            """,
+        "Sources/Audio/AudioPipeline.swift": """
+            struct LimiterConfig {
+                var ceilingDB: Float = -0.8
+                var lookaheadMs: Float = 3.5
+                var releaseMs: Float = 65.0
+            }
+
+            """,
+    ]
+
+    /// Cross-project history in `Venus` discussing lock-free low-latency audio ring buffer design.
+    private static func mentionDemoVenusAudioHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoVenusAudioThread)
+        var turn = TurnRecord(index: 0)
+        turn.startedAt = now.addingTimeInterval(-2_560)
+        turn.completedAt = now.addingTimeInterval(-2_400)
+        turn.status = .completed
+        turn.touchedPaths = ["Sources/Audio/RingBuffer.swift"]
+        let user = TimelineItem(turnID: turn.id, date: turn.startedAt, content: .user(UserMessage(
+            text: "CoreAudio 128 帧回调里偶尔出现爆音，帮我把 `RingBuffer.swift` 改成无锁单生产者单消费者环形缓冲，并把关键参数记下来")))
+        turn.userItemID = user.id
+        var read = ToolCall(kind: .read, title: "Read", detail: "Sources/Audio/RingBuffer.swift")
+        read.status = .completed
+        read.output = mentionDemoVenusFiles["Sources/Audio/RingBuffer.swift"] ?? ""
+        read.startedAt = turn.startedAt.addingTimeInterval(6)
+        read.finishedAt = turn.startedAt.addingTimeInterval(8)
+        let toolRead = TimelineItem(turnID: turn.id, date: read.startedAt, content: .tool(read))
+        var edit = ToolCall(kind: .edit, title: "Edit", detail: "Sources/Audio/RingBuffer.swift")
+        edit.status = .completed
+        edit.startedAt = turn.startedAt.addingTimeInterval(42)
+        edit.finishedAt = turn.startedAt.addingTimeInterval(55)
+        let toolEdit = TimelineItem(turnID: turn.id, date: edit.startedAt, content: .tool(edit))
+        let answer = TimelineItem(turnID: turn.id, date: turn.startedAt.addingTimeInterval(130), content: .assistant(AssistantMessage(
+            text: "已将 `RingBuffer.swift` 改造成无锁 SPSC 环形缓冲，消除渲染线程持锁抖动：\n\n1. **2 的幂次容量与位掩码索引**：固定 `4096` 帧（48 kHz 下约 85 ms 缓冲余量），用 `& mask` 替代取模。\n2. **Acquire / Release 内存序**：写端只在拷贝完样本后用 `.releasing` 更新 `writeIndex`，读端先以 `.acquiring` 读取再消费，杜绝指令重排。\n3. **零堆分配约束**：渲染回调内不触碰 Swift 锁与 ARC，连续压测 30 分钟无 xrun 爆音。")))
+        let end = TimelineItem(turnID: turn.id, date: turn.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn.id, status: .completed, duration: 160, filesChanged: 1, additions: 46, deletions: 21)))
+        document.turns = [turn]
+        document.items = [user, toolRead, toolEdit, answer, end]
+        document.usage = ContextUsage(usedTokens: 14_800, windowTokens: 200_000)
+        return document
+    }
+
+    /// Second cross-project history in `Venus` covering multi-track mix limiter tuning.
+    private static func mentionDemoVenusMixHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoVenusMixThread)
+        var turn = TurnRecord(index: 0)
+        turn.startedAt = now.addingTimeInterval(-7_320)
+        turn.completedAt = now.addingTimeInterval(-7_200)
+        turn.status = .completed
+        turn.touchedPaths = ["Sources/Audio/AudioPipeline.swift"]
+        let user = TimelineItem(turnID: turn.id, date: turn.startedAt, content: .user(UserMessage(
+            text: "多轨人声和背景音乐叠加时峰值容易顶到 0 dBFS，帮我定一组柔和的动态限幅参数")))
+        turn.userItemID = user.id
+        var read = ToolCall(kind: .read, title: "Read", detail: "Sources/Audio/AudioPipeline.swift")
+        read.status = .completed
+        read.output = mentionDemoVenusFiles["Sources/Audio/AudioPipeline.swift"] ?? ""
+        read.startedAt = turn.startedAt.addingTimeInterval(5)
+        read.finishedAt = turn.startedAt.addingTimeInterval(7)
+        let tool = TimelineItem(turnID: turn.id, date: read.startedAt, content: .tool(read))
+        let answer = TimelineItem(turnID: turn.id, date: turn.startedAt.addingTimeInterval(78), content: .assistant(AssistantMessage(
+            text: "建议在总线上采用 `-0.8 dBFS` 顶棚、`3.5 ms` 前瞻与 `65 ms` 自适应释放时间，同时在限幅器前加一段软削波膝部曲线。这样突发辅音不会被硬切，播客与界面提示音混音时响度也更稳定。")))
+        let end = TimelineItem(turnID: turn.id, date: turn.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn.id, status: .completed, duration: 120, filesChanged: 1, additions: 12, deletions: 4)))
+        document.turns = [turn]
+        document.items = [user, tool, answer, end]
+        document.usage = ContextUsage(usedTokens: 7_900, windowTokens: 200_000)
+        return document
+    }
+
+    /// Standalone project-less thread (`projectID == nil`) capturing Q4 product experience notes.
+    private static func mentionDemoStandaloneRoadmapHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoStandaloneRoadmapThread)
+
+        var turn0 = TurnRecord(index: 0)
+        turn0.startedAt = now.addingTimeInterval(-1_320)
+        turn0.completedAt = now.addingTimeInterval(-1_210)
+        turn0.status = .completed
+        let user0 = TimelineItem(turnID: turn0.id, date: turn0.startedAt, content: .user(UserMessage(
+            text: "随手记一下 Q4 体验打磨的优先级：统一上下文入口、跨项目与独立对话引用、Quick Chat 一致性、还有新手引导文案口语化，帮我排个节奏")))
+        turn0.userItemID = user0.id
+        let answer0 = TimelineItem(turnID: turn0.id, date: turn0.startedAt.addingTimeInterval(52), content: .assistant(AssistantMessage(
+            text: "按用户感知和依赖顺序，建议分成三段推进：\n\n1. **第一周 · 统一上下文与引用闭环**：把输入框左侧留给模型切换，右侧聚合上下文入口，同时在对话选择里区分当前项目、其他项目与独立对话。\n2. **第二周 · Quick Chat 体验对齐**：同步右侧上下文触发器与 `@` / `/` 补全交互，让呼出即用的心智和主窗口一致。\n3. **第三周 · 引导文案与演示脚本**：把欢迎页文案改轻快，配合跨项目引用做一版真实场景演示。")))
+        let end0 = TimelineItem(turnID: turn0.id, date: turn0.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn0.id, status: .completed, duration: 110, filesChanged: 0, additions: 0, deletions: 0)))
+
+        var turn1 = TurnRecord(index: 1)
+        turn1.startedAt = now.addingTimeInterval(-980)
+        turn1.completedAt = now.addingTimeInterval(-900)
+        turn1.status = .completed
+        let user1 = TimelineItem(turnID: turn1.id, date: turn1.startedAt, content: .user(UserMessage(
+            text: "演示脚本里最值得突出的一句话卖点是什么？")))
+        turn1.userItemID = user1.id
+        let answer1 = TimelineItem(turnID: turn1.id, date: turn1.startedAt.addingTimeInterval(34), content: .assistant(AssistantMessage(
+            text: "突出“**不用切窗口、不用复制粘贴，随手把别的项目或独立笔记里的结论拉进当前对话**”。画面上同时出现跨项目对话芯片、独立对话芯片和本地 `@file` 芯片，一眼就能看懂上下文是如何汇总的。")))
+        let end1 = TimelineItem(turnID: turn1.id, date: turn1.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn1.id, status: .completed, duration: 80, filesChanged: 0, additions: 0, deletions: 0)))
+
+        document.turns = [turn0, turn1]
+        document.items = [user0, answer0, end0, user1, answer1, end1]
+        document.usage = ContextUsage(usedTokens: 6_200, windowTokens: 200_000)
+        return document
+    }
+
+    /// Second standalone project-less thread (`projectID == nil`) covering macOS Liquid Glass corner curvature notes.
+    private static func mentionDemoStandaloneGlassHistory(_ now: Date) -> ThreadDocument {
+        var document = ThreadDocument(threadID: ID.mentionDemoStandaloneGlassThread)
+        var turn = TurnRecord(index: 0)
+        turn.startedAt = now.addingTimeInterval(-5_510)
+        turn.completedAt = now.addingTimeInterval(-5_400)
+        turn.status = .completed
+        let user = TimelineItem(turnID: turn.id, date: turn.startedAt, content: .user(UserMessage(
+            text: "记录一下 macOS 液态玻璃容器与内部控件的圆角曲率关系，避免输入框底栏显得拥挤")))
+        turn.userItemID = user.id
+        let answer = TimelineItem(turnID: turn.id, date: turn.startedAt.addingTimeInterval(48), content: .assistant(AssistantMessage(
+            text: "整理成三条速查规则，方便设计评审直接对照：\n\n- **同心圆角公式**：内层控件半径遵守 `R_inner = max(6, R_outer - padding)`，全部使用 `.continuous` 曲率，视觉折角最自然。\n- **低存在感辅助图标**：输入框底栏左侧只保留主模型胶囊，右侧次级触发器采用裸图标 + 悬停柔和底色，避免与发送按钮争夺焦点。\n- **暗色描边克制**：玻璃外缘高光描边控制在 `0.10–0.14` 透明度，内层芯片不重复叠重边。")))
+        let end = TimelineItem(turnID: turn.id, date: turn.completedAt!, content: .turnEnd(TurnSummary(
+            turnID: turn.id, status: .completed, duration: 110, filesChanged: 0, additions: 0, deletions: 0)))
+        document.turns = [turn]
+        document.items = [user, answer, end]
+        document.usage = ContextUsage(usedTokens: 4_800, windowTokens: 200_000)
         return document
     }
 
@@ -798,13 +1132,40 @@ enum WebsiteCaptures {
             blankHomeWindow = window
             return
         }
-        // Interactive: one seeded project and thread with inline @file mention chips in the composer.
+        // Interactive: seeded multi-project + standalone workspace showcasing Scheme A
+        // (right-side context trigger, cross-project & standalone chat scopes, single-slot
+        // skill chip, inline @thread + @file chips, and Quick Chat parity).
         if CaptureRun.isEnabled, CommandLine.arguments.contains("--mention-demo") {
             await model.bootstrap()
+            let demoSkills: [SlashCommand] = [
+                SlashCommand(name: "promo-video", detail: "Plan and render product promo videos", isBuiltIn: false),
+                SlashCommand(name: "review-diff", detail: "Audit working tree changes for regressions", isBuiltIn: false),
+                SlashCommand(name: "fix-ci", detail: "Diagnose build and CI failures", isBuiltIn: false),
+                SlashCommand(name: "design-review", detail: "Audit layout, hierarchy, and polish across states", isBuiltIn: false),
+            ]
+            for project in model.projects {
+                for provider in [ProviderKind.claude, .codex, .antigravity, .tivanoCode] {
+                    model.providers.updateCommands(demoSkills, for: provider, directory: project.path)
+                }
+            }
             model.settings.hasSeenHydraIntro = true
             model.selectedThreadID = ID.mentionDemoThread
-            model.runtime(for: ID.mentionDemoThread).draft.text =
-                "帮我看下 @Docs/产品/新手引导/欢迎.md 第二节的措辞，再对照 @Docs/营销/欢迎.md 和 @src/components/Header.tsx 的写法，顺便参考 @Docs/Q4 规划.md "
+            let runtime = model.runtime(for: ID.mentionDemoThread)
+            runtime.draft.command = DraftCommand(
+                name: "promo-video",
+                detail: "Plan and render product promo videos",
+                isBuiltIn: false
+            )
+            let venusThreadMention = FileMentions.encodeThreadMention(
+                id: ID.mentionDemoVenusAudioThread,
+                title: "音频低延迟环形缓冲设计"
+            )
+            let standaloneThreadMention = FileMentions.encodeThreadMention(
+                id: ID.mentionDemoStandaloneRoadmapThread,
+                title: "Q4 产品体验路线图速记"
+            )
+            runtime.draft.text =
+                "结合 \(venusThreadMention) 的低延迟方案与 \(standaloneThreadMention) 的里程碑，对照 @Docs/产品/新手引导/欢迎.md 和 @src/pages/welcome.tsx 整理演示脚本 "
             let window = WindowManager.shared.makeCaptureWindow(size: NSSize(width: 1280, height: 800))
             window.center()
             window.makeKeyAndOrderFront(nil)

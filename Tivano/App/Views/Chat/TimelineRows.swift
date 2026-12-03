@@ -154,10 +154,14 @@ struct UserMessageRow: View {
                     AttachmentStrip(attachments: message.attachments)
                 }
                 let parts = ReplyQuote.peel(message.text)
-                let preview = promptPreview(parts.body)
-                if !parts.quotes.isEmpty {
-                    // The quotes the message led with, as the chips the chat box showed them in,
-                    // so a reply reads as a reply and the bubble keeps only the typed words.
+                let threadMentions = Self.uniqueThreadMentions(in: parts.body)
+                let displayBody = threadMentions.isEmpty
+                    ? parts.body
+                    : ThreadReferenceSnapshot.sanitizingThreadMentions(in: parts.body)
+                let preview = promptPreview(displayBody)
+                if !parts.quotes.isEmpty || !threadMentions.isEmpty {
+                    // The quotes and referenced conversations the message carries, as chips
+                    // above the bubble, so a reply reads cleanly without raw mention URIs.
                     VStack(alignment: .trailing, spacing: 4) {
                         ForEach(parts.quotes) { quote in
                             HStack(spacing: 5) {
@@ -177,15 +181,49 @@ struct UserMessageRow: View {
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel(Text(verbatim: String(format: Chrome.localized("Quote: %@"), quote.excerpt)))
                         }
+                        ForEach(threadMentions, id: \.threadID) { mention in
+                            let targetThread = model.thread(mention.threadID)
+                            let title = targetThread?.displayTitle ?? mention.title
+                            let isAvailable = targetThread != nil
+                            Button {
+                                guard model.thread(mention.threadID) != nil else { return }
+                                model.openThread(mention.threadID)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "bubble.left")
+                                        .font(.chat(.footnote, weight: .semibold))
+                                        .foregroundStyle(Chrome.secondaryText)
+                                    Text(verbatim: title)
+                                        .font(.chat(.subheadline))
+                                        .foregroundStyle(Chrome.primaryText.opacity(isAvailable ? 0.9 : 0.55))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                        .frame(maxWidth: 260, alignment: .leading)
+                                    if isAvailable {
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.chat(.caption2, weight: .semibold))
+                                            .foregroundStyle(Chrome.secondaryText)
+                                    }
+                                }
+                                .fixedSize()
+                                .modifier(ChipChrome())
+                                .contentShape(Capsule(style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!isAvailable)
+                            .help(title)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(Text(verbatim: title))
+                        }
                     }
                     .padding(.trailing, UserBubble.tail)
                 }
-                if !parts.body.isEmpty {
+                if !displayBody.isEmpty {
                     // The user's own words render like the answers do: a domain types as a link
                     // with its favicon in front. `hugsContent` keeps the bubble hugging its text
                     // instead of filling the row.
                     let bubbleSize = TypeScale.shared.content(13)
-                    InlineText(promptExpanded ? parts.body : preview, hugsContent: true)
+                    InlineText(promptExpanded ? displayBody : preview, hugsContent: true)
                         .font(TypeScale.shared.serif ? Font(ThemeTypeface.nsFont(size: bubbleSize) as CTFont) : .system(size: bubbleSize))
                         .textSelection(.enabled)
                         .padding(.leading, 14)
@@ -194,7 +232,7 @@ struct UserMessageRow: View {
                         .padding(.vertical, 10)
                         .background(.tint.opacity(0.14), in: UserBubble())
                 }
-                if preview != parts.body {
+                if preview != displayBody {
                     Button(Chrome.localized(promptExpanded ? "Show less" : "Show more")) {
                         revealBox?.disclosure(blockID, false)
                         promptExpanded.toggle()
@@ -281,6 +319,11 @@ struct UserMessageRow: View {
             .onChange(of: isEditing) { _, editing in syncEditor(editing) }
             .onDisappear { editor.close() }
         }
+    }
+
+    private static func uniqueThreadMentions(in text: String) -> [ThreadMention] {
+        var seen = Set<UUID>()
+        return FileMentions.extractThreadMentions(from: text).mentions.filter { seen.insert($0.threadID).inserted }
     }
 
     private func revert(restoreFiles: Bool) {

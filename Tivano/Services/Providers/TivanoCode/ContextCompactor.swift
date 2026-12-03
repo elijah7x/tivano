@@ -43,9 +43,16 @@ enum SystemPromptBuilder {
             runtimeMode: runtimeMode,
             deniesShell: configuration.deniesShell
         )
-        let pathRule = configuration.additionalDirectories.isEmpty
-            ? "- Keep file paths relative to the project root and never touch paths outside it."
-            : "- Keep file paths inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))) and never touch paths outside them."
+        let pathRule: String
+        if !configuration.additionalDirectories.isEmpty && !configuration.readOnlyFiles.isEmpty {
+            pathRule = "- Keep file edits inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))); you may also read referenced snapshot files (\(configuration.readOnlyFiles.joined(separator: ", "))) as read-only context."
+        } else if !configuration.additionalDirectories.isEmpty {
+            pathRule = "- Keep file paths inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))) and never touch paths outside them."
+        } else if !configuration.readOnlyFiles.isEmpty {
+            pathRule = "- Keep file edits relative to the project root; you may also read referenced snapshot files (\(configuration.readOnlyFiles.joined(separator: ", "))) as read-only context, and never touch other paths outside the project."
+        } else {
+            pathRule = "- Keep file paths relative to the project root and never touch paths outside it."
+        }
 
         var rules: [String] = [
             "- Prefer the provided tools over asking the user to run things. Read files before editing them.",

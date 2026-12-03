@@ -172,7 +172,12 @@ final class CopilotSession: ProviderSession {
         sendID = id
         preparing = true
         interruptRequested = false
-        defer { if sendID == id { preparing = false; sendID = nil } }
+        defer {
+            if sendID == id {
+                preparing = false
+                sendID = nil
+            }
+        }
         do {
             guard continuePreparation(id) else { return }
             try await applyModes(runtime: input.runtimeMode, interaction: input.interactionMode)
@@ -182,7 +187,7 @@ final class CopilotSession: ProviderSession {
             preparing = false
             beginTurn()
             if let command = Self.slashCommand(in: input.text), commandNames.contains(command.name) {
-                try await invokeCommand(command.name, input: command.input)
+                try await invokeCommand(command.name, input: command.input, images: input.images)
             } else {
                 try await sendPrompt(input.text, images: input.images)
             }
@@ -228,7 +233,7 @@ final class CopilotSession: ProviderSession {
         _ = try await connection.request("session.send", .object(params))
     }
 
-    private func invokeCommand(_ name: String, input: String) async throws {
+    private func invokeCommand(_ name: String, input: String, images: [Attachment] = []) async throws {
         let id = sendID
         guard let connection, let sessionID else { throw ProviderError.notRunning }
         let result = try await Self.deadlineRequest(connection, "session.commands.invoke", [
@@ -244,7 +249,7 @@ final class CopilotSession: ProviderSession {
         }
         switch result["kind"]?.string {
         case "agent-prompt":
-            try await sendPrompt(result["prompt"]?.string ?? input, images: [])
+            try await sendPrompt(result["prompt"]?.string ?? input, images: images)
         case "text", "completed":
             let text = TextCleanup.stripANSI(result["text"]?.string ?? result["message"]?.string ?? "")
             if !text.trimmed.isEmpty {

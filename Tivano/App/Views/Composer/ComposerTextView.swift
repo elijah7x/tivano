@@ -44,12 +44,12 @@ final class ComposerController {
     }
 
     func mentionEnds(atModelOffset offset: Int) -> Bool {
-        guard let textView, textView.mentionResolver != nil else { return false }
+        guard let textView else { return false }
         return FileMentionText.mentionEnds(atModelOffset: offset, in: textView.attributedString())
     }
 
     func mentionScan(upToModelOffset offset: Int) -> FileMentionText.MentionScanResult {
-        guard let textView, textView.mentionResolver != nil else {
+        guard let textView else {
             return FileMentionText.MentionScanResult(endsAtCursor: false, lastMentionEnd: 0)
         }
         return FileMentionText.mentionScan(upToModelOffset: offset, in: textView.attributedString())
@@ -57,14 +57,6 @@ final class ComposerController {
 
     func replaceCharacters(in modelRange: NSRange, with replacement: String) {
         guard let textView, let storage = textView.textStorage else { return }
-        guard let resolver = textView.mentionResolver else {
-            guard NSMaxRange(modelRange) <= storage.length else { return }
-            guard textView.shouldChangeText(in: modelRange, replacementString: replacement) else { return }
-            storage.replaceCharacters(in: modelRange, with: replacement)
-            textView.didChangeText()
-            textView.setSelectedRange(NSRange(location: modelRange.location + (replacement as NSString).length, length: 0))
-            return
-        }
         // A suggestion range from before the last keystroke may run past the text now.
         guard NSMaxRange(modelRange) <= (textView.modelText as NSString).length else { return }
         let viewRange = FileMentionText.viewRange(modelRange, in: storage)
@@ -74,7 +66,8 @@ final class ComposerController {
             attributes: textView.plainTypingAttributes,
             font: textView.activeFont,
             accent: Chrome.accentNSColor,
-            resolve: resolver
+            resolveFile: textView.mentionResolver,
+            resolveThreadTitle: textView.resolveThreadTitle
         )
         guard textView.shouldChangeText(in: viewRange, replacementString: attributedReplacement.string) else { return }
         if attributedReplacement.string.utf16.contains(0xFFFC) {
@@ -84,6 +77,37 @@ final class ComposerController {
         textView.didChangeText()
         textView.setSelectedRange(NSRange(location: viewRange.location + attributedReplacement.length, length: 0))
         textView.stripMentionTypingAttributes()
+    }
+
+    func insertAtSelection(_ token: String) {
+        guard !token.isEmpty,
+              let textView,
+              textView.isEditable,
+              let storage = textView.textStorage else { return }
+        let rawSelection = textView.selectedRange()
+        let viewLocation = max(0, min(rawSelection.location, storage.length))
+        let viewLength = max(0, min(rawSelection.length, storage.length - viewLocation))
+        let viewRange = NSRange(location: viewLocation, length: viewLength)
+
+        var needsLeadingSpace = false
+        if viewRange.location > 0 {
+            let prevUnit = (storage.string as NSString).character(at: viewRange.location - 1)
+            if let scalar = UnicodeScalar(prevUnit) {
+                needsLeadingSpace = !scalar.properties.isWhitespace
+            } else {
+                needsLeadingSpace = true
+            }
+        }
+        let tokenStartsWithWhitespace = token.first?.unicodeScalars.allSatisfy(\.properties.isWhitespace) ?? false
+        let prefix = (needsLeadingSpace && !tokenStartsWithWhitespace) ? " " : ""
+        let suffix = token.hasSuffix(" ") ? "" : " "
+        let replacement = prefix + token + suffix
+
+        let modelRange = FileMentionText.modelRange(viewRange, in: storage)
+        replaceCharacters(in: modelRange, with: replacement)
+        if textView.window?.firstResponder !== textView {
+            textView.window?.makeFirstResponder(textView)
+        }
     }
 
     /// Shows the slash/@ suggestions directly above the active token (or below if
@@ -281,6 +305,7 @@ final class ComposerNSTextView: NSTextView {
     var onResign: (@MainActor () -> Void)?
     var mentionResolver: ((String) -> Bool?)?
     var mentionRoot: String?
+    var resolveThreadTitle: ((UUID) -> String?)?
 
     // MARK: - Handing the cursor back
 
@@ -357,14 +382,11 @@ final class ComposerNSTextView: NSTextView {
     }
 
     fileprivate var modelText: String {
-        guard mentionResolver != nil else { return string }
-        return FileMentionText.serialized(attributedString())
+        FileMentionText.serialized(attributedString())
     }
 
     fileprivate var modelCursorLocation: Int {
-        let viewOffset = selectedRange().location
-        guard mentionResolver != nil else { return viewOffset }
-        return FileMentionText.modelOffset(viewOffset, in: attributedString())
+        FileMentionText.modelOffset(selectedRange().location, in: attributedString())
     }
 
     private static func attachmentCount(in storage: NSTextStorage) -> Int {
@@ -376,7 +398,7 @@ final class ComposerNSTextView: NSTextView {
     }
 
     fileprivate func syncMentionRelabelState(font: NSFont? = nil, accent: NSColor? = nil) {
-        guard mentionResolver != nil, let storage = textStorage else {
+        guard let storage = textStorage else {
             lastMentionAttachmentCount = 0
             mentionsNeedRelabel = false
             return
@@ -390,7 +412,7 @@ final class ComposerNSTextView: NSTextView {
     }
 
     fileprivate func relabelMentionsIfNeeded() {
-        guard mentionResolver != nil, let storage = textStorage else { return }
+        guard let storage = textStorage else { return }
         let count = Self.attachmentCount(in: storage)
         let currentFont = activeFont
         let currentAccent = Chrome.accentNSColor
@@ -407,11 +429,11 @@ final class ComposerNSTextView: NSTextView {
         lastMentionFontSize = currentFont.pointSize
         lastMentionAccent = currentAccent
         guard count > 0 else { return }
-        FileMentionText.relabel(storage, font: currentFont, accent: currentAccent)
+        FileMentionText.relabel(storage, font: currentFont, accent: currentAccent, resolveThreadTitle: resolveThreadTitle)
     }
 
     fileprivate func setModelText(_ text: String) {
-        guard let resolver = mentionResolver, let storage = textStorage else {
+        guard let storage = textStorage else {
             string = text
             syncMentionRelabelState()
             return
@@ -423,7 +445,8 @@ final class ComposerNSTextView: NSTextView {
             attributes: [.font: baseFont, .foregroundColor: NSColor.labelColor],
             font: baseFont,
             accent: accent,
-            resolve: resolver
+            resolveFile: mentionResolver,
+            resolveThreadTitle: resolveThreadTitle
         )
         storage.beginEditing()
         storage.setAttributedString(attributed)
@@ -434,7 +457,6 @@ final class ComposerNSTextView: NSTextView {
     }
 
     fileprivate func stripMentionTypingAttributes() {
-        guard mentionResolver != nil else { return }
         var attrs = typingAttributes
         var changed = false
         for key in FileMentionText.plainAttributesKeysToStrip {
@@ -503,12 +525,12 @@ final class ComposerNSTextView: NSTextView {
 
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         let range = selectedRange()
-        if mentionResolver != nil, range.length > 0 {
+        if range.length > 0 {
             let attributed = attributedString()
             if NSMaxRange(range) <= attributed.length {
                 var hasMention = false
                 attributed.enumerateAttribute(.attachment, in: range, options: []) { value, _, stop in
-                    if value is FileMentionAttachment {
+                    if value is FileMentionAttachment || value is ThreadMentionAttachment {
                         hasMention = true
                         stop.pointee = true
                     }
@@ -537,9 +559,8 @@ final class ComposerNSTextView: NSTextView {
             onAttach?([.image(data, type)])
             return
         }
-        if let resolver = mentionResolver,
-           let pasted = pasteboard.string(forType: .string),
-           !FileMentions.tokens(in: pasted, resolve: resolver).isEmpty,
+        if let pasted = pasteboard.string(forType: .string),
+           !FileMentions.inlineTokens(in: pasted, resolveFile: mentionResolver).isEmpty,
            let storage = textStorage {
             let range = selectedRange()
             if NSMaxRange(range) <= storage.length {
@@ -555,7 +576,8 @@ final class ComposerNSTextView: NSTextView {
                     attributes: plainTypingAttributes,
                     font: activeFont,
                     accent: Chrome.accentNSColor,
-                    resolve: resolver
+                    resolveFile: mentionResolver,
+                    resolveThreadTitle: resolveThreadTitle
                 )
                 let start = joinsBefore ? 1 : 0
                 let attributed = built.attributedSubstring(from: NSRange(location: start, length: built.length - start - (joinsAfter ? 1 : 0)))
@@ -729,6 +751,8 @@ struct ComposerTextView: NSViewRepresentable {
     var serif: Bool = TypeScale.shared.serif
     /// The thread's working directory: `@path` mentions resolving inside it show as chips.
     var mentionRoot: String? = nil
+    /// Resolves the live display title for inline `@thread` chips by thread ID.
+    var resolveThreadTitle: ((UUID) -> String?)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -775,6 +799,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.placeholderHint = placeholderHint
         textView.mentionRoot = mentionRoot
         textView.mentionResolver = FileMentionText.resolver(root: mentionRoot)
+        textView.resolveThreadTitle = resolveThreadTitle
         textView.setModelText(text)
         textView.onAttach = onAttach
 
@@ -809,6 +834,7 @@ struct ComposerTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
         textView.onAttach = onAttach
+        textView.resolveThreadTitle = resolveThreadTitle
         // A thread moved to another project resolves its mentions there: the chips are rebuilt
         // from the same text, the caret kept at its place in it.
         if textView.mentionRoot != mentionRoot {
@@ -817,7 +843,7 @@ struct ComposerTextView: NSViewRepresentable {
             textView.mentionResolver = FileMentionText.resolver(root: mentionRoot)
             if !textView.hasMarkedText(), let storage = textView.textStorage {
                 textView.setModelText(text)
-                let location = textView.mentionResolver == nil ? min(cursor, storage.length) : FileMentionText.viewOffset(min(cursor, (text as NSString).length), in: storage)
+                let location = FileMentionText.viewOffset(min(cursor, (text as NSString).length), in: storage)
                 textView.setSelectedRange(NSRange(location: location, length: 0))
                 Task { @MainActor in context.coordinator.updateHeight() }
             }
@@ -826,9 +852,9 @@ struct ComposerTextView: NSViewRepresentable {
         if textView.font?.fontName != font.fontName || textView.font?.pointSize != pointSize {
             let selection = textView.selectedRanges
             textView.font = font
-            if textView.mentionResolver != nil, let storage = textView.textStorage {
+            if let storage = textView.textStorage {
                 let accent = Chrome.accentNSColor
-                FileMentionText.relabel(storage, font: font, accent: accent)
+                FileMentionText.relabel(storage, font: font, accent: accent, resolveThreadTitle: resolveThreadTitle)
                 textView.syncMentionRelabelState(font: font, accent: accent)
             }
             textView.setSelectedRanges(selection, affinity: textView.selectionAffinity, stillSelecting: false)
@@ -844,9 +870,9 @@ struct ComposerTextView: NSViewRepresentable {
         let caret = Chrome.accentNSColor
         if textView.insertionPointColor != caret {
             textView.insertionPointColor = caret
-            if textView.mentionResolver != nil, let storage = textView.textStorage {
+            if let storage = textView.textStorage {
                 let activeFont = textView.activeFont
-                FileMentionText.relabel(storage, font: activeFont, accent: caret)
+                FileMentionText.relabel(storage, font: activeFont, accent: caret, resolveThreadTitle: resolveThreadTitle)
                 textView.syncMentionRelabelState(font: activeFont, accent: caret)
                 textView.needsDisplay = true
             }

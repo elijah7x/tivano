@@ -48,6 +48,7 @@ final class TivanoCodeSession: ProviderSession {
         self.tools = TivanoCodeTools(
             workingDirectory: configuration.workingDirectory.path,
             additionalDirectories: configuration.additionalDirectories,
+            readOnlyFiles: configuration.readOnlyFiles,
             deniesShell: configuration.deniesShell,
             runtimeMode: configuration.runtimeMode,
             interactionMode: configuration.interactionMode,

@@ -28,6 +28,16 @@ enum StoragePaths {
     /// The user's window wallpaper, one file at a time.
     nonisolated static let wallpaperDirectory: URL = directory("wallpaper")
 
+    /// Root folder for read-only markdown snapshots of referenced conversations.
+    nonisolated static var threadRefsRoot: URL {
+        root.appendingPathComponent("thread-refs", isDirectory: true)
+    }
+
+    /// Per-thread snapshot folder (`thread-refs/<ownerThreadID>/`) holding only snapshots referenced by that thread.
+    nonisolated static func threadRefsDirectory(for ownerThreadID: UUID) -> URL {
+        threadRefsRoot.appendingPathComponent(ownerThreadID.uuidString.lowercased(), isDirectory: true)
+    }
+
     /// A folder under the root, created on first use.
     nonisolated static func directory(_ name: String) -> URL {
         let url = root.appendingPathComponent(name, isDirectory: true)
