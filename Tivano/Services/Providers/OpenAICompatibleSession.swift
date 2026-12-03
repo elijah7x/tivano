@@ -232,7 +232,8 @@ class OpenAICompatibleSession: ProviderSession {
         self.configuration = configuration
         fileTools = NativeFileTools(
             workingDirectory: configuration.workingDirectory.path,
-            additionalDirectories: configuration.additionalDirectories
+            additionalDirectories: configuration.additionalDirectories,
+            readOnlyFiles: configuration.readOnlyFiles
         )
         guidance = ProjectGuidance(workingDirectory: configuration.workingDirectory.path)
         runtimeMode = configuration.runtimeMode
@@ -985,8 +986,14 @@ class OpenAICompatibleSession: ProviderSession {
         if ["read_file", "write_file", "edit_file", "list_files", "search_text"].contains(tool.name) {
             let path = args["path"]?.string ?? ""
             let acceptsRoot = tool.name == "list_files" || tool.name == "search_text"
+            let isWrite = tool.name == "write_file" || tool.name == "edit_file"
+            let allowsReadOnly = tool.name == "read_file" || tool.name == "search_text"
             do {
-                _ = try fileTools.resolveURL(acceptsRoot && path.trimmed.isEmpty ? "." : path)
+                _ = try fileTools.resolveURL(
+                    acceptsRoot && path.trimmed.isEmpty ? "." : path,
+                    forWriting: isWrite,
+                    allowReadOnlyFiles: allowsReadOnly
+                )
             } catch {
                 guard !Task.isCancelled, !interrupted else { return "Stopped." }
                 let call = ToolCall(kind: (tool.name == "write_file" || tool.name == "edit_file") ? .edit
@@ -1258,9 +1265,16 @@ class OpenAICompatibleSession: ProviderSession {
         let appendedPolicy = [policy.isEmpty ? nil : policy, guidance.systemPromptBlock()]
             .compactMap { $0 }
             .joined(separator: "\n\n")
-        let pathRule = configuration.additionalDirectories.isEmpty
-            ? "- Keep file paths relative to the project root and never touch paths outside it."
-            : "- Keep file paths inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))) and never touch paths outside them."
+        let pathRule: String
+        if !configuration.additionalDirectories.isEmpty && !configuration.readOnlyFiles.isEmpty {
+            pathRule = "- Keep file edits inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))); you may also read referenced snapshot files (\(configuration.readOnlyFiles.joined(separator: ", "))) as read-only context."
+        } else if !configuration.additionalDirectories.isEmpty {
+            pathRule = "- Keep file paths inside \(workingDirectory) or the additional allowed directories (\(configuration.additionalDirectories.joined(separator: ", "))) and never touch paths outside them."
+        } else if !configuration.readOnlyFiles.isEmpty {
+            pathRule = "- Keep file edits relative to the project root; you may also read referenced snapshot files (\(configuration.readOnlyFiles.joined(separator: ", "))) as read-only context, and never touch other paths outside the project."
+        } else {
+            pathRule = "- Keep file paths relative to the project root and never touch paths outside it."
+        }
         return """
         You are Tivano's \(config.agentIdentity(currentModel)), working inside \(workingDirectory) on macOS.
         \(modeLine)

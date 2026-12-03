@@ -15,8 +15,15 @@ final class QuickChatHostingView<Content: View>: NSHostingView<Content> {
 @Observable
 final class QuickChatState {
     var text = ""
+    var attachments: [Attachment] = []
+    var command: DraftCommand? = nil
+    var isPlanMode = false
     var modelOverride: NewThreadDefault?
     var focusToken = 0
+
+    var isEmpty: Bool {
+        attachments.isEmpty && command == nil && !text.contains { !$0.isWhitespace }
+    }
 }
 
 @MainActor
@@ -35,7 +42,24 @@ final class QuickChatPanelController {
         }
         let panel = self.panel ?? makePanel()
         // Mounted only while shown: hidden, the view would keep observing the model.
-        let hosting = QuickChatHostingView(rootView: QuickChatView(state: state, controller: self).environment(model))
+        let popoverHost = PopoverHostEnvironment {
+            AnyView(
+                $0.environment(model)
+                    .font(.ui(.body))
+                    .buttonBorderShape(.capsule)
+                    .tint(ThemeManager.spec.accent)
+                    .environment(\.solidSurfaces, model.settings.solidSurfaces)
+            )
+        }
+        let hosting = QuickChatHostingView(
+            rootView: QuickChatView(state: state, controller: self)
+                .environment(model)
+                .font(.ui(.body))
+                .buttonBorderShape(.capsule)
+                .tint(ThemeManager.spec.accent)
+                .environment(\.solidSurfaces, model.settings.solidSurfaces)
+                .environment(\.popoverHostEnvironment, popoverHost)
+        )
         panel.contentView = hosting
         resize(to: hosting.fittingSize.height)
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
@@ -43,6 +67,12 @@ final class QuickChatPanelController {
             let top = visible.maxY - visible.height * 0.22 + 24
             panel.setFrameOrigin(NSPoint(x: visible.midX - panel.frame.width / 2, y: top - panel.frame.height))
         }
+        panel.makeKeyAndOrderFront(nil)
+        state.focusToken += 1
+    }
+
+    func restoreKey() {
+        guard let panel, panel.isVisible else { return }
         panel.makeKeyAndOrderFront(nil)
         state.focusToken += 1
     }
@@ -67,11 +97,18 @@ final class QuickChatPanelController {
     }
 
     func send(model: AppModel, openAfter: Bool) {
-        let trimmed = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
+        guard !state.isEmpty,
               let thread = model.newThread(affiliation: .current, overridingModel: state.modelOverride) else { return }
+        let trimmed = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachments = state.attachments
+        let command = state.command
+        if state.isPlanMode {
+            model.updateThread(thread.id) { $0.interactionMode = .plan }
+        }
         let runtime = model.runtime(for: thread.id)
         runtime.draft.text = trimmed
+        runtime.draft.attachments = attachments
+        runtime.draft.command = command
         clearAndHide()
         if model.thread(thread.id)?.controlWorkspace?.phase == .preparing {
             // A new worktree is still being made; sending now would run in the project checkout.
@@ -82,7 +119,10 @@ final class QuickChatPanelController {
                 }
                 // Only the draft as handed over: once the chat is open, an edit or a send
                 // of its own belongs to the user, and the delayed send must not take it.
-                let untouched = runtime.turns.isEmpty && runtime.draft.text == trimmed
+                let untouched = runtime.turns.isEmpty
+                    && runtime.draft.text == trimmed
+                    && runtime.draft.attachments == attachments
+                    && runtime.draft.command == command
                 if let current = model.thread(thread.id) {
                     let workspace = current.controlWorkspace
                     if workspace == nil || workspace?.phase == .ready {
@@ -114,7 +154,13 @@ final class QuickChatPanelController {
             hide()
             return
         }
-        model.runtime(for: thread.id).draft.text = state.text
+        if state.isPlanMode {
+            model.updateThread(thread.id) { $0.interactionMode = .plan }
+        }
+        let runtime = model.runtime(for: thread.id)
+        runtime.draft.text = state.text
+        runtime.draft.attachments = state.attachments
+        runtime.draft.command = state.command
         // The panel never activates the app; take the foreground before it goes so the main window comes up at once.
         NSApp.activate(ignoringOtherApps: true)
         WindowManager.shared.showMain()
@@ -125,6 +171,9 @@ final class QuickChatPanelController {
 
     private func clearAndHide() {
         state.text = ""
+        state.attachments = []
+        state.command = nil
+        state.isPlanMode = false
         state.modelOverride = nil
         hide()
     }
@@ -157,6 +206,7 @@ final class QuickChatPanelController {
         ) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self, let panel = self.panel, !panel.isKeyWindow else { return }
+                if NSApp.modalWindow is NSOpenPanel { return }
                 var window = NSApp.keyWindow
                 while let current = window {
                     if current === panel || current.className.contains("Popover") { return }

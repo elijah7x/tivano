@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Synchronization
 
@@ -821,6 +822,38 @@ enum Storage {
         return Attachment(id: id, name: name, path: destination.path, mimeType: MimeType.of(fileExtension))
     }
 
+    /// Writes a read-only markdown snapshot for a cross-thread reference under `thread-refs/<ownerThreadID>/`.
+    nonisolated static func writeThreadReferenceSnapshot(
+        markdown: String,
+        ownerThreadID: UUID,
+        targetThreadID: UUID
+    ) -> URL? {
+        let directory = StoragePaths.threadRefsDirectory(for: ownerThreadID)
+        let destination = directory.appendingPathComponent("ref-\(targetThreadID.uuidString.lowercased()).md")
+        let fileManager = FileManager.default
+        do {
+            if fileManager.fileExists(atPath: directory.path) {
+                _ = chmod(directory.path, 0o755)
+            }
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            if fileManager.fileExists(atPath: destination.path) {
+                _ = chmod(destination.path, 0o644)
+            }
+            guard let data = markdown.data(using: .utf8) else {
+                _ = chmod(directory.path, 0o555)
+                return nil
+            }
+            try data.write(to: destination, options: .atomic)
+            _ = chmod(destination.path, 0o444)
+            _ = chmod(directory.path, 0o555)
+            return destination
+        } catch {
+            _ = chmod(directory.path, 0o555)
+            NSLog("Tivano could not write thread reference snapshot %@: %@", destination.lastPathComponent, error.localizedDescription)
+            return nil
+        }
+    }
+
     /// Removes attachment files no thread refers to any more: the photos of a deleted
     /// thread, a draft's that was never sent, a follow-up's that was dropped. A file is
     /// only an orphan once it is a day old, so a draft still open when the app relaunches
@@ -907,6 +940,49 @@ enum Storage {
                 guard deleteIfUnchanged({ try? FileManager.default.removeItem(at: url) }) else { return }
             }
         }
+        await sweepExpiredThreadReferenceSnapshots()
+    }
+
+    /// Removes read-only cross-thread reference snapshots (`ref-<uuid>.md`) older than 7 days.
+    private nonisolated static func sweepExpiredThreadReferenceSnapshots() async {
+        await Task.detached(priority: .utility) {
+            let rootDirectory = StoragePaths.threadRefsRoot
+            let fileManager = FileManager.default
+            guard let topNames = try? fileManager.contentsOfDirectory(atPath: rootDirectory.path), !topNames.isEmpty else { return }
+            let cutoff = Date.now.addingTimeInterval(-7 * 24 * 60 * 60)
+            let snapshotPattern = #/ref-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\.md/#
+            let uuidPattern = #/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/#
+            for entry in topNames {
+                let entryURL = rootDirectory.appendingPathComponent(entry)
+                if entry.wholeMatch(of: snapshotPattern) != nil {
+                    guard let modified = (try? entryURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                          modified < cutoff else { continue }
+                    _ = chmod(entryURL.path, 0o644)
+                    try? fileManager.removeItem(at: entryURL)
+                } else if entry.wholeMatch(of: uuidPattern) != nil {
+                    guard let names = try? fileManager.contentsOfDirectory(atPath: entryURL.path) else { continue }
+                    var removedAny = false
+                    for name in names where name.wholeMatch(of: snapshotPattern) != nil {
+                        let url = entryURL.appendingPathComponent(name)
+                        guard let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                              modified < cutoff else { continue }
+                        if !removedAny {
+                            _ = chmod(entryURL.path, 0o755)
+                            removedAny = true
+                        }
+                        _ = chmod(url.path, 0o644)
+                        try? fileManager.removeItem(at: url)
+                    }
+                    let remaining = (try? fileManager.contentsOfDirectory(atPath: entryURL.path)) ?? []
+                    if remaining.isEmpty {
+                        _ = chmod(entryURL.path, 0o755)
+                        try? fileManager.removeItem(at: entryURL)
+                    } else if removedAny {
+                        _ = chmod(entryURL.path, 0o555)
+                    }
+                }
+            }
+        }.value
     }
 
     /// A query uses the writer's serialization lane but never its creation/repair APIs.

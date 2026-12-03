@@ -223,11 +223,17 @@ struct ComposerView: View {
                 ComposerControls(
                     runtime: runtime,
                     thread: thread,
+                    workingDirectory: workingDirectory,
+                    fileIndex: fileIndex,
                     compact: compactModelChip,
                     headsProvider: headsProvider(thread),
                     showingRecents: $showingRecents,
                     onAttach: { attach($0.map(AttachmentSource.file)) },
                     onChooseFiles: chooseFiles,
+                    onToggleFileMention: toggleFileMention,
+                    onToggleThreadMention: toggleThreadMention,
+                    onSelectCommand: selectCommand,
+                    onTogglePlanMode: togglePlanMode,
                     onSend: send
                 )
             }
@@ -327,12 +333,9 @@ struct ComposerView: View {
     }
 
     private func wireInsertMentionHandler() {
-        let runtime = self.runtime
         let controller = self.controller
-        runtime.insertMentionHandler = { [weak runtime] path in
-            guard let runtime else { return }
-            let needsSpace = !runtime.draft.text.isEmpty && !runtime.draft.text.last!.isWhitespace
-            runtime.draft.text += (needsSpace ? " " : "") + "@\(path) "
+        runtime.insertMentionHandler = { path in
+            controller.insertAtSelection("@\(path)")
             controller.focus()
         }
     }
@@ -354,6 +357,16 @@ struct ComposerView: View {
         suggestionMenuBox.commandError = state.kind == .command ? model.providers.commandErrors[commandKey] : nil
         suggestionMenuBox.onSelect = { index in suggestions.selected = index }
         suggestionMenuBox.onPick = { item in pick(item) }
+        suggestionMenuBox.onSelectFilter = { filter in
+            guard suggestions.kind == .file, suggestions.filter != filter else { return }
+            suggestions.filter = filter
+            suggestions.selected = 0
+            controller.suggestionRefresh?.cancel()
+            controller.suggestionRefresh = Task { @MainActor in
+                await refreshSuggestions(cursor: controller.cursorLocation)
+            }
+            controller.focus()
+        }
         suggestionMenuBox.onRetryCommands = { Task { await loadCommands(force: true) } }
         controller.showSuggestions(
             itemCount: state.items.count,
@@ -396,7 +409,7 @@ struct ComposerView: View {
         if model.hydraIsOn(thread) {
             return String(format: Chrome.localized("Ask %@ for anything; the lead decides what to do itself and what to delegate"), thread.provider.displayName)
         }
-        return String(format: Chrome.localized("Ask %@ to build, fix or explain. @ for files, / for commands"), thread.provider.displayName)
+        return String(format: Chrome.localized("Ask %@ to build, fix or explain. @ for files & chats, / for skills"), thread.provider.displayName)
     }
 
     /// The pair's heads provider when it differs from the lead's, so the usage popover
@@ -413,13 +426,33 @@ struct ComposerView: View {
         if suggestions.isVisible {
             switch key {
             case .up:
-                suggestions.selected = max(0, suggestions.selected - 1)
+                if !suggestions.items.isEmpty {
+                    suggestions.selected = max(0, suggestions.selected - 1)
+                }
                 return true
             case .down:
-                suggestions.selected = min(suggestions.items.count - 1, suggestions.selected + 1)
+                if !suggestions.items.isEmpty {
+                    suggestions.selected = min(suggestions.items.count - 1, suggestions.selected + 1)
+                }
                 return true
-            case .tab, .submit, .steer:
-                pick(suggestions.items[suggestions.selected])
+            case .tab:
+                if suggestions.kind == .file {
+                    suggestions.filter = suggestions.filter.next
+                    suggestions.selected = 0
+                    controller.suggestionRefresh?.cancel()
+                    controller.suggestionRefresh = Task { @MainActor in
+                        await refreshSuggestions(cursor: controller.cursorLocation)
+                    }
+                    return true
+                }
+                if suggestions.items.indices.contains(suggestions.selected) {
+                    pick(suggestions.items[suggestions.selected])
+                }
+                return true
+            case .submit, .steer:
+                if suggestions.items.indices.contains(suggestions.selected) {
+                    pick(suggestions.items[suggestions.selected])
+                }
                 return true
             case .escape:
                 dismissedSuggestions = true
@@ -568,13 +601,37 @@ struct ComposerView: View {
         let range = NSRange(location: start, length: cursor - start)
         let word = text.substring(with: range)
         var kind = SuggestionState.Kind.file
+        var activeFilter: SuggestionState.MentionFilter = .all
         var items: [Suggestion] = []
         if word.hasPrefix("@") {
-            let paths = await fileIndex.search(String(word.dropFirst()), limit: 20)
+            let query = String(word.dropFirst())
+            activeFilter = (suggestions.kind == .file && suggestions.range.location == range.location)
+                ? suggestions.filter
+                : .all
+            let currentThreadID = runtime.threadID
+            let preferredProjectID = model.thread(currentThreadID)?.projectID
+            let shouldSearchFiles = workingDirectory != nil && activeFilter != .chats
+            let shouldSearchChats = activeFilter != .files
+
+            async let filePathsTask: [String] = shouldSearchFiles
+                ? fileIndex.search(query, limit: 12)
+                : []
+            async let threadsTask: [(thread: ChatThread, detail: String)] = shouldSearchChats
+                ? ComposerContextPopover.matchingThreads(
+                    query: query,
+                    in: model,
+                    excluding: currentThreadID,
+                    preferredProjectID: preferredProjectID,
+                    limit: activeFilter == .chats ? 16 : 12
+                )
+                : []
+
+            let (paths, threads) = await (filePathsTask, threadsTask)
             // The caret moved on while the index was searched: the newer keystroke's refresh
             // is under way, and this answer is for a word that is gone.
             guard !Task.isCancelled else { return }
-            items = paths.map { path in
+
+            let fileItems: [Suggestion] = paths.map { path in
                 let parent = FileMentions.parentDirectory(for: path)
                 if path.hasSuffix("/") {
                     let bare = String(path.dropLast())
@@ -596,22 +653,38 @@ struct ComposerView: View {
                     tooltip: path
                 )
             }
-        } else if word.hasPrefix("/"), start == 0 {
+            let chatItems: [Suggestion] = threads.map { entry in
+                Suggestion(
+                    value: FileMentions.encodeThreadMention(id: entry.thread.id, title: entry.thread.displayTitle) + " ",
+                    title: entry.thread.displayTitle,
+                    detail: entry.detail,
+                    symbol: "bubble.left"
+                )
+            }
+            items = fileItems + chatItems
+        } else if word.hasPrefix("/") {
             kind = .command
-            items = commandSuggestions(matching: String(word.dropFirst()))
+            let trailingText = cursor < text.length
+                ? text.substring(from: cursor).trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            let hasOtherText = start > 0 || !trailingText.isEmpty
+            items = commandSuggestions(matching: String(word.dropFirst()), includeCompact: !hasOtherText)
         }
-        guard !items.isEmpty else {
+        let keepEmptyFiltered = kind == .file && activeFilter != .all && word.hasPrefix("@")
+        guard !items.isEmpty || keepEmptyFiltered else {
             if suggestions.isVisible { suggestions = SuggestionState() }
             return
         }
-        let selected = suggestions.range.location == range.location ? min(suggestions.selected, items.count - 1) : 0
-        suggestions = SuggestionState(kind: kind, range: range, items: items, selected: selected)
+        let selected = items.isEmpty
+            ? 0
+            : (suggestions.range.location == range.location ? min(suggestions.selected, items.count - 1) : 0)
+        suggestions = SuggestionState(kind: kind, filter: activeFilter, range: range, items: items, selected: selected)
     }
 
-    private func commandSuggestions(matching query: String) -> [Suggestion] {
+    private func commandSuggestions(matching query: String, includeCompact: Bool = true) -> [Suggestion] {
         guard let thread = model.thread(runtime.threadID) else { return [] }
         var commands = [SlashCommand(name: "plan", detail: "Turn plan mode on or off", isBuiltIn: true)]
-        if thread.provider.supportsCompact {
+        if includeCompact && thread.provider.supportsCompact {
             commands.append(SlashCommand(name: "compact", detail: "Summarize the conversation to free up context", isBuiltIn: true))
         }
         commands += model.providers.commands[commandKey] ?? []
@@ -625,14 +698,85 @@ struct ComposerView: View {
         let wasCommand = suggestions.kind == .command
         suggestions = SuggestionState()
         if wasCommand, let c = suggestion.command {
-            controller.replaceCharacters(in: range, with: "")
-            withAnimation(Chrome.panelSlide) {
-                runtime.draft.command = DraftCommand(name: c.name, detail: c.detail, isBuiltIn: c.isBuiltIn)
+            var removalRange = range
+            let nsText = runtime.draft.text as NSString
+            let afterIndex = NSMaxRange(range)
+            if range.location > 0,
+               range.location <= nsText.length,
+               nsText.character(at: range.location - 1) == 0x20,
+               afterIndex >= nsText.length || nsText.character(at: afterIndex) == 0x20 {
+                removalRange = NSRange(location: range.location - 1, length: range.length + 1)
+            }
+            controller.replaceCharacters(in: removalRange, with: "")
+            if c.isBuiltIn && c.name == "plan" {
+                togglePlanMode()
+            } else {
+                withAnimation(Chrome.panelSlide) {
+                    runtime.draft.command = DraftCommand(name: c.name, detail: c.detail, isBuiltIn: c.isBuiltIn)
+                }
             }
             controller.focus()
             return
         }
         controller.replaceCharacters(in: range, with: suggestion.value)
+        controller.focus()
+    }
+
+    // MARK: - Context Chest Actions
+
+    private func toggleFileMention(_ path: String) {
+        let cleanPath = path.hasSuffix("/") ? String(path.dropLast()) : path
+        let existing = FileMentions.tokens(in: runtime.draft.text) { candidate in
+            candidate == cleanPath ? false : nil
+        }
+        if !existing.isEmpty {
+            removeModelRanges(existing.map(\.range))
+        } else {
+            controller.insertAtSelection("@\(cleanPath)")
+        }
+    }
+
+    private func toggleThreadMention(_ mentionedThread: ChatThread) {
+        let existing = FileMentions.threadTokens(in: runtime.draft.text).filter { $0.mention.threadID == mentionedThread.id }
+        if !existing.isEmpty {
+            removeModelRanges(existing.map(\.range))
+        } else {
+            let token = FileMentions.encodeThreadMention(id: mentionedThread.id, title: mentionedThread.displayTitle)
+            controller.insertAtSelection(token)
+        }
+    }
+
+    private func removeModelRanges(_ ranges: [NSRange]) {
+        for range in ranges.sorted(by: { $0.location > $1.location }) {
+            let nsText = runtime.draft.text as NSString
+            guard NSMaxRange(range) <= nsText.length else { continue }
+            var removal = range
+            let after = NSMaxRange(range)
+            if after < nsText.length, nsText.character(at: after) == 0x20 {
+                removal = NSRange(location: range.location, length: range.length + 1)
+            } else if range.location > 0, nsText.character(at: range.location - 1) == 0x20 {
+                removal = NSRange(location: range.location - 1, length: range.length + 1)
+            }
+            controller.replaceCharacters(in: removal, with: "")
+        }
+    }
+
+    private func selectCommand(_ command: SlashCommand?) {
+        withAnimation(Chrome.panelSlide) {
+            runtime.draft.command = command.map {
+                DraftCommand(name: $0.name, detail: $0.detail, isBuiltIn: $0.isBuiltIn)
+            }
+        }
+        controller.focus()
+    }
+
+    private func togglePlanMode() {
+        if runtime.draft.command?.name == "plan" {
+            withAnimation(Chrome.panelSlide) { runtime.draft.command = nil }
+        }
+        model.updateThread(runtime.threadID) {
+            $0.interactionMode = $0.interactionMode == .plan ? .build : .plan
+        }
         controller.focus()
     }
 
@@ -769,7 +913,8 @@ private struct ComposerEditorField: View {
             onCursorChange: onCursorChange,
             onBlur: onBlur,
             takesFocusOnAppear: takesFocusOnAppear,
-            mentionRoot: mentionRoot
+            mentionRoot: mentionRoot,
+            resolveThreadTitle: { [model] id in model.thread(id)?.displayTitle }
         )
         // The text view itself takes its new height at once, so it lays out
         // every line with nothing to scroll; only the clip around it grows
@@ -784,18 +929,23 @@ private struct ComposerEditorField: View {
     }
 }
 
-/// The pill's bottom controls: the model chip on the left; attach, permissions, the
-/// context ring, voice and send on the right. It takes the resolved thread and help values
-/// as plain values, so a thread write repaints the controls without reaching the pill or
-/// the text.
+/// The pill's bottom controls: the model chip on the left; permissions, the context trigger,
+/// the context ring, voice and send on the right. It takes the resolved thread and help values
+/// as plain values, so a thread write repaints the controls without reaching the pill or the text.
 private struct ComposerControls: View {
     let runtime: ThreadRuntime
     let thread: ChatThread
+    let workingDirectory: String?
+    let fileIndex: FileIndex
     let compact: Bool
     let headsProvider: ProviderKind?
     @Binding var showingRecents: Bool
     let onAttach: ([URL]) -> Void
     let onChooseFiles: () -> Void
+    let onToggleFileMention: (String) -> Void
+    let onToggleThreadMention: (ChatThread) -> Void
+    let onSelectCommand: (SlashCommand?) -> Void
+    let onTogglePlanMode: () -> Void
     let onSend: () -> Void
 
     var body: some View {
@@ -809,24 +959,21 @@ private struct ComposerControls: View {
                 }
             }
             Spacer(minLength: 8)
-            Button {
-                showingRecents.toggle()
-            } label: {
-                Image.themed("paperclip")
-                    .font(Chrome.iconFont)
-            }
-            .buttonStyle(.iconChip(active: showingRecents))
-            .focusable(false)
-            .help(Text(verbatim: Chrome.localized("Attach files")))
-            .accessibilityLabel(Text("Attach files"))
-            .popover(isPresented: $showingRecents, arrowEdge: .bottom) {
-                DownloadsPopover(
-                    pick: { showingRecents = false; onAttach([$0]) },
-                    chooseOther: { showingRecents = false; onChooseFiles() }
-                )
-            }
             PermissionMenu(thread: thread, compact: compact)
                 .fixedSize()
+            ContextAddSlot(
+                runtime: runtime,
+                thread: thread,
+                workingDirectory: workingDirectory,
+                fileIndex: fileIndex,
+                isPresented: $showingRecents,
+                onAttach: onAttach,
+                onChooseFiles: onChooseFiles,
+                onToggleFileMention: onToggleFileMention,
+                onToggleThreadMention: onToggleThreadMention,
+                onSelectCommand: onSelectCommand,
+                onTogglePlanMode: onTogglePlanMode
+            )
             // A floating panel's box (compact chip) leaves the ring out: a head's context
             // is not what the panel is for, and the row is short of room as it is.
             if !compact {
@@ -836,6 +983,49 @@ private struct ComposerControls: View {
             SendButton(runtime: runtime, send: onSend)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Observes `runtime.draft` only while the context popover is open so keystrokes
+/// never repaint `ComposerControls` or `ContextAddSlot` while the popover is closed.
+/// Passes `activeCount: 0` because the main composer already renders active chips
+/// and attachments directly above the editor.
+private struct ContextAddSlot: View {
+    let runtime: ThreadRuntime
+    let thread: ChatThread
+    let workingDirectory: String?
+    let fileIndex: FileIndex
+    @Binding var isPresented: Bool
+    let onAttach: ([URL]) -> Void
+    let onChooseFiles: () -> Void
+    let onToggleFileMention: (String) -> Void
+    let onToggleThreadMention: (ChatThread) -> Void
+    let onSelectCommand: (SlashCommand?) -> Void
+    let onTogglePlanMode: () -> Void
+
+    var body: some View {
+        let draftText = isPresented ? runtime.draft.text : ""
+        let activeCommandName = isPresented ? runtime.draft.command?.name : nil
+        let attachedNames: Set<String> = isPresented ? Set(runtime.draft.attachments.map(\.name)) : []
+        ContextAddButton(isPresented: $isPresented, size: Chrome.capsuleContentHeight, activeCount: 0) {
+            ComposerContextPopover(
+                currentThreadID: runtime.threadID,
+                preferredProjectID: thread.projectID,
+                provider: thread.provider,
+                workingDirectory: workingDirectory,
+                fileIndex: fileIndex,
+                activeCommandName: activeCommandName,
+                isPlanMode: thread.interactionMode == .plan,
+                draftText: draftText,
+                attachedNames: attachedNames,
+                onAttachURLs: onAttach,
+                onChooseFiles: onChooseFiles,
+                onToggleFileMention: onToggleFileMention,
+                onToggleThreadMention: onToggleThreadMention,
+                onSelectCommand: onSelectCommand,
+                onTogglePlanMode: onTogglePlanMode
+            )
+        }
     }
 }
 
@@ -1252,12 +1442,29 @@ struct SuggestionState: Equatable {
         case command
     }
 
+    enum MentionFilter: Equatable {
+        case all
+        case files
+        case chats
+
+        var next: MentionFilter {
+            switch self {
+            case .all: .files
+            case .files: .chats
+            case .chats: .all
+            }
+        }
+    }
+
     var kind: Kind = .file
+    var filter: MentionFilter = .all
     var range = NSRange(location: 0, length: 0)
     var items: [Suggestion] = []
     var selected = 0
 
-    var isVisible: Bool { !items.isEmpty }
+    var isVisible: Bool {
+        !items.isEmpty || (kind == .file && filter != .all && range.length > 0)
+    }
 }
 
 struct Suggestion: Identifiable, Equatable {
@@ -1280,6 +1487,7 @@ private final class SuggestionMenuBox {
     var size = NSSize(width: 450, height: 70)
     @ObservationIgnored var onSelect: (Int) -> Void = { _ in }
     @ObservationIgnored var onPick: (Suggestion) -> Void = { _ in }
+    @ObservationIgnored var onSelectFilter: (SuggestionState.MentionFilter) -> Void = { _ in }
     @ObservationIgnored var onRetryCommands: () -> Void = {}
 }
 
@@ -1290,10 +1498,46 @@ private struct SuggestionMenuView: View {
     var body: some View {
         ScrollViewReader { proxy in
             PopoverMenu(maxWidth: box.size.width) {
-                PopoverSectionHeader(box.suggestions.kind == .command ? "Commands · Recently used first" : "Files")
-                if box.suggestions.kind == .command, let error = box.commandError {
-                    PopoverNote(error)
-                    PopoverItem("Retry loading commands", symbol: "arrow.clockwise") { box.onRetryCommands() }
+                if box.suggestions.kind == .file {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 2) {
+                            MentionFilterPill(title: Chrome.localized("All"), isSelected: box.suggestions.filter == .all) {
+                                box.onSelectFilter(.all)
+                            }
+                            MentionFilterPill(title: Chrome.localized("Files"), isSelected: box.suggestions.filter == .files) {
+                                box.onSelectFilter(.files)
+                            }
+                            MentionFilterPill(title: Chrome.localized("Chats"), isSelected: box.suggestions.filter == .chats) {
+                                box.onSelectFilter(.chats)
+                            }
+                        }
+                        .padding(2)
+                        .background(Chrome.overlay(0.06), in: Capsule(style: .continuous))
+                        Spacer(minLength: 8)
+                        Text(verbatim: "Tab")
+                            .font(.ui(.caption2, weight: .medium))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Chrome.overlay(0.07), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
+
+                    if box.suggestions.items.isEmpty {
+                        switch box.suggestions.filter {
+                        case .files: PopoverNote("No matching files")
+                        case .chats: PopoverNote("No matching chats")
+                        case .all: PopoverNote("No matching items")
+                        }
+                    }
+                } else {
+                    PopoverSectionHeader("Commands · Recently used first")
+                    if let error = box.commandError {
+                        PopoverNote(error)
+                        PopoverItem("Retry loading commands", symbol: "arrow.clockwise") { box.onRetryCommands() }
+                    }
                 }
                 ForEach(Array(box.suggestions.items.enumerated()), id: \.element.id) { index, item in
                     SuggestionPopoverRow(
@@ -1313,6 +1557,44 @@ private struct SuggestionMenuView: View {
         }
         .frame(width: box.size.width, height: box.size.height)
         .presentedChrome()
+    }
+}
+
+private struct MentionFilterPill: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.ui(.caption, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Chrome.primaryText : Chrome.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background {
+                    if isSelected {
+                        Capsule(style: .continuous)
+                            .fill(Chrome.overlay(0.12))
+                    } else if isHovering {
+                        Capsule(style: .continuous)
+                            .fill(Chrome.overlay(0.05))
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .pointerStyle(.default)
+        .onHover { hovering in
+            guard isHovering != hovering else { return }
+            withAnimation(Chrome.hover) { isHovering = hovering }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

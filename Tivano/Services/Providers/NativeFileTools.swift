@@ -4,10 +4,12 @@ import Darwin
 struct NativeFileTools: Sendable {
     let workingDirectory: String
     let additionalDirectories: [String]
+    let readOnlyFiles: [String]
 
-    init(workingDirectory: String, additionalDirectories: [String] = []) {
+    init(workingDirectory: String, additionalDirectories: [String] = [], readOnlyFiles: [String] = []) {
         self.workingDirectory = workingDirectory
         self.additionalDirectories = additionalDirectories
+        self.readOnlyFiles = readOnlyFiles
     }
 
     private static let readLimit = 1_000_000
@@ -22,6 +24,10 @@ struct NativeFileTools: Sendable {
 
     private func outsideProject() -> ProviderError {
         .failed(String(format: AppText.localized("That path is outside the project. Stay inside %@."), workingDirectory))
+    }
+
+    private func readOnlyFileError() -> ProviderError {
+        .failed("That file is read-only.")
     }
 
     private func systemError() -> NSError {
@@ -51,6 +57,21 @@ struct NativeFileTools: Sendable {
         return roots
     }
 
+    private func allowedReadOnlyFileURLs() -> [URL] {
+        var files: [URL] = []
+        var seen: Set<String> = []
+        for path in readOnlyFiles where !path.isEmpty {
+            let candidate = URL(fileURLWithPath: path).standardizedFileURL
+            guard let resolved = try? realURL(candidate) else { continue }
+            var info = stat()
+            guard Darwin.lstat(resolved.path, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFREG,
+                  seen.insert(resolved.path).inserted else { continue }
+            files.append(resolved)
+        }
+        return files
+    }
+
     private func contains(_ url: URL, in root: URL) -> Bool {
         url.pathComponents.starts(with: root.pathComponents)
     }
@@ -62,11 +83,17 @@ struct NativeFileTools: Sendable {
 
     /// Canonicalize existing ancestors too, so a new nested file cannot escape
     /// through a symlink. Actual I/O subsequently walks only canonical components.
-    func resolveURL(_ path: String) throws -> URL {
-        try resolveTarget(path, roots: allowedRoots()).url
+    func resolveURL(_ path: String, forWriting: Bool = false, allowReadOnlyFiles: Bool = true) throws -> URL {
+        let roFiles = (forWriting || allowReadOnlyFiles) ? allowedReadOnlyFileURLs() : []
+        return try resolveTarget(path, roots: allowedRoots(), readOnlyFiles: roFiles, rejectReadOnly: forWriting).url
     }
 
-    private func resolveTarget(_ path: String, roots: [URL]) throws -> (url: URL, root: URL) {
+    private func resolveTarget(
+        _ path: String,
+        roots: [URL],
+        readOnlyFiles: [URL] = [],
+        rejectReadOnly: Bool = false
+    ) throws -> (url: URL, root: URL) {
         let trimmed = path.trimmed
         guard !trimmed.isEmpty else { throw ProviderError.failed("A file path is required.") }
         guard !trimmed.utf8.contains(0) else {
@@ -85,10 +112,19 @@ struct NativeFileTools: Sendable {
         }
         // realpath rejects dangling/cyclic links instead of treating them as absent.
         let realAncestor = try realURL(ancestor)
+        let provisionalTarget = suffix.reduce(realAncestor) { $0.appendingPathComponent($1) }
+        if let matchedReadOnly = readOnlyFiles.first(where: { $0.pathComponents == provisionalTarget.pathComponents }) {
+            if rejectReadOnly { throw readOnlyFileError() }
+            if suffix.isEmpty {
+                if let root = matchingRoot(for: realAncestor, in: roots), contains(provisionalTarget, in: root) {
+                    return (provisionalTarget, root)
+                }
+                return (matchedReadOnly, matchedReadOnly.deletingLastPathComponent())
+            }
+        }
         guard let root = matchingRoot(for: realAncestor, in: roots) else { throw outsideProject() }
-        let target = suffix.reduce(realAncestor) { $0.appendingPathComponent($1) }
-        guard contains(target, in: root) else { throw outsideProject() }
-        return (target, root)
+        guard contains(provisionalTarget, in: root) else { throw outsideProject() }
+        return (provisionalTarget, root)
     }
 
     private func resolveURL(_ path: String, root: URL) throws -> URL {
@@ -120,8 +156,14 @@ struct NativeFileTools: Sendable {
         }
     }
 
-    private func withRoot<T>(for path: String, _ body: (URL, URL, Int32) throws -> T) throws -> T {
-        let (target, root) = try resolveTarget(path, roots: allowedRoots())
+    private func withRoot<T>(
+        for path: String,
+        forWriting: Bool = false,
+        allowReadOnlyFiles: Bool = true,
+        _ body: (URL, URL, Int32) throws -> T
+    ) throws -> T {
+        let roFiles = (forWriting || allowReadOnlyFiles) ? allowedReadOnlyFileURLs() : []
+        let (target, root) = try resolveTarget(path, roots: allowedRoots(), readOnlyFiles: roFiles, rejectReadOnly: forWriting)
         let slash = Darwin.open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard slash >= 0 else { throw systemError() }
         defer { Darwin.close(slash) }
@@ -285,7 +327,7 @@ struct NativeFileTools: Sendable {
         try await Self.mutations.run {
             try Task.checkCancellation()
             guard let data = content.data(using: .utf8) else { throw ProviderError.failed("Could not encode that content.") }
-            try withRoot(for: path) { url, root, rootFD in
+            try withRoot(for: path, forWriting: true, allowReadOnlyFiles: false) { url, root, rootFD in
                 try withParent(url, root: root, rootFD: rootFD, create: true) { parent, name in
                     try replaceFile(parent: parent, name: name, data: data)
                 }
@@ -298,7 +340,7 @@ struct NativeFileTools: Sendable {
         try await Self.mutations.run {
             try Task.checkCancellation()
             guard !old.isEmpty else { throw ProviderError.failed("old_string must not be empty. Read the file first, then edit an exact block.") }
-            try withRoot(for: path) { url, root, rootFD in
+            try withRoot(for: path, forWriting: true, allowReadOnlyFiles: false) { url, root, rootFD in
                 try withParent(url, root: root, rootFD: rootFD) { parent, name in
                     let data = try withFile(parent: parent, name: name) { try readData($0) }
                     guard let text = String(data: data, encoding: .utf8) else {
@@ -465,7 +507,7 @@ struct NativeFileTools: Sendable {
 
     @concurrent func listFiles(_ path: String, recursive: Bool) async throws -> String {
         try Task.checkCancellation()
-        return try withRoot(for: path.trimmed.isEmpty ? "." : path) { base, root, rootFD in
+        return try withRoot(for: path.trimmed.isEmpty ? "." : path, allowReadOnlyFiles: false) { base, root, rootFD in
             let fd = try openDirectories(relativeComponents(base, root: root), from: rootFD)
             defer { Darwin.close(fd) }
             var results: [String] = []

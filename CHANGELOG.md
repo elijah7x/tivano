@@ -10,6 +10,11 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### English
 
+### New features
+
+- Added a unified `@` context picker on the right side of the composer and Quick Chat (leaving the left side exclusively for the model selector) covering workspace files, recent downloads, skills, and conversation references in one popover.
+- You can now reference other conversations inline with `@` across the current project, other projects, and standalone chats—with scope filters, clickable reference pills on sent messages, and per-session read-only context snapshots—and dock `/` skills even when typed mid-sentence.
+
 ### Bug fixes
 
 - Claude chats with Hydra on, and Claude sessions that run without shell access, now pass their blocked tools to Claude Code as one comma-separated list, so they keep starting on Claude Code 2.1.333 and later, which may refuse a tool list given as several values.
@@ -23,6 +28,11 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 - Unified Settings › Connections › Code hosts into a single parallel card covering GitHub, Cursor Origin, GitLab, and Gitea / Forgejo with matching monochrome platform icons, inline sign-in and install panels, CLI sign-out confirmation (including `origin auth logout`, `glab auth logout`, and `tea logout`), Cursor Origin Git credential setup, and self-hosted remote forge detection.
 
 ### 简体中文
+
+### 新功能
+
+- 在主输入框和快速对话右侧新增统一的 `@` 上下文选择器（左侧仅保留模型选择器），一站式添加工作区文件、最近下载、技能与对话引用。
+- 支持用 `@` 内联引用当前项目、其他项目及独立对话，提供范围筛选、已发消息上的可点击引用胶囊与按会话独立的只读上下文快照，并支持在句中输入 `/` 时直接停靠技能。
 
 ### 问题修复
 

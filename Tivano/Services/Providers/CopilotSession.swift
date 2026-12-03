@@ -68,6 +68,9 @@ final class CopilotSession: ProviderSession {
     private lazy var leadSink: (ProviderEvent) -> Void = { [weak self] event in self?.onEvent?(event) }
     /// The CLI's slash commands and their aliases, which `send` invokes instead of prompting with.
     private var commandNames: Set<String> = []
+    /// Images carried by the current `send(_:)` when routed through `invokeCommand`, so an
+    /// `agent-prompt` expansion forwards them instead of dropping them.
+    private var pendingCommandImages: [Attachment] = []
     /// The brief each `task` call gave its head, by call id, so a head that starts can be
     /// named by what it was sent to do.
     private var taskBriefs: [String: (description: String, prompt: String?)] = [:]
@@ -172,7 +175,13 @@ final class CopilotSession: ProviderSession {
         sendID = id
         preparing = true
         interruptRequested = false
-        defer { if sendID == id { preparing = false; sendID = nil } }
+        defer {
+            if sendID == id {
+                preparing = false
+                sendID = nil
+                pendingCommandImages.removeAll()
+            }
+        }
         do {
             guard continuePreparation(id) else { return }
             try await applyModes(runtime: input.runtimeMode, interaction: input.interactionMode)
@@ -182,8 +191,10 @@ final class CopilotSession: ProviderSession {
             preparing = false
             beginTurn()
             if let command = Self.slashCommand(in: input.text), commandNames.contains(command.name) {
+                pendingCommandImages = input.images
                 try await invokeCommand(command.name, input: command.input)
             } else {
+                pendingCommandImages.removeAll()
                 try await sendPrompt(input.text, images: input.images)
             }
         } catch {
@@ -244,8 +255,11 @@ final class CopilotSession: ProviderSession {
         }
         switch result["kind"]?.string {
         case "agent-prompt":
-            try await sendPrompt(result["prompt"]?.string ?? input, images: [])
+            let images = pendingCommandImages
+            pendingCommandImages.removeAll()
+            try await sendPrompt(result["prompt"]?.string ?? input, images: images)
         case "text", "completed":
+            pendingCommandImages.removeAll()
             let text = TextCleanup.stripANSI(result["text"]?.string ?? result["message"]?.string ?? "")
             if !text.trimmed.isEmpty {
                 let body = result["markdown"]?.bool == true ? text : "```\n\(text)\n```"
@@ -253,6 +267,7 @@ final class CopilotSession: ProviderSession {
             }
             finishTurn(aborted: false)
         default:
+            pendingCommandImages.removeAll()
             onEvent?(.notice(Notice(level: .warning, message: "/\(name) opens a dialog that only Copilot's own terminal UI can show.")))
             finishTurn(aborted: false)
         }
@@ -355,6 +370,7 @@ final class CopilotSession: ProviderSession {
     func stop() {
         sendID = nil
         preparing = false
+        pendingCommandImages.removeAll()
         isStopping = true
         guard let connection, !connection.isClosed else { return }
         // A shutdown lets the CLI flush the session's event log; the close after it is the backstop.
@@ -763,6 +779,7 @@ final class CopilotSession: ProviderSession {
         declinedTools.removeAll()
         taskBriefs.removeAll()
         shownReasoning.removeAll()
+        pendingCommandImages.removeAll()
         cancelPendingRequests()
         let error = turnError
         turnError = nil
