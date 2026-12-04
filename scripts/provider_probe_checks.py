@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Offline checks for provider probes, stale settings paths and Z.ai quota refresh.
 
-1. Compiles Tivano/Services/MCP/MCPProviderConfig.swift (with JSONValue.swift and
-   isolated temp-directory shims) and verifies `copilotProbeArguments()` never emits
-   `--additional-mcp-config`, creates no session config file, disables every user
-   server from `~/.copilot/mcp-config.json`, and appends `--disable-builtin-mcps`,
-   while `copilotArguments()` keeps chat-session behavior unchanged.
+1. Compiles Tivano/Services/MCP/MCPProviderConfig.swift and MCPServerSnapshot.swift
+   (with JSONValue.swift and isolated temp-directory shims) and verifies
+   `copilotProbeArguments()` never emits `--additional-mcp-config`, creates no session
+   config file, disables every user server from `~/.copilot/mcp-config.json`, and
+   appends `--disable-builtin-mcps`, while `copilotArguments()`, `opencodeEnvironment()`,
+   and `claudeConfigPath()` keep chat-session behavior unchanged from `MCPServerSnapshot`.
 2. Verifies from sources that `CopilotSession` probes (`listModels`, `authStatus`,
    `readPlanLimits`) connect with `attachesMCPServers: false` while `start()` keeps
    the default `true`.
@@ -26,12 +27,14 @@ import os
 from pathlib import Path
 import platform
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_CONFIG = ROOT / 'Tivano/Services/MCP/MCPProviderConfig.swift'
+MCP_SNAPSHOT = ROOT / 'Tivano/Services/MCP/MCPServerSnapshot.swift'
 JSON_VALUE = ROOT / 'Tivano/Core/Support/JSONValue.swift'
 COPILOT_SESSION = ROOT / 'Tivano/Services/Providers/CopilotSession.swift'
 PROVIDER_REGISTRY = ROOT / 'Tivano/Services/Providers/ProviderRegistry.swift'
@@ -51,7 +54,7 @@ STALE_DEEPSEEK_RE = re.compile(r'Provider management › DeepSeek(?!\s+Harness)'
 
 SHIMS_SWIFT = r'''import Foundation
 
-struct MCPResolvedServer: Sendable, Hashable {
+struct MCPResolvedServer: Sendable, Hashable, Identifiable {
     var id: String
     var name: String
     var command: String?
@@ -62,6 +65,10 @@ struct MCPResolvedServer: Sendable, Hashable {
     var oauthUpstream: String?
 
     var isRemote: Bool { url != nil }
+}
+
+enum MCPStore {
+    static func waitUntilReady() async {}
 }
 
 enum MCPPaths {
@@ -75,16 +82,16 @@ enum MCPPaths {
     }()
 
     static let claudeConfigURL = directory.appendingPathComponent("claude.json")
-    static let codexConfigURL = directory.appendingPathComponent("codex.json")
-    static let copilotConfigURL = directory.appendingPathComponent("copilot.json")
 
     @discardableResult
     static func writePrivate(_ data: Data, to url: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             return true
         } catch {
+            try? FileManager.default.removeItem(at: url)
             return false
         }
     }
@@ -105,26 +112,70 @@ enum LoginEnvironment {
 MAIN_SWIFT = r'''import Darwin
 import Foundation
 
-let userServers = MCPProviderConfig.copilotUserServerNames()
-let probeArguments = MCPProviderConfig.copilotProbeArguments()
-let filesAfterProbe = ((try? FileManager.default.contentsOfDirectory(atPath: MCPPaths.directory.path)) ?? []).sorted()
-let sessionArguments = MCPProviderConfig.copilotArguments()
-let opencodeEnvironment = MCPProviderConfig.opencodeEnvironment()
+func runHarness() {
+    let envMap = ProcessInfo.processInfo.environment
+    if let raw = envMap["TIVANO_CHECK_SERVERS"], !raw.isEmpty {
+        guard let parsed = JSONValue.parse(raw), let items = parsed.array else {
+            fputs("FAIL: invalid TIVANO_CHECK_SERVERS JSON\n", stderr)
+            exit(1)
+        }
+        let servers: [MCPResolvedServer] = items.map { item in
+            let args = (item["args"]?.array ?? []).compactMap(\.string)
+            var env: [String: String] = [:]
+            for (key, value) in item["env"]?.object ?? [:] {
+                if let text = value.string { env[key] = text }
+            }
+            var headers: [String: String] = [:]
+            for (key, value) in item["headers"]?.object ?? [:] {
+                if let text = value.string { headers[key] = text }
+            }
+            return MCPResolvedServer(
+                id: item["id"]?.string ?? "",
+                name: item["name"]?.string ?? "",
+                command: item["command"]?.string,
+                args: args,
+                env: env,
+                url: item["url"]?.string,
+                headers: headers,
+                oauthUpstream: item["oauthUpstream"]?.string
+            )
+        }
+        MCPServerSnapshot.publish(servers)
+    }
 
-let payload: [String: Any] = [
-    "userServers": userServers,
-    "probeArguments": probeArguments,
-    "filesAfterProbe": filesAfterProbe,
-    "sessionArguments": sessionArguments,
-    "opencodeEnvironment": opencodeEnvironment,
-]
-do {
-    let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-    FileHandle.standardOutput.write(data)
-} catch {
-    fputs("FAIL: \(error)\n", stderr)
-    exit(1)
+    let userServers = MCPProviderConfig.copilotUserServerNames()
+    let probeArguments = MCPProviderConfig.copilotProbeArguments()
+    let filesAfterProbe = ((try? FileManager.default.contentsOfDirectory(atPath: MCPPaths.directory.path)) ?? []).sorted()
+    if envMap["TIVANO_CHECK_SEED_STALE_SESSION"] == "1" {
+        let staleURL = MCPPaths.directory.appendingPathComponent("copilot-session-0.json")
+        _ = MCPPaths.writePrivate(Data("{}".utf8), to: staleURL)
+    }
+    let sessionArguments = MCPProviderConfig.copilotArguments()
+    let filesAfterSession = ((try? FileManager.default.contentsOfDirectory(atPath: MCPPaths.directory.path)) ?? []).sorted()
+    let opencodeEnvironment = MCPProviderConfig.opencodeEnvironment()
+    let claudeConfigPath = MCPProviderConfig.claudeConfigPath()
+
+    var payload: [String: Any] = [
+        "userServers": userServers,
+        "probeArguments": probeArguments,
+        "filesAfterProbe": filesAfterProbe,
+        "sessionArguments": sessionArguments,
+        "filesAfterSession": filesAfterSession,
+        "opencodeEnvironment": opencodeEnvironment,
+    ]
+    if let claudeConfigPath {
+        payload["claudeConfigPath"] = claudeConfigPath
+    }
+    do {
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        FileHandle.standardOutput.write(data)
+    } catch {
+        fputs("FAIL: \(error)\n", stderr)
+        exit(1)
+    }
 }
+
+runHarness()
 '''
 
 
@@ -220,7 +271,7 @@ def disabled_servers(args: list[str]) -> list[str]:
 def run_mcp_harness() -> None:
     if sys.platform != 'darwin':
         fail('requires macOS and Xcode')
-    for path in (MCP_CONFIG, JSON_VALUE):
+    for path in (MCP_CONFIG, MCP_SNAPSHOT, JSON_VALUE):
         if not path.is_file():
             fail(f'{path.relative_to(ROOT)} is missing')
     try:
@@ -253,6 +304,7 @@ def run_mcp_harness() -> None:
             '-j', '4',
             '-module-cache-path', str(directory / 'cache'),
             str(JSON_VALUE),
+            str(MCP_SNAPSHOT),
             str(MCP_CONFIG),
             str(shims_path),
             str(main_path),
@@ -263,7 +315,13 @@ def run_mcp_harness() -> None:
             detail = (compiled.stderr or compiled.stdout).strip()
             fail(f'swiftc failed (exit {compiled.returncode}):\n{detail[-4000:]}')
 
-        def run_case(name: str, user_servers: dict | None, copilot_servers: dict | None, claude_servers: dict | None) -> dict:
+        def run_case(
+            name: str,
+            user_servers: dict | None,
+            published_servers: list[dict] | None,
+            claude_servers: dict | None = None,
+            seed_stale_session: bool = False,
+        ) -> tuple[dict, Path]:
             case_dir = directory / name
             case_home = case_dir / 'home'
             case_mcp = case_dir / 'mcp'
@@ -274,10 +332,6 @@ def run_mcp_harness() -> None:
                 copilot_dir.mkdir(parents=True)
                 (copilot_dir / 'mcp-config.json').write_text(
                     json.dumps({'mcpServers': user_servers}), encoding='utf-8'
-                )
-            if copilot_servers is not None:
-                (case_mcp / 'copilot.json').write_text(
-                    json.dumps({'mcpServers': copilot_servers}), encoding='utf-8'
                 )
             if claude_servers is not None:
                 (case_mcp / 'claude.json').write_text(
@@ -290,31 +344,36 @@ def run_mcp_harness() -> None:
                 'TIVANO_CHECK_HOME': str(case_home),
                 'TIVANO_CHECK_MCP_DIR': str(case_mcp),
             }
+            if published_servers is not None:
+                run_env['TIVANO_CHECK_SERVERS'] = json.dumps(published_servers)
+            if seed_stale_session:
+                run_env['TIVANO_CHECK_SEED_STALE_SESSION'] = '1'
             ran = subprocess.run([str(binary)], cwd=case_dir, env=run_env, capture_output=True, text=True, timeout=30)
             if ran.returncode != 0:
                 detail = (ran.stderr or ran.stdout).strip()
                 fail(f'MCPProviderConfig harness ({name}) exited {ran.returncode}:\n{detail[-4000:]}')
             try:
-                return json.loads(ran.stdout)
+                return json.loads(ran.stdout), case_mcp
             except ValueError as error:
                 fail(f'MCPProviderConfig harness ({name}) returned invalid JSON: {error}')
-                return {}
+                return {}, case_mcp
 
-        # Case 1: user has servers in ~/.copilot/mcp-config.json and Tivano has configured servers.
-        populated = run_case(
+        # Case 1: user has servers in ~/.copilot/mcp-config.json and Tivano has published servers.
+        populated, populated_mcp = run_case(
             'populated',
             user_servers={
                 'zebra-tools': {'command': 'echo'},
                 'github': {'command': 'echo'},
                 'linear': {'type': 'http', 'url': 'https://example.invalid/linear'},
             },
-            copilot_servers={
-                'github': {'type': 'local', 'command': 'echo', 'args': [], 'env': {}, 'tools': ['*']},
-                'notion': {'type': 'http', 'url': 'https://example.invalid/notion', 'headers': {}, 'tools': ['*']},
-            },
+            published_servers=[
+                {'id': 'github', 'name': 'GitHub', 'command': 'echo', 'args': [], 'env': {}},
+                {'id': 'notion', 'name': 'Notion', 'url': 'https://example.invalid/notion', 'headers': {}},
+            ],
             claude_servers={
                 'notion': {'type': 'http', 'url': 'https://example.invalid/notion'},
             },
+            seed_stale_session=True,
         )
         expected_users = ['github', 'linear', 'zebra-tools']
         if populated.get('userServers') != expected_users:
@@ -344,16 +403,47 @@ def run_mcp_harness() -> None:
             fail(f'copilotArguments() disabled wrong user servers: {session_args!r}')
         if '--disable-builtin-mcps' not in session_args:
             fail(f'copilotArguments() should keep --disable-builtin-mcps when github is configured: {session_args!r}')
-        if 'OPENCODE_CONFIG_CONTENT' not in populated.get('opencodeEnvironment', {}):
-            fail('opencodeEnvironment() did not produce OPENCODE_CONFIG_CONTENT for configured claude.json')
+        expected_session_args = [
+            '--additional-mcp-config', session_args[1],
+            '--disable-mcp-server', 'linear',
+            '--disable-mcp-server', 'zebra-tools',
+            '--disable-builtin-mcps',
+        ]
+        if session_args != expected_session_args:
+            fail(f'copilotArguments() returned {session_args!r}, expected {expected_session_args!r}')
+        session_file = Path(session_args[1][1:])
+        if not session_file.is_file():
+            fail(f'copilotArguments() session file is missing: {session_file}')
+        session_mode = stat.S_IMODE(session_file.stat().st_mode)
+        if session_mode != 0o600:
+            fail(f'copilotArguments() session file mode is {oct(session_mode)}, expected 0o600')
+        files_after_session = populated.get('filesAfterSession', [])
+        if 'copilot-session-0.json' in files_after_session:
+            fail(f'copilotArguments() did not clean up stale session file: {files_after_session!r}')
 
-        # Case 2: no user ~/.copilot/mcp-config.json, Tivano still has copilot.json.
-        empty_user = run_case(
+        opencode_env = populated.get('opencodeEnvironment', {})
+        if 'OPENCODE_CONFIG_CONTENT' not in opencode_env:
+            fail('opencodeEnvironment() did not produce OPENCODE_CONFIG_CONTENT for published servers')
+        opencode_parsed = json.loads(opencode_env['OPENCODE_CONFIG_CONTENT'])
+        expected_opencode = {
+            '$schema': 'https://opencode.ai/config.json',
+            'mcp': {
+                'github': {'type': 'local', 'command': ['echo'], 'enabled': True},
+                'notion': {'type': 'remote', 'url': 'https://example.invalid/notion', 'enabled': True},
+            },
+        }
+        if opencode_parsed != expected_opencode:
+            fail(f'opencodeEnvironment() returned {opencode_parsed!r}, expected {expected_opencode!r}')
+        if populated.get('claudeConfigPath') != str(populated_mcp / 'claude.json'):
+            fail(f"claudeConfigPath() returned {populated.get('claudeConfigPath')!r}, expected {str(populated_mcp / 'claude.json')!r}")
+
+        # Case 2: no user ~/.copilot/mcp-config.json, Tivano still has published servers (no claude.json).
+        empty_user, _ = run_case(
             'no-user-servers',
             user_servers=None,
-            copilot_servers={
-                'notion': {'type': 'http', 'url': 'https://example.invalid/notion', 'headers': {}, 'tools': ['*']},
-            },
+            published_servers=[
+                {'id': 'notion', 'name': 'Notion', 'url': 'https://example.invalid/notion', 'headers': {}},
+            ],
             claude_servers=None,
         )
         empty_probe = empty_user.get('probeArguments', [])
@@ -363,6 +453,8 @@ def run_mcp_harness() -> None:
             fail(f'copilotProbeArguments() with no user servers returned {empty_probe!r}, expected ["--disable-builtin-mcps"]')
         if any(name.startswith('copilot-session-') for name in empty_user.get('filesAfterProbe', [])):
             fail(f"copilotProbeArguments() created a session config file: {empty_user.get('filesAfterProbe')!r}")
+        if empty_user.get('claudeConfigPath') is not None:
+            fail(f"claudeConfigPath() without claude.json returned {empty_user.get('claudeConfigPath')!r}, expected None")
 
 
 def check_copilot_session(failures: list[str]) -> None:

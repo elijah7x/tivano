@@ -381,7 +381,8 @@ CHECKS = (
     check('commandcode_acp_checks', 'fast', (), 180, SWIFT,
           ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
     check('provider_probe_checks', 'fast', (), 120, SWIFT,
-          ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Core/Support/JSONValue.swift',
+          ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Services/MCP/MCPServerSnapshot.swift',
+           'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
            *paths(PROVIDERS, 'CopilotSession.swift ProviderRegistry.swift ZCodeSession.swift ACPSession.swift'),
            'Tivano/App/Runtime/ThreadRuntime.swift')),
     check('commandcode_billing_checks', 'fast', (), 120, SWIFT,
@@ -408,6 +409,11 @@ CHECKS = (
     check('mcp_proxy_port_checks', 'fast', (), 300, SWIFT,
           ('Tivano/Services/MCP/MCPProxy.swift', 'Tivano/Services/MCP/MCPStore.swift',
            'Tivano/Core/Support/SSEByteFramer.swift')),
+    # Also scans every Swift file under Tivano/ for provider config files read back from disk.
+    check('mcp_config_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/', 'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
+           *paths('Tivano/Services/MCP/', 'MCPServerSnapshot.swift MCPPaths.swift MCPProviderConfig.swift MCPStore.swift MCPHub.swift'),
+           *paths(PROVIDERS, 'ACPSession.swift ClaudeSession.swift CodexSession.swift PiRPCSession.swift PiSession.swift OmpSession.swift'))),
     check('archive_request_checks', 'fast', (), 60, (),
           ('Tivano/App/AppModel.swift', 'Tivano/App/Views/Sidebar/SidebarView.swift',
            'Tivano/App/Runtime/ThreadRuntime.swift', 'Tivano/App/Runtime/ThreadRuntime+Submission.swift',
@@ -499,7 +505,7 @@ CHECKS = (
            *paths(SUPPORT, 'StdioProcess.swift StdioFramer.swift JSONValue.swift PendingReplies.swift '
                   'StoragePaths.swift Text.swift Coding.swift'),
            *paths(MODELS, 'Provider.swift Requests.swift TokenSpend.swift AntiSlopPolicy.swift Timeline.swift '
-                  'ProviderAccount.swift DshAgentMode.swift Voice.swift ZaiRegion.swift')),
+                  'ProviderAccount.swift DshAgentMode.swift Voice.swift ZaiRegion.swift BYOKConfig.swift')),
           'external directory/run-*'),
     check('minimax_adapter_stress', 'slow', (), 900, (*SWIFT, '/usr/bin/sandbox-exec'),
           ('scripts/fixtures/dsh_adapter/', 'scripts/dsh_adapter_stress.py', *ACP_SOURCES), 'build.noindex/minimax-code/offline-*'),

@@ -124,7 +124,7 @@ enum Storage {
 }
 enum MCPProviderConfig {
     // Stubbed to an empty server list; never reads user MCP files or launches MCP processes.
-    static func acpServers(allowsHTTP: Bool) -> (servers: JSONValue, skipped: [String]) {
+    static func acpServers(allowsHTTP: Bool) async -> (servers: JSONValue, skipped: [String]) {
         (.array([]), [])
     }
 }

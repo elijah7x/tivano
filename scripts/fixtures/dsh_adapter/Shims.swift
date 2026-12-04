@@ -47,7 +47,7 @@ enum Storage {
 }
 enum MCPProviderConfig {
     // Preserve the production tuple without reading user config or resolving commands.
-    static func acpServers(allowsHTTP: Bool) -> (servers: JSONValue, skipped: [String]) {
+    static func acpServers(allowsHTTP: Bool) async -> (servers: JSONValue, skipped: [String]) {
         guard ProcessInfo.processInfo.environment["DSH_TEST_CASE"] == "mixed-mcp" else { return (.array([]), []) }
         return ([["name": "healthy", "command": "/not-executed", "args": [], "env": []],
                  ["name": "broken", "command": "/not-executed", "args": [], "env": []]], [])

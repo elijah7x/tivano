@@ -124,7 +124,7 @@ enum Storage {
 }
 enum MCPProviderConfig {
     // Static injected fixture: never reads the user's real MCP config or launches real MCP servers.
-    static func acpServers(allowsHTTP: Bool) -> (servers: JSONValue, skipped: [String]) {
+    static func acpServers(allowsHTTP: Bool) async -> (servers: JSONValue, skipped: [String]) {
         let server: JSONValue = allowsHTTP
             ? ["type": "http", "name": "injected-mcp", "url": "https://fixture.invalid/mcp", "headers": []]
             : ["name": "injected-mcp", "command": "/not-executed/mcp", "args": [], "env": []]
