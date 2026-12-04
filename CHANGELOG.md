@@ -16,6 +16,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### Refinements
 
+- Enlarged the `@` context trigger icon in the composer and Quick Chat—and scaled it with the interface text size—so it balances visually with the adjacent permissions button and context ring.
 - Upgraded the MiniMax Code adapter for `@minimax-ai/code` 0.8.2: enabled image attachments when advertised by the CLI (0.7.6+) and per-turn token usage accounting (plan balances remain unexposed by `mcode` ACP), added Global/CN region-aware ACP authentication and recognition of newer `mcode` provider routes (managed public/subscription providers and OpenAI Codex OAuth), accelerated model and reasoning-effort probing within a single session on 0.7.10+ with `session/resume` restoration (falling back to `session/load`), adopted process-scoped permissions on 0.7.7+ without mutating CLI config, clarified local startup and exit diagnostics, and updated Settings links and CLI update guidance to include `mcode update`.
 
 ### 简体中文
@@ -26,6 +27,7 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 ### 优化改进
 
+- 放大主输入框与快速对话底栏中的 `@` 上下文入口图标并随界面字号缩放，使其在视觉体量上与相邻的权限按钮和上下文圆环更协调。
 - 升级 MiniMax Code 适配至 `@minimax-ai/code` 0.8.2：在 CLI 声明支持时（0.7.6+）启用图片附件与单轮 token 消耗统计（套餐余额暂未由 `mcode` ACP 开放）；新增区分 Global/CN 区域的 ACP 认证与更多 `mcode` 服务商路由识别（托管服务商与 OpenAI Codex OAuth）；在 0.7.10+ 上改为单会话探测模型与推理档位并优先通过 `session/resume` 恢复会话（不支持时回退至 `session/load`）；在 0.7.7+ 上使用进程级权限模式而不再触动 CLI 全局配置；细化启动与异常退出诊断提示，并更新设置页文档链接及包含 `mcode update` 的更新引导。
 
 ## [3.2.0] - 2026-12-03
