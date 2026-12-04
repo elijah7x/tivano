@@ -449,6 +449,9 @@ CHECKS = (
            'Tivano/Core/Models/Provider.swift',
            'Tivano/Resources/Assets.xcassets/'),
           'none (read-only)'),
+    check('legacy_preference_writeback_checks', 'fast', (), 240, SWIFT,
+          ('Tivano/App/AppSettings.swift', 'Tivano/Core/Support/TaskSleepPrevention.swift',
+           'Tivano/UI/Theme/ThemeStyle.swift')),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),

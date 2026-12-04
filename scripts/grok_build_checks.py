@@ -12,8 +12,6 @@ Compiles verbatim extracts of production code with stub probes and runs fixed fi
   majors and `grok whoami` JSON / plain-text sign-in output.
 - `AppSettings.uniquePins` / `movingRetiredPreferences`: retired `cursor` pins and per-pin
   preferences fold into Grok Build without duplicate ids or overwriting Grok's own.
-- `AppSettings.enablingGrokForCursorUser`: only someone who used Cursor, and left it on, gets
-  a switched-off Grok back.
 A negative control drops the installer's trailing-comma normalization and must be caught.
 No network, Keychain, real HOME or installed CLI is touched.
 """
@@ -105,8 +103,6 @@ enum SettingsMigration {
     __UNIQUE_PINS_FN__
 
     __MOVING_PREFERENCES_FN__
-
-    __ENABLING_GROK_FN__
 }
 
 /// Files, symlinks and executable bits of one fixture; nothing reaches the real file system.
@@ -176,10 +172,6 @@ struct GrokBuildChecks {
                     let account: Any = decided.account.map { $0 as Any } ?? NSNull()
                     actual = [decided.signedIn, account] as [Any]
                 }
-            case "enable-grok":
-                actual = SettingsMigration.enablingGrokForCursorUser(
-                    spec["disabled"] as! [String], defaultProvider: spec["defaultProvider"] as? String,
-                    lastModelProviders: spec["lastModelProviders"] as! [String], pinProviders: spec["pinProviders"] as! [String])
             case "pins":
                 let pins = (spec["pins"] as! [[String]]).map { ModelPin(provider: $0[0], modelID: $0[1]) }
                 let sections = (spec["sections"] as! [[Any]]).map { ModelSection(name: $0[0] as! String, position: $0[1] as! Int) }
@@ -307,11 +299,6 @@ def whoami(name, text, expected):
     return {'name': name, 'kind': 'whoami', 'text': text, 'expected': expected}
 
 
-def enable(name, disabled, default_provider, last_model_providers, pin_providers, expected):
-    return {'name': name, 'kind': 'enable-grok', 'disabled': disabled, 'defaultProvider': default_provider,
-            'lastModelProviders': last_model_providers, 'pinProviders': pin_providers, 'expected': expected}
-
-
 def native(name, config, layout, original, resolved, expected, **extra):
     return {'name': name, 'kind': 'native', 'files': {CONFIG: config}, **layout,
             'original': original, 'resolved': resolved, 'expected': expected, **extra}
@@ -396,12 +383,6 @@ CASES = [
            [True, 'dev@example.com']),
     whoami('whoami-unexpected-flag', "error: unexpected argument '--format' found", None),
 
-    enable('enable-cursor-last-model', ['grok', 'kimi'], None, ['cursor', 'codex'], [], ['kimi']),
-    enable('enable-cursor-default', ['grok'], 'cursor', [], [], []),
-    enable('enable-cursor-pin', ['kimi', 'grok'], 'codex', [], ['codex', 'cursor'], ['kimi']),
-    enable('keep-grok-off-without-cursor-use', ['grok', 'kimi'], 'codex', ['codex', 'grok'], ['grok'], ['grok', 'kimi']),
-    enable('keep-grok-off-cursor-disabled', ['cursor', 'grok'], 'cursor', ['cursor'], ['cursor'], ['cursor', 'grok']),
-    enable('keep-list-grok-already-on', ['kimi'], 'cursor', ['cursor'], [], ['kimi']),
 
     {'name': 'pins-retired-duplicate', 'kind': 'pins',
      'pins': [['grok', 'grok-4'], ['grok', 'sonnet-4.5'], ['grok', 'grok-4'], ['codex', 'gpt-5']],
@@ -536,7 +517,6 @@ def harness_source():
         '__WHOAMI_FN__': extract_block(registry, 'static func grokWhoami(', REGISTRY),
         '__UNIQUE_PINS_FN__': extract_block(settings, 'static func uniquePins(', SETTINGS),
         '__MOVING_PREFERENCES_FN__': extract_block(settings, 'static func movingRetiredPreferences(', SETTINGS),
-        '__ENABLING_GROK_FN__': extract_block(settings, 'static func enablingGrokForCursorUser(', SETTINGS),
     }
     text = SWIFT_TEMPLATE
     for placeholder, snippet in replacements.items():

@@ -42,7 +42,7 @@ def replace_once(text, target, replacement, label):
 
 WEATHER_DOMAIN_CHECKS = """        try check(app.settings.weatherWindowEnabled && app.settings.showsWeatherNow, "weatherWindow setter restores visibility")
         try check(app.settings.weatherWindowMode == .full && app.settings.defaults.values["weatherWindow"] == nil && app.settings.defaults.values["weatherWindowMode"] as? String == "full" && app.settings.defaults.values["lastWeatherWindowMode"] as? String == "full", "weatherWindow computed setter persists weatherWindowMode and lastWeatherWindowMode without writing legacy weatherWindow")
-        for (index, legacyCase) in [(nil as Bool?, nil as Bool?, nil as String?, WeatherWindowMode.porthole), (true, nil, nil, .full), (false, nil, nil, .off), (nil, true, nil, .full), (nil, false, nil, .off), (false, nil, "porthole", .porthole)].enumerated() {
+        for (index, legacyCase) in [(nil as Bool?, nil as Bool?, nil as String?, WeatherWindowMode.porthole), (true, nil, nil, .porthole), (false, nil, nil, .porthole), (nil, true, nil, .porthole), (nil, false, nil, .porthole), (false, nil, "porthole", .porthole), (true, nil, "off", .off), (nil, nil, "full", .full), (false, true, "bogus", .porthole)].enumerated() {
             let domain = root.appendingPathComponent("weather-defaults-\\(index)").path
             let suite = UserDefaults(suiteName: domain)!
             suite.removePersistentDomain(forName: domain)
@@ -50,7 +50,7 @@ WEATHER_DOMAIN_CHECKS = """        try check(app.settings.weatherWindowEnabled &
             if let legacy = legacyCase.0 { suite.set(legacy, forKey: "weatherWindow") }
             if let skylight = legacyCase.1 { suite.set(skylight, forKey: "showsSkylight") }
             if let rawMode = legacyCase.2 { suite.set(rawMode, forKey: "weatherWindowMode") }
-            try check(Settings.resolveWeatherWindowMode(suite) == legacyCase.3, "resolveWeatherWindowMode case \\(index)")
+            try check(Settings.resolveWeatherWindowMode(suite) == legacyCase.3, "resolveWeatherWindowMode reads only weatherWindowMode, case \\(index)")
         }
         app.settings.weatherWindowMode = .porthole
         try check(app.settings.weatherWindowEnabled && !app.settings.showsWeatherNow && app.settings.showsPortholeNow, "porthole mode activates showsPortholeNow and not showsWeatherNow in Liquid Glass")
@@ -136,7 +136,7 @@ def main():
         "TURN_UPDATE_PRODUCTION": declaration(service, "struct ControlTurnUpdate {"),
         "THREAD_CACHE_PRODUCTION": next(line.strip().replace("@ObservationIgnored ", "") for line in (ROOT / service).read_text().splitlines() if "private var cachedThreadIDs:" in line),
         "SETTINGS_PRODUCTION": "\n".join(declaration(settings, marker) for marker in [
-            "    var alphaEnabled:", "    var externalControlEnabled:", "    var isExternalControlEnabled:",
+            "    var externalControlEnabled:", "    var isExternalControlEnabled:",
             "    var alphaChimeraEnabled:", "    var isChimeraEnabled:", "    var hydraEnabled:", "    func hydraPair(for",
             "    var cliInstallationTarget:", "    var themeStyle:", "    var weatherWindowMode:",
             "    var weatherWindowEnabled:", "    var showsWeatherNow:", "    var showsPortholeNow:",

@@ -346,7 +346,7 @@ struct WeatherWindowChecks {{
         expect(waitingApproval == .approval, "thread waiting on approval must surface .approval")
         expect(HeroWeather.resolve([waitingApproval]) == .awaiting(1), "waiting approval must trigger wind (.awaiting)")
 
-        // 5. WeatherWindowMode cases, legacy Bool migration, and default.
+        // 5. WeatherWindowMode cases and default; the resolver reads only weatherWindowMode (legacy Bools are written back once by AppSettings.writeBackLegacyPreferences, covered by legacy_preference_writeback_checks.py).
         expect(WeatherWindowMode.allCases == [.porthole, .full, .off], "WeatherWindowMode cases must be [.porthole, .full, .off]")
         expect(WeatherWindowMode.porthole.rawValue == "porthole", "porthole rawValue")
         expect(WeatherWindowMode.full.rawValue == "full", "full rawValue")
@@ -357,24 +357,24 @@ struct WeatherWindowChecks {{
         }}
         withIsolatedDefaults(1) {{ defaults in
             defaults.set(true, forKey: "weatherWindow")
-            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .full, "legacy weatherWindow=true must migrate to .full")
+            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .porthole, "legacy weatherWindow=true alone must not drive the resolver")
         }}
         withIsolatedDefaults(2) {{ defaults in
             defaults.set(false, forKey: "weatherWindow")
-            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .off, "legacy weatherWindow=false must migrate to .off")
+            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .porthole, "legacy weatherWindow=false alone must not drive the resolver")
         }}
         withIsolatedDefaults(3) {{ defaults in
             defaults.set(true, forKey: "showsSkylight")
-            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .full, "legacy showsSkylight=true must migrate to .full")
+            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .porthole, "legacy showsSkylight=true alone must not drive the resolver")
         }}
         withIsolatedDefaults(4) {{ defaults in
             defaults.set(false, forKey: "showsSkylight")
-            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .off, "legacy showsSkylight=false must migrate to .off")
+            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .porthole, "legacy showsSkylight=false alone must not drive the resolver")
         }}
         withIsolatedDefaults(5) {{ defaults in
             defaults.set(false, forKey: "weatherWindow")
             defaults.set(true, forKey: "showsSkylight")
-            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .off, "weatherWindow=false must outrank showsSkylight=true")
+            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .porthole, "legacy weatherWindow and showsSkylight together must not drive the resolver")
         }}
         withIsolatedDefaults(6) {{ defaults in
             defaults.set("porthole", forKey: "weatherWindowMode")
@@ -389,7 +389,7 @@ struct WeatherWindowChecks {{
         withIsolatedDefaults(8) {{ defaults in
             defaults.set("bogus", forKey: "weatherWindowMode")
             defaults.set(false, forKey: "weatherWindow")
-            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .off, "invalid weatherWindowMode must fall back to legacy Bool")
+            expect(ShowsWeatherProbe.resolveWeatherWindowMode(defaults) == .porthole, "invalid weatherWindowMode must default to .porthole even beside a legacy Bool")
         }}
         withIsolatedDefaults(9) {{ defaults in
             defaults.set("bogus", forKey: "weatherWindowMode")
