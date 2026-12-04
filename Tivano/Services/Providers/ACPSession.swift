@@ -376,7 +376,7 @@ final class ACPSession: ProviderSession {
             guard !promptActive else { throw ProviderError.failed(AppText.localized("MiniMax Code already has an active turn.")) }
         }
         if configuration.provider.acpCapabilities.rejectsFinalReport, input.isFinalReport {
-            throw ProviderError.failed(AppText.localized("Tool-free reporting is not enabled for MiniMax Code in Tivano."))
+            throw ProviderError.failed(String(format: AppText.localized("Tool-free reporting is not enabled for %@ in Tivano."), configuration.provider.agentName))
         }
         if configuration.provider == .dsh, input.isFinalReport || configuration.dshFinalReport {
             guard input.isFinalReport, configuration.dshFinalReport, dshReportGuardReady else {
@@ -1477,8 +1477,7 @@ final class ACPSession: ProviderSession {
         case .auto where configuration.provider.acpCapabilities.autoApprovesReadOnlyShell:
             if kind == .command {
                 guard let command = toolCall?["rawInput"]?["command"]?.string,
-                      !command.trimmed.isEmpty,
-                      !ShellCommandKind.mayWriteFiles(command) else { return nil }
+                      ShellReadOnlyApproval.allows(command) else { return nil }
                 return options.first { $0["kind"]?.string == "allow_once" }?["optionId"]?.string
             }
             automatic = (kind == .edit || kind == .read || kind == .search) && areToolPathsAllowed(toolCall)

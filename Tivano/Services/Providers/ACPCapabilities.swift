@@ -55,11 +55,11 @@ struct ACPCapabilities: Sendable {
     /// Image prompts go only to an agent whose `initialize` advertises `promptCapabilities.image`
     /// (Grok Build 1.0.92 and 2.x, MiniMax Code 0.8.2+, Command Code 1.74.0+); a build that does not fails the turn before it starts.
     var requiresAdvertisedImages = false
-    /// Rejects `TurnInput.isFinalReport` before sending a prompt.
+    /// Rejects `TurnInput.isFinalReport` before sending a prompt: the agent offers no way to keep a report turn tool-free.
     var rejectsFinalReport = false
     /// Explicit runtime/interaction mode table always applied via `session/set_mode` before the first prompt and on mode changes.
     var sessionModeMap: ACPSessionModeMap? = nil
-    /// Auto-approves `allow_once` for `.auto` shell-command permission requests whose command passes `!ShellCommandKind.mayWriteFiles`.
+    /// Auto-approves `allow_once` for `.auto` shell-command permission requests whose command passes `ShellReadOnlyApproval.allows`.
     var autoApprovesReadOnlyShell = false
     /// Emits per-turn `TokenSpend` from `session/prompt` result `usage` (`totalTokens`, `inputTokens`, `outputTokens`, `cachedReadTokens`).
     var reportsTurnUsage = false
@@ -119,6 +119,7 @@ extension ProviderKind {
                 prefersSessionResume: true,
                 usesExactModelIDs: true,
                 requiresAdvertisedImages: true,
+                rejectsFinalReport: true,
                 sessionModeMap: CommandCodeACP.modeMap,
                 autoApprovesReadOnlyShell: true,
                 reportsTurnUsage: true,

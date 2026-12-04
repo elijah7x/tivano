@@ -27,6 +27,7 @@ def prepare(root, kit):
         'Tivano/Core/Support/JSONValue.swift',
         'Tivano/Core/Support/StoragePaths.swift',
         'Tivano/Core/Support/Text.swift',
+        'Tivano/Core/Support/ShellReadOnlyApproval.swift',
         'Tivano/Core/Support/Coding.swift',
         'Tivano/Core/Models/Provider.swift',
         'Tivano/Core/Models/ProviderAccount.swift',
@@ -40,7 +41,6 @@ def prepare(root, kit):
     ]
     extracted = {
         'Tivano/Core/Models/Timeline.swift': ['Attachment', 'ToolCall', 'FileEdit', 'TodoStep', 'Notice', 'LimitNotice', 'TurnStatus', 'ContextUsage'],
-        'Tivano/Core/Support/Shell.swift': ['ShellCommandKind'],
         'Tivano/Services/Providers/ProviderRegistry.swift': ['ProviderStatus'],
     }
     declarations = []

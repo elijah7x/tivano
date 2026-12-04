@@ -94123,37 +94123,37 @@
         }
       }
     },
-    "Tool-free reporting is not enabled for MiniMax Code in Tivano.": {
+    "Tool-free reporting is not enabled for %@ in Tivano.": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les rapports sans outil ne sont pas activés pour MiniMax Code dans Tivano."
+            "value": "Les rapports sans outil ne sont pas activés pour %@ dans Tivano."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tivano では MiniMax Code のツールなしレポートが有効になっていません。"
+            "value": "Tivano では %@ のツールなしレポートが有効になっていません。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tivano에서 MiniMax Code의 도구 없는 보고가 활성화되어 있지 않습니다."
+            "value": "Tivano에서 %@의 도구 없는 보고가 활성화되어 있지 않습니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tivano 尚未为 MiniMax Code 启用无工具汇报。"
+            "value": "Tivano 尚未为 %@ 启用无工具汇报。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tivano 尚未為 MiniMax Code 啟用無工具回報。"
+            "value": "Tivano 尚未為 %@ 啟用無工具回報。"
           }
         }
       }

@@ -71,8 +71,10 @@ Because `cmd acp` persists `currentModeId` across CLI runs (potentially starting
 - `plan` interaction mode → `plan`
 - `supervised` → `default`
 - `autoAcceptEdits` → `auto-accept` (`default` when `deniesShell` is set)
-- `auto` → `auto-accept`, plus Tivano auto-answering `allow_once` on shell-command `session/request_permission` requests whose `command` passes `!ShellCommandKind.mayWriteFiles` (read-only shell commands and file edits pass; writing shell commands still ask)
+- `auto` → `auto-accept`, plus Tivano auto-answering `allow_once` on shell-command `session/request_permission` requests whose `command` passes `ShellReadOnlyApproval.allows`: a fail-closed allowlist of reading tools and reporting Git subcommands, with option checks (`git branch` only lists, no `--output`, no `sed` script beyond a line-range print, no paths or assignments in front of the tool, no redirection or substitution). Anything else, including `git branch -D` and `git config`, still asks
 - `fullAccess` → `bypass`
+
+Hydra final-report turns are refused before any prompt (`rejectsFinalReport`, as for MiniMax Code): `cmd acp` offers no way to keep that turn tool-free.
 
 ## Claude manual accounts
 

@@ -22,15 +22,17 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Cursor's Fast toggle now reaches Cursor as an on/off value when Cursor declares it as a boolean option, and Tivano reads its current state whether Cursor reports it as a boolean or as text, so turning Fast on or off takes effect.
 - Checking models, sign-in status, and plan limits for GitHub Copilot, OpenCode, and ACP agents no longer starts your connected MCP servers.
 - Command Code's balance and usage now share one billing request when they refresh together, instead of fetching credits twice.
+- Command Code's Auto mode now asks before commands that could change Git branches, settings, or other files, instead of running them as read-only.
 - Preview and Beta updates no longer fall back to the Stable download mirror when their GitHub download fails.
 - Sign-in hints for ZCode and DeepSeek Harness, and the help on the providers' Add key button, now point to Settings › Provider management, where the Z.ai and DeepSeek keys live on their Tivano Code endpoints since 3.2.0.
 - Applying a Chimera role proposal now reads providers written with extra spaces or by a retired name such as `zai`, keeps a role's current model when the proposed model or provider isn't available, and still clears it when you choose Follow the lead.
-- Pi, omp, and Command Code now receive MCP tool results that aren't text by type (audio as "[audio]", resources with their text when available, and resource links by title) instead of "[image]", and a tool's structured result when it returns no text.
+- Pi and omp now receive MCP tool results that aren't text by type (audio as "[audio]", resources with their text when available, and resource links by title) instead of "[image]", and a tool's structured result when it returns no text.
 - When the MCP proxy's saved port is taken, by another copy of Tivano for example, the MCP configs given to agents now follow the port the proxy actually moves to.
 
 ### Refinements
 
 - Command Code chats now stay on one running session instead of restarting Command Code for every message, so replies start sooner, approvals appear right away, and models and reasoning levels come straight from your account.
+- Command Code sub-agents in Hydra that run out of time now end with a notice, because Command Code can't be limited to a final report without tools.
 - Tivano Code now speaks the OpenAI Responses protocol, and the Meta endpoint uses it, so Muse models keep their reasoning across tool calls. You can also add your own OpenAI Responses endpoint.
 - MiniMax Code is updated for newer CLI versions: supports image attachments, per-turn token counts, faster model discovery, and safer session permissions, with a cleaner Settings card showing your signed-in region, live update checks, and automatic refresh after Terminal sign-in.
 - The `@` button in the composer and Quick Chat is slightly larger and scales with your interface text size to sit evenly beside its neighbors.
@@ -53,15 +55,17 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Cursor 将「快速」声明为布尔选项时，Tivano 现在以开关值发送，并能识别 Cursor 以布尔或文本形式报告的当前状态，开关「快速」模式可如实生效。
 - 读取 GitHub Copilot、OpenCode 与 ACP 智能体的模型、登录状态和套餐额度时，不再启动你连接的 MCP 服务器。
 - Command Code 的余额与用量同时刷新时共用一次计费请求，不再重复拉取额度。
+- Command Code 的 Auto 模式遇到可能改动 Git 分支、配置或其他文件的命令时会先询问，不再当作只读命令直接运行。
 - 预览版与测试版（Beta）更新在 GitHub 下载失败时，不再回退到只提供稳定版的下载镜像。
 - ZCode 与 DeepSeek Harness 的登录提示以及服务商「添加密钥」按钮的帮助文字现在指向「设置 › 服务商配置」；自 3.2.0 起，Z.ai 与 DeepSeek 的密钥保存在 Tivano Code 的对应端点中。
 - 应用 Chimera 角色方案时，服务商名带多余空格或使用旧名称（如 `zai`）也能正确识别；方案给出的模型或服务商不可用时保留该角色当前的模型，选择「跟随主代理」时仍会清除。
-- Pi、omp 与 Command Code 收到的非文本 MCP 工具结果现在按类型呈现（音频显示为「[audio]」、资源附带其文本、资源链接显示标题），不再一律显示为「[image]」；工具没有返回文本时改用其结构化结果。
+- Pi 与 omp 收到的非文本 MCP 工具结果现在按类型呈现（音频显示为「[audio]」、资源附带其文本、资源链接显示标题），不再一律显示为「[image]」；工具没有返回文本时改用其结构化结果。
 - MCP 代理保存的端口被占用时（例如另一份 Tivano 正在运行），交给智能体的 MCP 配置会跟随代理实际改用的端口。
 
 ### 优化改进
 
 - Command Code 对话改为持续使用同一个会话，不再每条消息都重新启动 Command Code：回复更快开始，审批请求即时弹出，模型与推理强度直接来自你的账号。
+- Hydra 中的 Command Code 子代理超时后会以提示结束，因为 Command Code 无法限定为不调用工具的最终汇报。
 - Tivano Code 支持 OpenAI Responses 协议，Meta 端点已改用该协议，Muse 模型在多轮工具调用间能延续推理；你也可以添加自定义的 OpenAI Responses 端点。
 - MiniMax Code 适配新版 CLI：支持发送图片、统计单轮 token 用量、更快探测模型且切换权限不改本机配置；设置卡片同步精简，清晰显示已登录区域与版本更新状态，终端登录切回后自动刷新。
 - 主输入框与快速对话里的 `@` 按钮略微放大并随界面字号缩放，和旁边的按钮看着更协调。

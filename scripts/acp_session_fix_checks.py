@@ -65,6 +65,7 @@ SWIFT_SOURCES: Tuple[str, ...] = (
     "Tivano/Core/Support/JSONValue.swift",
     "Tivano/Core/Support/StoragePaths.swift",
     "Tivano/Core/Support/Text.swift",
+    "Tivano/Core/Support/ShellReadOnlyApproval.swift",
     "Tivano/Core/Support/Coding.swift",
     "Tivano/Core/Models/BYOKConfig.swift",
     "Tivano/Core/Models/Provider.swift",
@@ -88,7 +89,6 @@ EXTRACTED_TYPES: Dict[str, Tuple[str, ...]] = {
         "TurnStatus",
         "ContextUsage",
     ),
-    "Tivano/Core/Support/Shell.swift": ("ShellCommandKind",),
     "Tivano/Services/Providers/ProviderRegistry.swift": ("ProviderStatus",),
 }
 

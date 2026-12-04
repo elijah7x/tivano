@@ -75,6 +75,7 @@ SWIFT_SOURCES: Tuple[str, ...] = (
     "Tivano/Core/Models/ZaiRegion.swift",
     "Tivano/Core/Models/Requests.swift",
     "Tivano/Core/Models/TokenSpend.swift",
+    "Tivano/Core/Support/ShellReadOnlyApproval.swift",
 )
 
 EXTRACTED_TYPES: Dict[str, Tuple[str, ...]] = {
@@ -88,7 +89,6 @@ EXTRACTED_TYPES: Dict[str, Tuple[str, ...]] = {
         "TurnStatus",
         "ContextUsage",
     ),
-    "Tivano/Core/Support/Shell.swift": ("ShellCommandKind",),
     "Tivano/Services/Providers/ProviderRegistry.swift": ("ProviderStatus",),
 }
 
@@ -542,7 +542,8 @@ struct Failure: Error, CustomStringConvertible {
                 try await sendCompletedTurn(session, recorder: recorder, runtimeMode: .auto, interactionMode: .build)
                 try require(recorder.approvals.isEmpty, "Read-only shell in .auto mode must not emit approval: \(recorder.approvals)")
 
-            case "permission-write":
+            case "permission-write", "permission-git-branch-delete":
+                let expectedTitle = ProcessInfo.processInfo.environment["CMD_ACP_COMMAND"] ?? "rm -rf build"
                 let (session, recorder) = makeSession(runtimeMode: .auto, interactionMode: .build)
                 recorder.onApproval = { request in
                     Task { @MainActor in
@@ -553,8 +554,36 @@ struct Failure: Error, CustomStringConvertible {
                 try await sendCompletedTurn(session, recorder: recorder, runtimeMode: .auto, interactionMode: .build)
                 try require(recorder.approvals.count == 1, "Writing shell in .auto mode must surface 1 approval, got \(recorder.approvals.count)")
                 try require(recorder.approvals[0].kind == .command, "Expected .command approval kind, got \(recorder.approvals[0].kind)")
-                try require(recorder.approvals[0].title == "rm -rf build", "Expected command title 'rm -rf build', got \(recorder.approvals[0].title)")
+                try require(recorder.approvals[0].title == expectedTitle, "Expected command title '\(expectedTitle)', got \(recorder.approvals[0].title)")
                 try require(recorder.resolvedIDs == [recorder.approvals[0].id], "Expected approval to resolve once, got \(recorder.resolvedIDs)")
+
+            case "final-report-rejected":
+                // A Hydra head's last report must stay tool-free; cmd acp cannot promise that,
+                // so the turn is refused before anything reaches the agent.
+                let (session, recorder) = makeSession(runtimeMode: .supervised, interactionMode: .build)
+                _ = try await session.start()
+                var report = TurnInput(
+                    text: "fixture",
+                    images: [],
+                    model: nil,
+                    effort: nil,
+                    fastMode: false,
+                    runtimeMode: .supervised,
+                    interactionMode: .build
+                )
+                report.isFinalReport = true
+                do {
+                    try await session.send(report)
+                    throw Failure(message: "Expected a Command Code final-report turn to be refused")
+                } catch let err as Failure {
+                    throw err
+                } catch {
+                    try require(
+                        error.localizedDescription == "Tool-free reporting is not enabled for Command Code CLI in Tivano.",
+                        "Unexpected final-report refusal: \(error.localizedDescription)"
+                    )
+                }
+                try require(recorder.turns.isEmpty, "A refused final report must not start a turn, got \(recorder.turns)")
 
             default:
                 throw Failure(message: "Unknown check case \(checkName)")
@@ -626,6 +655,14 @@ CASES: Tuple[Tuple[str, Dict[str, str]], ...] = (
             "CMD_ACP_COMMAND": "rm -rf build",
         },
     ),
+    (
+        "permission-git-branch-delete",
+        {
+            "CMD_ACP_CASE": "permission",
+            "CMD_ACP_COMMAND": "git branch -D feature",
+        },
+    ),
+    ("final-report-rejected", {"CMD_ACP_INITIAL_MODE": "bypass"}),
 )
 
 CASE_ENV_BY_NAME: Dict[str, Dict[str, str]] = {name: env for name, env in CASES}
@@ -652,6 +689,20 @@ SELF_NEGATIVE_CONTROLS: Tuple[Tuple[str, str, str, str, str], ...] = (
         "        minor: 74,",
         "        minor: 73,",
         "old-version",
+    ),
+    (
+        "git-branch-listing-only",
+        "Tivano/Core/Support/ShellReadOnlyApproval.swift",
+        "            return options.allSatisfy { listing.contains($0) }",
+        "            return true",
+        "permission-git-branch-delete",
+    ),
+    (
+        "final-report-refused",
+        "Tivano/Services/Providers/ACPSession.swift",
+        "        if configuration.provider.acpCapabilities.rejectsFinalReport, input.isFinalReport {",
+        "        if configuration.provider == .minimaxCode, input.isFinalReport {",
+        "final-report-rejected",
     ),
     (
         "auto-approves-readonly-shell-flag",
@@ -913,7 +964,12 @@ def verify_wire(case_name: str, case_dir: Path, wire: List[Dict[str, Any]]) -> O
             return f"[{case_name}] expected 1 prompt on resumed session, got {len(prompts)}"
         return None
 
-    if case_name in ("permission-readonly", "permission-write"):
+    if case_name == "final-report-rejected":
+        if len(prompts) != 0:
+            return f"[{case_name}] a refused final report must send no session/prompt, got {prompts!r}"
+        return None
+
+    if case_name in ("permission-readonly", "permission-write", "permission-git-branch-delete"):
         if len(set_modes) < 1 or set_modes[0].get("params", {}).get("modeId") != "auto-accept":
             return f"[{case_name}] expected .auto mode to set 'auto-accept', got {set_modes!r}"
         perm_file = case_dir / "permission.json"

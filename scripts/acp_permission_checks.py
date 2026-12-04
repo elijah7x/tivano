@@ -28,7 +28,7 @@ import tempfile
 ROOT = Path(os.environ.get('TIVANO_CHECK_ROOT') or Path(__file__).resolve().parents[1]).resolve()
 ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
 ACP_CAPABILITIES = ROOT / 'Tivano/Services/Providers/ACPCapabilities.swift'
-SHELL = ROOT / 'Tivano/Core/Support/Shell.swift'
+READ_ONLY_APPROVAL = ROOT / 'Tivano/Core/Support/ShellReadOnlyApproval.swift'
 EPHEMERAL = ROOT / 'Tivano/App/Control/EphemeralAgentRunner.swift'
 
 HANDLE_REQUEST_MARKER = 'private func handleRequest(_ id: RPCID, _ method: String, _ params: JSONValue)'
@@ -43,7 +43,6 @@ AUTOMATIC_OPTION_MARKER = 'private func automaticOption(for kind: ToolCall.Kind,
 CLEAN_TITLE_MARKER = 'private static func cleanTitle(_ title: String?) -> String'
 INFERRED_KIND_MARKER = 'private static func inferredToolKind(_ title: String?) -> ToolCall.Kind'
 DSH_KIND_MARKER = 'private static func dshKind(_ title: String?) -> ToolCall.Kind'
-SHELL_COMMAND_KIND_MARKER = 'enum ShellCommandKind'
 APPROVAL_OPTION_MARKER = 'private static func approvalOptionID(for request: ApprovalRequest) -> String'
 
 SWIFT_TEMPLATE = r'''import Foundation
@@ -113,8 +112,6 @@ enum CommandCodeACP {
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
-
-__SHELL_COMMAND_KIND_ENUM__
 
 enum JSONValue: Equatable, ExpressibleByStringLiteral, ExpressibleByDictionaryLiteral, ExpressibleByArrayLiteral {
     case string(String)
@@ -581,6 +578,37 @@ func expectString(_ actual: String, _ expected: String, _ label: String) {
             nil,
             "commandcode .auto redirection echo x > f asks"
         )
+        // Commands the working-tree snapshot heuristic counts as reading but that change
+        // state elsewhere or start another program: an approval must still ask.
+        for command in [
+            "git branch -D feature", "git branch new-branch", "git config --global user.name x",
+            "git tag -d v1", "git remote add other https://example.invalid/r.git", "git reflog expire --all",
+            "git -C /tmp status", "git -c core.pager=sh log", "git diff --output=patch.diff",
+            "git grep -O foo", "command rm -rf build", "cat <(rm -rf build)", "ls $(rm -rf build)",
+            "sort --output=out.txt in.txt", "sort -o out.txt in.txt", "uniq in.txt out.txt",
+            "sed -n '1w out.txt' in.txt", "sed -i '' 's/a/b/' f", "sed -n 'e rm x' f", "./ls", "PAGER=sh git log",
+            "find . -fprint out.txt", "find . -delete", "fd -x rm", "fd --exec rm", "rg --pre sh foo",
+            "tree -o out.txt", "file -C -m magic", "date 0101000026", "awk 'BEGIN { system (\"rm x\") }'",
+            "env rm -rf build", "xargs rm", "ls; rm -rf build",
+        ] {
+            expectOptional(
+                commandCodeAuto.evaluate(for: .command, toolCall: ["rawInput": ["command": .string(command)]], options: bothAllowOptions),
+                nil,
+                "commandcode .auto must ask before \(command)"
+            )
+        }
+        // Everyday reads still pass without asking.
+        for command in [
+            "git log --oneline -5", "git --no-pager diff --stat", "git show HEAD:README.md", "git branch",
+            "git branch --show-current", "git remote -v", "sed -n '10,40p' file.swift", "sed -n '$p' f",
+            "rg foo Tivano", "cat a.txt | head -5", "find . -name '*.swift'", "date +%s", "ls -la && pwd",
+        ] {
+            expectOptional(
+                commandCodeAuto.evaluate(for: .command, toolCall: ["rawInput": ["command": .string(command)]], options: bothAllowOptions),
+                "allow-once",
+                "commandcode .auto read-only \(command) auto-selects allow_once"
+            )
+        }
 
         // (3) Empty or missing command asks.
         let emptyCommandCall: JSONValue = ["rawInput": ["command": ""]]
@@ -725,7 +753,9 @@ def require(snippet, tokens, label, path):
 def check_sources():
     acp = source(ACP)
     _ = source(ACP_CAPABILITIES)
-    shell = source(SHELL)
+    approval = source(READ_ONLY_APPROVAL)
+    if 'enum ShellReadOnlyApproval' not in approval or 'static func allows(_ text: String) -> Bool' not in approval:
+        fail(f'{READ_ONLY_APPROVAL.relative_to(ROOT)} must declare ShellReadOnlyApproval.allows(_:)')
     ephemeral = source(EPHEMERAL)
 
     handle_request_fn = extract_block(acp, HANDLE_REQUEST_MARKER, ACP)
@@ -775,7 +805,7 @@ def check_sources():
             'case .fullAccess:',
             'case .autoAcceptEdits:',
             'case .auto where configuration.provider.acpCapabilities.autoApprovesReadOnlyShell:',
-            '!ShellCommandKind.mayWriteFiles(command)',
+            'ShellReadOnlyApproval.allows(command)',
             '(kind == .edit || kind == .read || kind == .search) && areToolPathsAllowed(toolCall)',
             '$0["kind"]?.string == "allow_once"',
             '$0["kind"]?.string == "allow_always"',
@@ -799,8 +829,6 @@ def check_sources():
         'inferredToolKind(_:)',
         ACP,
     )
-
-    shell_command_kind_enum = extract_block(shell, SHELL_COMMAND_KIND_MARKER, SHELL)
 
     approval_option_fn = extract_block(ephemeral, APPROVAL_OPTION_MARKER, EPHEMERAL)
     require(
@@ -829,7 +857,6 @@ def check_sources():
         '__CLEAN_TITLE_FN__': clean_title_fn,
         '__INFERRED_KIND_FN__': inferred_kind_fn,
         '__DSH_KIND_FN__': dsh_kind_fn,
-        '__SHELL_COMMAND_KIND_ENUM__': shell_command_kind_enum,
         '__APPROVAL_OPTION_ID_FN__': approval_option_fn,
     }
 
@@ -869,6 +896,7 @@ def check_behaviour(replacements):
                 '-module-cache-path',
                 str(cache_dir),
                 str(ACP_CAPABILITIES),
+                str(READ_ONLY_APPROVAL),
                 str(swift),
                 '-o',
                 str(binary),

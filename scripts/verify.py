@@ -39,7 +39,7 @@ ACP_SOURCES = (
            'DshMarketplace.swift DshMarketplaceBootstrap.swift ACPQuestionForm.swift '
            'ProviderSession.swift SessionSupport.swift ProviderRegistry.swift'),
     *paths(SUPPORT, 'JSONRPC.swift StdioProcess.swift StdioFramer.swift JSONValue.swift '
-           'StoragePaths.swift Text.swift Coding.swift'),
+           'StoragePaths.swift Text.swift Coding.swift ShellReadOnlyApproval.swift'),
     *paths(MODELS, 'Provider.swift BYOKConfig.swift ModelFamilies.swift DshAgentMode.swift ZaiRegion.swift '
            'Requests.swift TokenSpend.swift Timeline.swift ProviderAccount.swift Voice.swift'),
 )
@@ -156,7 +156,7 @@ CHECKS = (
            'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('acp_permission_checks', 'fast', (), 60, SWIFT,
           (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift'),
-           'Tivano/Core/Support/Shell.swift',
+           'Tivano/Core/Support/ShellReadOnlyApproval.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift'), 'none (read-only)'),
     check('ephemeral_agent_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/LocalControl.swift',
@@ -379,7 +379,7 @@ CHECKS = (
     check('acp_session_fix_checks', 'fast', (), 180, SWIFT,
           ('scripts/fixtures/acp_config_peer.py', 'Tivano/Core/Models/BYOKConfig.swift', *ACP_SOURCES)),
     check('commandcode_acp_checks', 'fast', (), 180, SWIFT,
-          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Support/Shell.swift', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
+          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
     check('provider_probe_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Core/Support/JSONValue.swift',
            *paths(PROVIDERS, 'CopilotSession.swift ProviderRegistry.swift ZCodeSession.swift ACPSession.swift'),
