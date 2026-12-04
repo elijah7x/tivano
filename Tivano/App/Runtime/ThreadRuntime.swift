@@ -688,44 +688,26 @@ final class ThreadRuntime {
         var budgetGeneration: Int? = nil
     }
     var diffSelection: UUID?
-    /// The view the changes popover should open on: a tool row's label, a turn's Review
-    /// button, or nil for the changes tab. Held weakly so a row that leaves the screen
-    /// never keeps a view alive.
-    @ObservationIgnored var diffAnchor: WeakView?
-    /// The side of `diffAnchor` the popover hangs from. Anchors are plain, unflipped
-    /// views, so `.minY` is below (a tool row, as its chevron promises) and `.maxY` is
-    /// above (a Review button, at the foot of its turn).
-    @ObservationIgnored var diffAnchorEdge: NSRectEdge = .maxY
-    /// The toolbar's +/− capsule, where the whole-thread openers (the capsule, ⌘D, the
-    /// palette) hang the popover when it is on screen; otherwise it opens above the composer.
-    @ObservationIgnored var changesCapsuleAnchor: WeakView?
-    /// Bumped by `showDiff(on:edge:turn:focusEdits:)`, so the popover moves to the new
-    /// anchor even when it is already open somewhere else.
-    private(set) var diffOpenRequest = 0
-    /// The edits a tapped tool row asked to see, patches included. The popover leaves
+    /// The edits a tapped tool row asked to see, patches included. The inspector leaves
     /// their cards expanded and scrolls to the first of them, and falls back to a patch
-    /// when the turn's diff has nothing for it; empty for the tab and the Review button,
+    /// when the turn's diff has nothing for it; empty for the chest tab and Review button,
     /// which open the whole selection.
     private(set) var diffFocusEdits: [FileEdit] = []
-    /// Bumped whenever `diffFocusEdits` changes, so the popover reloads its file list
+    /// Bumped whenever `diffFocusEdits` changes, so the inspector reloads its file list
     /// even when a second row names the same file with a different patch.
     private(set) var diffFocusRevision = 0
 
-    /// Opens the changes popover on `anchor` (a tool row or a Review button), hanging
-    /// from its `edge`, showing `turn`'s changes, or the whole thread's for nil.
-    /// `focusEdits` are the tapped row's own edits, so the file it reports is what the
-    /// popover opens on even when the turn's diff cannot show it yet.
-    func showDiff(on anchor: NSView, edge: NSRectEdge = .maxY, turn: UUID?, focusEdits: [FileEdit] = []) {
-        diffAnchor = WeakView(anchor)
-        diffAnchorEdge = edge
+    /// Opens the changes inspector showing `turn`'s changes, or the whole thread's for nil.
+    /// `focusEdits` are the tapped row's own edits, so the file it reports opens expanded
+    /// even when the turn's diff cannot show it yet.
+    func showDiff(turn: UUID?, focusEdits: [FileEdit] = []) {
         if diffSelection != turn { diffSelection = turn }
         setDiffFocus(focusEdits)
         if !isDiffVisible { isDiffVisible = true }
-        diffOpenRequest += 1
     }
 
-    /// Drops the edits a tapped tool row focused, so the openers that show a whole
-    /// selection (the changes tab, ⌘D) never open on some earlier row's file.
+    /// Drops the edits a tapped tool row focused, so openers that show a whole
+    /// selection never open on some earlier row's file.
     func clearDiffFocus() {
         setDiffFocus([])
     }
@@ -737,19 +719,11 @@ final class ThreadRuntime {
         diffFocusRevision += 1
     }
 
-    /// The changes tab, the toolbar button, ⌘D and the palette: they show the whole
-    /// selection, so any file a tapped tool row focused is dropped first and the
-    /// popover opens at the top of the list rather than on some earlier row's file.
+    /// Toggles the changes inspector for the whole thread, clearing any row focus first.
     func toggleDiff() {
         clearDiffFocus()
-        if !isDiffVisible {
-            if diffSelection != nil { diffSelection = nil }
-            if let capsule = changesCapsuleAnchor?.value, capsule.window != nil {
-                diffAnchor = WeakView(capsule)
-                diffAnchorEdge = .minY
-            } else {
-                diffAnchor = nil
-            }
+        if !isDiffVisible, diffSelection != nil {
+            diffSelection = nil
         }
         isDiffVisible.toggle()
     }

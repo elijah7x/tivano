@@ -1875,14 +1875,11 @@ struct ToolRow: View {
             else { fallbackExpanded = newValue }
         }
     }
-    /// The row's label (icon through chevron), so the changes popover hangs from the
-    /// text that was tapped, and the panel that shows an image the agent looked at.
-    /// Both are made on first use: a thread holds hundreds of tool rows, and building a
-    /// popover and an anchor view for each of them is work the scroll pays for a panel
-    /// almost none of them ever opens.
+    /// The panel and anchor view that show an image the agent looked at, made on first
+    /// use so scrolling past hundreds of tool rows never mounts a popover or anchor view.
     @State private var preview = AttachmentPreviewSlot()
-    /// Whether the pointer has been on the row's label, which is when its anchor view is
-    /// mounted. A click always follows a hover, and hovering is off while the timeline
+    /// Whether the pointer has been on an image row's label, which is when its anchor view
+    /// is mounted. A click always follows a hover, and hovering is off while the timeline
     /// scrolls, so a row scrolling past never mounts one. Once mounted it stays: a popover
     /// is positioned against this view, and taking it away under an open one closes it.
     @State private var needsAnchor = false
@@ -1925,8 +1922,7 @@ struct ToolRow: View {
                         if opensHead {
                             presented.wrappedValue.toggle()
                         } else if opensDiff {
-                            guard let view = slot?.anchor.value else { return }
-                            rt?.showDiff(on: view, edge: .minY, turn: turn, focusEdits: diffEdits)
+                            rt?.showDiff(turn: turn, focusEdits: diffEdits)
                         } else if opensImage, let imagePath {
                             slot?.panel.toggle(PreviewImages.attachment(for: imagePath), over: slot?.anchor.value, edge: .minY)
                         } else {
@@ -1938,13 +1934,13 @@ struct ToolRow: View {
                             }
                         }
                     } label: {
-                        line(call: call, imagePath: imagePath, opensPopover: opensPopover, opensHead: opensHead, showsOutput: showsOutput)
+                        line(call: call, imagePath: imagePath, opensPopover: opensPopover, opensImage: opensImage, opensHead: opensHead, showsOutput: showsOutput)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .help(Text(verbatim: helpText(opensDiff: opensDiff, opensImage: opensImage, opensHead: opensHead, showsOutput: showsOutput)))
                 } else {
-                    line(call: call, imagePath: imagePath, opensPopover: opensPopover, opensHead: opensHead, showsOutput: showsOutput)
+                    line(call: call, imagePath: imagePath, opensPopover: opensPopover, opensImage: opensImage, opensHead: opensHead, showsOutput: showsOutput)
                 }
                 if isExpanded, showsOutput, !opensImage {
                     ToolDetailView(call: call, disclosureID: disclosureID, workingDirectory: workingDirectory)
@@ -2000,7 +1996,7 @@ struct ToolRow: View {
     /// The row itself: icon, text, stats and chevron, laid out the same whether or not
     /// the line can be tapped.
     @ViewBuilder
-    private func line(call: ToolCall, imagePath: String?, opensPopover: Bool, opensHead: Bool, showsOutput: Bool) -> some View {
+    private func line(call: ToolCall, imagePath: String?, opensPopover: Bool, opensImage: Bool, opensHead: Bool, showsOutput: Bool) -> some View {
         // The slot alone: the hover responder and the anchor view must not keep this
         // row's entry (and its text) alive after it scrolls away.
         let previewSlot = preview
@@ -2062,10 +2058,10 @@ struct ToolRow: View {
                 }
             }
             .onHover { [needed = $needsAnchor] hovering in
-                if hovering, !needed.wrappedValue { needed.wrappedValue = true }
+                if opensImage, hovering, !needed.wrappedValue { needed.wrappedValue = true }
             }
             .background {
-                if opensPopover, needsAnchor {
+                if opensImage, needsAnchor {
                     AttachmentAnchorCapture { [weak previewSlot] in previewSlot?.setAnchor($0) }
                 }
             }
@@ -3146,9 +3142,7 @@ struct TurnFinishedBlock: View {
                     changes: changes,
                     canUndo: canUndo,
                     onRevert: { Task { _ = try? await runtime.revert(to: turnID, restoreFiles: true) } },
-                    // On the button itself, so the changes open where the reader
-                    // clicked, whatever is above the chat box.
-                    onReview: { [weak reviewRuntime] button in reviewRuntime?.showDiff(on: button, turn: turnID) }
+                    onReview: { [weak reviewRuntime] in reviewRuntime?.showDiff(turn: turnID) }
                 )
             }
             }
@@ -3659,7 +3653,7 @@ struct HydraReviewTurnCard: View {
                                     changes: changes,
                                     canUndo: canUndo,
                                     onRevert: { Task { _ = try? await runtime.revert(to: turnID, restoreFiles: true) } },
-                                    onReview: { [weak reviewRuntime] button in reviewRuntime?.showDiff(on: button, turn: turnID) }
+                                    onReview: { [weak reviewRuntime] in reviewRuntime?.showDiff(turn: turnID) }
                                 )
                             }
                         }
@@ -3714,20 +3708,12 @@ private struct TurnFileCard: View {
     let canUndo: Bool
     /// Runs the revert; the card confirms first.
     let onRevert: () -> Void
-    /// Receives the Review button's own view, for the popover to open on.
-    let onReview: (NSView) -> Void
-    /// The Review button's own view, captured once the pointer has been on it: a folded
-    /// turn is a block of the lazy stack, and the anchor is only ever for a click, which
-    /// has to hover the button first.
-    @State private var reviewAnchor = WeakView()
-    @State private var needsReviewAnchor = false
+    /// Opens this turn's changes in the inspector.
+    let onReview: () -> Void
     @State private var isShowingFiles = false
     @State private var isConfirmingRevert = false
 
     var body: some View {
-        // The anchor box alone: the hover responder and the anchor view must not keep
-        // this card alive after it scrolls away.
-        let reviewBox = reviewAnchor
         let files = changes.files
         let title = files.count == 1 ? Chrome.localized("Edited 1 file") : String(format: Chrome.localized("Edited %d files"), files.count)
         HStack(spacing: 8) {
@@ -3791,22 +3777,11 @@ private struct TurnFileCard: View {
                     .presentedChrome()
                 }
             }
-            Button { [weak reviewBox] in
-                guard let view = reviewBox?.value else { return }
-                onReview(view)
-            } label: {
+            Button(action: onReview) {
                 MutedRoundGlyph(symbol: "plusminus")
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .onHover { [needed = $needsReviewAnchor] hovering in
-                if hovering, !needed.wrappedValue { needed.wrappedValue = true }
-            }
-            .background {
-                if needsReviewAnchor {
-                    AttachmentAnchorCapture { [weak reviewBox] in reviewBox?.value = $0 }
-                }
-            }
             .help("Show this turn's changes")
         }
         .padding(.leading, TimelineMetrics.pillLeading)

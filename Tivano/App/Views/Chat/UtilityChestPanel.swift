@@ -392,7 +392,7 @@ struct UtilityChestPanel: View {
 
     private func changesTab(panelWidth: CGFloat) -> some View {
         VStack(spacing: 8) {
-            DiffInspector(runtime: runtime, embeddedInChest: true)
+            DiffInspector(runtime: runtime)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if let directory, git.directory == directory, git.isRepository {

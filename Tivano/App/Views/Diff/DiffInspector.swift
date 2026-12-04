@@ -1,9 +1,7 @@
-import AppKit
 import SwiftUI
 
 struct DiffInspector: View {
     let runtime: ThreadRuntime
-    var embeddedInChest: Bool = false
 
     @State private var files: [DiffFile] = []
     @State private var summary = FileChangeSummary(files: [])
@@ -12,13 +10,12 @@ struct DiffInspector: View {
     @State private var changedTurns: [TurnRecord] = []
     /// The file to bring into view, set when a tapped tool row focused its edits.
     @State private var scrollTarget: String?
-    /// Bumped with every focus load: state can survive a re-opened popover, so the
+    /// Bumped with every focus load: state can survive across opens, so the
     /// scroll is driven by a counter that always changes, never by the target alone.
     @State private var scrollRequest = 0
 
-    init(runtime: ThreadRuntime, embeddedInChest: Bool = false) {
+    init(runtime: ThreadRuntime) {
         self.runtime = runtime
-        self.embeddedInChest = embeddedInChest
     }
 
     private var loadKey: String {
@@ -31,16 +28,16 @@ struct DiffInspector: View {
             ChromeGlassEffectContainer(spacing: 2) {
                 topControls
             }
-            .padding(.horizontal, embeddedInChest ? 12 : Chrome.chromeHorizontalPadding)
-            .padding(.top, embeddedInChest ? 8 : Chrome.chromeTopPadding)
-            .padding(.bottom, embeddedInChest ? 6 : 10)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
 
             if files.isEmpty {
                 Group {
                     if isLoading {
-                        // Named, so the panel says what the wait is for instead of
-                        // spinning at the reader in an otherwise empty 640 by 540 pane.
                         ProgressView("Reading the diff…")
+                            .font(.ui(.callout))
+                            .foregroundStyle(Chrome.secondaryText)
                     } else {
                         ContentUnavailableView(
                             "No changes yet",
@@ -75,9 +72,9 @@ struct DiffInspector: View {
             }
         }
         .task(id: loadKey) {
-            // Let the popover appear first. Kicking off git + parse + a big view build
+            // Let the panel appear first. Kicking off git + parse + a big view build
             // in the same transaction is what made opening feel laggy: the empty
-            // popover appears cheaply, content fills in right after.
+            // pane appears cheaply, content fills in right after.
             // A diff the runtime already parsed skips the wait and fills in at once.
             if !runtime.hasCachedDiff(selection: runtime.diffSelection) {
                 try? await Task.sleep(for: .milliseconds(180))
@@ -121,12 +118,6 @@ struct DiffInspector: View {
                 ChromeMenuButton(symbol: "ellipsis", help: "More") {
                     PopoverItem("Expand all", symbol: "arrow.down.right.and.arrow.up.left") { collapsed.removeAll() }
                     PopoverItem("Collapse all", symbol: "arrow.up.left.and.arrow.down.right") { collapsed = Set(files.map(\.id)) }
-                }
-                if !embeddedInChest {
-                    ChromeDivider()
-                    ChromeIconButton(symbol: "xmark", help: Chrome.localized("Hide changes") + ShortcutStore.hint(for: .toggleChanges)) {
-                        runtime.isDiffVisible = false
-                    }
                 }
             }
         }
@@ -201,6 +192,7 @@ private struct DiffFileCard: View, Equatable {
     let isCollapsed: Bool
     let selectionKey: String
     let toggle: () -> Void
+    @Environment(\.solidSurfaces) private var solid
 
     // Skip re-renders when another card's collapse state changes: the closure
     // and hunk arrays defeat SwiftUI's default diffing, so compare cheap fields.
@@ -221,13 +213,15 @@ private struct DiffFileCard: View, Equatable {
             Button(action: toggle) {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right")
-                        .font(.ui(.caption2).weight(.semibold))
+                        .font(.ui(.caption2, weight: .semibold))
                         .foregroundStyle(Chrome.secondaryText)
                         .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                     Image(systemName: symbol)
+                        .font(.ui(.callout))
                         .foregroundStyle(color)
                     Text("\(Text(file.directory).foregroundStyle(Chrome.secondaryText))\(file.name)")
                         .font(.ui(.callout))
+                        .foregroundStyle(Chrome.primaryText)
                         .lineLimit(1)
                         .truncationMode(.head)
                     Spacer(minLength: 8)
@@ -256,7 +250,7 @@ private struct DiffFileCard: View, Equatable {
                 }
             }
         }
-        .background(.quaternary.opacity(0.3), in: .rect(cornerRadius: 12, style: .continuous))
+        .background(solid?.card ?? Chrome.overlay(0.03), in: .rect(cornerRadius: 12, style: .continuous))
         .clipShape(.rect(cornerRadius: 12, style: .continuous))
     }
 
@@ -271,10 +265,10 @@ private struct DiffFileCard: View, Equatable {
 
     private var color: Color {
         switch file.change {
-        case .added: .green
-        case .deleted: .red
-        case .renamed: .blue
-        case .modified: .orange
+        case .added: Chrome.diffAddition
+        case .deleted: Chrome.diffDeletion
+        case .renamed: Chrome.secondaryText
+        case .modified: Chrome.warning
         }
     }
 }
@@ -452,7 +446,7 @@ struct DiffLinesView: View, Equatable {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.06))
+                    .background(Chrome.accent.opacity(0.06))
             case .tinted(let lines, let offset, let count):
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
@@ -486,7 +480,7 @@ struct DiffLinesView: View, Equatable {
                     .foregroundStyle(Chrome.secondaryText)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.quaternary.opacity(0.5), in: Capsule(style: .continuous))
+                    .background(Chrome.overlay(0.06), in: Capsule(style: .continuous))
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -581,7 +575,7 @@ private struct DiffLineRow: View {
                 .frame(width: Self.markerColumnWidth, alignment: .center)
                 .foregroundStyle(markerColor)
             Text(line.text.isEmpty ? " " : line.text)
-                .foregroundStyle(line.kind == .note ? .secondary : .primary)
+                .foregroundStyle(line.kind == .note ? Chrome.secondaryText : Chrome.primaryText)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -621,235 +615,17 @@ private struct DiffLineRow: View {
 
     private var markerColor: Color {
         switch line.kind {
-        case .addition: .green
-        case .deletion: .red
-        default: .secondary
+        case .addition: Chrome.diffAddition
+        case .deletion: Chrome.diffDeletion
+        default: Chrome.secondaryText
         }
     }
 
     private var background: Color {
         switch line.kind {
-        case .addition: .green.opacity(0.12)
-        case .deletion: .red.opacity(0.12)
+        case .addition: Chrome.diffAdditionFill
+        case .deletion: Chrome.diffDeletionFill
         default: .clear
         }
-    }
-}
-
-/// The thread's diff as a tall, wide popover anchored to the changes tab,
-/// instead of a side panel. Semitransient with a pass-through monitor: taps
-/// outside close it but still reach their target, so picking another turn's
-/// Review opens its diff in a single tap. Closes on Escape, the X button,
-/// ⌘D, tapping the tab, or the thread going away.
-@MainActor
-final class DiffPopoverCoordinator: NSObject, NSPopoverDelegate {
-    static let width: CGFloat = 640
-    static let height: CGFloat = 540
-
-    private let popover = NSPopover()
-    private var anchor: WeakView?
-    private var runtime: ThreadRuntime?
-    private var desiredVisible = false
-    private var monitors: [Any] = []
-    /// Only an actual show owns a new generation; close notifications retain its identity.
-    private var session = 0
-    private var shownSession: Int?
-    private struct ClosingPresentation {
-        let session: Int
-        let runtime: ThreadRuntime?
-    }
-    private var closingPresentations: [ClosingPresentation] = []
-    private struct ReopenRequest {
-        let session: Int
-        let runtime: ThreadRuntime
-        let request: Int
-    }
-    private var pendingReopen: ReopenRequest?
-
-    override init() {
-        super.init()
-        popover.behavior = .semitransient
-        popover.animates = true
-        popover.delegate = self
-    }
-
-    /// The changes tab's own view, captured from the tab's background.
-    func setAnchor(_ view: NSView) {
-        anchor = WeakView(view)
-        if desiredVisible { show() }
-    }
-
-    /// Drives the popover from `runtime.isDiffVisible`. Call on change and on appear.
-    /// Three cases: the composer moved to another thread (close what was open and
-    /// never open on arrival), first appearance (adopt the runtime without opening
-    /// unless asked), or the same thread (follow the flag as before).
-    func sync(isVisible: Bool, runtime: ThreadRuntime) {
-        if let current = self.runtime, current !== runtime {
-            close()
-            if current.isDiffVisible { current.isDiffVisible = false }
-            self.runtime = runtime
-            seenOpenRequest = runtime.diffOpenRequest
-            if runtime.isDiffVisible, !CaptureRun.isEnabled { runtime.isDiffVisible = false }
-            return
-        }
-        if self.runtime == nil {
-            self.runtime = runtime
-            seenOpenRequest = runtime.diffOpenRequest
-            if isVisible, !CaptureRun.isEnabled {
-                runtime.isDiffVisible = false
-                return
-            }
-        }
-        self.runtime = runtime
-        desiredVisible = isVisible
-        if isVisible { show() } else { close() }
-    }
-
-    func close() {
-        stopMonitors()
-        desiredVisible = false
-        pendingReopen = nil
-        if closingPresentations.isEmpty, popover.isShown { popover.performClose(nil) }
-    }
-
-    /// The composer area itself, for when the changes tab is not on screen (the
-    /// follow-up queue takes its slot) and the opener brought no view of its own.
-    func setFallbackAnchor(_ view: NSView) {
-        fallback = WeakView(view)
-        if desiredVisible { show() }
-    }
-
-    private var fallback: WeakView?
-    /// The view the open popover is anchored to.
-    private weak var shownOn: NSView?
-    /// The runtime the open popover was shown for, the only one a close may flag.
-    private weak var shownRuntime: ThreadRuntime?
-    /// The thread's `diffOpenRequest` as last seen, so a counter that merely differs between two threads never opens the popover.
-    private var seenOpenRequest = 0
-
-    /// A tool row or a Review button bumped the request on the thread the
-    /// coordinator already serves; a bump seen only because the composer moved
-    /// to another thread is not an opener.
-    func reopen(runtime: ThreadRuntime) {
-        guard runtime === self.runtime else { sync(isVisible: runtime.isDiffVisible, runtime: runtime); return }
-        guard runtime.diffOpenRequest != seenOpenRequest else { return }
-        seenOpenRequest = runtime.diffOpenRequest
-        desiredVisible = true
-        if let shownSession {
-            // isShown can remain true through the close animation, including on the same anchor.
-            if !closingPresentations.isEmpty {
-                pendingReopen = ReopenRequest(session: shownSession, runtime: runtime, request: seenOpenRequest)
-                return
-            }
-            if shownOn === resolvedAnchor()?.view { return }
-            pendingReopen = ReopenRequest(session: shownSession, runtime: runtime, request: seenOpenRequest)
-            stopMonitors()
-            popover.close()
-            return
-        }
-        show()
-    }
-
-    /// A tool row or a Review button opens the popover on itself, on the side it asked
-    /// for (below a row, above a button); the tab and ⌘D open it above the tab, or
-    /// above the composer while the queue has the tab's slot.
-    private func resolvedAnchor() -> (view: NSView, edge: NSRectEdge)? {
-        if let runtime, let view = runtime.diffAnchor?.value, view.window != nil {
-            return (view, runtime.diffAnchorEdge)
-        }
-        guard let view = [anchor?.value, fallback?.value].compactMap({ $0 }).first(where: { $0.window != nil }) else {
-            return nil
-        }
-        return (view, .maxY)
-    }
-
-    private func show() {
-        guard desiredVisible, let runtime else { return }
-        if let shownSession, !closingPresentations.isEmpty {
-            pendingReopen = ReopenRequest(session: shownSession, runtime: runtime, request: runtime.diffOpenRequest)
-            return
-        }
-        guard shownSession == nil, !popover.isShown, let target = resolvedAnchor() else { return }
-        session += 1
-        stopMonitors()
-        popover.setFixedContent(DiffInspector(runtime: runtime), size: NSSize(width: Self.width, height: Self.height))
-        shownSession = session
-        shownOn = target.view
-        shownRuntime = runtime
-        startMonitors()
-        popover.show(relativeTo: target.view.bounds, of: target.view, preferredEdge: target.edge)
-    }
-
-    // MARK: - Dismissal
-
-    // AppKit declares these delegate callbacks NS_SWIFT_UI_ACTOR. Capture the
-    // closing generation synchronously, before a Review tap can show another one.
-    func popoverWillClose(_ notification: Notification) {
-        guard let shownSession else { return }
-        closingPresentations.append(ClosingPresentation(
-            session: shownSession,
-            runtime: shownRuntime
-        ))
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        guard !closingPresentations.isEmpty else { return }
-        let closing = closingPresentations.removeFirst()
-        guard shownSession == closing.session else { return }
-        let queued = pendingReopen.flatMap { request -> ReopenRequest? in
-            guard request.session == closing.session, request.runtime === runtime,
-                  request.request == request.runtime.diffOpenRequest, desiredVisible,
-                  request.runtime.isDiffVisible else { return nil }
-            return request
-        }
-        pendingReopen = nil
-        stopMonitors()
-        // DidClose is sent after the offscreen animation finishes, so only now may a
-        // queued request show again. Source: developer.apple.com/documentation/appkit/nspopover/didclosenotification
-        popover.contentViewController = nil
-        shownRuntime = nil
-        shownOn = nil
-        shownSession = nil
-        if queued != nil {
-            show()
-        } else {
-            desiredVisible = false
-            if let closedRuntime = closing.runtime, closedRuntime.isDiffVisible {
-                closedRuntime.isDiffVisible = false
-            }
-        }
-    }
-
-    /// Clicks inside the panel pass through; any other click dismisses first
-    /// but still reaches its target (e.g. another turn's Review button).
-    private func handleMouseDown(_ event: NSEvent) -> NSEvent? {
-        if event.window === popover.contentViewController?.view.window { return event }
-        close()
-        return event
-    }
-
-    private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
-        guard event.keyCode == 53 else { return event } // Escape
-        close()
-        return nil
-    }
-
-    private func startMonitors() {
-        guard monitors.isEmpty else { return }
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
-            self?.handleMouseDown(event) ?? event
-        }) {
-            monitors.append(monitor)
-        }
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-            self?.handleKeyDown(event) ?? event
-        }) {
-            monitors.append(monitor)
-        }
-    }
-
-    private func stopMonitors() {
-        for monitor in monitors { NSEvent.removeMonitor(monitor) }
-        monitors.removeAll()
     }
 }

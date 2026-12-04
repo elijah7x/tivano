@@ -42,6 +42,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - The prompt editor popover now follows the theme's surfaces like other popovers.
 - Chimera leads now get a one-line delegation reminder with each message instead of an extra copy of the full policy, saving context on every turn.
 - Hydra's background merge check, which runs every 5 minutes, no longer reloads recent chats from disk that it already found clean and that haven't changed since.
+- The toolbox's Changes · Git tab now shows added and deleted lines and files in your theme's colors instead of fixed system green and red.
 
 ### 简体中文
 
@@ -75,6 +76,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 提示词编辑弹窗现在与其他弹窗一样跟随主题的界面表面。
 - Chimera 主代理每条消息只附带一行委派提醒，不再额外重复一份完整规则，节省每轮上下文。
 - Hydra 每 5 分钟一次的后台合并检查，不再从磁盘重新加载已确认无可合并内容且此后没有变化的近期对话。
+- 百宝箱「变更 · Git」中新增与删除的行和文件改用当前主题的配色，不再固定使用系统绿和系统红。
 
 ## [3.2.0] - 2026-12-03
 
