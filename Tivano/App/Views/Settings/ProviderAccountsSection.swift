@@ -11,7 +11,9 @@ struct ProviderAccountsSection: View {
     @State private var candidates: [CodexImportCandidate] = []
 
     var body: some View {
-        let accounts = model.providers.accounts
+        let registry = model.providers
+        let providerStatus = registry.status(provider)
+        let accounts = registry.accounts
         let providerAccounts = accounts.accounts(for: provider)
         let hasExpandableContent = provider == .claude || providerAccounts.count > 1
         let onlyAccount = (provider != .claude && providerAccounts.count == 1) ? providerAccounts.first : nil
@@ -19,6 +21,7 @@ struct ProviderAccountsSection: View {
             AccountSupport.status(
                 for: account,
                 accounts: accounts,
+                providerStatus: providerStatus,
                 isActive: accounts.activeAccount(for: provider)?.id == account.id,
                 isSigningIn: isSingleAccountSigningIn,
                 error: nil
@@ -28,7 +31,7 @@ struct ProviderAccountsSection: View {
         VStack(spacing: 0) {
             ChromeRow(
                 title: provider == .claude ? "Account selection" : "Accounts",
-                detail: headerDetail(accounts: accounts, providerAccounts: providerAccounts),
+                detail: headerDetail(accounts: accounts, providerAccounts: providerAccounts, providerStatus: providerStatus),
                 localizesDetail: false
             ) {
                 HStack(spacing: 8) {
@@ -119,14 +122,22 @@ struct ProviderAccountsSection: View {
         }
     }
 
-    private func headerDetail(accounts: ProviderAccounts, providerAccounts: [ProviderAccount]) -> String? {
+    private func headerDetail(accounts: ProviderAccounts, providerAccounts: [ProviderAccount], providerStatus: ProviderStatus) -> String? {
         var summaryParts: [String] = []
-        if let active = accounts.activeAccount(for: provider) {
+        let active = accounts.activeAccount(for: provider)
+        if let active {
             summaryParts.append(accounts.title(of: active))
             let windows = AccountSupport.windows(for: active, state: accounts.states[active.id])
             summaryParts.append(contentsOf: windows.map(AccountSupport.windowSummary))
         }
-        let needsSignInCount = providerAccounts.filter { AccountSupport.needsSignIn($0, state: accounts.states[$0.id]) }.count
+        let needsSignInCount = providerAccounts.filter {
+            AccountSupport.needsSignIn(
+                $0,
+                state: accounts.states[$0.id],
+                providerStatus: providerStatus,
+                isActive: active?.id == $0.id
+            )
+        }.count
         if needsSignInCount == 1 {
             summaryParts.append(Chrome.localized("1 account needs sign-in"))
         } else if needsSignInCount > 1 {
@@ -156,6 +167,7 @@ private struct ProviderAccountSettingsRow: View {
         let status = AccountSupport.status(
             for: account,
             accounts: accounts,
+            providerStatus: model.providers.status(account.provider),
             isActive: isActive,
             isSigningIn: isSigningIn,
             error: error
@@ -384,11 +396,31 @@ private enum AccountSupport {
             || PlanLimitsReader.failure(problem).problemKind == .authentication
     }
 
-    static func needsSignIn(_ account: ProviderAccount, state: ProviderAccounts.State?) -> Bool {
+    private static func effectiveAuth(
+        for account: ProviderAccount,
+        state: ProviderAccounts.State?,
+        providerStatus: ProviderStatus?,
+        isActive: Bool
+    ) -> ProviderStatus.Auth? {
+        if let auth = state?.auth { return auth }
+        if account.isDefault, isActive, let providerStatus, !providerStatus.isChecking, providerStatus.auth == .signedOut {
+            return .signedOut
+        }
+        return nil
+    }
+
+    static func needsSignIn(
+        _ account: ProviderAccount,
+        state: ProviderAccounts.State?,
+        providerStatus: ProviderStatus? = nil,
+        isActive: Bool = false
+    ) -> Bool {
         guard state?.isSigningIn != true else { return false }
         if account.requiresClaudeActivation && !account.requiresClaudeCleanup { return true }
         if account.requiresClaudeCleanup && !account.requiresClaudeActivation { return true }
-        if state?.auth == .signedOut { return true }
+        if effectiveAuth(for: account, state: state, providerStatus: providerStatus, isActive: isActive) == .signedOut {
+            return true
+        }
         if let problem = state?.problem ?? state?.limits?.problem {
             return isAuthProblem(problem, limits: state?.limits)
         }
@@ -398,11 +430,13 @@ private enum AccountSupport {
     static func status(
         for account: ProviderAccount,
         accounts: ProviderAccounts,
+        providerStatus: ProviderStatus? = nil,
         isActive: Bool,
         isSigningIn: Bool,
         error: String?
     ) -> (detail: String, fullNotice: String?) {
         let state = accounts.states[account.id]
+        let auth = effectiveAuth(for: account, state: state, providerStatus: providerStatus, isActive: isActive)
         var parts = [
             state?.limits?.planName ?? account.plan,
             account.email == accounts.title(of: account) ? nil : account.email,
@@ -429,10 +463,12 @@ private enum AccountSupport {
             parts.append(Chrome.localized("Waiting for sign-in…"))
         } else if state?.isChecking == true {
             parts.append(Chrome.localized("Checking…"))
-        } else if state?.auth == .signedOut {
+        } else if auth == .signedOut {
             parts.append(Chrome.localized("Signed out"))
             if let problem = state?.problem ?? state?.limits?.problem {
                 fullNotice = Chrome.localized(problem)
+            } else if state?.auth == nil, let message = providerStatus?.authMessage, !message.isEmpty {
+                fullNotice = Chrome.localized(message)
             }
         } else if let problem = state?.problem ?? state?.limits?.problem {
             let localizedProblem = Chrome.localized(problem)

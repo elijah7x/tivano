@@ -11,6 +11,15 @@ enum DshPatchCheck: Equatable {
 enum DshCLI {
     static let packageName = "@deepseek-ai/dsh"
 
+    nonisolated static func installedDesktopApp(home: String = LoginEnvironment.homeDirectory) -> URL? {
+        for path in ["/Applications/DeepSeek Harness.app", "\(home)/Applications/DeepSeek Harness.app"] {
+            if FileManager.default.fileExists(atPath: path) {
+                return URL(fileURLWithPath: path, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
     private static let modelRouteDecoder = JSONDecoder()
 
     static func modelRoute(for id: String) -> (route: String, model: String)? {

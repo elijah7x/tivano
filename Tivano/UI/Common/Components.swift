@@ -199,6 +199,9 @@ enum Workspace {
         "KIMI_CODE_HOME",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
+        "GROK_HOME",
+        "PI_CODING_AGENT_DIR",
+        "GH_DATA_DIR",
     ]
 
     private static func shellQuote(_ value: String) -> String {

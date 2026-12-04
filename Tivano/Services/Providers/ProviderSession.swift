@@ -224,15 +224,21 @@ enum ProviderError: LocalizedError {
         switch self {
         case .notInstalled(let provider):
             if provider == .minimaxCode {
-                AppText.localized("MiniMax Code is not installed. Install the official mcode CLI, then refresh in Settings › Provider management. Authentication is configured separately in MiniMax Code.")
+                String(format: AppText.localized("MiniMax Code is not installed. Install the official mcode CLI from %@, then refresh in Settings › Provider management."), provider.installURL.absoluteString)
             } else if provider == .zcode {
-                AppText.localized("ZCode is not installed. Install the ZCode app, then refresh in Settings › Provider management.")
+                String(format: AppText.localized("ZCode is not installed. Install the ZCode app from %@, then refresh in Settings › Provider management."), provider.installURL.absoluteString)
+            } else if provider == .dsh {
+                String(format: AppText.localized("DeepSeek Harness is not installed. Install it from %@, then refresh in Settings › Provider management."), provider.installURL.absoluteString)
             } else if provider == .grok {
-                AppText.localized("Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build and sign in with `grok login`.")
+                String(format: AppText.localized("Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build (`%@` or %@) and sign in with `grok login`."), provider.installCommand ?? "", provider.installURL.absoluteString)
+            } else if provider == .codex && ProviderKind.hasCodexDesktopArtifacts() {
+                String(format: AppText.localized("Codex CLI is not installed (Tivano uses the Codex CLI, separate from the Codex app). Install it with `%@` or from %@, then sign in with `codex login`."), provider.installCommand ?? "", provider.installURL.absoluteString)
             } else if provider.isAPIKeyBased {
                 String(format: AppText.localized("%@ needs an API key. Add one in Settings › Provider management › %@."), provider.displayName, provider.displayName)
+            } else if let installCommand = provider.installCommand, !installCommand.isEmpty {
+                String(format: AppText.localized("%@ is not installed. Install it with `%@` or from %@, then sign in with `%@`."), provider.displayName, installCommand, provider.installURL.absoluteString, provider.loginCommand)
             } else {
-                String(format: AppText.localized("%@ is not installed. Install it and sign in with `%@`."), provider.displayName, provider.loginCommand)
+                String(format: AppText.localized("%@ is not installed. Install it from %@ and sign in with `%@`."), provider.displayName, provider.installURL.absoluteString, provider.loginCommand)
             }
         case .notRunning:
             AppText.localized("The agent session is not running.")

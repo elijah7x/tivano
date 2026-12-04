@@ -859,7 +859,7 @@ struct WelcomeView: View {
     private var readyProviders: [ProviderKind] {
         ProviderKind.alphabetical.filter { provider in
             let status = model.providers.status(provider)
-            return !status.isChecking && status.isInstalled && status.auth != .signedOut
+            return !status.isChecking && status.isInstalled && status.isSignedIn
         }
     }
 
@@ -1109,13 +1109,32 @@ private struct ProviderStatusRow: View {
                     Link("Install", destination: provider.installURL)
                         .themedGlassButton()
                 }
-            } else if status.auth == .signedOut {
+            } else if !status.isSignedIn {
                 // ZCode signs in with the Z.ai key typed in Settings; it has no login command.
                 if provider.isAPIKeyBased || provider == .zcode {
                     OpenProvidersSettingsButton()
-                } else {
-                    Button("Login") { Workspace.openTerminal(running: provider.loginCommand) }
+                } else if provider == .claude {
+                    let active = model.providers.accounts.activeAccount(for: .claude)
+                    if active?.requiresClaudeActivation == true || active?.requiresClaudeCleanup == true {
+                        OpenProvidersSettingsButton()
+                    } else {
+                        Button("Login") {
+                            Task { _ = await model.providers.signIn(.claude) }
+                        }
                         .themedGlassButton()
+                        .disabled(model.providers.signingIn != nil || active.map { model.providers.accounts.isBusy($0) } == true)
+                    }
+                } else if provider == .dsh {
+                    Button("Login") {
+                        Task { _ = await model.providers.signIn(.dsh) }
+                    }
+                    .themedGlassButton()
+                    .disabled(model.providers.signingIn != nil)
+                } else {
+                    Button("Login") {
+                        ProviderTerminalActions.shared.launchSignIn(for: provider, registry: model.providers)
+                    }
+                    .themedGlassButton()
                 }
             } else {
                 Image(systemName: "checkmark.circle.fill")

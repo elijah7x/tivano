@@ -488,19 +488,34 @@ final class CopilotSession: ProviderSession {
     }
 
     /// `account.getCurrentAuth`: the GitHub login behind the CLI, from `copilot login` or `gh auth`.
+    static func authentication(executable: URL, environment: [String: String]) async -> (auth: ProviderStatus.Auth, message: String?) {
+        guard let connection = try? await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, attachesMCPServers: false, configure: { _ in }) else {
+            return (.unknown, nil)
+        }
+        defer { connection.close() }
+        guard let result = try? await deadlineRequest(connection, "account.getCurrentAuth", [:]) else { return (.unknown, nil) }
+        return parseAuthentication(result)
+    }
+
+    /// `account.getCurrentAuth`: the GitHub login behind the CLI, from `copilot login` or `gh auth`.
     static func authStatus(executable: URL, environment: [String: String]) async -> ProviderStatus.Auth {
         guard let connection = try? await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, attachesMCPServers: false, configure: { _ in }) else {
             return .unknown
         }
         defer { connection.close() }
         guard let result = try? await deadlineRequest(connection, "account.getCurrentAuth", [:]) else { return .unknown }
-        guard let auth = result["authInfo"], !auth.isNull else { return .signedOut }
-        var account = auth["login"]?.string
+        return parseAuthentication(result).auth
+    }
+
+    private static func parseAuthentication(_ result: JSONValue) -> (auth: ProviderStatus.Auth, message: String?) {
+        guard let auth = result["authInfo"], !auth.isNull else { return (.signedOut, nil) }
+        let account = auth["login"]?.string
         // Signed in to GitHub without a Copilot plan: the turn would fail with HTTP 403.
         if auth["copilotUser"]?["access_type_sku"]?.string == "no_access" {
-            account = String(format: AppText.localized("%@ · no Copilot access"), account ?? "GitHub")
+            let message = String(format: AppText.localized("Signed in as %@ · no Copilot access"), account ?? "GitHub")
+            return (.signedOut, message)
         }
-        return .signedIn(account)
+        return (.signedIn(account), nil)
     }
 
     /// `account.getQuota`: the monthly premium-request, chat and completion allowances.

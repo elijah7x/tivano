@@ -60,7 +60,7 @@ enum OmpCLI {
             let home = PiCLISupport.homeDirectory(environment: environment)
             let result = try await Shell.run(
                 executable,
-                ["models", "--json", "--no-extensions"],
+                ["models", "--json"],
                 in: URL(fileURLWithPath: home),
                 environment: environment,
                 timeout: 30
@@ -76,7 +76,7 @@ enum OmpCLI {
     private static func currentModel(executable: URL, environment: [String: String]) async -> String? {
         guard let responses = try? await PiCLISupport.probeRPC(
             executable: executable,
-            arguments: ["--mode", "rpc", "--no-session", "--no-extensions", "--no-skills", "--no-rules"],
+            arguments: ["--mode", "rpc", "--no-session", "--no-skills", "--no-rules"],
             environment: environment,
             requests: [(id: "state", type: "get_state")],
             timeout: .seconds(20)

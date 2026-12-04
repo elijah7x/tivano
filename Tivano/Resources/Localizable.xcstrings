@@ -110151,6 +110151,171 @@
           }
         }
       }
+    },
+    "%@ is not installed. Install it from %@ and sign in with `%@`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未安装。请前往 %@ 安装，然后运行 `%@` 登录。"
+          }
+        }
+      }
+    },
+    "%@ is not installed. Install it with `%@` or from %@, then sign in with `%@`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未安装。请运行 `%@` 或前往 %@ 安装，然后运行 `%@` 登录。"
+          }
+        }
+      }
+    },
+    "%@ was not found on your PATH. Install it from the link on the right, then click Check providers again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在 PATH 中找到 %@。请通过右侧链接安装，然后点击右上角的「重新检查服务商」。"
+          }
+        }
+      }
+    },
+    "%@ was not found on your PATH. Run `%@` in Terminal or install it from the link on the right, then click Check providers again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在 PATH 中找到 %@。请在终端中运行 `%@` 或通过右侧链接安装，然后点击右上角的「重新检查服务商」。"
+          }
+        }
+      }
+    },
+    "API key could not be verified" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法验证 API 密钥"
+          }
+        }
+      }
+    },
+    "Add your GLM Coding Plan key to the Z.ai endpoint in Tivano Code." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Tivano Code 的 Z.ai 端点中添加 GLM Coding Plan 密钥。"
+          }
+        }
+      }
+    },
+    "Codex CLI is not installed (Tivano uses the Codex CLI, separate from the Codex app). Install it with `%@` or from %@, then sign in with `codex login`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex CLI 未安装（Tivano 使用的是 Codex CLI，独立于 Codex 应用）。请运行 `%@` 或前往 %@ 安装，然后运行 `codex login` 登录。"
+          }
+        }
+      }
+    },
+    "Codex CLI was not found on your PATH. Tivano uses the Codex CLI (separate from the Codex app) - run `%@` in Terminal or click Get Codex, then click Check providers again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在 PATH 中找到 Codex CLI。Tivano 使用的是 Codex CLI（独立于 Codex 应用），请在终端中运行 `%@` 或点击「获取 Codex」，然后点击右上角的「重新检查服务商」。"
+          }
+        }
+      }
+    },
+    "DeepSeek Harness is not installed. Install it from %@, then refresh in Settings › Provider management." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DeepSeek Harness 未安装。请前往 %@ 安装，然后在「设置 › 服务商配置」中刷新。"
+          }
+        }
+      }
+    },
+    "DeepSeek Harness was not found on your PATH. Install the DeepSeek Harness app or CLI, then click Check providers again at the top right." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在 PATH 中找到 DeepSeek Harness。请安装 DeepSeek Harness 应用或 CLI，然后点击右上角的「重新检查服务商」。"
+          }
+        }
+      }
+    },
+    "Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build (`%@` or %@) and sign in with `grok login`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grok Build 未安装。Cursor CLI 现已并入 Grok Build：可运行 `cursor-agent update --channel grok` 切换，或安装 Grok Build（`%@` 或前往 %@）后运行 `grok login` 登录。"
+          }
+        }
+      }
+    },
+    "MiniMax Code is not installed. Install the official mcode CLI from %@, then refresh in Settings › Provider management." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MiniMax Code 未安装。请前往 %@ 安装官方 mcode CLI，然后在「设置 › 服务商配置」中刷新。"
+          }
+        }
+      }
+    },
+    "Open Tivano Code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 Tivano Code"
+          }
+        }
+      }
+    },
+    "Signed in as %@ · no Copilot access" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已登录为 %@ · 无 Copilot 权限"
+          }
+        }
+      }
+    },
+    "ZCode is not installed. Install the ZCode app from %@, then refresh in Settings › Provider management." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZCode 未安装。请前往 %@ 安装 ZCode 应用，然后在「设置 › 服务商配置」中刷新。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
