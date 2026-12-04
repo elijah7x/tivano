@@ -318,6 +318,12 @@ extension HydraPrompts {
         "[Hydra] \(name) was not sent back: \(reason). Do that part yourself or send a new head; this is a note for you, not something to tell the user."
     }
 
+    /// Why a v2 block was refused: the lead's Hydra job is no longer open.
+    static let v2ClosedJobRefusal = """
+    No heads went out: this Hydra job is no longer open.
+    Another delegation block in this turn cannot open a job and will be dropped. Finish what you can yourself now, or tell the user to send a follow-up message to start a new Hydra job.
+    """
+
     /// Tells the lead that tasks from its delegation block are waiting on the concurrency cap,
     /// so it does not conclude the dispatch failed and send them again.
     static func v2QueuedHeadsNote(queued: Int, maxHeads: Int) -> String {

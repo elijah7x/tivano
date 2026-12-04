@@ -92,7 +92,8 @@ extension AppModel {
             return
         }
         let runtime = runtime(for: leadID)
-        guard runtime.phase == .idle, !runtime.isReverting, runtime.hydraReviewRunning == nil else { return }
+        guard runtime.phase == .idle, !runtime.isReverting, !runtime.hydraHasOutstandingWork,
+              runtime.hydraReviewRunning == nil else { return }
         if let waiting = thread(leadID)?.hydraJobs.last(where: { $0.pendingReview != nil }),
            let text = waiting.pendingReview {
             updateHydraJob(waiting.id, of: leadID) { $0.pendingReview = nil }
@@ -106,7 +107,7 @@ extension AppModel {
             }
         }
         guard let current = openHydraJob(of: leadID), current.id == job.id, current.ending == nil,
-              runtime.phase == .idle, !runtime.isReverting else { return }
+              runtime.phase == .idle, !runtime.isReverting, !runtime.hydraHasOutstandingWork else { return }
         if settings.hydraAutoMerge, let lead = thread(leadID), hydraIsOn(lead), current.merge == nil {
             await autoMergeHydraWork(of: leadID, jobID: job.id)
             // Only a scheduled retry keeps the job open: a merge that returned early without a

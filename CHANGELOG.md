@@ -14,6 +14,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
+- Chats with Hydra on now keep the current sub-agent job open while background commands run and carry it forward once a finished command wakes the chat, instead of closing early and refusing later sub-agents.
 - The Tivano Code card in Settings › Provider management now matches the icon size and alignment of the other provider cards.
 - Archive thread… now asks on the thread's row whenever the sidebar or the open Shelved projects list shows it, scrolling the row into view first, and archives right away when the sidebar is hidden, the window is minimized, or the thread isn't listed, instead of sometimes archiving without asking while Tivano was busy.
 - Archive thread… no longer deletes a new chat, and the message you just sent, while that first message is still waiting for its workspace to be ready.
@@ -41,6 +42,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 问题修复
 
+- 开启 Hydra 的对话在后台命令运行期间会保持当前多代理任务开启，待后台命令完成唤醒对话后继续衔接，不再因提前结束而拒绝后续派发子代理。
 - 「设置 › 服务商配置」中的 Tivano Code 卡片图标和标题现在与其他服务商卡片对齐一致。
 - 「归档对话…」现在只要侧边栏或已打开的「已搁置项目」列表中列出该对话，就会先滚动到对应行并在行上询问；侧边栏隐藏、窗口最小化或对话未列出时直接归档，不再在 Tivano 繁忙时偶尔不询问就归档。
 - 新对话的第一条消息仍在等待工作区准备时，「归档对话…」不再把该对话连同刚发出的消息一起删除。
