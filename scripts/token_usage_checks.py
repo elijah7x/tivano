@@ -232,29 +232,6 @@ enum TokenUsageFetchError: Error, Equatable, Sendable {
     case other(String)
 }
 
-enum TokenWatershedMetric: Hashable, Sendable {
-    case tokens, cost
-}
-
-enum TokenKind: Int, Hashable, CaseIterable, Sendable {
-    case input, cacheRead, cacheWrite, output
-}
-
-enum TokenWatershedSelection: Hashable, Sendable {
-    case tool(String), model(String), kind(TokenKind)
-}
-
-enum TokenTimeStrip {
-    struct Data: Equatable, Sendable {
-        let days: [TokenUsageDay]
-        let toolOrder: [String]
-    }
-}
-
-struct TokenWatershedData: Equatable, Sendable {
-    let rows: [TokenUsageRow]
-}
-
 @MainActor
 final class FakeTokenEnvironment {
     struct FetchCall: Equatable, Sendable {
@@ -519,6 +496,11 @@ func makeSnapshot(
 }
 
 @MainActor
+func rangeTotal(_ model: TokenUsageModel) -> Int64 {
+    model.rangeRows.reduce(Int64(0)) { $0 + $1.totalTokens }
+}
+
+@MainActor
 func waitUntil(
     _ description: String,
     timeoutMilliseconds: Int = 5_000,
@@ -642,7 +624,7 @@ func testCase1EmptyCacheFetchesOnce() async throws {
     try require(env.fetchCalls.count == 1, "case 1: expected 1 fetch, got \(env.fetchCalls.count)")
     try require(model.phase == .idle, "case 1: expected .idle phase, got \(model.phase)")
     try require(model.snapshot?.fetchedAt == clock.date, "case 1: snapshot fetchedAt mismatch")
-    try require(model.summary.total == 4_200, "case 1: expected total 4200, got \(model.summary.total)")
+    try require(rangeTotal(model) == 4_200, "case 1: expected total 4200, got \(rangeTotal(model))")
     try require(model.isSaved, "case 1: expected isSaved == true")
     try require(env.saveCacheCount == 1, "case 1: expected 1 cache save, got \(env.saveCacheCount)")
 
@@ -684,7 +666,7 @@ func testCase2FreshSameDayCacheSkipsFetch() async throws {
     )
     try require(model.phase == .idle, "case 2: expected .idle phase")
     try require(model.snapshot?.fetchedAt == cachedAt, "case 2: expected cached snapshot loaded")
-    try require(model.summary.total == 2_500, "case 2: expected cached total 2500")
+    try require(rangeTotal(model) == 2_500, "case 2: expected cached total 2500")
     try require(model.isSaved, "case 2: expected isSaved == true")
     print("PASS case 2: fresh same-day cache -> onAppear() skips fetch")
 }
@@ -715,7 +697,7 @@ func testCase3StaleCacheKeepsSnapshotWhileFetching() async throws {
         model.snapshot?.fetchedAt == cachedAt,
         "case 3: cached snapshot must remain visible while stale auto-refresh is in flight"
     )
-    try require(model.summary.total == 1_100, "case 3: cached summary must remain visible while fetching")
+    try require(rangeTotal(model) == 1_100, "case 3: cached rangeRows must remain visible while fetching")
 
     env.releaseHeldFetch()
     try await waitUntil("case 3 refresh finishes") { !model.isFetching }
@@ -723,7 +705,7 @@ func testCase3StaleCacheKeepsSnapshotWhileFetching() async throws {
     try require(env.fetchCalls.count == 1, "case 3: expected 1 fetch")
     try require(model.phase == .idle, "case 3: expected .idle after success, got \(model.phase)")
     try require(model.snapshot?.fetchedAt == nowDate, "case 3: expected refreshed fetchedAt")
-    try require(model.summary.total == 3_300, "case 3: expected refreshed total 3300")
+    try require(rangeTotal(model) == 3_300, "case 3: expected refreshed total 3300")
     try require(model.refreshToken == 1, "case 3: expected refreshToken == 1, got \(model.refreshToken)")
     try require(env.saveCacheCount == 1, "case 3: expected cache save after refresh")
     print("PASS case 3: stale cache (>= 15 min) keeps cached snapshot while fetching and replaces on success")
@@ -753,7 +735,7 @@ func testCase4CrossDayRolloverTriggersFetch() async throws {
     }
     try require(model.phase == .idle, "case 4: expected .idle")
     try require(model.snapshot?.to == "2026-12-04", "case 4: expected snapshot.to == 2026-12-04")
-    try require(model.summary.total == 5_200, "case 4: expected refreshed total 5200")
+    try require(rangeTotal(model) == 5_200, "case 4: expected refreshed total 5200")
     print("PASS case 4: cross-day rollover (23:55 -> 00:02) triggers fetch")
 }
 
@@ -788,7 +770,7 @@ func testCase5TimezoneMismatchTriggersFetch() async throws {
         "case 5: expected fetch in current timezone \(tzTokyo.identifier), got \(env.fetchCalls[0].timeZoneIdentifier)"
     )
     try require(model.snapshot?.to == "2026-12-04", "case 5: expected snapshot.to == 2026-12-04")
-    try require(model.summary.total == 6_400, "case 5: expected refreshed total 6400")
+    try require(rangeTotal(model) == 6_400, "case 5: expected refreshed total 6400")
     print("PASS case 5: timezone/day-window mismatch (snapshot.to != today) triggers fetch")
 }
 
@@ -817,7 +799,7 @@ func testCase6FailedRefreshCooldownAndRecovery() async throws {
         }
         try require(model.phase == .failed(.timedOut), "case 6a: expected .failed(.timedOut), got \(model.phase)")
         try require(model.snapshot?.fetchedAt == oldFetchedAt, "case 6a: old fetchedAt must be preserved on failure")
-        try require(model.summary.total == 7_000, "case 6a: old snapshot rows must be preserved on failure")
+        try require(rangeTotal(model) == 7_000, "case 6a: old snapshot rows must be preserved on failure")
 
         // Focus bounce 1 min later -> suppressed by cooldown.
         clock.date = try makeDate(2026, 12, 3, 10, 21, 0, timeZone: tz)
@@ -853,7 +835,7 @@ func testCase6FailedRefreshCooldownAndRecovery() async throws {
         }
         try require(model.phase == .idle, "case 6a: manual refresh should recover to .idle, got \(model.phase)")
         try require(model.snapshot?.fetchedAt == clock.date, "case 6a: manual refresh should update fetchedAt")
-        try require(model.summary.total == 7_700, "case 6a: manual refresh should update snapshot data")
+        try require(rangeTotal(model) == 7_700, "case 6a: manual refresh should update snapshot data")
     }
 
     // 6b. Cooldown expiry (>= 15 min) allows automatic onAppear() retry.
@@ -885,7 +867,7 @@ func testCase6FailedRefreshCooldownAndRecovery() async throws {
         }
         try require(model.phase == .idle, "case 6b: expected .idle after cooldown auto-retry")
         try require(model.snapshot?.fetchedAt == clock.date, "case 6b: expected updated fetchedAt")
-        try require(model.summary.total == 8_100, "case 6b: expected updated total 8100")
+        try require(rangeTotal(model) == 8_100, "case 6b: expected updated total 8100")
     }
 
     // 6c. Crossing midnight expires cooldown even when < 15 min elapsed since failure.
@@ -927,7 +909,7 @@ func testCase6FailedRefreshCooldownAndRecovery() async throws {
         }
         try require(model.phase == .idle, "case 6c: expected .idle after midnight auto-retry")
         try require(model.snapshot?.to == "2026-12-04", "case 6c: expected snapshot.to == 2026-12-04")
-        try require(model.summary.total == 8_500, "case 6c: expected updated total 8500")
+        try require(rangeTotal(model) == 8_500, "case 6c: expected updated total 8500")
     }
 
     print("PASS case 6: failed auto-refresh preserves snapshot, enforces 15-min cooldown, allows manual refresh, retries after cooldown or midnight")
@@ -959,7 +941,7 @@ func testCase7LoadCacheIfNeededNeverFetches() async throws {
     )
     try require(model.phase == .idle, "case 7: expected .idle")
     try require(model.snapshot?.fetchedAt == twoWeeksAgo, "case 7: expected 2-week-old cache loaded")
-    try require(model.summary.total == 9_000, "case 7: expected cached total 9000")
+    try require(rangeTotal(model) == 9_000, "case 7: expected cached total 9000")
 
     // Empty cache also never fetches in loadCacheIfNeeded().
     env.reset()
@@ -1021,7 +1003,7 @@ func testCase8NotInstalledClearsAndReinstallClearsCooldown() async throws {
     try require(model.snapshot == nil, "case 8: snapshot must be cleared when .notInstalled")
     try require(model.phase == .idle, "case 8: phase must reset to .idle when .notInstalled")
     try require(!model.isSaved, "case 8: isSaved must be false when .notInstalled")
-    try require(model.days.isEmpty && model.toolOrder.isEmpty && model.rangeRows.isEmpty, "case 8: derived state must clear")
+    try require(model.days.isEmpty && model.rangeRows.isEmpty, "case 8: derived state must clear")
 
     // Manual refresh() while .notInstalled must also suppress fetch.
     detectsBefore = env.detectCount
@@ -1048,7 +1030,7 @@ func testCase8NotInstalledClearsAndReinstallClearsCooldown() async throws {
     try require(model.status == .installed(version: "1.6.0"), "case 8: expected reinstalled version")
     try require(model.phase == .idle, "case 8: expected .idle after reinstall fetch")
     try require(model.snapshot?.fetchedAt == clock.date, "case 8: expected fresh snapshot after reinstall")
-    try require(model.summary.total == 4_500, "case 8: expected total 4500 after reinstall")
+    try require(rangeTotal(model) == 4_500, "case 8: expected total 4500 after reinstall")
     print("PASS case 8: .notInstalled clears state and suppresses fetch; reinstalling clears cooldown")
 }
 
@@ -1094,7 +1076,7 @@ func testCase9ScopeChangeCancelsInFlightFetch() async throws {
     }
     try require(env.fetchCalls[1].scope == .personal, "case 9: expected second fetch with .personal scope")
     try require(model.snapshot?.scope == .personal, "case 9: expected snapshot.scope == .personal")
-    try require(model.summary.total == 2_200, "case 9: expected personal total 2200")
+    try require(rangeTotal(model) == 2_200, "case 9: expected personal total 2200")
     print("PASS case 9: scope change cancels in-flight fetch without auto-starting another")
 }
 

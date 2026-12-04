@@ -870,6 +870,7 @@ func makeReleaseJSONObject(
     downloadURL: String? = nil,
     size: Int64? = 42_000_000,
     sha256: String? = nil,
+    digest: String? = nil,
     includeAssets: Bool = true,
     body: String = "Release notes"
 ) -> [String: Any] {
@@ -891,6 +892,7 @@ func makeReleaseJSONObject(
         ]
         if let size { asset["size"] = NSNumber(value: size) }
         if let sha256 { asset["sha256"] = sha256 }
+        if let digest { asset["digest"] = digest }
         dict["assets"] = [asset]
     } else {
         dict["assets"] = []
@@ -1254,6 +1256,163 @@ func testUpdateFromFeed() throws {
     print("PASS (f) UpdateChecker.updateFromFeed(_:channel:now:)")
 }
 
+func testFallbackDownloadURL() throws {
+    // GitHub API prereleases (Preview and Beta) carry asset digests, but prereleases are
+    // GitHub-only and never mirrored on elijah.ac.cn.
+    let betaRelease = try decodeRelease(makeReleaseJSONObject(
+        tag: "v3.2.0-beta.2",
+        prerelease: true,
+        digest: "sha256:\(validHashA)"
+    ))
+    guard let betaUpdate = UpdateChecker.newestRelease(in: [betaRelease], channel: .beta, now: fixedNow) else {
+        throw CheckFailure("expected Beta prerelease from GitHub API")
+    }
+    try require(betaUpdate.sha256 == validHashA, "beta API release should preserve sha256 digest")
+    try require(
+        betaUpdate.downloadURL.absoluteString == canonicalDownloadURL(tag: "v3.2.0-beta.2", version: "3.2.0-beta.2"),
+        "beta API release should use canonical GitHub URL"
+    )
+    try require(betaUpdate.fallbackDownloadURL == nil, "prerelease beta on GitHub URL must not fall back to mirror")
+
+    let betaRoundTrip = try JSONDecoder().decode(AvailableUpdate.self, from: try JSONEncoder().encode(betaUpdate))
+    try require(betaRoundTrip.fallbackDownloadURL == nil, "persisted prerelease beta must keep nil fallbackDownloadURL")
+
+    let previewRelease = try decodeRelease(makeReleaseJSONObject(
+        tag: "v3.2.0-preview.1",
+        prerelease: true,
+        digest: "sha256:\(validHashA)"
+    ))
+    guard let previewUpdate = UpdateChecker.newestRelease(in: [previewRelease], channel: .preview, now: fixedNow) else {
+        throw CheckFailure("expected Preview prerelease from GitHub API")
+    }
+    try require(previewUpdate.sha256 == validHashA, "preview API release should preserve sha256 digest")
+    try require(previewUpdate.fallbackDownloadURL == nil, "prerelease preview on GitHub URL must not fall back to mirror")
+
+    // Stable releases still swap between GitHub and the elijah.ac.cn mirror in both directions.
+    let stableAPIRelease = try decodeRelease(makeReleaseJSONObject(
+        tag: "v3.2.0",
+        prerelease: false,
+        digest: "sha256:\(validHashA)"
+    ))
+    guard let stableFromAPI = UpdateChecker.newestRelease(in: [stableAPIRelease], channel: .stable, now: fixedNow) else {
+        throw CheckFailure("expected Stable release from GitHub API")
+    }
+    try require(
+        stableFromAPI.fallbackDownloadURL?.absoluteString == mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "stable GitHub API release should map GitHub URL to mirror"
+    )
+
+    let stableCanonicalFeed = try makeFeedData(releases: [
+        makeReleaseJSONObject(
+            tag: "v3.2.0",
+            prerelease: false,
+            downloadURL: canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+            sha256: validHashA
+        ),
+    ])
+    let stableFromCanonicalFeed = try UpdateChecker.updateFromFeed(stableCanonicalFeed, channel: .stable, now: fixedNow)
+    try require(
+        stableFromCanonicalFeed.fallbackDownloadURL?.absoluteString == mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "stable feed release on GitHub URL should map to mirror"
+    )
+
+    let stableMirrorFeed = try makeFeedData(releases: [
+        makeReleaseJSONObject(
+            tag: "v3.2.0",
+            prerelease: false,
+            downloadURL: mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+            sha256: validHashA
+        ),
+    ])
+    let stableFromMirrorFeed = try UpdateChecker.updateFromFeed(stableMirrorFeed, channel: .stable, now: fixedNow)
+    try require(
+        stableFromMirrorFeed.fallbackDownloadURL?.absoluteString == canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "stable feed release on mirror URL should map to GitHub"
+    )
+
+    // Legacy persisted Stable cache without an isPrerelease key stays decodable and keeps fallback.
+    let encodedStable = try JSONEncoder().encode(stableFromCanonicalFeed)
+    guard var legacyJSON = try JSONSerialization.jsonObject(with: encodedStable) as? [String: Any] else {
+        throw CheckFailure("expected JSON dictionary for encoded AvailableUpdate")
+    }
+    legacyJSON.removeValue(forKey: "isPrerelease")
+    let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON)
+    let legacyDecoded = try JSONDecoder().decode(AvailableUpdate.self, from: legacyData)
+    try require(
+        legacyDecoded.fallbackDownloadURL?.absoluteString == mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "legacy cached Stable update without isPrerelease should decode and retain mirror fallback"
+    )
+
+    // Legacy persisted prerelease cache without an isPrerelease key must not fall back to the Stable mirror.
+    let cachedBeta = makeUpdate(version: "3.3.0-beta.1", sha256: validHashA)
+    let encodedBeta = try JSONEncoder().encode(cachedBeta)
+    guard var legacyBetaJSON = try JSONSerialization.jsonObject(with: encodedBeta) as? [String: Any] else {
+        throw CheckFailure("expected JSON dictionary for encoded beta AvailableUpdate")
+    }
+    legacyBetaJSON.removeValue(forKey: "isPrerelease")
+    let legacyBetaData = try JSONSerialization.data(withJSONObject: legacyBetaJSON)
+    let legacyBetaDecoded = try JSONDecoder().decode(AvailableUpdate.self, from: legacyBetaData)
+    try require(
+        !legacyBetaDecoded.isPrerelease,
+        "legacy cached 3.3.0-beta.1 without isPrerelease should decode with isPrerelease == false"
+    )
+    try require(
+        legacyBetaDecoded.fallbackDownloadURL == nil,
+        "legacy cached 3.3.0-beta.1 without isPrerelease must not fall back to Stable mirror"
+    )
+
+    // A GitHub release with prerelease: false but a -preview version must not fall back to the Stable mirror.
+    let misflaggedPreviewRelease = try decodeRelease(makeReleaseJSONObject(
+        tag: "v3.3.0-preview.1",
+        prerelease: false,
+        digest: "sha256:\(validHashA)"
+    ))
+    guard let misflaggedPreviewUpdate = UpdateChecker.newestRelease(
+        in: [misflaggedPreviewRelease],
+        channel: .preview,
+        now: fixedNow
+    ) else {
+        throw CheckFailure("expected misflagged Preview release from GitHub API")
+    }
+    try require(
+        !misflaggedPreviewUpdate.isPrerelease,
+        "misflagged preview release should decode with isPrerelease == false"
+    )
+    try require(
+        misflaggedPreviewUpdate.fallbackDownloadURL == nil,
+        "preview version with isPrerelease == false must not fall back to Stable mirror"
+    )
+
+    // Unparseable version must not fall back to the Stable mirror.
+    let unparseableUpdate = makeUpdate(version: "not-a-version", sha256: validHashA)
+    try require(
+        unparseableUpdate.fallbackDownloadURL == nil,
+        "unparseable version must not fall back to Stable mirror"
+    )
+
+    // Stable versions with a valid sha256 still fall back in both directions.
+    let stableCanonical = makeUpdate(
+        version: "3.3.0",
+        downloadURL: canonicalDownloadURL(tag: "v3.3.0", version: "3.3.0"),
+        sha256: validHashA
+    )
+    try require(
+        stableCanonical.fallbackDownloadURL?.absoluteString == mirrorDownloadURL(tag: "v3.3.0", version: "3.3.0"),
+        "stable 3.3.0 on GitHub URL with valid sha256 should fall back to mirror"
+    )
+    let stableMirror = makeUpdate(
+        version: "3.3.0",
+        downloadURL: mirrorDownloadURL(tag: "v3.3.0", version: "3.3.0"),
+        sha256: validHashA
+    )
+    try require(
+        stableMirror.fallbackDownloadURL?.absoluteString == canonicalDownloadURL(tag: "v3.3.0", version: "3.3.0"),
+        "stable 3.3.0 on mirror URL with valid sha256 should fall back to GitHub"
+    )
+
+    print("PASS (f2) AvailableUpdate.fallbackDownloadURL (prereleases nil; Stable swaps both ways)")
+}
+
 func testPickPreferredUpdate() throws {
     try require(UpdateChecker.pickPreferredUpdate(feed: nil, api: nil) == nil, "nil + nil -> nil")
 
@@ -1564,6 +1723,7 @@ do {
     try testEligibilityMatrix()
     try testNewestReleasePools()
     try testUpdateFromFeed()
+    try testFallbackDownloadURL()
     try testPickPreferredUpdate()
     try testCanFallbackToFeed()
     try testReconcile()

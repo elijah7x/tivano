@@ -33,6 +33,7 @@ enum RuntimeMode: String, Codable { case supervised }
 enum ProviderKind: String, Codable, Sendable {
     case codex, claude, grok, pi, antigravity
     static let retiredCursorRawValue = "cursor"
+    init?(storedValue raw: String) { self.init(rawValue: raw) }
     var displayName: String {
         switch self { case .codex: "Codex"; case .claude: "Claude"; case .grok: "Grok"; case .pi: "Pi"; case .antigravity: "Antigravity" }
     }
