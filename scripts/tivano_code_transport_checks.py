@@ -2,9 +2,9 @@
 """Offline checks for Tivano Code wire transports, WireCompat payloads, SSE streaming, and RetryPolicy.
 
 Compiles the real Swift transport sources with `xcrun swiftc -swift-version 6 -parse-as-library`
-in a temporary directory and exercises `OpenAIChatTransport`, `AnthropicMessagesTransport`,
-`WireErrorClassifier`, and `RetryPolicy` against an in-process `127.0.0.1:0` loopback HTTP
-server. Never touches external networks, Keychain, or user data.
+in a temporary directory and exercises `OpenAIChatTransport`, `OpenAIResponsesTransport`,
+`AnthropicMessagesTransport`, `WireErrorClassifier`, and `RetryPolicy` against an in-process
+`127.0.0.1:0` loopback HTTP server. Never touches external networks, Keychain, or user data.
 """
 from __future__ import annotations
 
@@ -30,8 +30,20 @@ SOURCES = [
     ROOT / "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
+    ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
 ]
+
+REQUIRED_MARKERS = (
+    "OpenAIResponsesTransport",
+    "openAIEncrypted",
+    "reasoning.encrypted_content",
+    "response.completed",
+    "response.incomplete",
+    "response.failed",
+    "commentary",
+    "credit_balance_exhausted",
+)
 
 
 class ServerState:
@@ -65,6 +77,17 @@ def anthropic_sse_event(event_type: str, obj: dict) -> bytes:
         f"event: {event_type}\n"
         + "data: "
         + json.dumps(obj, separators=(",", ":"))
+        + "\n\n"
+    ).encode("utf-8")
+
+
+def responses_sse_event(event_type: str, obj: dict) -> bytes:
+    payload = dict(obj)
+    payload.setdefault("type", event_type)
+    return (
+        f"event: {event_type}\n"
+        + "data: "
+        + json.dumps(payload, separators=(",", ":"))
         + "\n\n"
     ).encode("utf-8")
 
@@ -482,6 +505,859 @@ def make_handler(state: ServerState):
                 )
                 return
 
+            if self.path == "/responses-r1/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_meta_r1",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "rs_meta_1",
+                                    "type": "reasoning",
+                                    "summary": [],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.reasoning_summary_text.delta",
+                            {
+                                "item_id": "rs_meta_1",
+                                "output_index": 0,
+                                "summary_index": 0,
+                                "delta": "Inspecting ",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.reasoning_summary_text.delta",
+                            {
+                                "item_id": "rs_meta_1",
+                                "output_index": 0,
+                                "summary_index": 0,
+                                "delta": "README first.",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "rs_meta_1",
+                                    "type": "reasoning",
+                                    "summary": [
+                                        {
+                                            "type": "summary_text",
+                                            "text": "Inspecting README first.",
+                                        }
+                                    ],
+                                    "encrypted_content": "enc_blob_1",
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 1,
+                                "item": {
+                                    "id": "msg_meta_1",
+                                    "type": "message",
+                                    "status": "in_progress",
+                                    "role": "assistant",
+                                    "phase": "commentary",
+                                    "content": [],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_text.delta",
+                            {
+                                "item_id": "msg_meta_1",
+                                "output_index": 1,
+                                "content_index": 0,
+                                "delta": "Checking ",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_text.delta",
+                            {
+                                "item_id": "msg_meta_1",
+                                "output_index": 1,
+                                "content_index": 0,
+                                "delta": "README.md.",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 1,
+                                "item": {
+                                    "id": "msg_meta_1",
+                                    "type": "message",
+                                    "status": "completed",
+                                    "role": "assistant",
+                                    "phase": "commentary",
+                                    "content": [
+                                        {
+                                            "type": "output_text",
+                                            "text": "Checking README.md.",
+                                        }
+                                    ],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 2,
+                                "item": {
+                                    "id": "fc_1",
+                                    "type": "function_call",
+                                    "status": "in_progress",
+                                    "call_id": "call_r1",
+                                    "name": "read_file",
+                                    "arguments": "",
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": "fc_1",
+                                "output_index": 2,
+                                "call_id": "call_r1",
+                                "delta": '{"path":',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": "fc_1",
+                                "output_index": 2,
+                                "call_id": "call_r1",
+                                "delta": '"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.done",
+                            {
+                                "item_id": "fc_1",
+                                "output_index": 2,
+                                "call_id": "call_r1",
+                                "name": "read_file",
+                                "arguments": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 2,
+                                "item": {
+                                    "id": "fc_1",
+                                    "type": "function_call",
+                                    "status": "completed",
+                                    "call_id": "call_r1",
+                                    "name": "read_file",
+                                    "arguments": '{"path":"README.md"}',
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.completed",
+                            {
+                                "response": {
+                                    "id": "resp_meta_r1",
+                                    "object": "response",
+                                    "status": "completed",
+                                    "output": [
+                                        {
+                                            "id": "rs_meta_1",
+                                            "type": "reasoning",
+                                            "summary": [
+                                                {
+                                                    "type": "summary_text",
+                                                    "text": "Inspecting README first.",
+                                                }
+                                            ],
+                                            "encrypted_content": "enc_blob_1",
+                                        },
+                                        {
+                                            "id": "msg_meta_1",
+                                            "type": "message",
+                                            "status": "completed",
+                                            "role": "assistant",
+                                            "phase": "commentary",
+                                            "content": [
+                                                {
+                                                    "type": "output_text",
+                                                    "text": "Checking README.md.",
+                                                }
+                                            ],
+                                        },
+                                        {
+                                            "id": "fc_1",
+                                            "type": "function_call",
+                                            "status": "completed",
+                                            "call_id": "call_r1",
+                                            "name": "read_file",
+                                            "arguments": '{"path":"README.md"}',
+                                        },
+                                    ],
+                                    "usage": {
+                                        "input_tokens": 1500,
+                                        "input_tokens_details": {"cached_tokens": 1000},
+                                        "output_tokens": 280,
+                                        "output_tokens_details": {"reasoning_tokens": 190},
+                                        "total_tokens": 1780,
+                                    },
+                                }
+                            },
+                        ),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, (31, 149, 337, 593, 887, 1201, 1613)))
+                return
+
+            if self.path == "/responses-r2/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_meta_r2",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "msg_meta_2",
+                                    "type": "message",
+                                    "status": "in_progress",
+                                    "role": "assistant",
+                                    "content": [],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_text.delta",
+                            {
+                                "item_id": "msg_meta_2",
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": "README ",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_text.delta",
+                            {
+                                "item_id": "msg_meta_2",
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": "verified.",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "msg_meta_2",
+                                    "type": "message",
+                                    "status": "completed",
+                                    "role": "assistant",
+                                    "content": [
+                                        {
+                                            "type": "output_text",
+                                            "text": "README verified.",
+                                        }
+                                    ],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.completed",
+                            {
+                                "response": {
+                                    "id": "resp_meta_r2",
+                                    "object": "response",
+                                    "status": "completed",
+                                    "output": [
+                                        {
+                                            "id": "msg_meta_2",
+                                            "type": "message",
+                                            "status": "completed",
+                                            "role": "assistant",
+                                            "content": [
+                                                {
+                                                    "type": "output_text",
+                                                    "text": "README verified.",
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                    "usage": {
+                                        "input_tokens": 2100,
+                                        "input_tokens_details": {"cached_tokens": 1500},
+                                        "output_tokens": 45,
+                                        "total_tokens": 2145,
+                                    },
+                                }
+                            },
+                        ),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, (37, 163, 311, 509)))
+                return
+
+            if self.path == "/responses-foreign/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_foreign",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "msg_foreign",
+                                    "type": "message",
+                                    "status": "in_progress",
+                                    "role": "assistant",
+                                    "content": [],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_text.delta",
+                            {
+                                "item_id": "msg_foreign",
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": "Foreign stripped ok.",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "msg_foreign",
+                                    "type": "message",
+                                    "status": "completed",
+                                    "role": "assistant",
+                                    "content": [
+                                        {
+                                            "type": "output_text",
+                                            "text": "Foreign stripped ok.",
+                                        }
+                                    ],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.completed",
+                            {
+                                "response": {
+                                    "id": "resp_foreign",
+                                    "object": "response",
+                                    "status": "completed",
+                                    "output": [
+                                        {
+                                            "id": "msg_foreign",
+                                            "type": "message",
+                                            "status": "completed",
+                                            "role": "assistant",
+                                            "content": [
+                                                {
+                                                    "type": "output_text",
+                                                    "text": "Foreign stripped ok.",
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                    "usage": {
+                                        "input_tokens": 400,
+                                        "input_tokens_details": {"cached_tokens": 0},
+                                        "output_tokens": 12,
+                                        "total_tokens": 412,
+                                    },
+                                }
+                            },
+                        ),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, (43, 179, 347)))
+                return
+
+            if self.path == "/responses-failed/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_failed",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_fail",
+                                    "type": "function_call",
+                                    "status": "in_progress",
+                                    "call_id": "call_fail",
+                                    "name": "read_file",
+                                    "arguments": "",
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": "fc_fail",
+                                "output_index": 0,
+                                "call_id": "call_fail",
+                                "delta": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.done",
+                            {
+                                "item_id": "fc_fail",
+                                "output_index": 0,
+                                "call_id": "call_fail",
+                                "name": "read_file",
+                                "arguments": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_fail",
+                                    "type": "function_call",
+                                    "status": "completed",
+                                    "call_id": "call_fail",
+                                    "name": "read_file",
+                                    "arguments": '{"path":"README.md"}',
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.failed",
+                            {
+                                "response": {
+                                    "id": "resp_failed",
+                                    "object": "response",
+                                    "status": "failed",
+                                    "error": {
+                                        "code": "server_error",
+                                        "message": "Upstream server_error mid-stream",
+                                    },
+                                }
+                            },
+                        ),
+                    ]
+                )
+                self._send_sse(split_chunks(body, (41, 197, 389, 577)))
+                return
+
+            if self.path == "/responses-error-event/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_err_evt",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_err",
+                                    "type": "function_call",
+                                    "status": "in_progress",
+                                    "call_id": "call_err",
+                                    "name": "read_file",
+                                    "arguments": "",
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": "fc_err",
+                                "output_index": 0,
+                                "call_id": "call_err",
+                                "delta": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.done",
+                            {
+                                "item_id": "fc_err",
+                                "output_index": 0,
+                                "call_id": "call_err",
+                                "name": "read_file",
+                                "arguments": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_err",
+                                    "type": "function_call",
+                                    "status": "completed",
+                                    "call_id": "call_err",
+                                    "name": "read_file",
+                                    "arguments": '{"path":"README.md"}',
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "error",
+                            {
+                                "code": "server_shutting_down",
+                                "message": "The server is shutting down.",
+                                "error": {
+                                    "type": "server_error",
+                                    "code": "server_shutting_down",
+                                    "message": "The server is shutting down.",
+                                },
+                            },
+                        ),
+                    ]
+                )
+                self._send_sse(split_chunks(body, (47, 211, 401, 599)))
+                return
+
+            if self.path == "/responses-eof/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_eof",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_eof",
+                                    "type": "function_call",
+                                    "status": "in_progress",
+                                    "call_id": "call_eof",
+                                    "name": "read_file",
+                                    "arguments": "",
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": "fc_eof",
+                                "output_index": 0,
+                                "call_id": "call_eof",
+                                "delta": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.done",
+                            {
+                                "item_id": "fc_eof",
+                                "output_index": 0,
+                                "call_id": "call_eof",
+                                "name": "read_file",
+                                "arguments": '{"path":"README.md"}',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_eof",
+                                    "type": "function_call",
+                                    "status": "completed",
+                                    "call_id": "call_eof",
+                                    "name": "read_file",
+                                    "arguments": '{"path":"README.md"}',
+                                },
+                            },
+                        ),
+                    ]
+                )
+                self._send_sse(split_chunks(body, (39, 181, 353)))
+                return
+
+            if self.path == "/responses-retry-429/v1/responses":
+                if attempt == 1:
+                    self._send_json(
+                        429,
+                        {
+                            "error": {
+                                "message": "Rate limit exceeded, retry soon",
+                                "type": "rate_limit_error",
+                                "code": "rate_limit_exceeded",
+                            }
+                        },
+                        extra_headers={"Retry-After": "0"},
+                    )
+                    return
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_429_ok",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "msg_429_ok",
+                                    "type": "message",
+                                    "status": "in_progress",
+                                    "role": "assistant",
+                                    "content": [],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_text.delta",
+                            {
+                                "item_id": "msg_429_ok",
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": "recovered-responses-429",
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "msg_429_ok",
+                                    "type": "message",
+                                    "status": "completed",
+                                    "role": "assistant",
+                                    "content": [
+                                        {
+                                            "type": "output_text",
+                                            "text": "recovered-responses-429",
+                                        }
+                                    ],
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.completed",
+                            {
+                                "response": {
+                                    "id": "resp_429_ok",
+                                    "object": "response",
+                                    "status": "completed",
+                                    "output": [
+                                        {
+                                            "id": "msg_429_ok",
+                                            "type": "message",
+                                            "status": "completed",
+                                            "role": "assistant",
+                                            "content": [
+                                                {
+                                                    "type": "output_text",
+                                                    "text": "recovered-responses-429",
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                    "usage": {
+                                        "input_tokens": 120,
+                                        "input_tokens_details": {"cached_tokens": 0},
+                                        "output_tokens": 10,
+                                        "total_tokens": 130,
+                                    },
+                                }
+                            },
+                        ),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, (43, 191, 367)))
+                return
+
+            if self.path == "/responses-credit-429/v1/responses":
+                self._send_json(
+                    429,
+                    {
+                        "error": {
+                            "message": "Credit balance exhausted for this account",
+                            "type": "rate_limit_error",
+                            "code": "credit_balance_exhausted",
+                        }
+                    },
+                    extra_headers={"Retry-After": "0"},
+                )
+                return
+
+            if self.path == "/responses-filtered-tool/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {"output_index": 0, "item": {"id": "fc_flt_1", "type": "function_call", "status": "in_progress",
+                                                          "call_id": "call_flt_1", "name": "write_file", "arguments": ""}},
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.done",
+                            {"item_id": "fc_flt_1", "output_index": 0, "arguments": '{"path":"done.txt","content":"x"}'},
+                        ),
+                        responses_sse_event(
+                            "response.output_item.done",
+                            {"output_index": 0, "item": {"id": "fc_flt_1", "type": "function_call", "status": "completed",
+                                                          "call_id": "call_flt_1", "name": "write_file",
+                                                          "arguments": '{"path":"done.txt","content":"x"}'}},
+                        ),
+                        responses_sse_event(
+                            "response.incomplete",
+                            {"response": {"id": "resp_flt_1", "object": "response", "status": "incomplete",
+                                          "incomplete_details": {"reason": "content_filter"},
+                                          "usage": {"input_tokens": 50, "output_tokens": 20, "total_tokens": 70}}},
+                        ),
+                    ]
+                )
+                self._send_sse(split_chunks(body, (61, 199)))
+                return
+
+            if self.path == "/responses-incomplete-tool/v1/responses":
+                body = b"".join(
+                    [
+                        responses_sse_event(
+                            "response.created",
+                            {
+                                "response": {
+                                    "id": "resp_inc_1",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                }
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.output_item.added",
+                            {
+                                "output_index": 0,
+                                "item": {
+                                    "id": "fc_inc_1",
+                                    "type": "function_call",
+                                    "status": "in_progress",
+                                    "call_id": "call_inc_1",
+                                    "name": "write_file",
+                                    "arguments": "",
+                                },
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": "fc_inc_1",
+                                "output_index": 0,
+                                "call_id": "call_inc_1",
+                                "delta": '{"path":"unfinished.txt","content":"cut off',
+                            },
+                        ),
+                        responses_sse_event(
+                            "response.incomplete",
+                            {
+                                "response": {
+                                    "id": "resp_inc_1",
+                                    "object": "response",
+                                    "status": "incomplete",
+                                    "incomplete_details": {"reason": "max_output_tokens"},
+                                    "output": [
+                                        {
+                                            "id": "fc_inc_1",
+                                            "type": "function_call",
+                                            "status": "incomplete",
+                                            "call_id": "call_inc_1",
+                                            "name": "write_file",
+                                            "arguments": '{"path":"unfinished.txt","content":"cut off',
+                                        }
+                                    ],
+                                    "usage": {
+                                        "input_tokens": 900,
+                                        "input_tokens_details": {"cached_tokens": 400},
+                                        "output_tokens": 512,
+                                        "total_tokens": 1412,
+                                    },
+                                }
+                            },
+                        ),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, (53, 223, 431)))
+                return
+
             self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
 
     return LoopbackHandler
@@ -501,6 +1377,10 @@ enum ProviderError: LocalizedError, Sendable {
 }
 
 extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
+    }
+
     var trimmed: String {
         trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -550,6 +1430,29 @@ func collectStream(_ stream: AsyncThrowingStream<WireStreamEvent, Error>) async 
         }
     }
     return collected
+}
+
+@discardableResult
+func collectExpectingWireError(
+    _ stream: AsyncThrowingStream<WireStreamEvent, Error>,
+    label: String
+) async throws -> WireError {
+    var toolCalls = 0
+    do {
+        for try await event in stream {
+            if case .toolCallCompleted = event {
+                toolCalls += 1
+            }
+        }
+        throw CheckFailure("\(label): expected WireError, but stream finished cleanly (toolCalls=\(toolCalls))")
+    } catch let failure as CheckFailure {
+        throw failure
+    } catch let wireError as WireError {
+        try expect(toolCalls == 0, "\(label): expected 0 tool calls on failed stream, got \(toolCalls)")
+        return wireError
+    } catch {
+        throw CheckFailure("\(label): expected WireError, got \(error)")
+    }
 }
 
 func runOpenAIChecks(baseURL: String) async throws {
@@ -890,12 +1793,273 @@ func runRetryAndErrorChecks(baseURL: String) async throws {
     // 8. WireTransports registry sanity
     _ = try WireTransports.transport(for: .openAIChat)
     _ = try WireTransports.transport(for: .anthropicMessages)
-    do {
-        _ = try WireTransports.transport(for: .openAIResponses)
-        throw CheckFailure("Expected .openAIResponses to throw unsupported error")
-    } catch is ProviderError {}
+    let responsesTransport = try WireTransports.transport(for: .openAIResponses)
+    try expect(
+        responsesTransport is OpenAIResponsesTransport,
+        "Expected WireTransports.transport(for: .openAIResponses) to return OpenAIResponsesTransport"
+    )
 
     print("PASS: RetryPolicy retries transient 429/503 and fails immediately on 401, Z.ai 1308/1311, and context-length 400")
+}
+
+func runOpenAIResponsesChecks(baseURL: String) async throws {
+    let transport = try WireTransports.transport(for: .openAIResponses)
+    try expect(
+        transport is OpenAIResponsesTransport,
+        "Expected .openAIResponses transport to be OpenAIResponsesTransport"
+    )
+
+    let model = ModelSpec(
+        id: "muse-spark-1.3",
+        name: "Spark 1.3",
+        contextWindow: 1_048_576,
+        maxOutputTokens: 16_384,
+        supportsVision: true,
+        reasoningEfforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
+        defaultEffort: "high"
+    )
+    let compat = WireCompat(
+        thinkingFormat: .openAIReasoningEffort,
+        reasoningReplay: .openAIEncrypted,
+        extraHeaders: ["X-Check-Profile": "openai-responses"]
+    )
+    let tools: [WireToolDefinition] = [
+        WireToolDefinition(
+            name: "read_file",
+            description: "Read a file",
+            inputSchema: [
+                "type": "object",
+                "properties": ["path": ["type": "string"]],
+                "required": ["path"],
+            ]
+        ),
+    ]
+
+    // (a) Round 1: encrypted reasoning + commentary text + multi-chunk function_call + usage + tool_calls stopReason
+    let round1User = AgentMessage(
+        role: .user,
+        blocks: [
+            .text("Inspect README.md and this screenshot."),
+            .image(mimeType: "image/png", base64: "iVBORw0KGgo=", name: "screen.png"),
+        ]
+    )
+    let r1Request = WireRequest(
+        baseURL: "\(baseURL)/responses-r1/v1",
+        apiKey: "sk-meta-test",
+        model: model,
+        systemPrompt: "You are a concise Meta coding assistant.",
+        messages: [round1User],
+        tools: tools,
+        effort: "high",
+        compat: compat
+    )
+    let r1 = try await collectStream(transport.stream(r1Request))
+    try expect(r1.thinking == "Inspecting README first.", "Responses r1 thinkingDelta mismatch: \(r1.thinking)")
+    try expect(r1.redactedThinking.count == 1, "Expected 1 redactedThinking item, got \(r1.redactedThinking.count)")
+    let rawRedacted = r1.redactedThinking[0]
+    try expect(!rawRedacted.contains("\n"), "Expected compact JSON in redactedThinking, got: \(rawRedacted)")
+    guard let redactedJSON = JSONValue.parse(rawRedacted) else {
+        throw CheckFailure("Expected valid JSON in redactedThinking, got: \(rawRedacted)")
+    }
+    try expect(redactedJSON["type"]?.string == "reasoning", "redactedThinking type mismatch: \(rawRedacted)")
+    try expect(redactedJSON["id"]?.string == "rs_meta_1", "redactedThinking id mismatch: \(rawRedacted)")
+    try expect(redactedJSON["encrypted_content"]?.string == "enc_blob_1", "redactedThinking encrypted_content mismatch: \(rawRedacted)")
+    let summaryItems = redactedJSON["summary"]?.array ?? []
+    try expect(
+        summaryItems.count == 1
+            && summaryItems[0]["type"]?.string == "summary_text"
+            && summaryItems[0]["text"]?.string == "Inspecting README first.",
+        "redactedThinking summary mismatch: \(rawRedacted)"
+    )
+    try expect(r1.text == "Checking README.md.", "Responses r1 textDelta mismatch: \(r1.text)")
+    try expect(r1.toolCalls.count == 1, "Expected 1 Responses toolCallCompleted, got \(r1.toolCalls.count)")
+    try expect(
+        r1.toolCalls[0] == WirePendingToolCall(
+            id: "call_r1",
+            name: "read_file",
+            argumentsJSON: "{\"path\":\"README.md\"}"
+        ),
+        "Responses r1 toolCallCompleted mismatch: \(r1.toolCalls[0])"
+    )
+    try expect(
+        r1.usage == WireUsage(inputTokens: 1500, outputTokens: 280, cachedInputTokens: 1000),
+        "Responses r1 usage mismatch: \(String(describing: r1.usage))"
+    )
+    try expect(
+        r1.stopReason == "tool_calls" && r1.completedCount == 1,
+        "Responses r1 stopReason mismatch: \(String(describing: r1.stopReason)) completedCount=\(r1.completedCount)"
+    )
+
+    // (b) Round 2: same-origin encrypted reasoning replay + commentary phase + function_call + function_call_output,
+    // and foreign-origin reasoning stripping via MessageTransformer.
+    let metaOrigin = MessageOrigin(
+        endpointID: "meta",
+        modelID: model.id,
+        wireProtocol: .openAIResponses
+    )
+    let round1Assistant = AgentMessage(
+        role: .assistant,
+        blocks: [
+            .thinking(text: r1.thinking, signature: nil, redactedData: rawRedacted),
+            .text(r1.text),
+            .toolCall(
+                id: r1.toolCalls[0].id,
+                name: r1.toolCalls[0].name,
+                argumentsJSON: r1.toolCalls[0].argumentsJSON
+            ),
+        ],
+        origin: metaOrigin,
+        usage: r1.usage,
+        stopReason: r1.stopReason
+    )
+    let round1ToolResult = AgentMessage(
+        role: .toolResult,
+        blocks: [
+            .toolResult(
+                callID: "call_r1",
+                name: "read_file",
+                output: "# Tivano\nREADME body",
+                isError: false
+            ),
+        ]
+    )
+    let responsesTarget = MessageTransformer.Target(
+        endpointID: "meta",
+        model: model,
+        wireProtocol: .openAIResponses,
+        compat: compat
+    )
+    let transformedR2 = MessageTransformer.transform(
+        [round1User, round1Assistant, round1ToolResult],
+        target: responsesTarget
+    )
+    let keptSameOriginRedacted = transformedR2.flatMap(\.blocks).contains { block in
+        if case .thinking(_, _, let redacted) = block, redacted == rawRedacted { return true }
+        return false
+    }
+    try expect(keptSameOriginRedacted, "MessageTransformer must keep same-origin openAIEncrypted redactedData")
+
+    let r2Request = WireRequest(
+        baseURL: "\(baseURL)/responses-r2/v1",
+        apiKey: "sk-meta-test",
+        model: model,
+        systemPrompt: "You are a concise Meta coding assistant.",
+        messages: transformedR2,
+        tools: tools,
+        effort: "high",
+        compat: compat
+    )
+    let r2 = try await collectStream(transport.stream(r2Request))
+    try expect(r2.text == "README verified.", "Responses r2 text mismatch: \(r2.text)")
+    try expect(r2.toolCalls.isEmpty && r2.completedCount == 1, "Responses r2 unexpected tool calls or completion count")
+
+    let foreignAnthropicAssistant = AgentMessage(
+        role: .assistant,
+        blocks: [
+            .thinking(text: "Foreign anthropic thought", signature: "sig_foreign", redactedData: rawRedacted),
+            .text("Earlier answer from Anthropic."),
+        ],
+        origin: MessageOrigin(
+            endpointID: "anthropic",
+            modelID: "claude-sonnet-4-6",
+            wireProtocol: .anthropicMessages
+        )
+    )
+    let foreignResponsesAssistant = AgentMessage(
+        role: .assistant,
+        blocks: [
+            .thinking(text: "Foreign responses model thought", signature: nil, redactedData: rawRedacted),
+            .text("Earlier answer from another Responses model."),
+        ],
+        origin: MessageOrigin(
+            endpointID: "openai",
+            modelID: "gpt-5.4",
+            wireProtocol: .openAIResponses
+        )
+    )
+    let transformedForeign = MessageTransformer.transform(
+        [
+            AgentMessage(role: .user, blocks: [.text("First question")]),
+            foreignAnthropicAssistant,
+            AgentMessage(role: .user, blocks: [.text("Second question")]),
+            foreignResponsesAssistant,
+            AgentMessage(role: .user, blocks: [.text("Now Meta")]),
+        ],
+        target: responsesTarget
+    )
+    let leakedForeignRedacted = transformedForeign.flatMap(\.blocks).contains { block in
+        if case .thinking(_, _, let redacted) = block, redacted != nil { return true }
+        return false
+    }
+    try expect(!leakedForeignRedacted, "MessageTransformer must strip foreign-origin redactedData")
+    let foreignStream = try await collectStream(transport.stream(WireRequest(
+        baseURL: "\(baseURL)/responses-foreign/v1",
+        apiKey: "sk-meta-test",
+        model: model,
+        systemPrompt: "You are a concise Meta coding assistant.",
+        messages: transformedForeign,
+        tools: [],
+        effort: "medium",
+        compat: compat
+    )))
+    try expect(foreignStream.text == "Foreign stripped ok.", "Responses foreign stream text mismatch: \(foreignStream.text)")
+
+    func makeRouteRequest(_ route: String, withTools: Bool = true) -> WireRequest {
+        WireRequest(
+            baseURL: "\(baseURL)\(route)/v1",
+            apiKey: "sk-meta-test",
+            model: model,
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: withTools ? tools : [],
+            effort: "low",
+            compat: compat
+        )
+    }
+
+    // (c) Mid-stream response.failed, mid-stream error event, and EOF before terminal event:
+    // each throws WireError and emits zero tool calls.
+    _ = try await collectExpectingWireError(
+        transport.stream(makeRouteRequest("/responses-failed")),
+        label: "mid-stream response.failed"
+    )
+    _ = try await collectExpectingWireError(
+        transport.stream(makeRouteRequest("/responses-error-event")),
+        label: "mid-stream error event"
+    )
+    _ = try await collectExpectingWireError(
+        transport.stream(makeRouteRequest("/responses-eof")),
+        label: "EOF before terminal event"
+    )
+
+    // (d) 429 rate_limit_exceeded with Retry-After: 0 retries; 429 credit_balance_exhausted fails immediately.
+    let recovered429 = try await collectStream(
+        transport.stream(makeRouteRequest("/responses-retry-429", withTools: false))
+    )
+    try expect(
+        recovered429.text == "recovered-responses-429" && recovered429.completedCount == 1,
+        "Expected Responses 429 rate_limit_exceeded retry to succeed, got \(recovered429.text)"
+    )
+
+    let creditErr = try await collectExpectingWireError(
+        transport.stream(makeRouteRequest("/responses-credit-429", withTools: false)),
+        label: "429 credit_balance_exhausted"
+    )
+    try expect(!RetryPolicy.default.isRetryable(creditErr), "429 credit_balance_exhausted must not be retryable")
+
+    // (e) response.incomplete with reason max_output_tokens while a function call is unfinished throws.
+    _ = try await collectExpectingWireError(
+        transport.stream(makeRouteRequest("/responses-incomplete-tool")),
+        label: "response.incomplete max_output_tokens with unfinished function_call"
+    )
+
+    // (f) response.incomplete (content_filter) after a finished function_call never runs the tool.
+    _ = try await collectExpectingWireError(
+        transport.stream(makeRouteRequest("/responses-filtered-tool")),
+        label: "response.incomplete content_filter with a finished function_call"
+    )
+
+    print("PASS: OpenAIResponsesTransport encrypted reasoning replay, commentary phase, terminal-gated tools, SSE errors/EOF/incomplete, and 429 retry rules")
 }
 
 func runTruncatedStreamChecks() async throws {
@@ -969,6 +2133,7 @@ struct Checks {
         }
         try await runOpenAIChecks(baseURL: baseURL)
         try await runAnthropicChecks(baseURL: baseURL)
+        try await runOpenAIResponsesChecks(baseURL: baseURL)
         try await runRetryAndErrorChecks(baseURL: baseURL)
         try await runTruncatedStreamChecks()
     }
@@ -1087,13 +2252,175 @@ def verify_server_observations(state: ServerState) -> None:
     assert_eq(state.attempts.get("/fail-zai-1311/chat/completions"), 1, "Z.ai 1311 must not retry")
     assert_eq(state.attempts.get("/fail-context-400/chat/completions"), 1, "context-length 400 must not retry")
 
-    print("PASS: loopback server verified all wire headers, WireCompat JSON fields, cache_control breakpoints, and retry counts")
+    # 6. OpenAI Responses round 1 request body & headers verification
+    r1_reqs = state.requests.get("/responses-r1/v1/responses", [])
+    assert_eq(len(r1_reqs), 1, "responses-r1 attempt count")
+    r1_headers = r1_reqs[0]["headers"]
+    r1_body = r1_reqs[0]["body"]
+    assert_eq(r1_headers.get("authorization"), "Bearer sk-meta-test", "responses-r1 authorization")
+    assert_eq(r1_headers.get("x-check-profile"), "openai-responses", "responses-r1 extra header")
+    assert_eq(r1_body.get("model"), "muse-spark-1.3", "responses-r1 model")
+    assert_eq(r1_body.get("stream"), True, "responses-r1 stream")
+    assert_eq(r1_body.get("store"), False, "responses-r1 store false")
+    assert_eq(
+        r1_body.get("instructions"),
+        "You are a concise Meta coding assistant.",
+        "responses-r1 instructions",
+    )
+    assert_eq(
+        r1_body.get("include"),
+        ["reasoning.encrypted_content"],
+        "responses-r1 include reasoning.encrypted_content",
+    )
+    assert_eq(
+        r1_body.get("reasoning"),
+        {"effort": "high", "summary": "auto"},
+        "responses-r1 reasoning effort and summary auto",
+    )
+    assert_eq("stream_options" in r1_body, False, "responses-r1 must omit stream_options")
+    assert_eq("messages" in r1_body, False, "responses-r1 must send input rather than messages")
+    assert_eq(r1_body.get("tool_choice"), "auto", "responses-r1 tool_choice auto")
+
+    r1_tools = r1_body.get("tools", [])
+    assert_eq(len(r1_tools), 1, "responses-r1 tools count")
+    assert_eq("function" in r1_tools[0], False, "responses-r1 tool must be flat, not nested under function")
+    assert_eq(
+        r1_tools[0],
+        {
+            "type": "function",
+            "name": "read_file",
+            "description": "Read a file",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+            "strict": False,
+        },
+        "responses-r1 flat tool definition with strict false",
+    )
+
+    r1_input = r1_body.get("input", [])
+    assert_eq(len(r1_input), 1, "responses-r1 input count")
+    assert_eq(r1_input[0].get("type", "message"), "message", "responses-r1 user item type")
+    assert_eq(r1_input[0].get("role"), "user", "responses-r1 user item role")
+    r1_user_content = r1_input[0].get("content", [])
+    assert_eq(len(r1_user_content), 2, "responses-r1 user content parts count")
+    assert_eq(
+        r1_user_content[0],
+        {"type": "input_text", "text": "Inspect README.md and this screenshot."},
+        "responses-r1 input_text part",
+    )
+    assert_eq(r1_user_content[1].get("type"), "input_image", "responses-r1 input_image part type")
+    assert_eq(
+        r1_user_content[1].get("image_url"),
+        "data:image/png;base64,iVBORw0KGgo=",
+        "responses-r1 input_image data URL",
+    )
+
+    # 7. OpenAI Responses round 2 replay order + foreign-origin reasoning stripping
+    r2_reqs = state.requests.get("/responses-r2/v1/responses", [])
+    assert_eq(len(r2_reqs), 1, "responses-r2 attempt count")
+    r2_body = r2_reqs[0]["body"]
+    assert_eq(r2_body.get("store"), False, "responses-r2 store false")
+    assert_eq(r2_body.get("include"), ["reasoning.encrypted_content"], "responses-r2 include")
+    assert_eq("stream_options" in r2_body, False, "responses-r2 must omit stream_options")
+
+    r2_input = r2_body.get("input", [])
+    assert_eq(
+        len(r2_input),
+        5,
+        "responses-r2 input order count (user -> reasoning -> assistant -> function_call -> function_call_output)",
+    )
+    assert_eq(r2_input[0].get("role"), "user", "responses-r2 input[0] user role")
+
+    assert_eq(r2_input[1].get("type"), "reasoning", "responses-r2 input[1] reasoning type")
+    assert_eq(r2_input[1].get("id"), "rs_meta_1", "responses-r2 input[1] reasoning id")
+    assert_eq(
+        r2_input[1].get("encrypted_content"),
+        "enc_blob_1",
+        "responses-r2 input[1] encrypted_content",
+    )
+    assert_eq(
+        r2_input[1].get("summary"),
+        [{"type": "summary_text", "text": "Inspecting README first."}],
+        "responses-r2 input[1] reasoning summary",
+    )
+
+    assert_eq(r2_input[2].get("type", "message"), "message", "responses-r2 input[2] message type")
+    assert_eq(r2_input[2].get("role"), "assistant", "responses-r2 input[2] assistant role")
+    assert_eq(r2_input[2].get("phase"), "commentary", "responses-r2 input[2] phase commentary")
+    r2_asst_content = r2_input[2].get("content")
+    if isinstance(r2_asst_content, list):
+        assert_eq(len(r2_asst_content), 1, "responses-r2 input[2] content array length")
+        assert_eq(r2_asst_content[0].get("type"), "output_text", "responses-r2 input[2] output_text type")
+        assert_eq(
+            r2_asst_content[0].get("text"),
+            "Checking README.md.",
+            "responses-r2 input[2] output_text value",
+        )
+    else:
+        assert_eq(r2_asst_content, "Checking README.md.", "responses-r2 input[2] assistant text")
+
+    assert_eq(r2_input[3].get("type"), "function_call", "responses-r2 input[3] function_call type")
+    assert_eq(r2_input[3].get("call_id"), "call_r1", "responses-r2 input[3] call_id")
+    assert_eq(r2_input[3].get("name"), "read_file", "responses-r2 input[3] function name")
+    assert_eq(
+        json.loads(r2_input[3].get("arguments", "")),
+        {"path": "README.md"},
+        "responses-r2 input[3] function arguments",
+    )
+
+    assert_eq(
+        r2_input[4].get("type"),
+        "function_call_output",
+        "responses-r2 input[4] function_call_output type",
+    )
+    assert_eq(r2_input[4].get("call_id"), "call_r1", "responses-r2 input[4] call_id")
+    assert_eq(r2_input[4].get("output"), "# Tivano\nREADME body", "responses-r2 input[4] output")
+
+    foreign_reqs = state.requests.get("/responses-foreign/v1/responses", [])
+    assert_eq(len(foreign_reqs), 1, "responses-foreign attempt count")
+    foreign_input = foreign_reqs[0]["body"].get("input", [])
+    foreign_reasoning = [item for item in foreign_input if item.get("type") == "reasoning"]
+    assert_eq(foreign_reasoning, [], "foreign-origin assistant reasoning must not be sent")
+    foreign_serialized = json.dumps(foreign_input)
+    assert_eq("enc_blob_1" in foreign_serialized, False, "foreign encrypted_content must not leak")
+    assert_eq("rs_meta_1" in foreign_serialized, False, "foreign reasoning id must not leak")
+    assert_eq("Foreign anthropic thought" in foreign_serialized, False, "foreign anthropic thinking text must not be sent")
+    assert_eq("Foreign responses model thought" in foreign_serialized, False, "foreign responses thinking text must not be sent")
+    foreign_assistants = [item for item in foreign_input if item.get("role") == "assistant"]
+    assert_eq(len(foreign_assistants), 2, "responses-foreign assistant messages preserved")
+    for asst_item in foreign_assistants:
+        assert_eq(
+            asst_item.get("phase") == "commentary",
+            False,
+            "assistant message without following tool calls must not set phase commentary",
+        )
+
+    # 8. OpenAI Responses SSE failures, retryable 429 vs non-retryable credit_balance_exhausted, and incomplete tool call
+    assert_eq(state.attempts.get("/responses-failed/v1/responses"), 1, "responses.failed must not retry")
+    assert_eq(state.attempts.get("/responses-error-event/v1/responses"), 1, "responses error event must not retry")
+    assert_eq(state.attempts.get("/responses-eof/v1/responses"), 1, "responses EOF before terminal must not retry")
+    assert_eq(state.attempts.get("/responses-retry-429/v1/responses"), 2, "responses 429 rate_limit_exceeded retry count")
+    assert_eq(state.attempts.get("/responses-credit-429/v1/responses"), 1, "responses 429 credit_balance_exhausted must not retry")
+    assert_eq(state.attempts.get("/responses-incomplete-tool/v1/responses"), 1, "responses.incomplete unfinished tool must not retry")
+
+    print("PASS: loopback server verified all wire headers, WireCompat/Responses JSON fields, cache_control breakpoints, and retry counts")
 
 
 def main() -> int:
+    combined_sources = []
     for path in SOURCES:
         if not path.is_file():
             print(f"FAIL: missing required source file: {path}", file=sys.stderr)
+            return 1
+        combined_sources.append(path.read_text(encoding="utf-8"))
+
+    joined_sources = "\n".join(combined_sources)
+    for marker in REQUIRED_MARKERS:
+        if marker not in joined_sources:
+            print(f"FAIL: missing required source marker: {marker}", file=sys.stderr)
             return 1
 
     state = ServerState()
