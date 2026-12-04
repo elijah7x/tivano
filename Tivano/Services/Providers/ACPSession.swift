@@ -727,7 +727,7 @@ final class ACPSession: ProviderSession {
         }
         // The connected servers ride into every new session through ACP's own field,
         // HTTP ones directly where the agent says it speaks HTTP MCP, else through `mcp-remote`.
-        let (servers, skipped) = MCPProviderConfig.acpServers(allowsHTTP: supportsHTTPMCP)
+        let (servers, skipped) = await MCPProviderConfig.acpServers(allowsHTTP: supportsHTTPMCP)
         if !skipped.isEmpty {
             onEvent?(.notice(Notice(level: .warning, message: String(format: AppText.localized("MCP servers skipped for this session because their command was not found on PATH: %@"), skipped.joined(separator: ", ")))))
         }

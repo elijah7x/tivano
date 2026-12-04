@@ -359,6 +359,7 @@ final class MCPStore {
                     return (serverID: server.id, upstream: remote, headers: [:], usesOAuth: true)
                 })
                 MCPProviderConfig.writeAll(servers)
+                MCPServerSnapshot.publish(servers)
                 // The in-app clients (API providers) pick the new list up on their next use.
                 if reloadHub {
                     Task { await MCPHub.shared.reload() }

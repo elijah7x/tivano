@@ -91,7 +91,8 @@ final class ClaudeSession: ProviderSession {
 
     @concurrent
     private nonisolated static func readClaudeMCPConfigPath() async -> String? {
-        MCPProviderConfig.claudeConfigPath()
+        await MCPStore.waitUntilReady()
+        return MCPProviderConfig.claudeConfigPath()
     }
 
     /// Claude Code 2.1.333+ may refuse a tool list spread over several argv values, and

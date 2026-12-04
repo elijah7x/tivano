@@ -100,6 +100,7 @@ class PiRPCSession: ProviderSession {
 
         let launch: (arguments: [String], environment: [String: String])
         do {
+            await MCPStore.waitUntilReady()
             launch = try prepareLaunch()
         } catch {
             removeLaunchFiles()

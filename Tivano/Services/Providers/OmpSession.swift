@@ -103,9 +103,9 @@ final class OmpSession: PiRPCSession {
         var arguments = ["--mode", "rpc-ui", "--approval-mode", "yolo", "--config", settings.path, "-e", extensionURL.path]
         var environment = configuration.environment
         environment["TIVANO_OMP_GATE"] = gateURL?.path
-        if FileManager.default.fileExists(atPath: MCPPaths.claudeConfigURL.path), let bridge = try? MCPBridge.installBridge() {
+        if let path = MCPProviderConfig.claudeConfigPath(), let bridge = try? MCPBridge.installBridge() {
             environment["TIVANO_MCP_BRIDGE"] = bridge.path
-            environment["TIVANO_MCP_CONFIG"] = MCPPaths.claudeConfigURL.path
+            environment["TIVANO_MCP_CONFIG"] = path
         }
         if let model, !model.isEmpty, model != "default", model.contains("/") {
             arguments += ["--model", model]

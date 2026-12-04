@@ -61,8 +61,8 @@ final class PiSession: PiRPCSession {
         if let bridge = try? MCPBridge.installBridge() {
             environment["TIVANO_MCP_BRIDGE"] = bridge.path
         }
-        if FileManager.default.fileExists(atPath: MCPPaths.claudeConfigURL.path) {
-            environment["TIVANO_MCP_CONFIG"] = MCPPaths.claudeConfigURL.path
+        if let path = MCPProviderConfig.claudeConfigPath() {
+            environment["TIVANO_MCP_CONFIG"] = path
         }
         return (arguments, environment)
     }

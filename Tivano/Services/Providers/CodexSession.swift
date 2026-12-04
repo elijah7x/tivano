@@ -130,6 +130,7 @@ final class CodexSession: ProviderSession {
                 self.connection = nil
             }
         }
+        await MCPStore.waitUntilReady()
         let params = threadParameters
 
         if let resumeID = configuration.resumeID {

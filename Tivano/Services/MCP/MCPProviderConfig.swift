@@ -74,12 +74,9 @@ enum MCPProviderConfig {
         return .object(["mcpServers": .object(entries)])
     }
 
-    static func acpServers(allowsHTTP: Bool) -> (servers: JSONValue, skipped: [String]) {
-        guard let data = try? Data(contentsOf: MCPPaths.claudeConfigURL),
-              let parsed = JSONValue.parse(data),
-              let object = parsed["mcpServers"]?.object, !object.isEmpty
-        else { return (.array([]), []) }
-        var servers: [JSONValue] = []
+    static func acpServers(_ servers: [MCPResolvedServer], allowsHTTP: Bool) -> (servers: JSONValue, skipped: [String]) {
+        guard !servers.isEmpty else { return (.array([]), []) }
+        var out: [JSONValue] = []
         var skipped: [String] = []
         var resolvedCommands: [String: URL?] = [:]
         func resolveCommand(_ command: String) -> URL? {
@@ -96,72 +93,73 @@ enum MCPProviderConfig {
             resolvedCommands.updateValue(resolved, forKey: command)
             return resolved
         }
-        for id in object.keys.sorted() {
-            let entry = object[id] ?? .null
-            if entry["type"]?.string == "http" || entry["url"]?.string != nil {
-                let url = entry["url"]?.string ?? ""
-                let headers = entry["headers"]?.object ?? [:]
-                let headerList = headers.keys.sorted().map { key in
-                    JSONValue.object(["name": .string(key), "value": .string(headers[key]?.string ?? "")])
-                }
+        for server in servers.sorted(by: { $0.id < $1.id }) {
+            if server.isRemote {
+                let url = server.url ?? ""
+                let sortedKeys = server.headers.keys.sorted()
                 if allowsHTTP {
-                    servers.append(.object([
+                    let headerList = sortedKeys.map { key in
+                        JSONValue.object(["name": .string(key), "value": .string(server.headers[key] ?? "")])
+                    }
+                    out.append(.object([
                         "type": .string("http"),
-                        "name": .string(id),
+                        "name": .string(server.id),
                         "url": .string(url),
                         "headers": .array(headerList),
                     ]))
                 } else {
                     guard let resolved = resolveCommand("npx") else {
-                        skipped.append(id)
+                        skipped.append(server.id)
                         continue
                     }
                     var args: [JSONValue] = [.string("-y"), .string("mcp-remote"), .string(url)]
                     var envList: [JSONValue] = []
                     // mcp-remote expands ${NAME} in --header values from its own
                     // environment, so secrets ride in env instead of the server's args.
-                    for (index, key) in headers.keys.sorted().enumerated() {
+                    for (index, key) in sortedKeys.enumerated() {
                         let name = "MCP_HEADER_\(index)"
                         args += [.string("--header"), .string("\(key): ${\(name)}")]
-                        envList.append(.object(["name": .string(name), "value": .string(headers[key]?.string ?? "")]))
+                        envList.append(.object(["name": .string(name), "value": .string(server.headers[key] ?? "")]))
                     }
-                    servers.append(.object([
-                        "name": .string(id),
+                    out.append(.object([
+                        "name": .string(server.id),
                         "command": .string(resolved.path),
                         "args": .array(args),
                         "env": .array(envList),
                     ]))
                 }
             } else {
-                guard let resolved = resolveCommand(entry["command"]?.string ?? "") else {
-                    skipped.append(id)
+                guard let resolved = resolveCommand(server.command ?? "") else {
+                    skipped.append(server.id)
                     continue
                 }
-                let env = entry["env"]?.object ?? [:]
-                let envList = env.keys.sorted().map { key in
-                    JSONValue.object(["name": .string(key), "value": .string(env[key]?.string ?? "")])
+                let envList = server.env.keys.sorted().map { key in
+                    JSONValue.object(["name": .string(key), "value": .string(server.env[key] ?? "")])
                 }
-                servers.append(.object([
-                    "name": .string(id),
+                out.append(.object([
+                    "name": .string(server.id),
                     "command": .string(resolved.path),
-                    "args": .array(entry["args"]?.array ?? []),
+                    "args": .array(server.args.map(JSONValue.string)),
                     "env": .array(envList),
                 ]))
             }
         }
-        return (.array(servers), skipped)
+        return (.array(out), skipped)
+    }
+
+    static func acpServers(allowsHTTP: Bool) async -> (servers: JSONValue, skipped: [String]) {
+        acpServers(await MCPServerSnapshot.ready(), allowsHTTP: allowsHTTP)
     }
 
     static func writeAll(_ servers: [MCPResolvedServer]) {
+        // Remove obsolete provider config files left by earlier versions.
+        try? FileManager.default.removeItem(at: MCPPaths.directory.appendingPathComponent("codex.json"))
+        try? FileManager.default.removeItem(at: MCPPaths.directory.appendingPathComponent("copilot.json"))
         if servers.isEmpty {
-            for url in [MCPPaths.claudeConfigURL, MCPPaths.codexConfigURL, MCPPaths.copilotConfigURL] {
-                try? FileManager.default.removeItem(at: url)
-            }
+            try? FileManager.default.removeItem(at: MCPPaths.claudeConfigURL)
             return
         }
         write(claude(servers), to: MCPPaths.claudeConfigURL)
-        write(codex(servers), to: MCPPaths.codexConfigURL)
-        write(copilot(servers), to: MCPPaths.copilotConfigURL)
     }
 
     // An entry here switches that server off for the session by name. Only the server's own name may be used,
@@ -203,9 +201,7 @@ enum MCPProviderConfig {
     }
 
     static func codexOverrides() -> JSONValue? {
-        guard let data = try? Data(contentsOf: MCPPaths.codexConfigURL),
-              let parsed = JSONValue.parse(data),
-              var object = parsed["mcp_servers"]?.object, !object.isEmpty
+        guard var object = codex(MCPServerSnapshot.current)["mcp_servers"]?.object, !object.isEmpty
         else { return nil }
         // With servers connected in Settings they are the only ones the session sees, so the user's own Codex servers are switched off for this session by name.
         // (`enabled = false` is a config override, the file itself is never touched.)
@@ -216,16 +212,11 @@ enum MCPProviderConfig {
     }
 
     static func claudeConfigPath() -> String? {
-        guard serversPresent(in: MCPPaths.claudeConfigURL, key: "mcpServers") else { return nil }
-        return MCPPaths.claudeConfigURL.path
-    }
-
-    static func copilotConfigJSON() -> String? {
-        guard let data = try? Data(contentsOf: MCPPaths.copilotConfigURL),
-              let parsed = JSONValue.parse(data),
-              let object = parsed["mcpServers"]?.object, !object.isEmpty
+        let path = MCPPaths.claudeConfigURL.path
+        guard !MCPServerSnapshot.current.isEmpty,
+              FileManager.default.fileExists(atPath: path)
         else { return nil }
-        return parsed.compactString
+        return path
     }
 
     static func copilotUserServerNames() -> [String] {
@@ -239,13 +230,10 @@ enum MCPProviderConfig {
     }
 
     static func copilotArguments() -> [String] {
-        guard let json = copilotConfigJSON() else { return [] }
-        var ids = Set<String>()
-        if let data = json.data(using: .utf8),
-           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let servers = root["mcpServers"] as? [String: Any] {
-            ids = Set(servers.keys)
-        }
+        let current = MCPServerSnapshot.current
+        guard !current.isEmpty else { return [] }
+        let json = copilot(current).compactString
+        let ids = Set(current.map(\.id))
         // The CLI accepts `@<path>` here; the resolved config — secrets included —
         // reaches it through a per-process file instead of argv.
         guard let configURL = sessionConfigFile(json: json) else { return [] }
@@ -282,33 +270,27 @@ enum MCPProviderConfig {
     }
 
     static func opencodeEnvironment() -> [String: String] {
-        guard let data = try? Data(contentsOf: MCPPaths.claudeConfigURL),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let servers = root["mcpServers"] as? [String: Any], !servers.isEmpty
-        else { return [:] }
+        let current = MCPServerSnapshot.current
+        guard !current.isEmpty else { return [:] }
         var mcp: [String: Any] = [:]
-        for (id, value) in servers {
-            guard let entry = value as? [String: Any] else { continue }
-            if (entry["type"] as? String) == "http" {
+        for server in current {
+            if server.isRemote {
                 var remote: [String: Any] = [
                     "type": "remote",
-                    "url": entry["url"] as? String ?? "",
+                    "url": server.url ?? "",
                     "enabled": true,
                 ]
-                let headers = stringMap(entry["headers"])
-                if !headers.isEmpty { remote["headers"] = headers }
-                mcp[id] = remote
+                if !server.headers.isEmpty { remote["headers"] = server.headers }
+                mcp[server.id] = remote
             } else {
-                guard let command = entry["command"] as? String, !command.isEmpty else { continue }
-                let args = stringArray(entry["args"])
+                guard let command = server.command, !command.isEmpty else { continue }
                 var local: [String: Any] = [
                     "type": "local",
-                    "command": [command] + args,
+                    "command": [command] + server.args,
                     "enabled": true,
                 ]
-                let environment = stringMap(entry["env"])
-                if !environment.isEmpty { local["environment"] = environment }
-                mcp[id] = local
+                if !server.env.isEmpty { local["environment"] = server.env }
+                mcp[server.id] = local
             }
         }
         guard !mcp.isEmpty else { return [:] }
@@ -322,27 +304,7 @@ enum MCPProviderConfig {
         return ["OPENCODE_CONFIG_CONTENT": json]
     }
 
-    private static func stringArray(_ value: Any?) -> [String] {
-        (value as? [Any] ?? []).compactMap { $0 as? String }
-    }
-
-    private static func stringMap(_ value: Any?) -> [String: String] {
-        var result: [String: String] = [:]
-        for (key, item) in (value as? [String: Any] ?? [:]) {
-            if let text = item as? String { result[key] = text }
-        }
-        return result
-    }
-
     private static func write(_ value: JSONValue, to url: URL) {
         MCPPaths.writePrivate(value.data(pretty: true), to: url)
-    }
-
-    private static func serversPresent(in url: URL, key: String) -> Bool {
-        guard let data = try? Data(contentsOf: url),
-              let parsed = JSONValue.parse(data),
-              let object = parsed[key]?.object, !object.isEmpty
-        else { return false }
-        return true
     }
 }
