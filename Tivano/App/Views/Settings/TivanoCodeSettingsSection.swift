@@ -37,18 +37,10 @@ struct TivanoCodeSettingsSection: View {
     }
 
     private func headerRow(endpoints: [BYOKEndpoint], settings: AppSettings) -> some View {
-        HStack(spacing: 12) {
-            ProviderIcon(provider: .tivanoCode, size: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: ProviderKind.tivanoCode.displayName)
-                    .font(.ui(.title3, weight: .semibold))
-                    .foregroundStyle(Chrome.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-                Text(verbatim: headerSummary(endpoints: endpoints, settings: settings))
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-            }
-            Spacer(minLength: 8)
+        ProviderCardHeader(
+            provider: .tivanoCode,
+            subtitle: headerSummary(endpoints: endpoints, settings: settings)
+        ) {
             Button {
                 showsAddMenu.toggle()
             } label: {
@@ -84,9 +76,6 @@ struct TivanoCodeSettingsSection: View {
                 }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, Chrome.rowControlTrailingPadding)
-        .padding(.vertical, 14)
     }
 
     private func headerSummary(endpoints: [BYOKEndpoint], settings: AppSettings) -> String {

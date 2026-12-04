@@ -12,6 +12,9 @@ struct ACPCapabilities: Sendable {
     var suppressesAutoAuthenticate = false
     /// Resumes existing sessions via `session/resume` instead of `session/load`.
     var resumesViaSessionResume = false
+    /// Uses `session/resume` when the agent advertises `sessionCapabilities.resume`,
+    /// otherwise falls back to `session/load` when `loadSession` is advertised.
+    var prefersSessionResume = false
     /// Model IDs are opaque exact strings (never strip `[...]` parameter suffixes).
     var usesExactModelIDs = false
     /// Supports ACP session modes (`modes` in session state and `mode` config options).
@@ -21,8 +24,10 @@ struct ACPCapabilities: Sendable {
     /// Maps form elicitation option values using human-readable titles.
     var elicitationUsesOptionTitles = false
     /// Image prompts go only to an agent whose `initialize` advertises `promptCapabilities.image`
-    /// (Grok Build 1.0.92 and 2.x do); a build that does not fails the turn before it starts.
+    /// (Grok Build 1.0.92 and 2.x, MiniMax Code 0.8.2+); a build that does not fails the turn before it starts.
     var requiresAdvertisedImages = false
+    /// Rejects `TurnInput.isFinalReport` before sending a prompt.
+    var rejectsFinalReport = false
     /// The `data.code` an agent answers `session/load` with for a session it no longer stores
     /// when its message does not say so: Grok Build sends `-32603 "Path not found."` with
     /// `FS_NOT_FOUND` (1.0.92). That resume throws `ACPSessionLostError`, so the chat starts over.
@@ -60,9 +65,12 @@ extension ProviderKind {
         case .minimaxCode:
             ACPCapabilities(
                 usesStrictJSONRPC: true,
+                prefersSessionResume: true,
                 usesExactModelIDs: true,
                 supportsFormElicitation: true,
                 elicitationUsesOptionTitles: true,
+                requiresAdvertisedImages: true,
+                rejectsFinalReport: true,
                 declinedFormElicitationMessage: "MiniMax Code asked a question in a form Tivano cannot display. The request was declined."
             )
         default:

@@ -32,43 +32,6 @@ struct ACPSessionLostError: LocalizedError {
     var errorDescription: String? { underlying.localizedDescription }
 }
 
-/// mcode's `session/set_config_option` for `permissionMode` persists the value into the
-/// user's global ~/.minimax/config.yaml, and the CLI has no per-process flag: whatever a
-/// Tivano thread last set becomes the terminal mcode default. The guard records the mode
-/// mcode reported before Tivano first wrote it — the record survives a crash — and has the
-/// last live MiniMax session write it back before its process closes.
-@MainActor
-private enum MiniMaxPermissionGuard {
-    private static let defaultsKey = "miniMaxOriginalPermissionMode"
-    private static var live: Set<ObjectIdentifier> = []
-    private static var defaults: UserDefaults { CaptureRun.defaults ?? .standard }
-
-    /// The user's mode recorded before Tivano's first write; nil while nothing is owed.
-    static var recordedOriginal: String? { defaults.string(forKey: defaultsKey) }
-
-    /// A session's first permission write files the mode mcode reported at session start —
-    /// unless a record already exists: a live sibling's original or a dead session's
-    /// unrestored one, both still the user's own value.
-    static func begin(_ session: ACPSession, reported current: String?) {
-        if recordedOriginal == nil, let current {
-            defaults.set(current, forKey: defaultsKey)
-        }
-        live.insert(ObjectIdentifier(session))
-    }
-
-    /// Deregisters the session and returns the recorded mode when it was the last live
-    /// one; the caller restores it while the connection still answers. When it cannot,
-    /// the record stays on file for the next session's write.
-    static func end(_ session: ACPSession) -> String? {
-        live.remove(ObjectIdentifier(session))
-        return live.isEmpty ? recordedOriginal : nil
-    }
-
-    static func clear() {
-        defaults.removeObject(forKey: defaultsKey)
-    }
-}
-
 /// Drives Agent Client Protocol agents, including MiniMax Code's independent `mcode acp` CLI.
 @MainActor
 final class ACPSession: ProviderSession {
@@ -92,9 +55,10 @@ final class ACPSession: ProviderSession {
         set { antigravityState.emittedRetryAttempts = newValue }
     }
     var kimiState = KimiWireState()
+    var miniMaxState = MiniMaxACPState()
     var sessionID: String?
     private var expectedSessionID: String?
-    private var isStarting = false
+    var isStarting = false
     private var isReady = false
     var authMethods: [String] = []
     private var canLoadSessions = false
@@ -136,22 +100,12 @@ final class ACPSession: ProviderSession {
     var promptGeneration: UUID?
     var cancelRequested = false
     private var cancelDeadline: Task<Void, Never>?
-    private var miniMaxPermissionConfigID: String?
-    private var miniMaxPermissionValues: Set<String> = []
-    private var currentMiniMaxPermission: String?
-    private var miniMaxEffortValues: Set<String> = []
-    private var miniMaxHasEmptyVariantBug = false
-    /// Probe sessions (catalog/effort discovery) never send prompts and never touch
-    /// the persisted permission mode.
-    private var appliesMiniMaxPermission = false
-    private var miniMaxPermissionGuarded = false
-    private var miniMaxRestoreTask: Task<Void, Never>?
     /// Tool calls already routed to the checklist (opencode `todowrite` arrives as a
     /// generic tool_call, not a plan update). Their later updates keep feeding the
     /// same checklist instead of opening new tool rows.
     private var todoToolCallIDs: Set<String> = []
 
-    private var models: [ModelOption] = []
+    var models: [ModelOption] = []
     var modelConfigID: String?
     var modeConfigID: String?
     var effortConfigID: String?
@@ -244,12 +198,12 @@ final class ACPSession: ProviderSession {
         try await start(applyingSelection: true)
     }
 
-    private func start(applyingSelection: Bool) async throws -> String {
+    func start(applyingSelection: Bool) async throws -> String {
         if isReady, !isStopping, let connection, !connection.isClosed, let sessionID { return sessionID }
         guard !isStarting, connection == nil, !isStopping else { throw ProviderError.notRunning }
         isStarting = true
         defer { isStarting = false }
-        appliesMiniMaxPermission = applyingSelection
+        miniMaxState.appliesPermission = applyingSelection
         guard var executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
         let logFileURL = configuration.provider == .antigravity ? AntigravitySession.makeLogFileURL() : nil
         antigravityState.logURL = logFileURL
@@ -327,19 +281,7 @@ final class ACPSession: ProviderSession {
             }
             throw error
         }
-        if configuration.provider == .minimaxCode {
-            guard initialized["protocolVersion"]?.int == 1,
-                  initialized["agentInfo"]?["name"]?.string == "minimax-code" else {
-                throw ProviderError.failed(AppText.localized("MiniMax Code returned an unsupported ACP handshake."))
-            }
-            // 0.6.12's Token Plan route rejects advertised empty variants with
-            // "Invalid model reasoning"; its API-key route accepts them.
-            if initialized["agentInfo"]?["version"]?.string == "0.6.12",
-               let snapshot = try? await Shell.run(executable, ["provider", "list", "--json"], environment: environment, timeout: 20),
-               snapshot.succeeded, let root = JSONValue.parse(snapshot.stdout) {
-                miniMaxHasEmptyVariantBug = root["minimaxModelSource"]?.string == "token_plan"
-            }
-        }
+        try await validateMiniMaxHandshake(initialized, executable: executable, environment: environment)
         canLoadSessions = initialized["agentCapabilities"]?["loadSession"]?.bool ?? false
         canResumeSessions = initialized["agentCapabilities"]?["sessionCapabilities"]?["resume"]
             .map { !$0.isNull && $0.bool != false } ?? false
@@ -421,12 +363,9 @@ final class ACPSession: ProviderSession {
     func send(_ input: TurnInput) async throws {
         if configuration.provider == .minimaxCode {
             guard !promptActive else { throw ProviderError.failed(AppText.localized("MiniMax Code already has an active turn.")) }
-            guard input.images.isEmpty else {
-                throw ProviderError.failed(AppText.localized("Image attachments are not enabled for MiniMax Code in Tivano."))
-            }
-            guard !input.isFinalReport else {
-                throw ProviderError.failed(AppText.localized("Tool-free reporting is not enabled for MiniMax Code in Tivano."))
-            }
+        }
+        if configuration.provider.acpCapabilities.rejectsFinalReport, input.isFinalReport {
+            throw ProviderError.failed(AppText.localized("Tool-free reporting is not enabled for MiniMax Code in Tivano."))
         }
         if configuration.provider == .dsh, input.isFinalReport || configuration.dshFinalReport {
             guard input.isFinalReport, configuration.dshFinalReport, dshReportGuardReady else {
@@ -636,8 +575,7 @@ final class ACPSession: ProviderSession {
     func stopAndWait(timeout: TimeInterval) async {
         let connection = connection
         stop()
-        await miniMaxRestoreTask?.value
-        miniMaxRestoreTask = nil
+        await awaitMiniMaxRestore()
         await connection?.closeAndWait(timeout: timeout)
         await eventTask?.value
     }
@@ -653,36 +591,8 @@ final class ACPSession: ProviderSession {
         antigravityLogTailer = nil
         antigravityEmittedRetryAttempts.removeAll()
         shutDownKimiWire(clearBackgroundTasks: true)
-        if miniMaxPermissionGuarded {
-            miniMaxPermissionGuarded = false
-            if let original = MiniMaxPermissionGuard.end(self) {
-                if original == currentMiniMaxPermission {
-                    MiniMaxPermissionGuard.clear()
-                } else if let connection, !connection.isClosed {
-                    // The last live session puts the user's mode back while its CLI
-                    // still answers; a dead one keeps the record for the next session.
-                    miniMaxRestoreTask = Task { [weak self] in
-                        await self?.restoreMiniMaxPermission(original)
-                        connection.close()
-                    }
-                }
-            }
-        }
-        // An in-flight restore owns the close, so a repeated stop leaves it to finish.
-        guard miniMaxRestoreTask == nil else { return }
+        if stopMiniMaxPermissionGuard() { return }
         connection?.close()
-    }
-
-    /// Best-effort write of the user's own mode before the session's process closes,
-    /// bounded so a stuck CLI cannot hold stop. Cleared only when mcode confirms it;
-    /// a failure keeps the record for the next session to restore.
-    private func restoreMiniMaxPermission(_ original: String) async {
-        guard let id = miniMaxPermissionConfigID, miniMaxPermissionValues.contains(original) else { return }
-        if (try? await withDeadline(seconds: 2, provider: configuration.provider.displayName, operation: "session/set_config_option") {
-            try await self.setConfigOption(id, value: original)
-        }) != nil {
-            MiniMaxPermissionGuard.clear()
-        }
     }
 
     private static func browserLoginRequired(_ provider: ProviderKind) -> ProviderError {
@@ -691,10 +601,6 @@ final class ACPSession: ProviderSession {
 
     private static var dshAPIKeyRequired: ProviderError {
         .failed(AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Provider management › DeepSeek."))
-    }
-
-    private static var miniMaxAuthenticationRequired: ProviderError {
-        .failed(AppText.localized("MiniMax Code requires authentication for its selected route. Check the MiniMax Code authentication status in Settings."))
     }
 
     /// dsh's ACP bridge reports failures as -32603 "Internal error": a bridge-known
@@ -721,54 +627,6 @@ final class ACPSession: ProviderSession {
                 rpc.data?["detail"]?.string, rpc.data?["message"]?.string]
             .compactMap { $0 }
             .contains { $0.localizedCaseInsensitiveContains("ACP bridge has been disposed") }
-    }
-
-    /// The installed 0.6.12 ACP authenticate method checks the CLI's selected route,
-    /// including BYOK; passing that gate is not proof that a model accepted the key.
-    static func minimaxCodeAuthentication(executable: URL, environment: [String: String]) async -> (auth: ProviderStatus.Auth, message: String) {
-        let process = StdioProcess(executable: executable, arguments: ["acp"], directory: FileManager.default.temporaryDirectory,
-                                   environment: environment, rejectsInvalidJSON: true)
-        let connection = JSONRPCConnection(process: process, sendsVersion: true, strictResponses: true)
-        defer { connection.close() }
-        do {
-            // The documented snapshot exposes credential-presence metadata, not raw keys.
-            // An unsigned OAuth route must not override a configured BYOK route.
-            let snapshot = try await Shell.run(executable, ["provider", "list", "--json"], environment: environment, timeout: 20)
-            guard snapshot.succeeded, let root = JSONValue.parse(snapshot.stdout),
-                  let providers = root["providers"]?.array else {
-                return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
-            }
-            let active = providers.first { $0["kind"]?.string == "custom" && $0["active"]?.bool == true }
-                ?? providers.first { $0["active"]?.bool == true }
-            if active?["kind"]?.string == "minimax-api-key" || active?["kind"]?.string == "custom" {
-                guard let hasKey = active?["hasApiKey"]?.bool else {
-                    return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
-                }
-                return hasKey
-                    ? (.unknown, AppText.localized("API-key route selected in mcode · key present, server authentication not verified"))
-                    : (.signedOut, AppText.localized("The selected API-key route has no key. Configure it with mcode provider set-minimax-key; mcode login is for the separate Token Plan route."))
-            }
-            guard active?["kind"]?.string == "minimax-oauth" else {
-                return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
-            }
-            try connection.start()
-            return try await withDeadline(seconds: 30, provider: "MiniMax Code", operation: "authenticate") {
-                let initialized = try await connection.request("initialize", ["protocolVersion": 1, "clientCapabilities": [:]])
-                guard initialized["protocolVersion"]?.int == 1,
-                      initialized["agentInfo"]?["name"]?.string == "minimax-code" else {
-                    throw ProviderError.failed(AppText.localized("MiniMax Code returned an unsupported ACP handshake."))
-                }
-                let result = try await connection.request("authenticate", ["methodId": "minimax-code-login"])
-                guard result.object != nil else {
-                    throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
-                }
-                return (.unknown, AppText.localized("Token Plan route selected in mcode · local sign-in available, server authentication not verified"))
-            }
-        } catch let error as RPCError where error.code == -32000 && error.message.localizedCaseInsensitiveContains("authentication required") {
-            return (.signedOut, AppText.localized("The selected Token Plan route needs sign-in. Run mcode login; Global accounts use mcode login --region global."))
-        } catch {
-            return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
-        }
     }
 
     static func authStatus(provider: ProviderKind, executable: URL, environment: [String: String]) async -> ProviderStatus.Auth {
@@ -850,28 +708,6 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    // 0.6.12 wraps ordinary exceptions in error.data.details. Never display that
-    // arbitrary text (or stderr); only classify known causes into fixed messages.
-    private static func miniMaxFailure(_ error: RPCError, operation: String) -> String {
-        let evidence = [error.message, error.data?["details"]?.string,
-                        error.data?["message"]?.string, error.data?["code"]?.string]
-            .compactMap { $0 }.joined(separator: "\n").lowercased()
-        let reason: String
-        if error.code == -32000 && error.message.localizedCaseInsensitiveContains("authentication required") {
-            reason = miniMaxAuthenticationRequired.localizedDescription
-        } else if evidence.contains("auth.login_required") {
-            reason = AppText.localized("MiniMax Code requires authentication for its selected route. Check the MiniMax Code authentication status in Settings.")
-        } else if error.data?["details"]?.string == "Invalid model reasoning" {
-            reason = AppText.localized("This MiniMax Code version rejected the model variant. Choose a thinking variant, or update MiniMax Code.")
-        } else if evidence.contains("econnrefused") || evidence.contains("enotfound")
-                    || evidence.contains("fetch failed") || evidence.contains("etimedout") {
-            reason = AppText.localized("MiniMax Code could not reach its service. Check the CLI network and proxy settings.")
-        } else {
-            reason = AppText.localized("MiniMax Code could not complete this operation. This error does not establish that you are signed out. Check the CLI diagnostics for details.")
-        }
-        return String(format: AppText.localized("MiniMax Code failed during %@ (ACP %d). %@"), operation, error.code, reason)
-    }
-
     func openSession(_ connection: JSONRPCConnection) async throws -> JSONValue {
         // The connected servers ride into every new session through ACP's own field,
         // HTTP ones directly where the agent says it speaks HTTP MCP, else through `mcp-remote`.
@@ -889,7 +725,7 @@ final class ACPSession: ProviderSession {
             defer { expectedSessionID = nil }
             var params = base
             params["sessionId"] = .string(resumeID)
-            if configuration.provider.acpCapabilities.resumesViaSessionResume {
+            if configuration.provider.acpCapabilities.resumesViaSessionResume || (configuration.provider.acpCapabilities.prefersSessionResume && canResumeSessions) {
                 guard canResumeSessions else {
                     throw ProviderError.failed(AppText.localized("This ACP agent cannot resume the original session."))
                 }
@@ -927,37 +763,6 @@ final class ACPSession: ProviderSession {
         }
         if let modelState = state["models"], !modelState.isNull { applyModels(modelState) }
         if let options = state["configOptions"]?.array { applyConfigOptions(options) }
-    }
-
-    private func probeMiniMaxModelEfforts() async throws {
-        guard let original = currentModel else { return }
-        var discovered = models
-        // 0.6.12 carries the previous model's effort into a new selection, which
-        // can hide the next model's control. Probe each in a fresh session.
-        for index in discovered.indices where discovered[index].id != original {
-            try Task.checkCancellation()
-            let probe = ACPSession(configuration: configuration)
-            do {
-                _ = try await probe.start(applyingSelection: false)
-                guard let configID = probe.modelConfigID else {
-                    throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
-                }
-                let id = discovered[index].id
-                try await probe.setConfigOption(configID, value: id)
-                guard probe.currentModel == id, let option = probe.models.first(where: { $0.id == id }) else {
-                    throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
-                }
-                discovered[index].efforts = option.efforts
-                discovered[index].defaultEffort = option.defaultEffort
-                await probe.stopAndWait(timeout: 5)
-            } catch {
-                await probe.stopAndWait(timeout: 5)
-                if error is CancellationError { throw error }
-                try Task.checkCancellation()
-                NSLog("MiniMax effort probe failed for %@: %@", discovered[index].id, error.localizedDescription)
-            }
-        }
-        models = discovered
     }
 
     /// Cursor and OpenCode report the effort scale of the current model only (the
@@ -1036,35 +841,23 @@ final class ACPSession: ProviderSession {
         onEvent?(.models(models, current: currentModel))
     }
 
-    private func applyConfigOptions(_ options: [JSONValue]) {
+    func applyConfigOptions(_ options: [JSONValue]) {
         var efforts: [String] = []
         var hasFast = false
         let previousModels = models
-        if configuration.provider == .minimaxCode {
-            // ACP config_option_update replaces the complete option list.
-            modelConfigID = nil
-            currentModel = nil
-            currentEffort = nil
-            models = []
-            miniMaxPermissionConfigID = nil
-            miniMaxPermissionValues = []
-            currentMiniMaxPermission = nil
-            miniMaxEffortValues = []
-        }
+        resetMiniMaxConfigOptions()
         resetAntigravityConfigOptions()
         effortConfigID = nil
         fastConfigID = nil
         for option in options {
             guard let id = option["id"]?.string else { continue }
-            if configuration.provider == .minimaxCode, option["type"]?.string != "select" { continue }
+            if shouldSkipMiniMaxConfigOption(option) { continue }
             let values = Self.flatten(option["options"]?.array ?? [])
             let current = option["currentValue"]?.string
             let category = id == "model" || id == "reasoning_effort" ? id : option["category"]?.string ?? id
             switch category {
-            case "_permission" where configuration.provider == .minimaxCode && id == "permissionMode":
-                miniMaxPermissionConfigID = id
-                miniMaxPermissionValues = Set(values.compactMap { $0["value"]?.string })
-                currentMiniMaxPermission = current
+            case "_permission" where applyMiniMaxPermissionOption(option, id: id, values: values, current: current):
+                break
             case "model":
                 modelConfigID = id
                 currentModel = current.map { usesParameterizedModels ? Self.baseModelID($0) : $0 } ?? currentModel
@@ -1076,7 +869,7 @@ final class ACPSession: ProviderSession {
                 let knownByID = Dictionary(previousModels.map { (usesExactModelIDs ? $0.id : Self.baseModelID($0.id), $0) }, uniquingKeysWith: { first, _ in first })
                 let list = configuration.provider == .dsh ? dshModels(option, known: knownByID) : values.compactMap { value -> ModelOption? in
                     guard let rawID = value["value"]?.string else { return nil }
-                    if miniMaxHasEmptyVariantBug, rawID.hasSuffix(":v:"), rawID != currentModel { return nil }
+                    if shouldSkipMiniMaxModelOption(rawID) { return nil }
                     let valueID = usesParameterizedModels ? Self.baseModelID(rawID) : rawID
                     // A rebuilt list keeps what earlier passes learned about each model (its
                     // scale, its Fast tier): Cursor reports them for the current model only,
@@ -1100,16 +893,18 @@ final class ACPSession: ProviderSession {
                 currentMode = current ?? currentMode
                 resolveModes(values.compactMap { $0["value"]?.string })
             case "thought_level", "effort", "reasoning_effort":
+                let scale = values.compactMap { $0["value"]?.string }
+                if let miniMaxEfforts = applyMiniMaxEffortOption(id: id, scale: scale, current: current) {
+                    if !miniMaxEfforts.isEmpty { efforts = miniMaxEfforts }
+                    break
+                }
                 // Cursor also advertises a boolean `thinking` thought_level; only the
                 // scale (low/medium/high/…) drives the effort slider.
-                let scale = values.compactMap { $0["value"]?.string }
-                guard configuration.provider == .minimaxCode ? !scale.isEmpty : Self.isEffortScale(scale) else { break }
+                guard Self.isEffortScale(scale) else { break }
                 effortConfigID = id
-                currentEffort = configuration.provider == .minimaxCode
-                    ? current.flatMap { scale.contains($0) ? $0 : nil } : current
-                if configuration.provider == .minimaxCode { miniMaxEffortValues = Set(scale) }
+                currentEffort = current
                 recordAntigravityEffortScale(scale)
-                efforts = configuration.provider == .minimaxCode || id == "reasoning_effort" ? scale : ModelOption.orderedEfforts(scale)
+                efforts = id == "reasoning_effort" ? scale : ModelOption.orderedEfforts(scale)
             case "model_config":
                 if id == "fast" {
                     fastConfigID = id
@@ -1249,7 +1044,7 @@ final class ACPSession: ProviderSession {
         return baseModelID(lhs) == baseModelID(rhs)
     }
 
-    private func sameSelectedModel(_ lhs: String?, _ rhs: String?) -> Bool {
+    func sameSelectedModel(_ lhs: String?, _ rhs: String?) -> Bool {
         if configuration.provider.acpCapabilities.usesExactModelIDs { return lhs != nil && lhs == rhs }
         return Self.sameModel(lhs, rhs)
     }
@@ -1279,21 +1074,13 @@ final class ACPSession: ProviderSession {
         if configuration.provider == .minimaxCode { try await applyMiniMaxPermissions() }
         try checkSelectionActive(generation)
         if let model, !model.isEmpty {
-            if miniMaxHasEmptyVariantBug, model.hasSuffix(":v:"), model != currentModel {
-                throw ProviderError.failed(AppText.localized("This MiniMax Code version rejected the model variant. Choose a thinking variant, or update MiniMax Code."))
-            }
-            if configuration.provider == .minimaxCode,
-               modelConfigID == nil || !models.contains(where: { $0.id == model }) {
-                throw ProviderError.failed(AppText.localized("MiniMax Code did not advertise the requested model. Refresh its models and choose one again."))
-            }
+            try validateMiniMaxModelSelection(model)
             let wireID = usesParameterizedModels ? Self.baseModelID(model) : providerID(for: model, effort: effort, fastMode: fastMode)
             if !sameSelectedModel(wireID, currentModel) {
                 if let modelConfigID {
                     try await setConfigOption(modelConfigID, value: wireID)
                     try checkSelectionActive(generation)
-                    if configuration.provider == .minimaxCode, !sameSelectedModel(wireID, currentModel) {
-                        throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
-                    }
+                    try confirmMiniMaxModelSelection(wireID)
                 } else {
                     _ = try await deadlineRequest(connection, "session/set_model", ["sessionId": .string(sessionID), "modelId": .string(wireID)])
                     try checkSelectionActive(generation)
@@ -1301,16 +1088,11 @@ final class ACPSession: ProviderSession {
                 currentModel = wireID
             }
         }
-        if configuration.provider == .minimaxCode, let effort, !effort.isEmpty,
-           effortConfigID == nil || !miniMaxEffortValues.contains(effort) {
-            throw ProviderError.failed(AppText.localized("MiniMax Code did not advertise the requested reasoning effort."))
-        }
+        try validateMiniMaxEffortSelection(effort)
         if let effort, !effort.isEmpty, let effortConfigID, effort != currentEffort {
             try await setConfigOption(effortConfigID, value: effort)
             try checkSelectionActive(generation)
-            if configuration.provider == .minimaxCode, currentEffort != effort {
-                throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
-            }
+            try confirmMiniMaxEffortSelection(effort)
             currentEffort = effort
         }
         if let fastConfigID {
@@ -1323,10 +1105,7 @@ final class ACPSession: ProviderSession {
         }
         guard configuration.provider.acpCapabilities.usesSessionModes else { return }
         let wantedMode = try resolveKimiWantedMode(interaction: interaction, defaultMode: interaction == .plan ? planMode : buildMode)
-        if configuration.provider == .minimaxCode,
-           wantedMode == nil || !availableModeIDs.contains(wantedMode ?? "") {
-            throw ProviderError.failed(AppText.localized("MiniMax Code did not advertise the requested interaction mode."))
-        }
+        try validateMiniMaxModeSelection(wantedMode)
         if let mode = wantedMode, mode != currentMode {
             if let modeConfigID {
                 try await setConfigOption(modeConfigID, value: mode)
@@ -1343,34 +1122,6 @@ final class ACPSession: ProviderSession {
         guard !isStopping, generation == nil || promptGeneration == generation else { throw CancellationError() }
     }
 
-    private func applyMiniMaxPermissions() async throws {
-        // Catalog and effort probes never send prompts and must not touch the
-        // persisted mode either.
-        guard appliesMiniMaxPermission else { return }
-        let wanted: String = switch runtimeMode {
-        case .supervised, .autoAcceptEdits: "default"
-        case .auto: "auto"
-        case .fullAccess: "bypassPermissions"
-        }
-        guard let id = miniMaxPermissionConfigID, miniMaxPermissionValues.contains(wanted) else {
-            throw ProviderError.failed(AppText.localized("MiniMax Code did not advertise the requested permission mode. No prompt was sent."))
-        }
-        if !miniMaxPermissionGuarded {
-            miniMaxPermissionGuarded = true
-            MiniMaxPermissionGuard.begin(self, reported: currentMiniMaxPermission)
-        }
-        // The setter writes ~/.minimax/config.yaml, so it runs only when mcode does not
-        // already report the wanted mode — or when an earlier run still owes the file a
-        // restore and writing the wanted mode itself returns the file to the user.
-        let original = MiniMaxPermissionGuard.recordedOriginal
-        if currentMiniMaxPermission != wanted || (original != nil && original != currentMiniMaxPermission) {
-            try await setConfigOption(id, value: wanted)
-        }
-        guard currentMiniMaxPermission == wanted else {
-            throw ProviderError.failed(AppText.localized("MiniMax Code did not confirm the requested permission mode. No prompt was sent."))
-        }
-    }
-
     func setConfigOption(_ configID: String, value: String) async throws {
         guard let connection, let sessionID else { throw ProviderError.notRunning }
         let result = try await deadlineRequest(connection, "session/set_config_option", [
@@ -1378,9 +1129,7 @@ final class ACPSession: ProviderSession {
             "configId": .string(configID),
             "value": .string(value),
         ])
-        if configuration.provider == .minimaxCode, result["configOptions"]?.array == nil {
-            throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
-        }
+        try validateMiniMaxConfigResult(result)
         if let options = result["configOptions"]?.array { applyConfigOptions(options) }
     }
 
@@ -1731,6 +1480,7 @@ final class ACPSession: ProviderSession {
                 )))
             }
         }
+        emitMiniMaxTokenSpend(usage)
         if cancelRequested || stopReason == "cancelled" {
             onEvent?(.turnCompleted(status: .interrupted, error: nil))
         } else if let error {
@@ -1784,24 +1534,7 @@ final class ACPSession: ProviderSession {
             // so its `.exited` handler surfaces lost background tasks rather than clearing them silently.
             shutDownKimiWire(clearBackgroundTasks: false)
         }
-        if configuration.provider == .minimaxCode {
-            connection?.close()
-            if miniMaxPermissionGuarded {
-                // The process is gone before any restore write could run; the recorded
-                // mode stays on file for the next session to put back.
-                miniMaxPermissionGuarded = false
-                _ = MiniMaxPermissionGuard.end(self)
-            }
-            // start() owns its thrown error; an explicit stop has no second failure.
-            guard !isStarting, !isStopping else { return }
-            let detail = AppText.localized("MiniMax Code exited before completing the operation. Check the CLI diagnostics for details.")
-            if promptActive {
-                finishPrompt(nil, error: ProviderError.failed(detail))
-            } else {
-                onEvent?(.exited(error: detail))
-            }
-            return
-        }
+        if handleMiniMaxClose() { return }
         if promptActive {
             finishPrompt(nil, error: ProviderError.failed(TextCleanup.lastLines(tail) ?? AppText.localized("The agent exited.")))
         }
@@ -1965,10 +1698,8 @@ final class ACPSession: ProviderSession {
                     .filter { !$0.isEmpty }
                     .joined(separator: "\n")
             }
-            if configuration.provider == .minimaxCode, output.isEmpty {
-                // MiniMax's ACP projector carries tool.output directly in rawOutput;
-                // not every tool produces a structuredPreview or stdout dictionary.
-                output = raw.string ?? String(decoding: raw.data(), as: UTF8.self)
+            if output.isEmpty, let fallback = miniMaxRawToolOutput(raw) {
+                output = fallback
             }
             result.exitCode = raw["exitCode"]?.int ?? raw["metadata"]?["exit"]?.int
         }
@@ -2221,6 +1952,10 @@ final class ACPSession: ProviderSession {
     }
 
     func finishAntigravityPrompt(_ stopReason: String?, error: Error?, generation: UUID? = nil, usage: JSONValue? = nil) {
+        finishPrompt(stopReason, error: error, generation: generation, usage: usage)
+    }
+
+    func finishMiniMaxPrompt(_ stopReason: String?, error: Error?, generation: UUID? = nil, usage: JSONValue? = nil) {
         finishPrompt(stopReason, error: error, generation: generation, usage: usage)
     }
 }

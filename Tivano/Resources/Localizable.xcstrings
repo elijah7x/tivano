@@ -13336,6 +13336,17 @@
         }
       }
     },
+    "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先前的 MiniMax Code 会话将 CLI 已保存的权限模式留在了 %@（原为 %@）。MiniMax Code 0.7.7+ 的 ACP 权限更改仅对当前进程生效，请在终端 mcode 中恢复你偏好的权限模式。"
+          }
+        }
+      }
+    },
     "An emoji or symbol for each project, drawn before the thread's name in the activity list and on the project's own row": {
       "extractionState": "manual",
       "localizations": {
@@ -51175,6 +51186,17 @@
         }
       }
     },
+    "Managed provider route selected in mcode · local configuration present, server authentication not verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 mcode 中选择托管服务商路由 · 已检测到本地配置，尚未验证服务端认证"
+          }
+        }
+      }
+    },
     "Manual": {
       "extractionState": "manual",
       "localizations": {
@@ -52667,6 +52689,17 @@
         }
       }
     },
+    "MiniMax Code authentication could not be checked: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法检查 MiniMax Code 的认证状态：%@"
+          }
+        }
+      }
+    },
     "MiniMax Code could not complete this operation. This error does not establish that you are signed out. Check the CLI diagnostics for details.": {
       "extractionState": "manual",
       "localizations": {
@@ -52982,6 +53015,28 @@
         }
       }
     },
+    "MiniMax Code exceeded the ACP output buffer during %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code 在 %@ 阶段超出了 ACP 输出缓冲区限制。"
+          }
+        }
+      }
+    },
+    "MiniMax Code exited before completing %@. Check the CLI diagnostics for details.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code 在完成 %@ 前退出。请查看 CLI 诊断了解详情。"
+          }
+        }
+      }
+    },
     "MiniMax Code exited before completing the operation. Check the CLI diagnostics for details.": {
       "extractionState": "manual",
       "localizations": {
@@ -53013,6 +53068,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "MiniMax Code 在完成操作前即結束。請查看 CLI 診斷資訊以了解詳情。"
+          }
+        }
+      }
+    },
+    "MiniMax Code exited unexpectedly during %@ (exit status %d). Check the CLI diagnostics for details.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code 在 %@ 阶段异常退出（退出码 %d）。请查看 CLI 诊断了解详情。"
           }
         }
       }
@@ -53328,6 +53394,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "MiniMax Code 因達到上限而停止，本輪尚未完成。"
+          }
+        }
+      }
+    },
+    "MiniMax Code supports image attachments and per-turn token usage in Tivano when advertised by the CLI (0.7.6+). Plan balances are not yet exposed by mcode ACP.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code 在 CLI 支持时（0.7.6+）已启用图片附件与单轮 token 消耗统计；套餐余额暂未由 mcode ACP 开放。"
+          }
+        }
+      }
+    },
+    "MiniMax Code wrote unexpected output on its ACP stream during %@. Check for shell startup output or update MiniMax Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code 在 %@ 阶段向 ACP 输出流写入了非预期内容。请检查 shell 启动输出或更新 MiniMax Code。"
           }
         }
       }
@@ -61327,6 +61415,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI Chat"
+          }
+        }
+      }
+    },
+    "OpenAI Codex OAuth route selected in mcode · local sign-in available, server authentication not verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 mcode 中选择 OpenAI Codex OAuth 路由 · 已有本地登录态，尚未验证服务端认证"
           }
         }
       }
@@ -89664,6 +89763,17 @@
         }
       }
     },
+    "The selected OpenAI Codex route in mcode needs sign-in. Open mcode to connect it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mcode 中所选 OpenAI Codex 路由需要登录。请打开 mcode 完成连接。"
+          }
+        }
+      }
+    },
     "The selected Token Plan route needs sign-in. Run mcode login; Global accounts use mcode login --region global.": {
       "extractionState": "manual",
       "localizations": {
@@ -89800,6 +89910,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "所選模型搭配目前無法使用，新對話將沿用「上次選擇」。"
+          }
+        }
+      }
+    },
+    "The selected provider route in mcode needs authentication. Open mcode to sign in or configure it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mcode 中所选服务商路由需要认证。请打开 mcode 登录或完成配置。"
           }
         }
       }
@@ -99029,6 +99150,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請使用 MiniMax Code 官方安裝程式或說明文件中的 npm 指令來更新。"
+          }
+        }
+      }
+    },
+    "Update MiniMax Code with mcode update, its official installer, or the documented npm command.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 mcode update、MiniMax Code 官方安装器或文档中的 npm 命令更新。"
           }
         }
       }

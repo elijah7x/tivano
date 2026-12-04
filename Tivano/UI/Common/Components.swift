@@ -13,6 +13,61 @@ struct ProviderIcon: View {
     }
 }
 
+struct ProviderCardHeader<Trailing: View>: View {
+    static var iconSize: CGFloat { 28 }
+    static var iconSpacing: CGFloat { 12 }
+    static var leadingPadding: CGFloat { 16 }
+    static var verticalPadding: CGFloat { 14 }
+
+    let provider: ProviderKind
+    let subtitle: String?
+    private let hasTrailing: Bool
+    private let trailing: Trailing
+
+    init(
+        provider: ProviderKind,
+        subtitle: String? = nil,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.provider = provider
+        self.subtitle = subtitle
+        self.hasTrailing = Trailing.self != EmptyView.self
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: Self.iconSpacing) {
+            ProviderIcon(provider: provider, size: Self.iconSize)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: provider.displayName)
+                    .font(.ui(.title3, weight: .semibold))
+                    .foregroundStyle(Chrome.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(verbatim: subtitle)
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                }
+            }
+            Spacer(minLength: hasTrailing ? 8 : 0)
+            if hasTrailing {
+                trailing
+            }
+        }
+        .padding(.leading, Self.leadingPadding)
+        .padding(.trailing, hasTrailing ? Chrome.rowControlTrailingPadding : Self.leadingPadding)
+        .padding(.vertical, Self.verticalPadding)
+    }
+}
+
+extension ProviderCardHeader where Trailing == EmptyView {
+    init(provider: ProviderKind, subtitle: String? = nil) {
+        self.init(provider: provider, subtitle: subtitle) {
+            EmptyView()
+        }
+    }
+}
+
 enum RelativeTime {
     /// Dates older than a week by their formatted day: every sidebar row past that age
     /// asked ICU again on each evaluation of the list.

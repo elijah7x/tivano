@@ -21,10 +21,18 @@ enum Shell {
     // Keep the marketplace preflight signature without launching a real shell.
     static func run(_ executable: URL, _ arguments: [String], in directory: URL? = nil, environment: [String: String], timeout: Double) async throws -> ShellResult {
         let test = ProcessInfo.processInfo.environment["DSH_TEST_CASE"] ?? ""
-        if arguments == ["provider", "list", "--json"], test.hasPrefix("empty-variant") {
-            return ShellResult(succeeded: true, output: test == "empty-variant"
-                ? #"{"minimaxModelSource":"token_plan"}"#
-                : #"{"minimaxModelSource":"minimax_api_key"}"#)
+        if arguments == ["provider", "list", "--json"] {
+            if let root = ProcessInfo.processInfo.environment["DSH_TEST_ROOT"] {
+                let file = URL(fileURLWithPath: root).appendingPathComponent("provider-list.json")
+                if let output = try? String(contentsOf: file, encoding: .utf8) {
+                    return ShellResult(succeeded: true, output: output)
+                }
+            }
+            if test.hasPrefix("empty-variant") {
+                return ShellResult(succeeded: true, output: test == "empty-variant"
+                    ? #"{"minimaxModelSource":"token_plan"}"#
+                    : #"{"minimaxModelSource":"minimax_api_key"}"#)
+            }
         }
         if ["final-report", "report-guard-missing", "patch-validation"].contains(test), arguments.last == "--dump-config" {
             let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DSH_TEST_ROOT"]!).appendingPathComponent("patch-warnings.txt")

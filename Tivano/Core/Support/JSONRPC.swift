@@ -31,9 +31,33 @@ enum RPCID: Hashable, Sendable {
 }
 
 struct RPCError: LocalizedError, Sendable {
+    enum LocalCloseKind: Equatable, Sendable {
+        case invalidJSON
+        case invalidEnvelope
+        case outputBacklog
+        case exited(Int32?)
+        case notRunning
+    }
+
     var code: Int
     var message: String
     var data: JSONValue?
+    var isLocalClose: Bool = false
+    var localCloseKind: LocalCloseKind? = nil
+
+    init(
+        code: Int,
+        message: String,
+        data: JSONValue? = nil,
+        isLocalClose: Bool = false,
+        localCloseKind: LocalCloseKind? = nil
+    ) {
+        self.code = code
+        self.message = message
+        self.data = data
+        self.isLocalClose = isLocalClose
+        self.localCloseKind = localCloseKind
+    }
 
     var errorDescription: String? { message }
 }
@@ -75,7 +99,12 @@ final class JSONRPCConnection {
 
     func request(_ method: String, _ params: JSONValue = .null) async throws -> JSONValue {
         if isClosed {
-            throw RPCError(code: -32000, message: AppText.localized("The agent process is not running."))
+            throw RPCError(
+                code: -32000,
+                message: AppText.localized("The agent process is not running."),
+                isLocalClose: true,
+                localCloseKind: .notRunning
+            )
         }
         let id = RPCID.int(nextID)
         nextID += 1
@@ -202,11 +231,26 @@ final class JSONRPCConnection {
     private func didClose() {
         guard !isClosed else { return }
         isClosed = true
+        let localCloseKind: RPCError.LocalCloseKind
+        if protocolFailure != nil {
+            localCloseKind = .invalidEnvelope
+        } else if process.failureReason == AppText.localized("The agent sent invalid JSON on its protocol output.") {
+            localCloseKind = .invalidJSON
+        } else if process.failureReason == AppText.localized("The agent output backlog exceeded 256 MB.") {
+            localCloseKind = .outputBacklog
+        } else {
+            localCloseKind = .exited(process.exitStatus)
+        }
         var tail = protocolFailure ?? process.failureReason ?? process.errorTail.trimmed
         if strictResponses, tail.isEmpty, let status = process.exitStatus, status != 0 {
             tail = String(format: AppText.localized("The agent exited with status %d."), status)
         }
-        let failure = RPCError(code: -32000, message: tail.isEmpty ? AppText.localized("The agent process exited.") : tail)
+        let failure = RPCError(
+            code: -32000,
+            message: tail.isEmpty ? AppText.localized("The agent process exited.") : tail,
+            isLocalClose: true,
+            localCloseKind: localCloseKind
+        )
         let waiting = Array(pending.values)
         pending.removeAll()
         for continuation in waiting { continuation.resume(throwing: failure) }

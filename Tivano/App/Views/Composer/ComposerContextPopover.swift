@@ -12,7 +12,12 @@ enum ContextTriggerGlyph {
     func icon(size: CGFloat) -> some View {
         switch self {
         case .openAt:
-            let glyphSize: CGFloat = size >= 30 ? 16 : 15
+            // OpenAtShape inks 13/16 of its viewBox (r=5.75 + half 1.5 stroke); size it
+            // with TypeScale (18pt in 28pt main composer, 19pt in 30pt Quick Chat at default
+            // ui=14) so its inked diameter (~14.6pt) balances optically with the adjacent
+            // permission shield and context ring without crowding the button frame or dot.
+            let baseStockSize: CGFloat = size >= 30 ? 18 : 17
+            let glyphSize = min(TypeScale.shared.ui(baseStockSize), max(14, size - 8))
             OpenAtShape()
                 .stroke(
                     style: StrokeStyle(
