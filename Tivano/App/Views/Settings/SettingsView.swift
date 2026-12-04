@@ -11,7 +11,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case shortcuts
     case archive
     case tokenUsage
-    case alpha
     case about
     case credits
 
@@ -28,7 +27,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: "Shortcuts"
         case .archive: "Storage"
         case .tokenUsage: "Token usage"
-        case .alpha: "Labs"
         case .about: "Version"
         case .credits: "Credits"
         }
@@ -45,7 +43,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: "command"
         case .archive: "internaldrive"
         case .tokenUsage: "chart.bar.xaxis"
-        case .alpha: "flask"
         case .about: "info.circle"
         case .credits: "tag"
         }
@@ -62,7 +59,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: Color(red: 0.32, green: 0.48, blue: 0.93)
         case .archive: Chrome.orange
         case .tokenUsage: Color(red: 0.36, green: 0.55, blue: 0.95)
-        case .alpha: Color(red: 0.95, green: 0.55, blue: 0.20)
         case .about: Color(red: 0.204, green: 0.780, blue: 0.349)
         case .credits: Color(red: 0.204, green: 0.780, blue: 0.349)
         }
@@ -142,14 +138,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "사용량", "통계", "비용",
             "utilisation", "statistiques", "jeton", "jetons", "coût",
         ]
-        case .alpha: [
-            "alpha", "labs", "experimental", "beta", "preview",
-            "实验室", "实验",
-            "實驗室", "實驗", "搶先體驗",
-            "ラボ", "実験", "実験的", "プレビュー",
-            "실험실", "실험", "미리보기",
-            "labo", "laboratoire", "expérimental", "aperçu",
-        ]
         case .about: [
             "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
             "版本", "关于", "更新", "通道", "稳定性", "稳定版", "预览版", "测试版",
@@ -169,14 +157,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    private static var visibleCases: [SettingsPage] {
-        allCases.filter { $0 != .alpha }
-    }
-
     static func filtered(matching rawQuery: String) -> [SettingsPage] {
         let query = rawQuery.trimmed
-        guard !query.isEmpty else { return visibleCases }
-        return visibleCases.filter { page in
+        guard !query.isEmpty else { return allCases }
+        return allCases.filter { page in
             ([page.title] + page.keywords).contains { key in
                 [key, Chrome.localized(key)].contains {
                     $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
@@ -720,7 +704,6 @@ private struct SettingsPageScroll: View {
         case .shortcuts: ShortcutsSettingsPage()
         case .archive: StorageSettingsPage(filter: $archiveFilter)
         case .tokenUsage: TokenUsageSettingsPage()
-        case .alpha: AlphaSettingsPage()
         case .about: VersionSettingsPage()
         case .credits: CreditsSettingsPage()
         }
@@ -1281,7 +1264,14 @@ private struct ProvidersSettingsPage: View {
             TivanoCodeSettingsSection()
                 .modifier(ProviderCardTopAlignment(enabled: alignsCardTop))
         } else {
-            ProviderSettingsSection(provider: provider, alignsCardTop: alignsCardTop)
+            ProviderSettingsSection(
+                provider: provider,
+                alignsCardTop: alignsCardTop,
+                onOpenTivanoCode: {
+                    model.settings.setEnabled(true, for: .tivanoCode)
+                    selection = .tivanoCode
+                }
+            )
         }
     }
 }
@@ -1389,7 +1379,7 @@ private struct ProviderListColumn: View {
     private func listStatus(_ provider: ProviderKind) -> ProviderListStatus {
         let status = model.providers.status(provider)
         guard status.isInstalled else { return .notInstalled }
-        if !provider.isAPIKeyBased && status.auth == .signedOut { return .attention }
+        if !status.isSignedIn { return .attention }
         switch model.providers.cliUpdates[provider]?.phase {
         case .available, .failed: return .attention
         default: return .ready
@@ -1414,6 +1404,7 @@ private struct ProviderSettingsSection: View {
     @Environment(AppModel.self) private var model
     let provider: ProviderKind
     var alignsCardTop = false
+    var onOpenTivanoCode: (() -> Void)? = nil
 
     @State private var binaryPath = ""
     @State private var apiKey = ""
@@ -1438,14 +1429,11 @@ private struct ProviderSettingsSection: View {
         let settings: AppSettings = model.settings
         let registry: ProviderRegistry = model.providers
         let status: ProviderStatus = registry.status(provider)
-        let isSignedIn: Bool = {
-            if case .signedIn = status.auth { return true }
-            return false
-        }()
         let showsUsage: Bool = settings.showsProviderUsage
-            && (PlanLimitsReader.exposesLimits(provider) || CreditsReader.exposesCredits(provider))
+            && (PlanLimitsReader.exposesLimits(provider, endpoints: settings.byokEndpoints)
+                || CreditsReader.exposesCredits(provider, endpoints: settings.byokEndpoints))
             && status.isInstalled && status.auth != .signedOut
-        let showsSignIn: Bool = !status.isChecking && !isSignedIn && !provider.loginCommand.isEmpty
+        let showsSignIn: Bool = !status.isChecking && status.isInstalled && !status.isSignedIn && provider.supportsSignIn
         let updateState: ProviderUpdateViewState? = makeUpdateState(settings: settings, registry: registry, status: status)
         let watchedAPIKeyInput: String? = provider.acceptsAPIKey ? settings.apiKeyInput(for: provider) : nil
         VStack(alignment: .leading, spacing: Chrome.pageSectionHeaderSpacing) {
@@ -1462,9 +1450,6 @@ private struct ProviderSettingsSection: View {
                         ChromeRow(title: "Models", detail: error) {
                             EmptyView()
                         }
-                    }
-                    if provider == .minimaxCode {
-                        minimaxRows
                     }
                     if provider.acceptsAPIKey {
                         apiKeySection
@@ -1536,37 +1521,23 @@ private struct ProviderSettingsSection: View {
         case .updated: phase = .updated
         case .failed: phase = .failed
         }
+        let terminalUpdateCommand: String? = provider == .minimaxCode ? "mcode update" : nil
         return ProviderUpdateViewState(
             phase: phase,
             installed: update?.installed ?? status.version,
             latest: update?.latest,
-            command: update?.channel?.command,
+            command: update?.channel?.command ?? terminalUpdateCommand,
             error: update?.error,
             updateFailed: update?.updateFailed ?? false,
             monitoringEnabled: registry.monitorsCLIUpdates(provider),
             customBinaryPath: !settings.binaryPath(for: provider).isEmpty,
-            channelKnown: update?.channel != nil
+            channelKnown: update?.channel != nil,
+            terminalUpdateCommand: terminalUpdateCommand
         )
     }
 
     private var cardHeaderRow: some View {
-        HStack(spacing: 12) {
-            ProviderIcon(provider: provider, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: provider.displayName)
-                    .font(.ui(.title3, weight: .semibold))
-                    .foregroundStyle(Chrome.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-                if !provider.routeSummary.isEmpty {
-                    Text(verbatim: provider.routeSummary)
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        ProviderCardHeader(provider: provider, subtitle: provider.routeSummary)
     }
 
     private func cardStatusRow(
@@ -1588,7 +1559,19 @@ private struct ProviderSettingsSection: View {
                 ProviderUpdateAction(
                     state: updateState,
                     onCheck: { Task { await registry.checkCLIUpdate(provider, force: true) } },
-                    onUpdate: { Task { await registry.updateCLI(provider) } }
+                    onUpdate: {
+                        if let terminalCommand = updateState.terminalUpdateCommand {
+                            let arguments = Array(terminalCommand.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init))
+                            ProviderTerminalActions.shared.launch(
+                                provider: provider,
+                                arguments: arguments,
+                                fallbackCommand: terminalCommand,
+                                registry: registry
+                            )
+                        } else {
+                            Task { await registry.updateCLI(provider) }
+                        }
+                    }
                 )
             }
         }
@@ -1601,37 +1584,15 @@ private struct ProviderSettingsSection: View {
     private var cardUsageSection: some View {
         ChromeRowDivider()
         VStack(alignment: .leading, spacing: 14) {
-            if PlanLimitsReader.exposesLimits(provider) {
+            if PlanLimitsReader.exposesLimits(provider, endpoints: model.settings.byokEndpoints) {
                 PlanLimitsView(provider: provider)
             }
-            if CreditsReader.exposesCredits(provider) {
+            if CreditsReader.exposesCredits(provider, endpoints: model.settings.byokEndpoints) {
                 CreditsView(provider: provider)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    @ViewBuilder
-    private var minimaxRows: some View {
-        ChromeRowDivider()
-        ChromeRow(title: "Authentication", detail: "Tivano uses the authentication route already selected in mcode. Token Plan uses your existing mcode sign-in; API-key users keep their configured key. Local checks and model lists do not verify server authentication.") {
-            Link(destination: URL(string: "https://agent.minimax.io/docs/cli/configuration")!) {
-                Text("Setup guide")
-            }
-            .chromePillButton()
-        }
-        ChromeRowDivider()
-        ChromeRow(title: "CLI updates", detail: "Update MiniMax Code with its official installer or the documented npm command.") {
-            Link(destination: provider.installURL) {
-                Text("Setup guide")
-            }
-            .chromePillButton()
-        }
-        ChromeRowDivider()
-        ChromeRow(title: "Attachments and usage", detail: "MiniMax Code currently uses text input in Tivano. Image attachments, plan balances and token-spend accounting are not enabled.") {
-            EmptyView()
-        }
     }
 
     @ViewBuilder
@@ -1684,16 +1645,9 @@ private struct ProviderSettingsSection: View {
                     .frame(width: 200)
             }
         }
-        if !status.isInstalled {
+        if !status.isChecking && !status.isInstalled {
             ChromeRowDivider()
-            let notFound: String = String(format: Chrome.localized("%@ was not found on your PATH."), provider.displayName)
-            let missing: String = provider == .grok
-                ? notFound + " " + Chrome.localized("Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.")
-                : notFound
-            let detail: String = provider == .zcode
-                ? Chrome.localized("ZCode is not installed. Install the ZCode app, then click Check providers again at the top right.")
-                : LoginEnvironment.diagnostic.map { (diag: String) -> String in missing + " " + diag } ?? missing
-            ChromeRow(title: "Install", detail: detail) {
+            ChromeRow(title: "Install", detail: installDetail) {
                 Link(destination: provider.installURL) {
                     Text(verbatim: String(format: Chrome.localized("Get %@"), provider.displayName))
                 }
@@ -1701,18 +1655,31 @@ private struct ProviderSettingsSection: View {
             }
         } else if showsSignIn {
             ChromeRowDivider()
-            let rowTitle: String = provider == .minimaxCode ? "Token Plan sign-in" : "Sign in"
-            let rowDetail: String = provider == .minimaxCode
-                ? "Use mcode login for Token Plan, or mcode login --region global for Global accounts. If already signed in, refresh the provider. API-key users do not need this step."
-                : signInDetail(registry: registry)
-            ChromeRow(title: rowTitle, detail: rowDetail) {
-                if provider == .dsh {
+            let rowDetail: String = if provider == .minimaxCode {
+                if let authMessage = status.authMessage, !authMessage.isEmpty {
+                    Chrome.localized(authMessage)
+                } else {
+                    "Run mcode login to sign in, or mcode login --region global for Global accounts."
+                }
+            } else {
+                signInDetail(registry: registry)
+            }
+            ChromeRow(title: "Sign in", detail: rowDetail) {
+                let managedClaudeAccount = provider == .claude
+                    ? registry.accounts.activeAccount(for: .claude).flatMap { $0.isDefault ? nil : $0 }
+                    : nil
+                if provider == .dsh || managedClaudeAccount != nil {
+                    let isSigningInHere = provider == .dsh
+                        ? registry.signingIn == .dsh
+                        : (signInTask != nil || managedClaudeAccount.map { registry.accounts.states[$0.id]?.isSigningIn == true } == true)
                     HStack(spacing: 8) {
-                        if registry.signingIn == .dsh {
+                        if isSigningInHere {
                             ProgressView().controlSize(.mini)
-                            Button("Cancel") { signInTask?.cancel() }
-                                .chromePillButton()
-                                .disabled(signInTask == nil)
+                            if provider == .dsh {
+                                Button("Cancel") { signInTask?.cancel() }
+                                    .chromePillButton()
+                                    .disabled(signInTask == nil)
+                            }
                         } else {
                             Button {
                                 signInError = nil
@@ -1724,19 +1691,64 @@ private struct ProviderSettingsSection: View {
                                 Text(verbatim: Chrome.localized("Sign in"))
                             }
                             .chromePillButton()
-                            .disabled(registry.signingIn != nil)
+                            .disabled(registry.signingIn != nil || managedClaudeAccount.map { registry.accounts.isBusy($0) } == true)
                         }
                     }
                 } else {
                     Button {
-                        Workspace.openTerminal(running: provider.loginCommand)
+                        ProviderTerminalActions.shared.launchSignIn(for: provider, registry: registry)
                     } label: {
                         Text(verbatim: Chrome.localized("Sign in"))
                     }
                     .chromePillButton()
                 }
             }
+        } else if provider == .zcode && !status.isChecking && status.isInstalled && !status.isSignedIn {
+            ChromeRowDivider()
+            ChromeRow(title: "Sign in", detail: "Add your GLM Coding Plan key to the Z.ai endpoint in Tivano Code.") {
+                Button {
+                    onOpenTivanoCode?()
+                } label: {
+                    Text(verbatim: Chrome.localized("Open Tivano Code"))
+                }
+                .chromePillButton()
+            }
         }
+    }
+
+    private var installDetail: String {
+        if provider == .zcode {
+            return Chrome.localized("ZCode is not installed. Install the ZCode app, then click Check providers again at the top right.")
+        }
+        let missing: String
+        if provider == .dsh {
+            missing = Chrome.localized("DeepSeek Harness was not found on your PATH. Install the DeepSeek Harness app or CLI, then click Check providers again at the top right.")
+        } else if provider == .codex, CodexSession.hasDesktopArtifacts() {
+            missing = String(
+                format: Chrome.localized("Codex CLI was not found on your PATH. Tivano uses the Codex CLI (separate from the Codex app) - run `%@` in Terminal or click Get Codex, then click Check providers again."),
+                provider.installCommand ?? ""
+            )
+        } else {
+            let base: String
+            if let cmd = provider.installCommand {
+                base = String(
+                    format: Chrome.localized("%@ was not found on your PATH. Run `%@` in Terminal or install it from the link on the right, then click Check providers again."),
+                    provider.displayName,
+                    cmd
+                )
+            } else {
+                base = String(
+                    format: Chrome.localized("%@ was not found on your PATH. Install it from the link on the right, then click Check providers again."),
+                    provider.displayName
+                )
+            }
+            if provider == .grok {
+                missing = base + " " + Chrome.localized("Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.")
+            } else {
+                missing = base
+            }
+        }
+        return LoginEnvironment.diagnostic.map { missing + " " + $0 } ?? missing
     }
 
     private func signInDetail(registry: ProviderRegistry) -> String {
@@ -1749,7 +1761,7 @@ private struct ProviderSettingsSection: View {
         if let signInError {
             return signInError
         }
-        return FileManager.default.fileExists(atPath: "/Applications/DeepSeek Harness.app")
+        return DshCLI.installedDesktopApp() != nil
             ? "Opens DeepSeek Harness to sign in to your DeepSeek account."
             : "Opens your browser to sign in to your DeepSeek account."
     }

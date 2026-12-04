@@ -462,7 +462,7 @@ final class CopilotSession: ProviderSession {
 
     /// `models.list`: every model the account may use, with its efforts and premium-request multiplier.
     static func listModels(executable: URL, environment: [String: String]) async throws -> [ModelOption] {
-        let connection = try await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment) { _ in }
+        let connection = try await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, attachesMCPServers: false) { _ in }
         defer { connection.close() }
         let result = try await deadlineRequest(connection, "models.list", [:])
         var models = [ProviderRegistry.copilotAuto]
@@ -488,24 +488,39 @@ final class CopilotSession: ProviderSession {
     }
 
     /// `account.getCurrentAuth`: the GitHub login behind the CLI, from `copilot login` or `gh auth`.
+    static func authentication(executable: URL, environment: [String: String]) async -> (auth: ProviderStatus.Auth, message: String?) {
+        guard let connection = try? await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, attachesMCPServers: false, configure: { _ in }) else {
+            return (.unknown, nil)
+        }
+        defer { connection.close() }
+        guard let result = try? await deadlineRequest(connection, "account.getCurrentAuth", [:]) else { return (.unknown, nil) }
+        return parseAuthentication(result)
+    }
+
+    /// `account.getCurrentAuth`: the GitHub login behind the CLI, from `copilot login` or `gh auth`.
     static func authStatus(executable: URL, environment: [String: String]) async -> ProviderStatus.Auth {
-        guard let connection = try? await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, configure: { _ in }) else {
+        guard let connection = try? await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, attachesMCPServers: false, configure: { _ in }) else {
             return .unknown
         }
         defer { connection.close() }
         guard let result = try? await deadlineRequest(connection, "account.getCurrentAuth", [:]) else { return .unknown }
-        guard let auth = result["authInfo"], !auth.isNull else { return .signedOut }
-        var account = auth["login"]?.string
+        return parseAuthentication(result).auth
+    }
+
+    private static func parseAuthentication(_ result: JSONValue) -> (auth: ProviderStatus.Auth, message: String?) {
+        guard let auth = result["authInfo"], !auth.isNull else { return (.signedOut, nil) }
+        let account = auth["login"]?.string
         // Signed in to GitHub without a Copilot plan: the turn would fail with HTTP 403.
         if auth["copilotUser"]?["access_type_sku"]?.string == "no_access" {
-            account = String(format: AppText.localized("%@ · no Copilot access"), account ?? "GitHub")
+            let message = String(format: AppText.localized("Signed in as %@ · no Copilot access"), account ?? "GitHub")
+            return (.signedOut, message)
         }
-        return .signedIn(account)
+        return (.signedIn(account), nil)
     }
 
     /// `account.getQuota`: the monthly premium-request, chat and completion allowances.
     static func readPlanLimits(executable: URL, environment: [String: String]) async throws -> PlanLimits? {
-        let connection = try await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment) { _ in }
+        let connection = try await connect(executable: executable, directory: FileManager.default.temporaryDirectory, environment: environment, attachesMCPServers: false) { _ in }
         defer { connection.close() }
         let quota = try await deadlineRequest(connection, "account.getQuota", [:])
         let titles = [("premium_interactions", AppText.localized("Premium requests")), ("chat", AppText.localized("Chat messages")), ("completions", AppText.localized("Code completions"))]
@@ -538,13 +553,18 @@ final class CopilotSession: ProviderSession {
         executable: URL,
         directory: URL,
         environment: [String: String],
+        attachesMCPServers: Bool = true,
         configure: (JSONRPCConnection) -> Void
     ) async throws -> JSONRPCConnection {
-        await MCPStore.waitUntilReady()
         var arguments = ["--headless", "--stdio", "--no-auto-update", "--log-level", "error"]
-        // Connected servers from Settings are the only MCP servers the session sees;
-        // the user's own are switched off for this session by name, their file untouched.
-        arguments += MCPProviderConfig.copilotArguments()
+        if attachesMCPServers {
+            await MCPStore.waitUntilReady()
+            // Connected servers from Settings are the only MCP servers the session sees;
+            // the user's own are switched off for this session by name, their file untouched.
+            arguments += MCPProviderConfig.copilotArguments()
+        } else {
+            arguments += MCPProviderConfig.copilotProbeArguments()
+        }
         let process = StdioProcess(
             executable: executable,
             arguments: arguments,

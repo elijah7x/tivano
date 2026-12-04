@@ -77,13 +77,13 @@ enum BYOKCatalog {
     nonisolated static func metaEndpoint() -> BYOKEndpoint {
         var compat = WireCompat()
         compat.thinkingFormat = .openAIReasoningEffort
-        compat.reasoningReplay = .none
+        compat.reasoningReplay = .openAIEncrypted
         return BYOKEndpoint(
             id: "meta",
             name: "Meta",
             presetKind: .meta,
             baseURL: "https://api.meta.ai/v1",
-            wireProtocol: .openAIChat,
+            wireProtocol: .openAIResponses,
             auth: .keychain(account: "Meta API Key"),
             compat: compat,
             models: [
@@ -400,7 +400,7 @@ enum BYOKCatalog {
             defaultName = "Custom OpenAI"
         case .openAIResponses:
             compat.thinkingFormat = .openAIReasoningEffort
-            compat.reasoningReplay = .none
+            compat.reasoningReplay = .openAIEncrypted
             defaultName = "Custom OpenAI Responses"
         }
         return BYOKEndpoint(
@@ -435,22 +435,36 @@ enum BYOKCatalog {
 
     // MARK: - (b) Validation, Catalog Builder & Model Resolution
 
+    enum EndpointValidation: Equatable, Sendable {
+        case valid
+        case rejected
+        case unverifiable
+    }
+
     /// Validates an endpoint's credentials/reachability.
     static func validateEndpoint(_ endpoint: BYOKEndpoint, apiKey: String) async -> Bool {
+        await checkEndpoint(endpoint, apiKey: apiKey) == .valid
+    }
+
+    /// Classifies an endpoint's credentials so transient network errors never drop configured models.
+    static func checkEndpoint(_ endpoint: BYOKEndpoint, apiKey: String) async -> EndpointValidation {
         let key = apiKey.trimmed
         if endpoint.auth == .none && !endpoint.autoDiscoverModels {
-            return true
+            return .valid
         }
         if endpoint.auth != .none && key.isEmpty {
-            return false
+            return .rejected
         }
         switch endpoint.presetKind {
         case .deepseek:
-            return await DeepSeekAPI.validate(apiKey: key)
+            let result = await OpenAICompatibleAPI.checkCredentials(modelsURL: DeepSeekAPI.modelsURL, key: key)
+            return result.valid ? .valid : (result.rejected ? .rejected : .unverifiable)
         case .meta:
-            return await MetaAPI.validate(apiKey: key)
+            let result = await OpenAICompatibleAPI.checkCredentials(modelsURL: MetaAPI.modelsURL, key: key)
+            return result.valid ? .valid : (result.rejected ? .rejected : .unverifiable)
         case .zai:
-            return await ZaiAPI.validate(apiKey: key)
+            let result = await OpenAICompatibleAPI.checkCredentials(modelsURL: ZaiAPI.modelsURL, key: key)
+            return result.valid ? .valid : (result.rejected ? .rejected : .unverifiable)
         default:
             break
         }
@@ -461,18 +475,22 @@ enum BYOKCatalog {
                 apiKey: key,
                 compat: endpoint.compat
             )
-            return true
+            return .valid
         } catch let wireError as WireError {
             switch wireError {
-            case .authFailed, .transport:
-                return false
+            case .authFailed:
+                return .rejected
+            case .transport:
+                return .unverifiable
             case .httpError(let statusCode, _):
-                return statusCode != 401 && statusCode != 403
+                if statusCode == 401 || statusCode == 403 { return .rejected }
+                if (500...599).contains(statusCode) { return .unverifiable }
+                return .valid
             case .rateLimited, .overloaded, .contextLengthExceeded:
-                return true
+                return .valid
             }
         } catch {
-            return false
+            return .unverifiable
         }
     }
 

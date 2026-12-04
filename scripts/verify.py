@@ -35,12 +35,12 @@ TASK_SOURCES = (
     'Tivano/Core/Support/Text.swift',
 )
 ACP_SOURCES = (
-    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+Kimi.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
+    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+CommandCode.swift ACPSession+Kimi.swift ACPSession+MiniMax.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
            'DshMarketplace.swift DshMarketplaceBootstrap.swift ACPQuestionForm.swift '
            'ProviderSession.swift SessionSupport.swift ProviderRegistry.swift'),
     *paths(SUPPORT, 'JSONRPC.swift StdioProcess.swift StdioFramer.swift JSONValue.swift '
-           'StoragePaths.swift Text.swift Coding.swift'),
-    *paths(MODELS, 'Provider.swift ModelFamilies.swift DshAgentMode.swift ZaiRegion.swift '
+           'StoragePaths.swift Text.swift Coding.swift ShellReadOnlyApproval.swift'),
+    *paths(MODELS, 'Provider.swift BYOKConfig.swift ModelFamilies.swift DshAgentMode.swift ZaiRegion.swift '
            'Requests.swift TokenSpend.swift Timeline.swift ProviderAccount.swift Voice.swift'),
 )
 SWIFT = ('macOS', 'xcrun')
@@ -78,7 +78,7 @@ CHECKS = (
            'Tivano/App/Runtime/VoiceController.swift', 'Tivano/Core/Models/Voice.swift')),
     check('standalone_task_checks', 'fast', (), 300, SWIFT, TASK_SOURCES),
     check('runtime_audit_checks', 'fast', (), 360, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift PiRPCSession.swift PiSession.swift OmpSession.swift ClaudeSession.swift '
+          (*paths(PROVIDERS, 'ACPSession.swift ACPSession+MiniMax.swift PiRPCSession.swift PiSession.swift OmpSession.swift ClaudeSession.swift '
                   'CopilotSession.swift TivanoCode/TivanoCodeTools.swift'),
            'Tivano/Core/Support/JSONValue.swift', 'Tivano/Services/MCP/MCPHub.swift',
            'Tivano/App/AppModel.swift', 'Tivano/App/AppModel+Hydra.swift',
@@ -155,7 +155,8 @@ CHECKS = (
            'Tivano/Core/Models/Provider.swift',
            'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('acp_permission_checks', 'fast', (), 60, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift'),
+           'Tivano/Core/Support/ShellReadOnlyApproval.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift'), 'none (read-only)'),
     check('ephemeral_agent_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/LocalControl.swift',
@@ -184,6 +185,10 @@ CHECKS = (
           ('Tivano/App/AppModel+Hydra.swift', 'Tivano/App/AppModel+Hydra2.swift',
            'Tivano/App/Views/Chat/HydraPanel.swift', 'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/Core/Models/Hydra.swift', 'Tivano/Core/Models/HydraPrompts+V2.swift'),
+          'none (read-only)'),
+    check('hydra_job_lifecycle_checks', 'fast', (), 60, (),
+          ('Tivano/App/Runtime/ThreadRuntime.swift', 'Tivano/App/Runtime/ThreadRuntime+Hydra.swift',
+           'Tivano/App/AppModel+Hydra2.swift', 'Tivano/Core/Models/HydraPrompts+V2.swift'),
           'none (read-only)'),
     check('hydra_round_budget_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/Hydra.swift',
@@ -283,7 +288,8 @@ CHECKS = (
     check('thread_branch_checks', 'fast', (), 120, SWIFT,
           (*paths(MODELS, 'ThreadBranch.swift Timeline.swift Library.swift'),)),
     check('chimera_roles_checks', 'fast', (), 120, SWIFT,
-          ('Tivano/Core/Models/Chimera.swift', 'Tivano/App/AppSettings.swift')),
+          ('Tivano/Core/Models/Chimera.swift', 'Tivano/App/AppSettings.swift',
+           'Tivano/App/AppModel+ChimeraSetup.swift')),
     check('thread_search_checks', 'fast', (), 240, SWIFT,
           ('Tivano/Core/Support/SearchTokenizer.swift',
            'Tivano/Services/Store/ThreadSearchIndex.swift',
@@ -366,14 +372,76 @@ CHECKS = (
            'Tivano/Core/Support/Formatting.swift',
            'Tivano/App/TokenUsage/TokenUsageModel.swift',
            'Tivano/App/Views/Settings/TokenUsageSettingsPage.swift',
-           'Tivano/App/Views/Usage/TokenUsagePage.swift',
+           'Tivano/App/Views/Usage/TokenUsageFormatting.swift',
            'Tivano/Services/TokenUsage/TokenTakenSource.swift',
            'Tivano/Services/TokenUsage/TokenUsageCache.swift',
            'Tivano/Resources/Localizable.xcstrings')),
+    check('acp_session_fix_checks', 'fast', (), 180, SWIFT,
+          ('scripts/fixtures/acp_config_peer.py', 'Tivano/Core/Models/BYOKConfig.swift', *ACP_SOURCES)),
+    check('commandcode_acp_checks', 'fast', (), 180, SWIFT,
+          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
+    check('provider_probe_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Services/MCP/MCPServerSnapshot.swift',
+           'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
+           *paths(PROVIDERS, 'CopilotSession.swift ProviderRegistry.swift ZCodeSession.swift ACPSession.swift'),
+           'Tivano/App/Runtime/ThreadRuntime.swift')),
+    check('provider_status_unity_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/Core/Models/Provider.swift',
+           'Tivano/Core/Support/Shell.swift',
+           'Tivano/Core/Support/JSONValue.swift',
+           'Tivano/UI/Common/Components.swift',
+           *paths(PROVIDERS, 'ProviderRegistry.swift ProviderAccounts.swift ProviderSession.swift '
+                  'OpenAICompatibleAPI.swift TivanoCode/BYOKCatalog.swift '
+                  'CopilotSession.swift CodexSession.swift OmpCLI.swift ZCodeCLI.swift DshCLI.swift '
+                  'DshLogin.swift AntigravitySession.swift PiCLI.swift PiCLISupport.swift'),
+           'Tivano/App/ProviderTerminalActions.swift',
+           'Tivano/App/Views/Settings/SettingsView.swift',
+           'Tivano/App/Views/Settings/ProviderAccountsSection.swift',
+           'Tivano/App/Views/RootView.swift',
+           'Tivano/App/Views/Usage/UsageViews.swift',
+           'Tivano/App/Views/Composer/EffortSlider.swift',
+           'Tivano/App/AppModel.swift',
+           'Tivano/App/AppModel+HydraPairs.swift',
+           'Tivano/Resources/Localizable.xcstrings')),
+    check('commandcode_billing_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/Services/Providers/CommandCodeAPI.swift', 'Tivano/Services/Providers/ProviderRegistry.swift')),
+    check('preset_account_usage_checks', 'fast', (), 180, SWIFT,
+          (*paths(MODELS, 'BYOKConfig.swift Provider.swift ProviderSettings.swift ZaiRegion.swift'),
+           *paths(SUPPORT, 'Coding.swift JSONValue.swift Text.swift'),
+           *paths(PROVIDERS, 'OpenAICompatibleAPI.swift ProviderSettings+PresetKey.swift PlanLimits.swift '
+                  'ProviderCredits.swift ZaiAPI.swift DeepSeekAPI.swift ProviderRegistry.swift '
+                  'TivanoCode/TivanoCodeSession.swift'),
+           'Tivano/App/Runtime/AutoContinue.swift')),
+    check('popover_chrome_checks', 'fast', (), 60, (),
+          ('Tivano/App/Views/Composer/PromptEditor.swift', 'Tivano/App/Views/Sidebar/SidebarView.swift',
+           'Tivano/App/Views/Composer/QuestionTab.swift', 'Tivano/App/Views/RootView.swift',
+           'Tivano/App/Views/Diff/DiffInspector.swift', 'Tivano/UI/Chrome/Chrome+Diff.swift',
+           'Tivano/UI/Common/Components.swift')),
+    check('hydra_prompt_checks', 'fast', (), 120, SWIFT,
+          (*paths(MODELS, 'Hydra.swift Hydra2.swift HydraPrompts+V2.swift HydraDelegationStream.swift Chimera.swift'),
+           *paths(SUPPORT, 'Coding.swift JSONValue.swift Formatting.swift'),
+           'Tivano/App/Views/Chat/HydraButton.swift', 'Tivano/App/Runtime/ThreadRuntime.swift',
+           'Tivano/Services/Providers/CodexSession.swift')),
+    check('hydra_merge_sweep_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/Core/Models/HydraMergeSweep.swift', 'Tivano/App/AppModel+HydraMerge.swift')),
+    check('mcp_bridge_content_checks', 'fast', (), 60, ('macOS', '/usr/bin/osascript'),
+          ('Tivano/Services/MCP/MCPBridgeSource.swift',)),
+    check('mcp_proxy_port_checks', 'fast', (), 300, SWIFT,
+          ('Tivano/Services/MCP/MCPProxy.swift', 'Tivano/Services/MCP/MCPStore.swift',
+           'Tivano/Core/Support/SSEByteFramer.swift')),
+    # Also scans every Swift file under Tivano/ for provider config files read back from disk.
+    check('mcp_config_checks', 'fast', (), 180, SWIFT,
+          ('Tivano/', 'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
+           *paths('Tivano/Services/MCP/', 'MCPServerSnapshot.swift MCPPaths.swift MCPProviderConfig.swift MCPStore.swift MCPHub.swift'),
+           *paths(PROVIDERS, 'ACPSession.swift ClaudeSession.swift CodexSession.swift PiRPCSession.swift PiSession.swift OmpSession.swift'))),
+    check('archive_request_checks', 'fast', (), 60, (),
+          ('Tivano/App/AppModel.swift', 'Tivano/App/Views/Sidebar/SidebarView.swift',
+           'Tivano/App/Runtime/ThreadRuntime.swift', 'Tivano/App/Runtime/ThreadRuntime+Submission.swift',
+           'Tivano/App/Window/WindowManager.swift', 'Tivano/App/Captures/WebsiteCaptures.swift')),
     check('tivano_code_migration_checks', 'fast', (), 180, SWIFT,
           (*paths(MODELS, 'BYOKConfig.swift Provider.swift ProviderSettings.swift ModelFamilies.swift '
                   'Hydra.swift Chimera.swift Library.swift TokenSpend.swift'),
-           *paths(PROVIDERS, 'APIKeychain.swift ProviderCredits.swift PlanLimits.swift ProviderRegistry.swift '
+           *paths(PROVIDERS, 'APIKeychain.swift ProviderSettings+PresetKey.swift ProviderCredits.swift PlanLimits.swift ProviderRegistry.swift '
                   'TivanoCode/BYOKCatalog.swift TivanoCode/TivanoCodeSession.swift'),
            'Tivano/App/AppSettings.swift',
            'Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift',
@@ -388,15 +456,17 @@ CHECKS = (
           ('Tivano/Core/Models/BYOKConfig.swift',
            *paths(SUPPORT, 'SSEByteFramer.swift JSONValue.swift'),
            *paths(PROVIDERS, 'TivanoCode/WireTransport.swift TivanoCode/OpenAIChatTransport.swift '
-                  'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/AgentMessage.swift '
-                  'TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift'))),
+                  'TivanoCode/OpenAIResponsesTransport.swift TivanoCode/AnthropicMessagesTransport.swift '
+                  'TivanoCode/AgentMessage.swift TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift '
+                  'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift'))),
     check('tivano_code_tools_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',
            'Tivano/Core/Models/Provider.swift',
            'Tivano/Services/MCP/MCPHub.swift',
            *paths(PROVIDERS, 'NativeFileTools.swift TivanoCode/TivanoCodeTools.swift '
                   'TivanoCode/AgentMessage.swift TivanoCode/AgentLoop.swift '
-                  'TivanoCode/TivanoCodeSession.swift TivanoCode/WireTransport.swift'))),
+                  'TivanoCode/TivanoCodeSession.swift TivanoCode/WireTransport.swift '
+                  'TivanoCode/OpenAIResponsesTransport.swift'))),
     check('update_channel_checks', 'fast', (), 120, SWIFT,
           ('Tivano/App/UpdateChecker.swift',
            'Tivano/App/UpdateChannel+Display.swift',
@@ -413,6 +483,17 @@ CHECKS = (
            'scripts/publish_release.sh', 'scripts/ship_preview.sh', 'scripts/ship_beta.sh',
            '.githooks/pre-push'),
           'temporary directory'),
+    check('provider_card_header_checks', 'fast', (), 60, (),
+          ('Tivano/UI/Common/Components.swift',
+           'Tivano/App/Views/Settings/SettingsView.swift',
+           'Tivano/App/Views/Settings/TivanoCodeSettingsSection.swift',
+           'Tivano/App/Views/Settings/ModelsSettingsPage.swift',
+           'Tivano/Core/Models/Provider.swift',
+           'Tivano/Resources/Assets.xcassets/'),
+          'none (read-only)'),
+    check('legacy_preference_writeback_checks', 'fast', (), 240, SWIFT,
+          ('Tivano/App/AppSettings.swift', 'Tivano/Core/Support/TaskSleepPrevention.swift',
+           'Tivano/UI/Theme/ThemeStyle.swift')),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),
@@ -444,7 +525,7 @@ CHECKS = (
            *paths(SUPPORT, 'StdioProcess.swift StdioFramer.swift JSONValue.swift PendingReplies.swift '
                   'StoragePaths.swift Text.swift Coding.swift'),
            *paths(MODELS, 'Provider.swift Requests.swift TokenSpend.swift AntiSlopPolicy.swift Timeline.swift '
-                  'ProviderAccount.swift DshAgentMode.swift Voice.swift ZaiRegion.swift')),
+                  'ProviderAccount.swift DshAgentMode.swift Voice.swift ZaiRegion.swift BYOKConfig.swift')),
           'external directory/run-*'),
     check('minimax_adapter_stress', 'slow', (), 900, (*SWIFT, '/usr/bin/sandbox-exec'),
           ('scripts/fixtures/dsh_adapter/', 'scripts/dsh_adapter_stress.py', *ACP_SOURCES), 'build.noindex/minimax-code/offline-*'),
@@ -494,7 +575,9 @@ CHECKS = (
            'Tivano/Services/Providers/ACPCapabilities.swift',
            'Tivano/Services/Providers/ACPSession.swift',
            'Tivano/Services/Providers/ACPSession+Antigravity.swift',
+           'Tivano/Services/Providers/ACPSession+CommandCode.swift',
            'Tivano/Services/Providers/ACPSession+Kimi.swift',
+           'Tivano/Services/Providers/ACPSession+MiniMax.swift',
            'Tivano/Services/Providers/AntigravitySession.swift',
            'Tivano/Services/Providers/ClaudeSession.swift',
            'Tivano/Services/Providers/CodexSession.swift',

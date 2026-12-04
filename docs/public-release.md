@@ -128,9 +128,12 @@ The release build also requires Xcode and XcodeGen.
   an explicitly passed `x.y.z` (`scripts/ship.sh x.y.z`, aligning both
   `config/dev.xcconfig` and `config/release.xcconfig`). The release version must
   be strictly newer than the previous stable release tag on `main`.
-- Add a dated `## [x.y.z]` changelog section with release notes and `### Thanks`.
-  Run `python3 scripts/release_credits.py`; it inspects commits directly on
-  `main` from the previous stable `vX.Y.Z` tag to `HEAD`
+- Add a dated `## [x.y.z]` changelog section with release notes and `### Thanks`,
+  following the all-channel Release-note prose standard in
+  [docs/packaging.md](packaging.md) (`## [3.0.0]` benchmark); tighten
+  `## [Unreleased]` as well as Preview/Beta sections to that standard before
+  shipping. Run `python3 scripts/release_credits.py`; it inspects commits
+  directly on `main` from the previous stable `vX.Y.Z` tag to `HEAD`
   (`<prev-stable-tag>..HEAD`) to list outside contributors, and
   `publish_release.sh` runs `release_credits.py --check` before publishing.
 - Review the local push policy: the tracked `.githooks/pre-push` guard enforces
@@ -170,10 +173,13 @@ scripts/ship.sh [x.y.z]
 1. **Prepare on `main`:** sets the release version (defaulting to the current
    `config/dev.xcconfig` version, or using the explicit `x.y.z` argument) and
    converts `## [Unreleased]` in `CHANGELOG.md` into a dated `## [x.y.z]`
-   section in one `Prepare Tivano x.y.z` commit on local `main`. It stops when
-   the target version is not newer than the previous stable tag on `main` or
-   when `[Unreleased]` is empty. (Build-host CI is optional on demand; set
-   `TIVANO_REQUIRE_CI_GATE=1` to require a passing `ci_gate.py` record.)
+   section in one `Prepare Tivano x.y.z` commit on local `main`. Review and
+   tighten `## [Unreleased]` (and Preview/Beta sections before `ship_preview.sh`
+   or `ship_beta.sh`) to the all-channel Release-note prose standard in
+   [docs/packaging.md](packaging.md) (`## [3.0.0]` benchmark) before shipping.
+   It stops when the target version is not newer than the previous stable tag on
+   `main` or when `[Unreleased]` is empty. (Build-host CI is optional on demand;
+   set `TIVANO_REQUIRE_CI_GATE=1` to require a passing `ci_gate.py` record.)
 2. **Build and notarize (`scripts/release.sh`):** archives, signs, notarizes,
    and staples the app and `Tivano-<version>.dmg` from that fixed `main` commit.
 3. **Fast-forward push `origin/main`:** pushes local `main` to `origin/main`

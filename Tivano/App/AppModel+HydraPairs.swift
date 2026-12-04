@@ -13,7 +13,8 @@ extension AppModel {
     /// counts as installed (`countsAsInstalled`): the chat a launch opens is built before
     /// the providers are probed, and it must still find the pair it was last worked in.
     var hydraPickerPairs: [HydraPair] {
-        settings.hydraPairs.filter { providers.countsAsInstalled($0.provider) && settings.isEnabled($0.provider) }
+        let available = Set(providers.availableProviders)
+        return settings.hydraPairs.filter { available.contains($0.provider) }
     }
 
     /// Whether a chat leads with this pair right now: Hydra on, and the pair the one picked

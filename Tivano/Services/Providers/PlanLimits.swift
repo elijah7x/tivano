@@ -65,21 +65,68 @@ enum ResetCreditError: LocalizedError {
 
 @MainActor
 enum PlanLimitsReader {
-    /// Codex, Claude, Antigravity, Copilot, Command Code and Tivano Code (Z.ai) report plan limits.
-    /// Pi, omp, OpenCode, Grok, Devin, Kimi, DeepSeek Harness, MiniMax Code and ZCode expose none.
-    static func exposesLimits(_ provider: ProviderKind, model: String? = nil) -> Bool {
+    /// Resolves the preset-backed API-key account whose usage windows back `(provider, model)`, if any.
+    static func limitsPreset(
+        for provider: ProviderKind,
+        model: String? = nil,
+        endpoints: [BYOKEndpoint] = BYOKCatalog.defaultEndpoints()
+    ) -> BuiltInPresetKind? {
+        switch provider {
+        case .zcode:
+            return .zai
+        case .tivanoCode:
+            return tivanoCodeMatchesPreset(.zai, model: model, endpoints: endpoints) ? .zai : nil
+        default:
+            return nil
+        }
+    }
+
+    /// Codex, Claude, Antigravity, Copilot, Command Code, ZCode, and Tivano Code (`.zai` preset) report plan limits.
+    static func exposesLimits(
+        _ provider: ProviderKind,
+        model: String? = nil,
+        endpoints: [BYOKEndpoint] = BYOKCatalog.defaultEndpoints()
+    ) -> Bool {
+        if limitsPreset(for: provider, model: model, endpoints: endpoints) != nil {
+            return true
+        }
         switch provider {
         case .codex, .claude, .antigravity, .copilot, .commandcode:
             return true
-        case .tivanoCode:
-            let trimmed = model?.trimmed ?? ""
-            if trimmed.isEmpty { return true }
-            return BYOKModelRef.parse(trimmed)?.endpointID == "zai"
-                || trimmed.hasPrefix("zai/")
-                || trimmed.hasPrefix("glm-")
         default:
             return false
         }
+    }
+
+    private static func tivanoCodeMatchesPreset(
+        _ preset: BuiltInPresetKind,
+        model: String?,
+        endpoints: [BYOKEndpoint]
+    ) -> Bool {
+        let pool = endpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : endpoints
+        func matches(_ endpoint: BYOKEndpoint) -> Bool {
+            endpoint.isEnabled && (endpoint.presetKind == preset || (endpoint.presetKind == nil && endpoint.id == preset.rawValue))
+        }
+        let trimmed = model?.trimmed ?? ""
+        if trimmed.isEmpty || trimmed == "\(preset.rawValue)/" {
+            return pool.contains(where: matches)
+        }
+        let endpointID: String?
+        if let parsed = BYOKModelRef.parse(trimmed) {
+            endpointID = parsed.endpointID
+        } else if trimmed.hasSuffix("/") {
+            let prefix = String(trimmed.dropLast())
+            endpointID = (!prefix.isEmpty && !prefix.contains("/")) ? prefix : nil
+        } else if let legacy = pool.first(where: { $0.isEnabled && $0.models.contains(where: { $0.id == trimmed }) }) {
+            // A legacy bare model ID from an older thread names a model an endpoint lists.
+            endpointID = legacy.id
+        } else {
+            endpointID = nil
+        }
+        guard let endpointID, let endpoint = pool.first(where: { $0.id == endpointID }) else {
+            return false
+        }
+        return matches(endpoint)
     }
 
     static func read(_ provider: ProviderKind, executable: URL, environment: [String: String]) async -> PlanLimits? {
@@ -98,10 +145,18 @@ enum PlanLimitsReader {
         }
     }
 
+    /// API-key subscriptions read their windows from the preset account's API instead of a CLI.
+    static func read(preset: BuiltInPresetKind, apiKey: String) async -> PlanLimits? {
+        switch preset {
+        case .zai: classified(await ZaiAPI.planLimits(apiKey: apiKey))
+        default: nil
+        }
+    }
+
     /// API-key subscriptions read their windows from the API instead of a CLI.
     static func read(_ provider: ProviderKind, apiKey: String) async -> PlanLimits? {
         switch provider {
-        case .tivanoCode: classified(await ZaiAPI.planLimits(apiKey: apiKey))
+        case .tivanoCode, .zcode: await read(preset: .zai, apiKey: apiKey)
         default: nil
         }
     }

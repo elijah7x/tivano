@@ -6,7 +6,77 @@ All notable changes to Tivano are documented here, newest first. The format foll
 
 New entries use `### English` and `### 简体中文` sections, each with the existing third-level category headings: New features / Bug fixes / Refinements in English, 新功能 / 问题修复 / 优化改进 in Chinese. Settings › Version selects the app's active language; a missing Chinese section, or one containing only whitespace and category headings, falls back to English. A single shared `### Thanks` section follows both languages.
 
-## [Unreleased]
+Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
+
+## [3.2.1-beta.2] - 2026-12-04
+
+### English
+
+### Bug fixes
+
+- Provider sign-in status and install guidance now match across Settings, the welcome screen, usage popovers, and the model picker: signed-out or unverified providers no longer appear ready, DeepSeek Harness shows its Sign in button, ZCode opens Tivano Code when its key is missing, and missing-CLI notices include install links.
+- Multiple-choice questions from Antigravity and other agents now show their actual prompts and option labels instead of bare numbers, and fold free-form Other answers onto the same question page.
+- Chats with sub-agents on keep the current team open while background commands run and carry it forward once a finished command wakes the chat, instead of closing early.
+- ZCode and DeepSeek Harness keep using your Z.ai and DeepSeek keys even when those endpoints are switched off in Tivano Code, and their plan limits, resets, balance, and sign-in hints follow Settings › Provider management.
+- Archive thread… scrolls the chat into view and asks on its row whenever the sidebar or Shelved projects shows it, and no longer deletes a brand-new chat while its first message is still preparing a workspace.
+- Command Code's Auto mode asks before commands that could change Git branches, settings, or files—including quoted or escaped flags—instead of running them as read-only.
+- Checking models, sign-in status, and plan limits no longer starts your connected MCP servers. When the local MCP proxy switches to a free port, agent configs follow it automatically, and Pi and omp receive non-text or structured MCP results accurately.
+- Provider and update fixes: Grok Build's Fast toggle takes effect on boolean options, Command Code shares one billing request on refresh, Adaptive sub-agent role proposals handle retired provider names cleanly, and Preview or Beta updates no longer fall back to the Stable mirror.
+
+### Refinements
+
+- Command Code chats stay on one running session instead of restarting on every message, so replies start sooner, approvals appear right away, and models and reasoning levels come straight from your account. Sub-agents that run out of time end with a clear notice.
+- Tivano Code supports OpenAI Responses endpoints, and the built-in Meta preset now uses it so Muse models keep their reasoning across tool calls.
+- MiniMax Code has a streamlined Settings card showing your signed-in region and live update status, and signing in or updating providers in Terminal automatically refreshes Tivano when finished.
+- Smaller things: Changes · Git in the toolbox uses your theme's diff colors instead of fixed system green and red, archiving slides threads out smoothly with standard capsule buttons, Skip on agent questions is now Don't Answer, Merge on pull-request links and the Labs page are retired, prompt popovers follow the theme, Adaptive sub-agent leads use a compact per-turn reminder, and background merge checks skip unchanged chats.
+
+### 简体中文
+
+### 问题修复
+
+- 设置页、欢迎页、用量弹窗与模型选择器的服务商登录状态和安装引导保持一致：未登录或待验证的服务商不再显示为就绪，DeepSeek Harness 正常显示登录按钮，ZCode 缺少密钥时可直接打开 Tivano Code，缺少 CLI 时的提示附带安装链接。
+- Antigravity 等智能体发来的选择题现在显示真实的题目与选项文字，不再只显示数字编号；补充填写的自定义回答也合并在同一问题页内。
+- 开启子代理的对话在后台命令运行期间会保持当前团队开启，待后台命令完成唤醒对话后继续衔接，不再提前结束。
+- 即使在 Tivano Code 中关闭 Z.ai 或 DeepSeek 端点，ZCode 与 DeepSeek Harness 仍可使用对应密钥；套餐额度、重置、余额与登录提示统一跟随「设置 › 服务商配置」。
+- 只要侧栏或「已搁置项目」列出该对话，「归档对话…」就会先滚动到位并在行上询问；新对话的首条消息仍在准备工作区时，也不再误删对话与消息。
+- Command Code 的「自动」模式遇到可能修改 Git 分支、配置或文件的命令（含带引号或转义的参数）时会先征求确认，不再当作只读命令直接执行。
+- 检查模型、登录状态与套餐额度时不再启动已连接的 MCP 服务器；本地 MCP 代理改用空闲端口时配置会自动跟随，Pi 与 omp 也能准确接收非文本与结构化工具结果。
+- 服务商与更新修复：Grok Build 的「快速」开关可正常生效，Command Code 刷新用量时合并为一次计费请求，应用自适应子代理角色方案时兼容旧服务商名称，预览版与测试版更新失败时不再回退到稳定版镜像。
+
+### 优化改进
+
+- Command Code 对话改为持续复用同一会话，不再每条消息都重启：回复更快开始，审批即时弹出，模型与推理强度直接来自账号；子代理超时后也会给出明确提示。
+- Tivano Code 支持 OpenAI Responses 端点，内置 Meta 预设已默认采用该方式，让 Muse 模型在多轮工具调用之间延续推理。
+- MiniMax Code 设置卡片更精炼，直接展示已登录区域与版本更新状态；在终端完成服务商登录或更新后，Tivano 会自动刷新状态与模型目录。
+- 一些小改动：百宝箱「变更 · Git」改用主题差异配色，归档对话改为平滑滑出并统一胶囊按钮，智能体提问的「跳过」更名为「不作答」，移除合并请求链接上的「合并」按钮与实验室页面，提示词弹窗跟随主题，自适应子代理主代理改用精简提醒节省上下文，后台合并检查跳过未变化的近期对话。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.2.1-beta.1] - 2026-12-04
+
+### English
+
+### Bug fixes
+
+- Fixed the Tivano Code card header in Settings › Provider management so its icon matches the 28pt size used by other provider cards and Settings › Model selection, keeping its title and subtitle aligned flush with the cards above it.
+
+### Refinements
+
+- Enlarged the `@` context trigger icon in the composer and Quick Chat—and scaled it with the interface text size—so it balances visually with the adjacent permissions button and context ring.
+- Upgraded the MiniMax Code adapter for `@minimax-ai/code` 0.8.2: enabled image attachments when advertised by the CLI (0.7.6+) and per-turn token usage accounting (plan balances remain unexposed by `mcode` ACP), added Global/CN region-aware ACP authentication and recognition of newer `mcode` provider routes (managed public/subscription providers and OpenAI Codex OAuth), accelerated model and reasoning-effort probing within a single session on 0.7.10+ with `session/resume` restoration (falling back to `session/load`), adopted process-scoped permissions on 0.7.7+ without mutating CLI config, clarified local startup and exit diagnostics, and updated Settings links and CLI update guidance to include `mcode update`.
+
+### 简体中文
+
+### 问题修复
+
+- 修复「设置 › 服务商配置」中 Tivano Code 卡片头部图标偏小且标题左偏的问题，统一使用与其他服务商卡片及「设置 › 模型选择」一致的 28pt 图标与左对齐排版。
+
+### 优化改进
+
+- 放大主输入框与快速对话底栏中的 `@` 上下文入口图标并随界面字号缩放，使其在视觉体量上与相邻的权限按钮和上下文圆环更协调。
+- 升级 MiniMax Code 适配至 `@minimax-ai/code` 0.8.2：在 CLI 声明支持时（0.7.6+）启用图片附件与单轮 token 消耗统计（套餐余额暂未由 `mcode` ACP 开放）；新增区分 Global/CN 区域的 ACP 认证与更多 `mcode` 服务商路由识别（托管服务商与 OpenAI Codex OAuth）；在 0.7.10+ 上改为单会话探测模型与推理档位并优先通过 `session/resume` 恢复会话（不支持时回退至 `session/load`）；在 0.7.7+ 上使用进程级权限模式而不再触动 CLI 全局配置；细化启动与异常退出诊断提示，并更新设置页文档链接及包含 `mcode update` 的更新引导。
 
 ## [3.2.0] - 2026-12-03
 

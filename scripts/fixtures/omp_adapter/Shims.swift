@@ -7,7 +7,8 @@ enum CaptureRun {
 }
 struct HydraLaunch: Sendable {}
 enum HydraPrompts { static func fallbackPolicy(_ launch: HydraLaunch) -> String { "App-run heads only" } }
-enum MCPPaths { static var claudeConfigURL: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["T08_STORAGE"]!).appendingPathComponent("no-mcp.json") } }
+enum MCPStore { static func waitUntilReady() async {} }
+enum MCPProviderConfig { static func claudeConfigPath() -> String? { nil } }
 enum MCPBridge { static func installBridge() throws -> URL { throw ProviderError.failed("fixture has no MCP bridge") } }
 enum LoginEnvironment { static var homeDirectory: String { ProcessInfo.processInfo.environment["T08_STORAGE"]! } }
 struct ShellResult: Sendable { var stdout=Data(); var succeeded=false; var failureMessage="unexecuted catalog shim" }

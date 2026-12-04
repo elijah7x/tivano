@@ -101,12 +101,6 @@ def check_off_default_and_spawn(sources):
         'hydraAutoOpensPanels = defaults.object(forKey: Key.hydraAutoOpensPanels) as? Bool ?? true',
         label,
     )
-    spawn = block(
-        sources[APP_MODEL],
-        '    func spawnSubagent(from parentID: UUID, title: String, prompt: String) -> ChatThread? {',
-        label,
-    )
-    require(spawn, 'thread.isInPanel = settings.hydraAutoOpensPanels', label)
 
 
 def check_off_hides_without_stopping(sources):

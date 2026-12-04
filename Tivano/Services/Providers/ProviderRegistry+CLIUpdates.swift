@@ -291,7 +291,7 @@ extension ProviderRegistry {
             publishCLICheckFailure(provider, generation: generation, epoch: epoch, snapshot: snapshot, message: cliText("The installed version could not be read."))
             return
         }
-        guard channel != nil else {
+        guard channel != nil || provider == .minimaxCode else {
             var status = CLIUpdateStatus(phase: .current, installed: installed)
             status.error = CLIUpdates.unmanagedReason(provider, executable: executable)
             status.checkedAt = .now

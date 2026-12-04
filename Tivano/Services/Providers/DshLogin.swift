@@ -26,9 +26,8 @@ enum DshLogin {
             if DshCLI.hasAccountLogin(environment: environment) { return }
             let defaultHome = URL(fileURLWithPath: LoginEnvironment.homeDirectory, isDirectory: true)
                 .appendingPathComponent(".dsh", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
-            let application = URL(fileURLWithPath: "/Applications/DeepSeek Harness.app", isDirectory: true)
             if DshCLI.accountHome(environment: environment) == defaultHome,
-               FileManager.default.fileExists(atPath: application.path) {
+               let application = DshCLI.installedDesktopApp() {
                 guard NSWorkspace.shared.open(application) else { throw LoginError.openFailed }
             } else {
                 let started = try LoginServer(executable: executable, environment: environment)

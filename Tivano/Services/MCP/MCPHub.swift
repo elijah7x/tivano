@@ -33,7 +33,7 @@ actor MCPHub {
 
     nonisolated static var hasLiveProcesses: Bool { liveProcesses.hasLiveProcesses }
 
-    /// Configured MCP server IDs read from `MCPPaths.claudeConfigURL` without spawning any MCP process.
+    /// Configured MCP server IDs read from `MCPServerSnapshot.current` without spawning any MCP process.
     nonisolated static func configuredServerIDs() -> [String] {
         readSpecs().keys.sorted()
     }
@@ -214,25 +214,12 @@ actor MCPHub {
     }
 
     nonisolated private static func readSpecs() -> [String: MCPServerSpec] {
-        guard let data = try? Data(contentsOf: MCPPaths.claudeConfigURL),
-              let parsed = JSONValue.parse(data),
-              let servers = parsed["mcpServers"]?.object
-        else { return [:] }
         var out: [String: MCPServerSpec] = [:]
-        for (id, entry) in servers {
-            if let command = entry["command"]?.string, !command.isEmpty {
-                let args = entry["args"]?.array?.compactMap(\.string) ?? []
-                var env: [String: String] = [:]
-                for (key, value) in entry["env"]?.object ?? [:] {
-                    if let string = value.string { env[key] = string }
-                }
-                out[id] = .stdio(command: command, args: args, env: env)
-            } else if let url = entry["url"]?.string, !url.isEmpty {
-                var headers: [String: String] = [:]
-                for (key, value) in entry["headers"]?.object ?? [:] {
-                    if let string = value.string { headers[key] = string }
-                }
-                out[id] = .http(url: url, headers: headers)
+        for server in MCPServerSnapshot.current {
+            if !server.isRemote, let command = server.command, !command.isEmpty {
+                out[server.id] = .stdio(command: command, args: server.args, env: server.env)
+            } else if let url = server.url, !url.isEmpty {
+                out[server.id] = .http(url: url, headers: server.headers)
             }
         }
         return out

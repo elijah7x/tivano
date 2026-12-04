@@ -291,7 +291,7 @@ enum CLIUpdates {
         case .zcode:
             return AppText.localized("ZCode updates with the ZCode app. Update it there.")
         case .minimaxCode:
-            return AppText.localized("Update MiniMax Code with its official installer or the documented npm command.")
+            return AppText.localized("Update MiniMax Code with mcode update, its official installer, or the documented npm command.")
         case .omp:
             return String(localized: "omp is managed by Tern. Update it in Tern.")
         case .devin:

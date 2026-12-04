@@ -16,9 +16,15 @@ A compatible Node installation can use the documented npm command:
 npm install -g @minimax-ai/code@latest --registry=https://registry.npmjs.org/ --ignore-scripts=false --include=optional --allow-scripts=@minimax-ai/code,better-sqlite3
 ```
 
-Tivano checks the public npm version feed but does not update this CLI. Its
-optional native dependency needs the official installation flags; the generic
-updater does not implement that transaction.
+Tivano checks the public npm version feed for `@minimax-ai/code` and displays
+standard up-to-date or update-available status on the MiniMax Code Settings
+card. When a newer version is available (and no custom binary path is set),
+clicking **Update** opens Terminal running `mcode update` rather than invoking
+the generic in-app npm updater, because MiniMax Code's optional native
+dependency needs its official update/install flow. Returning to Tivano after
+running Terminal sign-in or `mcode update` automatically refreshes the provider
+status, CLI version check, and model catalog. Users can also update manually
+with `mcode update`, the official installer, or the documented npm command.
 
 Credentials remain CLI-owned. Tivano does not add a MiniMax Keychain entry or
 rewrite the CLI's configuration. Token Plan uses `mcode login`; Global accounts
@@ -39,14 +45,25 @@ an atomic file replacement and POSIX mode 0600. This is not environment-only or
 Keychain storage. The installation directory and CLI data directory are separate;
 see [configuration](https://code.minimax.io/docs/cli/configuration).
 
-The registry reads `provider list --json` presence metadata. A missing selected
-BYOK key is signed out. For Token Plan it uses ACP's `minimax-code-login` check;
-that method checks the selected authentication route and does not initiate login.
-An accepted local check remains `unknown`. The message distinguishes an API-key
-route with a locally configured key from a Token Plan route with local sign-in
-available. Missing credentials get guidance for the selected route, not a request
-to switch routes. Neither configuration nor model enumeration proves that a
-server accepted a credential. No automatic model request runs here.
+The registry reads `provider list --json` presence metadata, covering MiniMax
+API-key/Token Plan routes as well as newer `mcode` provider kinds (`public`,
+`subscription`, `codex-oauth`). A missing selected BYOK key is signed out. For
+managed/OAuth routes it uses ACP authentication with
+`clientCapabilities.auth.terminal` advertised and selects the region-aware
+method (`minimax-code-login` vs `minimax-code-login-global`) based on
+`mcode-region.json` / `MAVIS_REGION`; that method checks the selected
+authentication route and does not initiate login. Verified local routes report
+`.signedIn(<route + region>)` (for example `Token Plan (China)`, `Token Plan
+(Global)`, `API key (China)`, `API key (Global)`, `Managed provider`, or
+`OpenAI Codex`), which hides the **Sign in** button on the Settings card when
+signed in. The Settings card matches other CLI providers (the earlier static
+MiniMax prose rows were removed): when signed out, it shows the standard
+**Sign in** row launching the region-aware `mcode login` / `mcode login
+--region global` command in Terminal, and returning to Tivano automatically
+refreshes the provider status, version check, and model catalog. Missing
+credentials still get guidance for the selected route, not a request to switch
+routes. Neither local configuration nor model enumeration proves that a server
+accepted a credential. No automatic model request runs here.
 
 ## ACP contract
 
@@ -76,16 +93,18 @@ a natural-language stdin prompt. It checks protocol version 1 and agent identity
 `minimax-code`. Invalid JSON/envelopes fail the connection; unknown notifications
 are ignored and unsupported requests receive a method-not-found response.
 
-Models are the advertised `model` config-option values, preserved verbatim. In
-0.6.12 these encode provider/model/variant as `m:<provider>:<model>:u` or
+Models are the advertised `model` config-option values, preserved verbatim—including
+thinking suffixes and variant encodings. In 0.6.12 these encode
+provider/model/variant as `m:<provider>:<model>:u` or
 `m:<provider>:<model>:v:<variant>`, with URI-encoded components. They are not the
 headless `--model provider/model#variant` spelling. No model seed or invented
 session ID is supplied. Reasoning effort is offered only from actual select
-configOptions in the reasoning category, including 0.6.12's `thinkingEffort` /
-`thought_level`. The catalogue probe selects each advertised model/variant in its
-separate disposable ACP session and reads that exact selection's returned options.
-Fresh sessions avoid inheriting another model's thinking state. It sends no
-prompts and does not change the CLI's global
+configOptions in the reasoning category, including `thinkingEffort` /
+`thought_level`. On `mcode` 0.7.10+, the catalogue probe reads each advertised
+model/variant's effort options within a single ACP session; on older builds
+(such as 0.6.12), it falls back to selecting each advertised model/variant in a
+separate disposable ACP session to avoid inheriting another model's thinking
+state. It sends no prompts and does not change the CLI's global
 model or authentication source. Values and their order are retained verbatim,
 including values outside Tivano's usual effort vocabulary. A model with no
 advertised control is described as having no advertised adjustable reasoning;
@@ -108,28 +127,36 @@ wire. Unsupported forms are declined.
 
 Although 0.6.12 labels permission mode as process-scoped, its setter calls
 `config.permission.write`; local validation observed the chosen mode in a later
-CLI process. The lead restored the owner's initial mode after validation. Do not
-assume the CLI's advertised scope guarantees that the preference is ephemeral.
+CLI process. `MiniMaxPermissionGuard` protects 0.6.12 and older builds against
+that side effect. Starting in 0.7.7+, `permissionMode` is genuinely
+process-scoped, so Tivano skips `MiniMaxPermissionGuard` on 0.7.7+ while
+retaining it for 0.6.12 and older builds.
 
-Replies, reasoning, tools, diffs and context occupancy use existing ACP event
-mapping. Only an explicit prompt result `end_turn` completes a MiniMax turn.
-Refusal, limits, malformed results, RPC errors and EOF during a prompt are not
-success. Cancellation uses `session/cancel`; a five-second grace deadline closes
-a silent connection. Cancelled/failed turns close the CLI and its tracked child
-processes through Tivano's existing process lifecycle. A successful persistent
-ACP session remains open for the next turn and is stopped when its runtime is
-released.
+Replies, reasoning, tools, diffs, context occupancy and per-turn token usage use
+existing ACP event mapping, with MiniMax-specific ACP logic extracted into
+`ACPSession+MiniMax.swift`. Only an explicit prompt result `end_turn` completes
+a MiniMax turn. Refusal, limits, malformed results, RPC errors and EOF during a
+prompt are not success; local transport-close conditions (unexpected ACP stdout
+output, buffer overflow, unexpected process exit with status, premature exit)
+produce explicit localized diagnostics distinct from remote ACP errors.
+Cancellation uses `session/cancel`; a five-second grace deadline closes a silent
+connection. Cancelled/failed turns close the CLI and its tracked child processes
+through Tivano's existing process lifecycle. A successful persistent ACP session
+remains open for the next turn and is stopped when its runtime is released.
 
 ## Capability boundaries
 
-- Existing ACP `session/load` is used only when `loadSession` is advertised;
-  replayed history is not added to the current turn. Session IDs come from the CLI.
+- Session restoration prefers ACP `session/resume` when advertised and falls
+  back to existing ACP `session/load` when `loadSession` is advertised; replayed
+  history is not added to the current turn. Session IDs come from the CLI.
 - Existing MCP configuration is passed through ACP session fields; HTTP is used
   when advertised, with the existing stdio handling otherwise.
-- Actual `usage_update.used/size` can update context occupancy. No token-spend
-  totals, account limits, balances or costs are synthesized.
-- Image attachments are disabled. Installed 0.6.12 advertises images, but the
-  source preview disagrees and end-to-end attachment behavior has not been checked.
+- Actual `usage_update.used/size` updates context occupancy, and per-turn ACP
+  `PromptResponse.usage` feeds `TokenSpend` accounting when returned by the CLI
+  (0.7.6+). Plan balances, account limits and costs remain unexposed by `mcode`
+  ACP and are not synthesized.
+- Image attachments are gated on `promptCapabilities.image` as advertised by the
+  CLI (0.7.6+). Older or non-advertising builds stay text-only.
 - Rewind, adapter-managed compaction, binary/audio input and ACP extension
   features (delegation, queues, goals) are not added here. A tool-free Hydra final
   report is explicitly rejected rather than sent with tools still available.
@@ -330,3 +357,49 @@ The following supersedes the head's unknowns above:
   window thumbnails, so full-size in-app visual acceptance remains limited;
   the native asset rendering above is the reliable logo visual check. No dev
   merge was performed.
+
+## Adapter update for @minimax-ai/code 0.8.2 (2026-12-04)
+
+Updated the MiniMax Code adapter, Settings copy, and localizations for
+`@minimax-ai/code` 0.8.2 while keeping backwards compatibility for older builds:
+
+- **Adapter extraction:** MiniMax-specific ACP logic is extracted into
+  `Tivano/Services/Providers/ACPSession+MiniMax.swift`.
+- **Region-aware ACP auth and new provider kinds:** Advertises
+  `clientCapabilities.auth.terminal`, reads `mcode-region.json` / `MAVIS_REGION`
+  to select `minimax-code-login` vs `minimax-code-login-global`, and recognizes
+  `public`, `subscription`, and `codex-oauth` provider kinds alongside existing
+  API-key and Token Plan routes.
+- **Image attachments:** Enabled when gated on ACP `promptCapabilities.image`
+  (0.7.2+).
+- **Per-turn token usage:** Maps ACP `PromptResponse.usage` to `TokenSpend`
+  accounting when provided by the CLI (0.7.6+). Plan balances remain unexposed
+  by `mcode` ACP.
+- **Process-scoped permissions:** Skips `MiniMaxPermissionGuard` on 0.7.7+ where
+  `permissionMode` is process-scoped; retains the guard for 0.6.12 and older
+  builds.
+- **Faster model probing and session restoration:** Uses single-session effort
+  probing on 0.7.10+ (keeping per-session disposable probing for older builds),
+  and uses `session/resume` with `session/load` fallback.
+- **Model variants:** Preserves ACP model variant IDs verbatim, including
+  thinking suffixes.
+- **Transport diagnostics and streamlined Settings card:** Separates explicit
+  local transport-close diagnostics (unexpected stdout output, buffer overflow,
+  unexpected exit with status, premature exit) from remote ACP errors; reports
+  verified local routes as `.signedIn(<route + region>)` (hiding the **Sign
+  in** button when signed in), removes the redundant static MiniMax prose rows
+  from Settings, shows npm version up-to-date/available status with a terminal
+  `mcode update` action when an update is available, and automatically
+  refreshes the provider when returning to Tivano after Terminal sign-in or
+  update.
+
+**Verification status (2026-12-04):**
+
+- `python3 scripts/minimax_adapter_stress.py`: 27/27 offline cases passed
+  (17 existing + 10 new 0.8.2 cases); negative control against pre-change `HEAD`
+  (`15b327805`) confirmed all 9 new 0.8.2 behavior cases fail on the old adapter
+  while all 18 compatibility cases pass.
+- `python3 scripts/dsh_adapter_stress.py --case acp-selection --case acp-permission --case acp-cancel --case two-turns --case resume-unsupported`: 5/5 passed.
+- `python3 scripts/verify.py`: full matched fast suite + Debug app build passed
+  (no app install or launch). Live paid prompts and rendered GUI inspection were
+  not run as part of this offline verification.

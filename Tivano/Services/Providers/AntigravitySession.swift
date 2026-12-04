@@ -454,7 +454,7 @@ enum AntigravitySession {
             || lowered.contains("unauthenticated") || lowered.contains("sign in") || lowered.contains("login") {
             return .signedOut
         }
-        return result.succeeded ? .signedIn(nil) : .unknown
+        return .unknown
     }
 
     // MARK: - Plan limits

@@ -130,6 +130,7 @@ final class CodexSession: ProviderSession {
                 self.connection = nil
             }
         }
+        await MCPStore.waitUntilReady()
         let params = threadParameters
 
         if let resumeID = configuration.resumeID {
@@ -325,7 +326,7 @@ final class CodexSession: ProviderSession {
         return id
     }
 
-    private static let ordinaryThreadInstructions = "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra block; do the work and answer directly."
+    private static let ordinaryThreadInstructions = "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra or chimera block; do the work and answer directly."
     private static let shellDisabledInstructions = "Shell command execution is disabled in this session. Do not attempt to run shell commands; complete the task using the available file tools."
 
     private func mergedDeveloperInstructions(base: String) -> String {
@@ -677,7 +678,8 @@ final class CodexSession: ProviderSession {
             return PlanLimits(
                 planName: nil,
                 windows: [],
-                problem: Self.plainProblem(error)
+                problem: Self.plainProblem(error),
+                problemKind: Self.isAuthenticationProblem(error) ? .authentication : nil
             )
         }
         var resetCredits = parseResetCredits(result["rateLimitResetCredits"] ?? result["rate_limit_reset_credits"])
@@ -724,11 +726,25 @@ final class CodexSession: ProviderSession {
         return PlanLimits(planName: PlanLimitsReader.codexPlanName(plan), windows: windows, resetCredits: resetCredits)
     }
 
-    private static func plainProblem(_ error: Error) -> String {
-        let text = TextCleanup.singleLine(error.localizedDescription, limit: 300)
-        if text.contains("token_expired") || text.contains("401") {
+    nonisolated static func hasDesktopArtifacts(home: String = LoginEnvironment.homeDirectory) -> Bool {
+        ProviderKind.hasCodexDesktopArtifacts(home: home)
+    }
+
+    static func isAuthenticationProblem(_ error: Error) -> Bool {
+        let lowered = TextCleanup.singleLine(error.localizedDescription, limit: 300).lowercased()
+        return lowered.contains("token_expired")
+            || lowered.contains("401")
+            || lowered.contains("unauthenticated")
+            || lowered.contains("not logged in")
+            || lowered.contains("not authenticated")
+            || lowered.contains("authentication required")
+    }
+
+    static func plainProblem(_ error: Error) -> String {
+        if isAuthenticationProblem(error) {
             return AppText.localized("Codex's stored login has expired. Run `codex login` in a terminal, then check again.")
         }
+        let text = TextCleanup.singleLine(error.localizedDescription, limit: 300)
         return text.isEmpty ? AppText.localized("Codex could not be asked for its usage.") : text
     }
 

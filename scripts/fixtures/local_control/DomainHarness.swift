@@ -92,7 +92,7 @@ enum ProviderError: LocalizedError { case failed(String), notRunning, notInstall
 
 @MainActor final class Settings {
     enum Key {
-        static let alphaEnabled = "alphaEnabled", externalControlEnabled = "externalControlEnabled"
+        static let externalControlEnabled = "externalControlEnabled"
         static let alphaChimeraEnabled = "alphaChimeraEnabled", hydraEnabled = "hydraEnabled"
         static let themeStyle = "themeStyle", weatherWindow = "weatherWindow", textGeneration = "textGeneration"
         static let cliInstallationTarget = "cliInstallationTarget"
@@ -105,7 +105,7 @@ enum ProviderError: LocalizedError { case failed(String), notRunning, notInstall
     func isEnabled(_ provider: ProviderKind) -> Bool { !disabled.contains(provider) }
     /* SETTINGS_PRODUCTION */
     init() {
-        alphaEnabled = false; externalControlEnabled = false; themeStyle = .liquidGlass
+        externalControlEnabled = false; themeStyle = .liquidGlass
         alphaChimeraEnabled = false; hydraEnabled = true
         weatherWindowEnabled = true; textGeneration = .automatic
         cliInstallationTarget = nil
@@ -649,15 +649,9 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         app.settings.onExternalControlChanged = { callbacks += 1 }
         try check(!app.settings.externalControlEnabled && !app.settings.isExternalControlEnabled, "dedicated control permission defaults false")
         app.settings.externalControlEnabled = true
-        try check(app.settings.isExternalControlEnabled && callbacks == 1, "dedicated control permission enables admission with Alpha off")
-        app.settings.alphaEnabled = true
-        try check(app.settings.isExternalControlEnabled && callbacks == 1, "opening Alpha does not change control permission or notify admission")
-        app.settings.alphaEnabled = false
-        try check(app.settings.isExternalControlEnabled && callbacks == 1, "closing Alpha does not revoke control permission or notify admission")
+        try check(app.settings.isExternalControlEnabled && callbacks == 1, "dedicated control permission enables admission")
         app.settings.externalControlEnabled = false
         try check(!app.settings.isExternalControlEnabled && callbacks == 2, "closing dedicated control permission invokes revocation callback")
-        app.settings.alphaEnabled = true
-        try check(!app.settings.isExternalControlEnabled && callbacks == 2, "Alpha alone cannot enable control permission")
         app.settings.externalControlEnabled = true
         app.settings.themeStyle = .texture
         try check(ThemeManager.style == .texture, "themeStyle setter mirrors into ThemeManager.style")
@@ -704,7 +698,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         try check(try app.localControl.continuation(.automatic, resumed) == .transcript, "API automatic continuation explicitly reconstructs transcript")
         try rejects(.continuationUnavailable, "API exact provider continuation fails explicitly") { _ = try app.localControl.continuation(.providerSession, resumed) }
         resumed.provider = .commandcode; resumed.providerSessionID = "synthetic"
-        try rejects(.continuationUnavailable, "unacknowledged process-only resume is not exact capability") { _ = try app.localControl.continuation(.providerSession, resumed) }
+        try check(try app.localControl.continuation(.providerSession, resumed) == .providerSession, "Command Code resumes through cmd acp session/resume, an acknowledged boundary")
         resumed.provider = .antigravity
         try check(try app.localControl.continuation(.providerSession, resumed) == .providerSession, "Antigravity resumes through ACP session/resume, an acknowledged boundary")
 

@@ -41,7 +41,7 @@ enum PiCLISupport {
             return .signedIn(names.joined(separator: ", "))
         }
         for key in fallbackAPIKeys {
-            if let value = environment[key], !value.isEmpty {
+            if let value = environment[key], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return .signedIn(nil)
             }
         }

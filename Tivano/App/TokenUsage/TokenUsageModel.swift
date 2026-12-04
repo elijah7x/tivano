@@ -25,24 +25,16 @@ final class TokenUsageModel {
             phase = .idle
         }
     }
-    var metric: TokenWatershedMetric = .tokens
     var rangePreset = 30 {
         didSet { updateRange() }
     }
     var brush: ClosedRange<Int>? {
         didSet { updateRange() }
     }
-    var selection: TokenWatershedSelection? {
-        didSet { summary = TokenUsageSummary(rows: rangeRows, selection: selection) }
-    }
     private(set) var refreshToken = 0
     private(set) var isSaved = false
     private(set) var days: [TokenUsageDay] = []
     private(set) var rangeRows: [TokenUsageRow] = []
-    private(set) var toolOrder: [String] = []
-    private(set) var timeStripData = TokenTimeStrip.Data(days: [], toolOrder: [])
-    private(set) var watershedData = TokenWatershedData(rows: [])
-    private(set) var summary = TokenUsageSummary(rows: [], selection: nil)
 
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let timeZone: @Sendable () -> TimeZone
@@ -161,10 +153,7 @@ final class TokenUsageModel {
         snapshot = nil
         isSaved = false
         days = []
-        toolOrder = []
-        timeStripData = TokenTimeStrip.Data(days: [], toolOrder: [])
         brush = nil
-        selection = nil
         loadedCache = false
         updateRange()
     }
@@ -251,15 +240,6 @@ final class TokenUsageModel {
         }
         snapshot = value
         days = value.days()
-        var totals: [String: Int64] = [:]
-        for day in days {
-            for (tool, total) in day.byTool { totals[tool, default: 0] += total }
-        }
-        toolOrder = totals.keys.sorted {
-            let lhs = totals[$0, default: 0], rhs = totals[$1, default: 0]
-            return lhs == rhs ? $0 < $1 : lhs > rhs
-        }
-        timeStripData = TokenTimeStrip.Data(days: days, toolOrder: toolOrder)
         if let (from, to) = previousDates,
            let lower = days.firstIndex(where: { $0.day >= from }),
            let upper = days.lastIndex(where: { $0.day <= to }), lower <= upper {
@@ -276,62 +256,5 @@ final class TokenUsageModel {
         } else {
             rangeRows = []
         }
-        watershedData = TokenWatershedData(rows: rangeRows)
-        summary = TokenUsageSummary(rows: rangeRows, selection: selection)
-    }
-}
-
-struct TokenUsageSummary {
-    var total: Int64 = 0
-    var rangeTotal: Int64 = 0
-    var hasRangeTokens = false
-    var costUSD: Decimal?
-    var hasCategorySelection = false
-    var unpricedModels: [String] = []
-    var topTool: String?
-    var topModel: String?
-
-    init(rows: [TokenUsageRow], selection: TokenWatershedSelection?) {
-        var tools: [String: Int64] = [:]
-        var models: [String: Int64] = [:]
-        var unpriced = Set<String>()
-        if case .kind = selection { hasCategorySelection = true }
-        for row in rows {
-            if row.totalTokens > 0 { hasRangeTokens = true }
-            rangeTotal += row.totalTokens
-            let count: Int64
-            switch selection {
-            case .tool(let tool):
-                guard row.tool == tool else { continue }
-                count = row.totalTokens
-            case .model(let model):
-                guard row.model == model else { continue }
-                count = row.totalTokens
-            case .kind(let kind):
-                switch kind {
-                case .input: count = row.inputTokens
-                case .cacheRead: count = row.cachedInputTokens
-                case .cacheWrite: count = row.cacheWriteTokens
-                case .output: count = row.outputTokens
-                }
-                guard count > 0 else { continue }
-            case nil:
-                count = row.totalTokens
-            }
-            total += count
-            tools[row.tool, default: 0] += count
-            models[row.model, default: 0] += count
-            if let cost = row.costUSD { costUSD = (costUSD ?? .zero) + cost }
-            else { unpriced.insert(row.model) }
-        }
-        unpricedModels = unpriced.sorted()
-        topTool = Self.top(in: tools)
-        topModel = Self.top(in: models)
-    }
-
-    private static func top(in values: [String: Int64]) -> String? {
-        values.filter { $0.value > 0 }.sorted {
-            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
-        }.first?.key
     }
 }

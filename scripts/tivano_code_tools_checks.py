@@ -36,6 +36,7 @@ SOURCES = [
     ROOT / "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
+    ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
     ROOT / "Tivano/Services/Providers/NativeFileTools.swift",
     ROOT / "Tivano/Services/Providers/SessionSupport.swift",

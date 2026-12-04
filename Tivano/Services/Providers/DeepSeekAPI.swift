@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Minimal OpenAI-compatible HTTP client for api.deepseek.com.
 /// Chat streaming itself lives in DeepSeekSession; this covers the
@@ -18,16 +19,71 @@ enum DeepSeekAPI {
         try await OpenAICompatibleAPI.listModels(modelsURL: modelsURL, key: apiKey, option: Self.option(for:))
     }
 
+    /// Coalesces concurrent fetches for the same key and generation without caching
+    /// finished results.
+    actor SharedFetch<Key: Hashable & Sendable, Value: Sendable> {
+        private struct InFlight {
+            let generation: Int
+            let token: UInt64
+            let task: Task<Value?, Never>
+        }
+
+        private var nextToken: UInt64 = 0
+        private var inFlight: [Key: InFlight] = [:]
+
+        var inFlightCount: Int { inFlight.count }
+
+        func value(for key: Key, generation: Int, fetch: @escaping @Sendable () async -> Value?) async -> Value? {
+            if let existing = inFlight[key], existing.generation == generation {
+                return await existing.task.value
+            }
+            let token = nextToken
+            nextToken &+= 1
+            let task: Task<Value?, Never> = Task.detached {
+                let result = await fetch()
+                await self.finish(key: key, token: token)
+                return result
+            }
+            if (inFlight[key]?.generation ?? Int.min) <= generation {
+                inFlight[key] = InFlight(generation: generation, token: token, task: task)
+            }
+            return await task.value
+        }
+
+        private func finish(key: Key, token: UInt64) {
+            if inFlight[key]?.token == token {
+                inFlight.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static let balanceGeneration = Mutex(0)
+    private static let sharedBalance = SharedFetch<String, JSONValue>()
+
+    static func invalidateSharedBalance() {
+        balanceGeneration.withLock { $0 &+= 1 }
+    }
+
+    private static func fetchBalance(key: String) async -> JSONValue? {
+        let generation = balanceGeneration.withLock { $0 }
+        return await sharedBalance.value(for: key, generation: generation) {
+            await fetchJSON(url: balanceURL, key: key)
+        }
+    }
+
+    private static func fetchJSON(url: URL, key: String) async -> JSONValue? {
+        let request = OpenAICompatibleAPI.bearerRequest(url: url, key: key)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return JSONValue.parse(data)
+    }
+
     /// The prepaid balance, from the endpoint platform.deepseek.com reads for its own
     /// header. Nil when the key is missing, rejected or the API is unreachable, so the
     /// usage panel says nothing rather than showing a number that is not the real one.
     static func balance(apiKey: String) async -> ProviderCredits? {
         let key = apiKey.trimmed
-        guard !key.isEmpty else { return nil }
-        let request = OpenAICompatibleAPI.bearerRequest(url: balanceURL, key: key)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let json = JSONValue.parse(data) else { return nil }
+        guard !key.isEmpty, let json = await fetchBalance(key: key) else { return nil }
         return credits(from: json)
     }
 

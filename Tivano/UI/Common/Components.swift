@@ -13,6 +13,61 @@ struct ProviderIcon: View {
     }
 }
 
+struct ProviderCardHeader<Trailing: View>: View {
+    static var iconSize: CGFloat { 28 }
+    static var iconSpacing: CGFloat { 12 }
+    static var leadingPadding: CGFloat { 16 }
+    static var verticalPadding: CGFloat { 14 }
+
+    let provider: ProviderKind
+    let subtitle: String?
+    private let hasTrailing: Bool
+    private let trailing: Trailing
+
+    init(
+        provider: ProviderKind,
+        subtitle: String? = nil,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.provider = provider
+        self.subtitle = subtitle
+        self.hasTrailing = Trailing.self != EmptyView.self
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: Self.iconSpacing) {
+            ProviderIcon(provider: provider, size: Self.iconSize)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: provider.displayName)
+                    .font(.ui(.title3, weight: .semibold))
+                    .foregroundStyle(Chrome.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(verbatim: subtitle)
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                }
+            }
+            Spacer(minLength: hasTrailing ? 8 : 0)
+            if hasTrailing {
+                trailing
+            }
+        }
+        .padding(.leading, Self.leadingPadding)
+        .padding(.trailing, hasTrailing ? Chrome.rowControlTrailingPadding : Self.leadingPadding)
+        .padding(.vertical, Self.verticalPadding)
+    }
+}
+
+extension ProviderCardHeader where Trailing == EmptyView {
+    init(provider: ProviderKind, subtitle: String? = nil) {
+        self.init(provider: provider, subtitle: subtitle) {
+            EmptyView()
+        }
+    }
+}
+
 enum RelativeTime {
     /// Dates older than a week by their formatted day: every sidebar row past that age
     /// asked ICU again on each evaluation of the list.
@@ -130,22 +185,91 @@ enum Workspace {
         Editor(name: "iTerm", bundleID: "com.googlecode.iterm2"),
     ]
 
+    /// Non-secret provider routing/config variables safe to export into a temporary Terminal `.command` script.
+    private static let terminalExportedEnvironmentKeys: [String] = [
+        "MINIMAX_DATA_DIR",
+        "MAVIS_DATA_DIR",
+        "MAVIS_REGION",
+        "MAVIS_BUILD_ENV",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+        "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+        "DSH_HOME",
+        "KIMI_CODE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "GROK_HOME",
+        "PI_CODING_AGENT_DIR",
+        "GH_DATA_DIR",
+    ]
+
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// Opens Terminal with the command already running, so an interactive CLI login gets a real shell.
-    static func openTerminal(running command: String) {
+    @discardableResult
+    static func openTerminal(
+        running command: String,
+        executable: URL? = nil,
+        arguments: [String]? = nil,
+        environment: [String: String] = [:],
+        scriptTag: String? = nil,
+        completionMarker: URL? = nil
+    ) -> Bool {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tivano-login", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // One file per CLI: a second login opened while the first shell is still running
-        // must not overwrite the script that shell is reading.
-        let token = command.split(whereSeparator: \.isWhitespace).first.map { $0.filter(\.isLetter) } ?? ""
-        let script = directory.appendingPathComponent(token.isEmpty ? "login.command" : "login-\(token).command")
-        let contents = "#!/bin/zsh -l\n" + command + "\n"
+        // Unique file when tracking completion so concurrent launches never overwrite a running script.
+        let tokenSource = scriptTag ?? command.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        let token = tokenSource.filter { $0.isLetter || $0.isNumber }
+        let scriptName: String
+        if completionMarker != nil {
+            let prefix = token.isEmpty ? "login" : "login-\(token)"
+            scriptName = "\(prefix)-\(UUID().uuidString).command"
+        } else {
+            scriptName = token.isEmpty ? "login.command" : "login-\(token).command"
+        }
+        let script = directory.appendingPathComponent(scriptName)
+
+        var lines = ["#!/bin/zsh -l"]
+        if let completionMarker {
+            let trapBody = "touch \(shellQuote(completionMarker.path)); rm -f \(shellQuote(script.path))"
+            lines.append("trap \(shellQuote(trapBody)) EXIT")
+        }
+        var pathParts: [String] = []
+        if let execDir = executable?.deletingLastPathComponent().path, !execDir.isEmpty {
+            pathParts.append(execDir)
+        }
+        if let envPath = environment["PATH"], !envPath.isEmpty {
+            for entry in envPath.split(separator: ":").map(String.init) where !entry.isEmpty && !pathParts.contains(entry) {
+                pathParts.append(entry)
+            }
+        }
+        if !pathParts.isEmpty {
+            lines.append("export PATH=\(shellQuote(pathParts.joined(separator: ":"))):\"$PATH\"")
+        }
+        for key in terminalExportedEnvironmentKeys {
+            if let value = environment[key], !value.isEmpty {
+                lines.append("export \(key)=\(shellQuote(value))")
+            }
+        }
+        let invocation: String
+        if let executable {
+            let args = arguments ?? Array(command.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init))
+            invocation = ([executable.path] + args).map(shellQuote).joined(separator: " ")
+        } else {
+            invocation = command
+        }
+        lines.append(invocation)
+        let contents = lines.joined(separator: "\n") + "\n"
         do {
             try contents.write(to: script, atomically: true, encoding: .utf8)
         } catch {
-            return
+            return false
         }
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        NSWorkspace.shared.open(script)
+        return NSWorkspace.shared.open(script)
     }
 
     static func open(_ path: String, with editor: Editor) {

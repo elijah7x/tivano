@@ -134,7 +134,6 @@ final class BlankWatch {
             return
         }
 
-        model.appSpace = AppSpace.session
         let windows: [NSWindow] = NSApp.windows
         for window: NSWindow in windows where window is ThreadWindow && window.isMiniaturized {
             window.deminiaturize(nil)

@@ -16,20 +16,46 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CHIMERA_SOURCE = ROOT / "Tivano/Core/Models/Chimera.swift"
 SETTINGS_SOURCE = ROOT / "Tivano/App/AppSettings.swift"
+SETUP_SOURCE = ROOT / "Tivano/App/AppModel+ChimeraSetup.swift"
 
 SHIMS_SWIFT = r'''import Foundation
 
 enum ProviderKind: String, Codable, Hashable, Sendable {
     case codex
     case claude
+    case opencode
     case grok
+    case tivanoCode
     case antigravity
+
+    static let retiredRawValues = [
+        "opencodeGo": "opencode",
+        "cursor": "grok",
+        "deepseek": "tivanoCode",
+        "meta": "tivanoCode",
+        "zai": "tivanoCode",
+    ]
+
+    init?(storedValue raw: String) {
+        self.init(rawValue: Self.retiredRawValues[raw] ?? raw)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let provider = Self(storedValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown provider: \(raw)")
+        }
+        self = provider
+    }
 
     var displayName: String {
         switch self {
         case .codex: "Codex"
         case .claude: "Claude"
+        case .opencode: "OpenCode"
         case .grok: "Grok"
+        case .tivanoCode: "Tivano Code"
         case .antigravity: "Antigravity"
         }
     }
@@ -308,13 +334,68 @@ func testProposalParsing() throws {
         try require(ChimeraRoleProposal.parse(json: payload) == nil, "expected nil for invalid/empty payload: \(payload)")
     }
 
-    print("PASS ChimeraRoleProposal parsing (array, items, roles, unknown provider, invalid/unrecognized rejection)")
+    // 7. Trimmed provider and retired provider storedValue mapping
+    let trimmedAndRetiredJSON = """
+    [
+      {"builtin": "scout", "provider": " codex ", "model": "gpt-5", "effort": "high"},
+      {"builtin": "builder", "provider": "zai"}
+    ]
+    """
+    guard let trimmedAndRetired = ChimeraRoleProposal.parse(json: trimmedAndRetiredJSON) else {
+        throw CheckFailure("failed to parse trimmed and retired provider proposal")
+    }
+    try require(trimmedAndRetired.items.count == 2, "expected 2 items in trimmed/retired proposal")
+    try require(
+        trimmedAndRetired.items[0].provider == .codex
+            && trimmedAndRetired.items[0].pick == ChimeraPick(provider: .codex, model: "gpt-5", effort: "high"),
+        "provider ' codex ' must trim and decode to .codex"
+    )
+    try require(
+        trimmedAndRetired.items[1].provider == .tivanoCode
+            && trimmedAndRetired.items[1].model == "zai/glm-5.3",
+        "retired provider 'zai' must decode to .tivanoCode"
+    )
+
+    print("PASS ChimeraRoleProposal parsing (array, items, roles, trimmed/retired provider, unknown provider, invalid/unrecognized rejection)")
+}
+
+func testProposalPickMerge() throws {
+    let existing = ChimeraPick(provider: .claude, model: "claude-sonnet-4-5", effort: "medium")
+    let proposedWithModel = ChimeraPick(provider: .codex, model: "gpt-5", effort: "high")
+    let validatedWithModel = ChimeraPick(provider: .codex, model: "gpt-5", effort: "high")
+    let proposedUnknownModel = ChimeraPick(provider: .codex, model: " unknown-model ", effort: "high")
+    let proposedProviderOnly = ChimeraPick(provider: .codex, model: nil, effort: "medium")
+    let validatedProviderOnly = ChimeraPick(provider: .codex, model: nil, effort: nil)
+
+    try require(
+        ChimeraPreset.mergedPick(existing: existing, proposed: nil, validated: nil) == nil,
+        "nil proposed pick (follow the lead) must clear existing pick"
+    )
+    try require(
+        ChimeraPreset.mergedPick(existing: existing, proposed: proposedWithModel, validated: nil) == existing,
+        "non-nil proposal with nil validated pick must keep existing pick"
+    )
+    try require(
+        ChimeraPreset.mergedPick(existing: existing, proposed: proposedUnknownModel, validated: validatedProviderOnly) == existing,
+        "proposal naming an uncatalogued model with nil validated.model must keep existing pick"
+    )
+    try require(
+        ChimeraPreset.mergedPick(existing: existing, proposed: proposedWithModel, validated: validatedWithModel) == validatedWithModel,
+        "valid proposed pick with model must replace existing pick"
+    )
+    try require(
+        ChimeraPreset.mergedPick(existing: existing, proposed: proposedProviderOnly, validated: validatedProviderOnly) == validatedProviderOnly,
+        "provider-only proposal must replace existing pick"
+    )
+
+    print("PASS ChimeraPreset.mergedPick keep-or-replace semantics")
 }
 
 do {
     try testCatalogAndDifficultyOrdering()
     try testPresetHelpersAndOrdering()
     try testProposalParsing()
+    try testProposalPickMerge()
     print("OK: chimera roles checks passed")
 } catch {
     fputs("FAIL: \(error)\n", stderr)
@@ -336,10 +417,18 @@ def main() -> int:
         fail(f"missing required source file: {CHIMERA_SOURCE.relative_to(ROOT)}")
     if not SETTINGS_SOURCE.is_file():
         fail(f"missing required source file: {SETTINGS_SOURCE.relative_to(ROOT)}")
+    if not SETUP_SOURCE.is_file():
+        fail(f"missing required source file: {SETUP_SOURCE.relative_to(ROOT)}")
 
-    chimera_text = CHIMERA_SOURCE.read_text(encoding="utf-8")
-    if "ProviderKind(storedValue:" in chimera_text:
-        fail("Tivano/Core/Models/Chimera.swift must not call ProviderKind(storedValue:)")
+    setup_text = SETUP_SOURCE.read_text(encoding="utf-8")
+    helper_call = "ChimeraPreset.mergedPick(existing: updated[idx].pick, proposed: item.pick, validated: pick)"
+    if setup_text.count(helper_call) != 2:
+        fail(
+            f"Tivano/App/AppModel+ChimeraSetup.swift: expected {helper_call!r} in both existing-preset branches, "
+            f"found {setup_text.count(helper_call)}"
+        )
+    if "updated[idx].pick = pick" in setup_text:
+        fail("Tivano/App/AppModel+ChimeraSetup.swift must not overwrite existing preset pick directly")
 
     settings_text = SETTINGS_SOURCE.read_text(encoding="utf-8")
     for marker in (

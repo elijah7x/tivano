@@ -142,40 +142,6 @@ enum AppTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     var creationSpec: ThemeSpec {
         Self.cachedCreationSpecs[self]!
     }
-
-    /// Maps current and legacy theme raw values onto the merged accent families.
-    static func migrated(fromLegacy raw: String) -> AppTheme? {
-        if let current = AppTheme(rawValue: raw) { return current }
-        switch raw {
-        case "breezeLight", "breezeDark": return .breeze
-        case "light", "dark": return .system
-        case "catppuccinMocha", "catppuccinLatte", "dracula", "codex": return .catppuccin
-        case "tokyoNight", "kanagawa": return .nightOwl
-        case "cursor": return .nord
-        case "oneDark", "githubDark", "githubLight", "solarized", "solarizedDark", "solarizedLight": return .github
-        case "claudeLight", "gruvbox", "gruvboxLight": return .claude
-        case "creation": return .claude
-        default: return nil
-        }
-    }
-
-    /// Returns the fixed appearance a legacy theme value used to imply, or nil when it
-    /// followed the system or is unknown.
-    static func legacyScheme(ofRaw raw: String) -> ColorScheme? {
-        switch raw {
-        case "breezeLight", "light", "catppuccinLatte", "gruvboxLight", "solarizedLight", "githubLight", "claudeLight":
-            return .light
-        case "breeze", "system":
-            return nil
-        case "breezeDark", "dark", "catppuccinMocha", "dracula", "tokyoNight", "nord",
-             "gruvbox", "oneDark", "everforest", "kanagawa", "rosePine",
-             "solarizedDark", "githubDark", "ayu", "nightOwl", "monokai",
-             "claude", "codex", "cursor", "matrix":
-            return .dark
-        default:
-            return nil
-        }
-    }
 }
 
 /// The opaque grounds of a solid theme, from the window down to a hairline, and the inks

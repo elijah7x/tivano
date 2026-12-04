@@ -207,8 +207,7 @@ final class PromptEditorPopover<Content: View>: NSObject, NSPopoverDelegate {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] size in
                 Task { @MainActor in self?.resize(to: size) }
             }
-            .buttonBorderShape(.capsule)
-            .tint(ThemeManager.spec.accent))
+            .presentedChrome())
         host.sizingOptions = []
         popover.contentViewController = host
         popover.contentSize = host.view.fittingSize

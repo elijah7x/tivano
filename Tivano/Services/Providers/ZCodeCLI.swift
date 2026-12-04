@@ -8,7 +8,11 @@ enum ZCodeCLI {
     nonisolated static func defaultEntry() -> URL? {
         ["/Applications", "\(LoginEnvironment.homeDirectory)/Applications"]
             .map { URL(fileURLWithPath: $0).appendingPathComponent("ZCode.app/Contents/Resources/glm/zcode.cjs") }
-            .first { FileManager.default.fileExists(atPath: $0.path) }
+            .first { isValidEntry($0) }
+    }
+
+    nonisolated static func isValidEntry(_ entry: URL) -> Bool {
+        FileManager.default.fileExists(atPath: entry.path) && runtime(entry: entry) != nil
     }
 
     nonisolated static func appBundle(entry: URL) -> URL? {

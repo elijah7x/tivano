@@ -55,24 +55,78 @@ struct ProviderCredits: Sendable, Equatable {
 /// Command Code shows both: its plan's rolling windows and the credits behind them.
 @MainActor
 enum CreditsReader {
-    static func exposesCredits(_ provider: ProviderKind, model: String? = nil) -> Bool {
+    static func creditsPreset(
+        for provider: ProviderKind,
+        model: String? = nil,
+        endpoints: [BYOKEndpoint] = BYOKCatalog.defaultEndpoints()
+    ) -> BuiltInPresetKind? {
+        switch provider {
+        case .dsh:
+            return .deepseek
+        case .tivanoCode:
+            return tivanoCodeMatchesPreset(.deepseek, model: model, endpoints: endpoints) ? .deepseek : nil
+        default:
+            return nil
+        }
+    }
+
+    static func exposesCredits(
+        _ provider: ProviderKind,
+        model: String? = nil,
+        endpoints: [BYOKEndpoint] = BYOKCatalog.defaultEndpoints()
+    ) -> Bool {
+        if creditsPreset(for: provider, model: model, endpoints: endpoints) != nil {
+            return true
+        }
         switch provider {
         case .commandcode:
             return true
-        case .tivanoCode:
-            let trimmed = model?.trimmed ?? ""
-            if trimmed.isEmpty { return true }
-            return BYOKModelRef.parse(trimmed)?.endpointID == "deepseek"
-                || trimmed.hasPrefix("deepseek/")
-                || trimmed.hasPrefix("deepseek")
         default:
             return false
         }
     }
 
+    private static func tivanoCodeMatchesPreset(
+        _ preset: BuiltInPresetKind,
+        model: String?,
+        endpoints: [BYOKEndpoint]
+    ) -> Bool {
+        let pool = endpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : endpoints
+        func matches(_ endpoint: BYOKEndpoint) -> Bool {
+            endpoint.isEnabled && (endpoint.presetKind == preset || (endpoint.presetKind == nil && endpoint.id == preset.rawValue))
+        }
+        let trimmed = model?.trimmed ?? ""
+        if trimmed.isEmpty || trimmed == "\(preset.rawValue)/" {
+            return pool.contains(where: matches)
+        }
+        let endpointID: String?
+        if let parsed = BYOKModelRef.parse(trimmed) {
+            endpointID = parsed.endpointID
+        } else if trimmed.hasSuffix("/") {
+            let prefix = String(trimmed.dropLast())
+            endpointID = (!prefix.isEmpty && !prefix.contains("/")) ? prefix : nil
+        } else if let legacy = pool.first(where: { $0.isEnabled && $0.models.contains(where: { $0.id == trimmed }) }) {
+            // A legacy bare model ID from an older thread names a model an endpoint lists.
+            endpointID = legacy.id
+        } else {
+            endpointID = nil
+        }
+        guard let endpointID, let endpoint = pool.first(where: { $0.id == endpointID }) else {
+            return false
+        }
+        return matches(endpoint)
+    }
+
+    static func read(preset: BuiltInPresetKind, apiKey: String) async -> ProviderCredits? {
+        switch preset {
+        case .deepseek: await DeepSeekAPI.balance(apiKey: apiKey)
+        default: nil
+        }
+    }
+
     static func read(_ provider: ProviderKind, apiKey: String) async -> ProviderCredits? {
         switch provider {
-        case .tivanoCode: await DeepSeekAPI.balance(apiKey: apiKey)
+        case .tivanoCode, .dsh: await read(preset: .deepseek, apiKey: apiKey)
         case .commandcode: await CommandCodeAPI.credits(apiKey: apiKey)
         default: nil
         }
@@ -81,7 +135,7 @@ enum CreditsReader {
     /// Where the provider's dashboard tops the balance up.
     static func topUpURL(_ provider: ProviderKind) -> URL? {
         switch provider {
-        case .tivanoCode: URL(string: "https://platform.deepseek.com/top_up")
+        case .tivanoCode, .dsh: URL(string: "https://platform.deepseek.com/top_up")
         case .commandcode: CommandCodeAPI.billingURL
         default: nil
         }

@@ -201,6 +201,36 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Whether the provider offers an interactive sign-in flow from the app.
+    var supportsSignIn: Bool { !isAPIKeyBased && (self == .dsh || !loginCommand.isEmpty) }
+
+    /// Whether macOS Codex desktop app or shared `.codex` credentials exist on disk.
+    nonisolated static func hasCodexDesktopArtifacts(home: String? = nil) -> Bool {
+        let resolvedHome = home ?? NSHomeDirectory()
+        return [
+            "/Applications/Codex.app",
+            "\(resolvedHome)/Applications/Codex.app",
+            "\(resolvedHome)/.codex/auth.json",
+        ].contains { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Verified official CLI install command, when one exists for opening in Terminal.
+    var installCommand: String? {
+        switch self {
+        case .codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+        case .claude: "curl -fsSL https://claude.ai/install.sh | bash"
+        case .opencode: "curl -fsSL https://opencode.ai/install | bash"
+        case .grok: "curl -fsSL https://x.ai/cli/unified/install.sh | bash"
+        case .devin: "curl -fsSL https://cli.devin.ai/install.sh | sh"
+        case .antigravity: "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        case .copilot: "npm install -g @github/copilot"
+        case .commandcode: "npm install -g command-code"
+        case .pi: "curl -fsSL https://pi.dev/install.sh | sh"
+        case .kimi: "npm install -g @moonshot-ai/kimi-code"
+        case .tivanoCode, .omp, .dsh, .minimaxCode, .zcode: nil
+        }
+    }
+
     var installURL: URL {
         switch self {
         case .codex: URL(string: "https://developers.openai.com/codex/cli")!
@@ -216,7 +246,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .omp: URL(string: "https://omp.sh")!
         case .kimi: URL(string: "https://www.kimi.com/code/docs/en/kimi-code-cli/")!
         case .dsh: URL(string: "https://www.deepseek.com/en/harness/")!
-        case .minimaxCode: URL(string: "https://agent.minimax.io/docs/cli/quick-start")!
+        case .minimaxCode: URL(string: "https://code.minimax.io/docs/cli/quick-start")!
         case .zcode: URL(string: "https://zcode.z.ai")!
         }
     }
@@ -228,7 +258,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     /// Driven over the Agent Client Protocol by `ACPSession` with the catalog its sessions
     /// report. Antigravity also runs on `ACPSession` but keeps the `agy models` catalog.
-    var usesACP: Bool { self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode }
+    var usesACP: Bool { self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode || self == .commandcode }
 
     /// Providers with a single API key field in Settings: Command Code, whose CLI takes
     /// a Studio key through `COMMAND_CODE_API_KEY` as an alternative to `cmd login`.
@@ -267,10 +297,10 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Whether the provider's session accepts image attachments. Grok Build takes them when its
-    /// ACP `initialize` advertises them (1.0.92 and 2.x do); an older build refuses them before
-    /// the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
-    var supportsImages: Bool { self != .dsh && self != .minimaxCode && self != .zcode }
+    /// Whether the provider's session accepts image attachments. Grok Build, MiniMax Code,
+    /// and Command Code take them when their ACP `initialize` advertises them; a build that
+    /// does not refuses them before the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
+    var supportsImages: Bool { self != .dsh && self != .zcode }
 
     func supports(_ mode: RuntimeMode) -> Bool {
         switch self {

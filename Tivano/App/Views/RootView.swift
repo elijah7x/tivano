@@ -31,11 +31,7 @@ struct RootView: View {
         // Initial library restoration must not dismiss an About deep link after relaunch.
         .onChange(of: model.selectedThreadID) { (old: UUID?, _: UUID?) in
             if old != nil { WindowManager.shared.hideSettings() }
-            if model.appSpace != .session { model.appSpace = .session }
             model.voice.setStageOpen(false)
-        }
-        .onChange(of: SettingsNavigation.shared.isPresented) { (_: Bool, presented: Bool) in
-            if presented, model.appSpace != .session { model.appSpace = .session }
         }
         .background {
             let _ = model.settings.themeStyle
@@ -45,8 +41,6 @@ struct RootView: View {
             RootWindowChromeConfigurator(sidebar: model.sidebar, settingsShown: settingsShown)
         }
         .ignoresSafeArea()
-        .coordinateSpace(.named(GenieAnimator.coordinateSpace))
-        .overlay { GenieLayer() }
         .overlay {
             if model.isCommandPalettePresented {
                 CommandPalette()
@@ -115,26 +109,9 @@ struct RootView: View {
                     // live resize all reach past the sheet for a few frames, and drew over the
                     // sidebar or off the window's edge until they landed.
                     .clipped()
-                    .opacity(settingsShown || model.appSpace == .tokens ? 0 : 1)
-                    .allowsHitTesting(!settingsShown && !(model.appSpace == .tokens))
-                    .accessibilityHidden(settingsShown || model.appSpace == .tokens)
-                if model.appSpace == .tokens {
-                    TokenUsagePage(model: model.tokenUsage, isActive: !settingsShown && !model.voice.stageOpen)
-                        .padding(.top, 52)
-                        .padding([.horizontal, .bottom], Chrome.contentHorizontalPadding)
-                        .overlay(alignment: .topLeading) {
-                            TokenUsageLeadingControls(sidebar: model.sidebar) {
-                                model.appSpace = .session
-                            }
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(1 - voiceReveal)
-                        .allowsHitTesting(!model.voice.stageOpen)
-                        .accessibilityHidden(model.voice.stageOpen)
-                        .opacity(settingsShown ? 0 : 1)
-                        .allowsHitTesting(!settingsShown)
-                        .accessibilityHidden(settingsShown)
-                }
+                    .opacity(settingsShown ? 0 : 1)
+                    .allowsHitTesting(!settingsShown)
+                    .accessibilityHidden(settingsShown)
                 if voiceStageShown {
                     VoiceStage(reveal: voiceReveal)
                         .disabled(settingsShown || !model.voice.stageOpen)
@@ -254,23 +231,6 @@ private struct CollapsedSidebarResizeHandle: View {
     }
 }
 
-private struct TokenUsageLeadingControls: View {
-    let sidebar: SidebarLayout
-    let onBack: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if !sidebar.holdsTrafficLights, !sidebar.isSliding {
-                SidebarToggleButton(inSidebar: false)
-                    .transition(.softAppear)
-            }
-            ChromeTextButton(symbol: "chevron.left", title: "Back", help: "Back", action: onBack)
-        }
-        .padding(.leading, sidebar.holdsTrafficLights ? Chrome.chromeHorizontalPadding : WindowChrome.collapsedTrafficLightClearance)
-        .padding(.top, Chrome.chromeTopPadding)
-    }
-}
-
 private struct EmptyStateSidebarToggle: View {
     @Environment(AppModel.self) private var model
     let sidebar: SidebarLayout
@@ -280,7 +240,6 @@ private struct EmptyStateSidebarToggle: View {
         // Waiting out the slide like the chat chrome's copy does, so it never
         // doubles the header's own toggle still riding the edge.
         if !settingsShown, !sidebar.holdsTrafficLights, !sidebar.isSliding,
-           model.appSpace == .session,
            model.selectedThreadID.flatMap({ model.thread($0) }) == nil {
             SidebarToggleButton(inSidebar: false)
                 .padding(.leading, WindowChrome.collapsedTrafficLightClearance)
@@ -304,7 +263,7 @@ struct DetailView: View {
     }
 
     private var isCovered: Bool {
-        SettingsNavigation.shared.isPresented || model.voice.stageOpen || model.appSpace == .tokens
+        SettingsNavigation.shared.isPresented || model.voice.stageOpen
     }
 
     var body: some View {
@@ -900,7 +859,7 @@ struct WelcomeView: View {
     private var readyProviders: [ProviderKind] {
         ProviderKind.alphabetical.filter { provider in
             let status = model.providers.status(provider)
-            return !status.isChecking && status.isInstalled && status.auth != .signedOut
+            return !status.isChecking && status.isInstalled && status.isSignedIn
         }
     }
 
@@ -1150,13 +1109,32 @@ private struct ProviderStatusRow: View {
                     Link("Install", destination: provider.installURL)
                         .themedGlassButton()
                 }
-            } else if status.auth == .signedOut {
+            } else if !status.isSignedIn {
                 // ZCode signs in with the Z.ai key typed in Settings; it has no login command.
                 if provider.isAPIKeyBased || provider == .zcode {
                     OpenProvidersSettingsButton()
-                } else {
-                    Button("Login") { Workspace.openTerminal(running: provider.loginCommand) }
+                } else if provider == .claude {
+                    let active = model.providers.accounts.activeAccount(for: .claude)
+                    if active?.requiresClaudeActivation == true || active?.requiresClaudeCleanup == true {
+                        OpenProvidersSettingsButton()
+                    } else {
+                        Button("Login") {
+                            Task { _ = await model.providers.signIn(.claude) }
+                        }
                         .themedGlassButton()
+                        .disabled(model.providers.signingIn != nil || active.map { model.providers.accounts.isBusy($0) } == true)
+                    }
+                } else if provider == .dsh {
+                    Button("Login") {
+                        Task { _ = await model.providers.signIn(.dsh) }
+                    }
+                    .themedGlassButton()
+                    .disabled(model.providers.signingIn != nil)
+                } else {
+                    Button("Login") {
+                        ProviderTerminalActions.shared.launchSignIn(for: provider, registry: model.providers)
+                    }
+                    .themedGlassButton()
                 }
             } else {
                 Image(systemName: "checkmark.circle.fill")
@@ -1175,7 +1153,7 @@ private struct OpenProvidersSettingsButton: View {
             WindowManager.shared.showSettings(page: .providers)
         }
         .themedGlassButton()
-        .help(Text(verbatim: Chrome.localized("Open Settings › Providers")))
+        .help(Text(verbatim: Chrome.localized("Open Settings › Provider management")))
     }
 }
 

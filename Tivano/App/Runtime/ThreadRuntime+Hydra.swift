@@ -116,4 +116,139 @@ extension ThreadRuntime {
         guard path == root || path.hasPrefix(root == "/" ? root : root + "/") else { return nil }
         return path
     }
+
+    static let hydraBackgroundSettleGrace: Duration = .seconds(15)
+
+    func cancelHydraBackgroundSettle() {
+        hydraBackgroundSettleTask?.cancel()
+        hydraBackgroundSettleTask = nil
+    }
+
+    func scheduleHydraSettleAfterBackgroundTasks(delay: Duration = ThreadRuntime.hydraBackgroundSettleGrace, ending: HydraJobEnding? = nil) {
+        cancelHydraBackgroundSettle()
+        guard let app, let thread = app.thread(threadID), thread.hydra == nil,
+              let jobID = hydraJobID, app.openHydraJob(of: threadID)?.id == jobID else { return }
+        hydraBackgroundSettleTask = Task { @MainActor [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled, let self, let app = self.app else { return }
+            hydraBackgroundSettleTask = nil
+            guard phase == .idle, !isReverting,
+                  currentTurnID == nil, finishingTurnID == nil,
+                  !hydraHasOutstandingWork,
+                  app.runningHydraHeads(of: threadID) == 0,
+                  app.openHydraJob(of: threadID)?.id == jobID else { return }
+            let resolved: HydraJobEnding = ending ?? (turns.last?.status == .completed ? .completed : .interrupted)
+            await app.settleHydraJob(of: threadID, ending: resolved)
+        }
+    }
+
+    func stampBackgroundHydraTurn(app: AppModel, thread: ChatThread, turnID: UUID) {
+        cancelHydraBackgroundSettle()
+        hydraBackgroundStampTask?.cancel()
+        hydraBackgroundStampTask = nil
+        if let open = app.openHydraJob(of: threadID) {
+            hydraJobID = open.id
+            if hydraJobPacketRequest == nil {
+                hydraJobPacketRequest = HydraHandoffPacket(request: open.request)
+            }
+            hydraClosedJobRefused = false
+            hydraBudget.beginTurn(userAuthored: false)
+            hydraLedgerTurn = open.heads.isEmpty ? .request : .report
+            return
+        }
+        guard app.hydraIsOn(thread) else {
+            hydraJobID = nil
+            hydraJobPacketRequest = nil
+            hydraLedgerTurn = nil
+            return
+        }
+        let request = hydraJobPacketRequest?.request
+            ?? thread.hydraJobs.last?.request
+            ?? turns.reversed().compactMap { $0.id != turnID ? userText(of: $0).trimmed.nilIfEmpty : nil }.first
+            ?? ""
+        hydraJobPacketRequest = HydraHandoffPacket(request: request)
+        hydraClosedJobRefused = false
+        hydraBudget.beginTurn(userAuthored: false)
+        hydraLedgerTurn = .request
+        hydraBackgroundStampTask = Task { @MainActor [weak self] in
+            let id = await app.beginHydraJob(for: thread.id, turnID: turnID, request: request)
+            guard !Task.isCancelled, let self, self.currentTurnID == turnID || self.finishingTurnID == turnID else { return }
+            self.hydraJobID = id
+        }
+    }
+
+    func awaitPendingHydraBackgroundStamp() async {
+        guard let task = hydraBackgroundStampTask else { return }
+        hydraBackgroundStampTask = nil
+        await task.value
+    }
+
+    /// Folds a finished v2 lead turn into its job's ledger: whether it ran a build, the
+    /// edits it made once reports or a review were in, and the review findings it took.
+    func recordHydraLedger(app: AppModel, turnID: UUID, kind: HydraLedgerTurn) {
+        // Non-review turns with `hydraHeads: []` (such as block refusals) are also tagged
+        // `.review`; only a turn opened with `hydraReviewJobID` may update `reviewAccepted`.
+        let isReview = kind == .review && hydraReviewJobID != nil
+        guard let jobID = (isReview ? hydraReviewJobID : nil) ?? hydraJobID else { return }
+        var calls: [ToolCall] = []
+        var replies: [String] = []
+        for entry in entries where entry.item.turnID == turnID {
+            switch entry.item.content {
+            case .tool(let call): calls.append(call)
+            case .assistant(let message): replies.append(message.text)
+            default: break
+            }
+        }
+        let reply = replies.joined(separator: "\n")
+        let activity = Self.hydraTurnActivity(calls: calls)
+        let built = activity.built
+        let verified = activity.verified
+        let edits = activity.edits
+        let accepted: Set<Int>
+        if isReview {
+            let verdicts = HydraReviewVerdicts.parse(reply)
+            accepted = Set(verdicts.filter(\.value).keys)
+        } else {
+            accepted = []
+        }
+        app.updateHydraJob(jobID, of: threadID) { job in
+            if built { job.leadBuilt = true }
+            if kind != .request { job.leadEditsAfterReports += edits }
+            if isReview {
+                let count = job.reviewFindings.map { min(accepted.count, $0) } ?? accepted.count
+                job.reviewAccepted = (job.reviewAccepted ?? 0) + count
+                if let findings = job.reviewFindings {
+                    job.reviewAccepted = min(job.reviewAccepted ?? 0, findings)
+                }
+            }
+        }
+        if kind != .request && (built || verified || edits > 0) {
+            hydraBudget.recordLeadProgress()
+        }
+        if kind == .review { hydraReviewJobID = nil }
+    }
+
+    /// A reply row of a turn that did not finish, holding a block: the block leaves it,
+    /// and the timeline says the heads never went out.
+    func dropDelegationBlock(for turnID: UUID, status: TurnStatus) {
+        guard let entry = entries.last(where: { $0.turnID == turnID && $0.kind == .assistant && Self.holdsDelegationBlock($0) }),
+              case .assistant(var message) = entry.item.content else { return }
+        message.text = HydraPrompts.withoutDelegationBlock(message.text)
+        if message.text.isEmpty { message.text = Chrome.localized("Asked for sub-agents.") }
+        entry.item.content = .assistant(message)
+        saveRevision += 1
+        scheduleSave()
+        appendHydraNote(status == .interrupted
+            ? Chrome.localized("No sub-agents went out: the turn was stopped before they could start. Ask again to send them.")
+            : Chrome.localized("No sub-agents went out: the turn failed before they could start. Ask again to send them."))
+        // The timeline note is for the UI; the lead hears it too, on its next turn.
+        hydraBudget.noteDropped(HydraPrompts.interruptedBlockMessage(stopped: status == .interrupted))
+    }
+
+    static func holdsDelegationBlock(_ entry: TimelineEntry) -> Bool {
+        guard case .assistant(let message) = entry.item.content else { return false }
+        return HydraPrompts.hasDelegationBlock(in: message.text)
+    }
 }

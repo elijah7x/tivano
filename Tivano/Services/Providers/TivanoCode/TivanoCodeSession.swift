@@ -309,19 +309,14 @@ final class TivanoCodeSession: ProviderSession {
         return resolved
     }
 
-    private func resolveAPIKey(for endpoint: BYOKEndpoint) -> String {
+    func resolveAPIKey(for endpoint: BYOKEndpoint) -> String {
         if endpoint.auth == .none { return "" }
         if let resolver = configuration.byokKeyResolver {
             return resolver(endpoint).trimmed
         }
         switch endpoint.auth {
-        case .none:
+        case .none, .keychain:
             return ""
-        case .keychain(let account):
-            if let stored = APIKeychain.read(account), !stored.isEmpty {
-                return stored
-            }
-            return (configuration.apiKey ?? "").trimmed
         case .env(let variable):
             return (configuration.environment[variable] ?? LoginEnvironment.current[variable] ?? "").trimmed
         }

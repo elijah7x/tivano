@@ -22,6 +22,7 @@ struct ProviderUpdateViewState {
     var monitoringEnabled = true
     var customBinaryPath = false
     var channelKnown = false
+    var terminalUpdateCommand: String? = nil
 }
 
 struct ProviderUpdateSubtitle: View {
@@ -115,7 +116,7 @@ struct ProviderUpdateSubtitle: View {
         if state.customBinaryPath {
             return Chrome.localized("A custom binary path is set, so Tivano will not update it.")
         }
-        if state.phase == .checking || state.channelKnown { return nil }
+        if state.phase == .checking || state.channelKnown || state.terminalUpdateCommand != nil { return nil }
         if providerUpdateText(state.error) != nil { return nil }
         return Chrome.localized("Tivano can't tell how this CLI was installed, so it won't update it.")
     }
@@ -181,6 +182,7 @@ struct ProviderUpdateAction: View {
         if !state.monitoringEnabled, state.phase != .waiting, state.phase != .updating { return .none }
         switch state.phase {
         case .current:
+            if state.terminalUpdateCommand != nil { return .none }
             return state.latest == nil && providerUpdateText(state.installed) != nil && !blocksProviderUpdate(state) ? .update : .none
         case .checking, .updated:
             return .none
@@ -224,5 +226,5 @@ private func providerUpdateText(_ value: String?) -> String? {
 }
 
 private func blocksProviderUpdate(_ state: ProviderUpdateViewState) -> Bool {
-    state.customBinaryPath || !state.channelKnown
+    state.customBinaryPath || (!state.channelKnown && state.terminalUpdateCommand == nil)
 }

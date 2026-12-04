@@ -36,12 +36,13 @@ struct UsagePanel: View {
 
     var body: some View {
         let registry: ProviderRegistry = model.providers
+        let endpoints: [BYOKEndpoint] = model.settings.byokEndpoints
         // A second provider only when the pair's heads go out on one of their own.
         let heads: ProviderKind? = (headsProvider != nil && headsProvider != provider) ? headsProvider : nil
         let leadModel = activeModel
         let headsModel = activeHeadsModel
-        let showsLimits: Bool = PlanLimitsReader.exposesLimits(provider, model: leadModel)
-        let showsCredits: Bool = CreditsReader.exposesCredits(provider, model: leadModel)
+        let showsLimits: Bool = PlanLimitsReader.exposesLimits(provider, model: leadModel, endpoints: endpoints)
+        let showsCredits: Bool = CreditsReader.exposesCredits(provider, model: leadModel, endpoints: endpoints)
         let showsContext: Bool = usage?.fraction != nil && usage?.windowTokens != nil
         VStack(alignment: .leading, spacing: 0) {
             if let usage, let fraction = usage.fraction, let window = usage.windowTokens {
@@ -100,17 +101,18 @@ struct UsagePanel: View {
     }
 
     private func refreshUsage(registry: ProviderRegistry, heads: ProviderKind?, leadModel: String?, headsModel: String?) {
-        if provider != .claude, PlanLimitsReader.exposesLimits(provider, model: leadModel) {
+        let endpoints = model.settings.byokEndpoints
+        if provider != .claude, PlanLimitsReader.exposesLimits(provider, model: leadModel, endpoints: endpoints) {
             registry.refreshPlanLimits(provider)
         }
-        if CreditsReader.exposesCredits(provider, model: leadModel) {
+        if CreditsReader.exposesCredits(provider, model: leadModel, endpoints: endpoints) {
             registry.refreshCredits(provider)
         }
         if let heads {
-            if heads != .claude, PlanLimitsReader.exposesLimits(heads, model: headsModel) {
+            if heads != .claude, PlanLimitsReader.exposesLimits(heads, model: headsModel, endpoints: endpoints) {
                 registry.refreshPlanLimits(heads)
             }
-            if CreditsReader.exposesCredits(heads, model: headsModel) {
+            if CreditsReader.exposesCredits(heads, model: headsModel, endpoints: endpoints) {
                 registry.refreshCredits(heads)
             }
         }
@@ -136,8 +138,9 @@ struct UsagePanel: View {
     /// that reports neither gets no section at all.
     @ViewBuilder
     private func providerSection(_ p: ProviderKind, modelID providerModel: String?, role: String, needsDivider: Bool) -> some View {
-        let showsLimits = PlanLimitsReader.exposesLimits(p, model: providerModel)
-        let showsCredits = CreditsReader.exposesCredits(p, model: providerModel)
+        let endpoints = model.settings.byokEndpoints
+        let showsLimits = PlanLimitsReader.exposesLimits(p, model: providerModel, endpoints: endpoints)
+        let showsCredits = CreditsReader.exposesCredits(p, model: providerModel, endpoints: endpoints)
         if showsLimits || showsCredits {
             if needsDivider {
                 Divider().padding(.vertical, 14)

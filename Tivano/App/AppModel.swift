@@ -8,11 +8,6 @@ struct AppAlert: Identifiable {
     var message: String
 }
 
-enum AppSpace: Equatable {
-    case session
-    case tokens
-}
-
 /// The app's library of projects and threads, plus everything that spans threads.
 @MainActor
 @Observable
@@ -35,7 +30,6 @@ final class AppModel {
     let terminals: TerminalStore
     let sidebar: SidebarLayout
     let tokenUsage = TokenUsageModel()
-    var appSpace: AppSpace = .session
     /// Picks chats back up once a spent usage limit resets, with the setting on.
     @ObservationIgnored private(set) var autoContinue: AutoContinue!
     @ObservationIgnored private(set) var voice: VoiceController!
@@ -1690,6 +1684,10 @@ final class AppModel {
     /// An explicit choice (quick chat's picker) wins over the project's pair; the passive default does not.
     private func makeThread(in project: Project?, carrying current: ChatThread?, modelSelection: NewThreadDefault? = nil, explicitSelection: Bool = false) -> ChatThread {
         let installed = ProviderKind.allCases.filter { providers.status($0).isInstalled && settings.isEnabled($0) }
+        let ready = ProviderKind.allCases.filter {
+            let status = providers.status($0)
+            return status.isInstalled && status.isSignedIn && settings.isEnabled($0)
+        }
         // The project's own pair, when it has one, sets the provider before anything else.
         var projectPair = HydraPair.projectPair(project?.hydraPairID, hydraOn: settings.hydraEnabled, in: hydraPickerPairs)
         if projectPair == nil || explicitSelection, let defaultChoice = modelSelection {
@@ -1710,7 +1708,9 @@ final class AppModel {
                     )
                 }
             case .pair(let id):
-                if settings.hydraEnabled, let pair = hydraPickerPairs.first(where: { $0.id == id }) {
+                if settings.hydraEnabled,
+                   let pair = hydraPickerPairs.first(where: { $0.id == id }),
+                   providers.availableProviders.contains(pair.provider) {
                     // A pair with no lead model runs on any model, so the chat keeps the
                     // current chat's model when it is on the pair's provider, as the picker does.
                     let keepsCurrent = pair.orchestratorModel == nil && current?.provider == pair.provider
@@ -1739,7 +1739,11 @@ final class AppModel {
             ? lastPairID.flatMap { id in hydraPickerPairs.first { $0.id == id } }
             : nil
         var provider = projectPair?.provider ?? current?.provider ?? lastPair?.provider ?? settings.defaultProvider
-        if !installed.isEmpty, !installed.contains(provider) { provider = installed[0] }
+        if !ready.isEmpty {
+            if !ready.contains(provider) { provider = ready[0] }
+        } else if !installed.isEmpty, !installed.contains(provider) {
+            provider = installed[0]
+        }
         if projectPair?.provider != provider { projectPair = nil }
         // A chat that starts on the project's pair takes that pair's lead model. A pair with
         // no lead model keeps the current chat's model, as the picker does.
@@ -2149,36 +2153,33 @@ final class AppModel {
         updateDockBadge()
     }
 
-    /// Asks before archiving the selected thread: its row shows the question, with
-    /// Archive the answer Return gives and Delete beside it.
+    /// Asks before archiving the selected thread: the window's sidebar list claims the
+    /// request in the same update, and either asks on the row or archives.
     func askToArchiveSelectedThread() {
         guard let id = selectedThreadID, thread(id) != nil else { return }
         // Nothing in it, nothing typed for it: there is nothing to keep, so it goes the way
         // an empty tab does, with no question. A history still being read is not "nothing".
-        if let runtime = existingRuntime(for: id), !runtime.isLoadingHistory, runtime.turns.isEmpty,
+        if let runtime = existingRuntime(for: id), !runtime.isLoadingHistory, !runtime.isSubmitting, runtime.turns.isEmpty,
            runtime.continuation == nil, runtime.draft.isEmpty, runtime.followUps.isEmpty, !runtime.isRunning {
             withAnimation(Chrome.panelSlide) { delete(id) }
             return
         }
-        let request = ArchiveRequest(threadID: id)
-        archiveRequest = request
-        Task {
-            // No row to ask on (the sidebar is hidden, say): the thread is archived, which
-            // is what Return would have done.
-            try? await Task.sleep(for: .milliseconds(80))
-            guard archiveRequest == request else { return }
-            archiveRequest = nil
+        if !sidebar.isVisible || SettingsNavigation.shared.isPresented || !WindowManager.shared.isMainVisible {
             withAnimation(Chrome.panelSlide) { archive(id) }
+            return
         }
+        archiveRequest = ArchiveRequest(threadID: id)
     }
 
-    /// An archive asked for with the shortcut, which the thread's row takes up as a
-    /// question on itself.
+    /// An archive asked for with the shortcut: the window's sidebar list claims it in the
+    /// same update, and either asks on the row or archives.
     struct ArchiveRequest: Equatable {
         let id = UUID()
         let threadID: UUID
     }
 
+    /// Pending shortcut archive request, claimed in the same update by the window's sidebar
+    /// list, which either asks on the row or archives.
     var archiveRequest: ArchiveRequest?
 
     func delete(_ id: UUID, removeWorktree: Bool = false) {
@@ -2373,45 +2374,6 @@ final class AppModel {
     func insertThread(_ thread: ChatThread) {
         threads.append(thread)
         scheduleSave()
-    }
-
-    /// Spawns a helper thread beside `parentID` and sends it `prompt` at once. The helper
-    /// runs on its parent's provider, model, effort and permissions, so it works exactly as
-    /// the chat that spawned it would, in the project folder itself: a merge lands on the
-    /// main checkout, never in a thread's worktree. A parent already showing a helper hands
-    /// the prompt to that one instead: sent now when it is idle, queued behind its running
-    /// turn otherwise.
-    @discardableResult
-    func spawnSubagent(from parentID: UUID, title: String, prompt: String) -> ChatThread? {
-        guard let parent = thread(parentID) else { return nil }
-        if let existing = subagent(of: parentID) {
-            let runtime = runtime(for: existing.id)
-            if runtime.isRunning {
-                runtime.enqueueFollowUp(text: prompt, attachments: [])
-            } else {
-                runtime.draft = ComposerDraft(text: prompt)
-                runtime.send()
-            }
-            return existing
-        }
-        var thread = ChatThread(
-            projectID: parent.projectID,
-            provider: parent.provider,
-            model: parent.model,
-            effort: parent.effort,
-            runtimeMode: parent.runtimeMode,
-            fastMode: parent.fastMode
-        )
-        thread.parentThreadID = parentID
-        thread.isInPanel = settings.hydraAutoOpensPanels
-        thread.title = title
-        thread.hasCustomTitle = true
-        threads.append(thread)
-        scheduleSave()
-        let runtime = runtime(for: thread.id)
-        runtime.draft = ComposerDraft(text: prompt)
-        runtime.send()
-        return thread
     }
 
     /// Closes a helper's panel: its turn stops, and it moves to the sidebar under the thread

@@ -404,7 +404,7 @@ struct OpenAIChatTransport: WireTransport {
                 if !thinking.isEmpty || !message.toolCalls.isEmpty {
                     object["reasoning"] = .string(thinking)
                 }
-            case .none, .anthropicSignature:
+            case .none, .anthropicSignature, .openAIEncrypted:
                 break
             }
             let toolCalls = message.toolCalls

@@ -30,14 +30,25 @@ enum PiCLI {
             .appendingPathComponent(".pi/agent", isDirectory: true)
     }
 
-    /// `auth.json` as an object with at least one key (the keys are provider names
-    /// such as anthropic, openai), else any provider API key in the environment.
+    /// `auth.json` as an object with at least one non-empty provider credential (the keys are
+    /// provider names such as anthropic, openai), else any provider API key in the environment.
     static func authStatus(executable: URL, environment: [String: String]) async -> ProviderStatus.Auth {
         let file = configDirectory(environment: environment).appendingPathComponent("auth.json")
-        let providers = (try? Data(contentsOf: file))
+        let providers: [String] = (try? Data(contentsOf: file))
             .flatMap(JSONValue.parse)?
-            .object
-            .map { Array($0.keys) } ?? []
+            .object?
+            .compactMap { key, value -> String? in
+                let name = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return nil }
+                switch value {
+                case .object(let obj):
+                    return obj.isEmpty ? nil : name
+                case .string(let text):
+                    return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : name
+                default:
+                    return nil
+                }
+            } ?? []
         return PiCLISupport.authStatus(
             providers: providers,
             environment: environment,

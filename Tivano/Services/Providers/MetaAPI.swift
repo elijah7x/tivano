@@ -1,17 +1,15 @@
 import Foundation
 
-/// Minimal OpenAI-compatible HTTP client for api.meta.ai.
-/// Chat streaming itself lives in MetaSession; this covers the
-/// lightweight calls (key validation, model catalog) the registry needs.
+/// Minimal HTTP client for api.meta.ai.
+/// Tivano Code talks to `/v1/responses` via `OpenAIResponsesTransport` and replays
+/// encrypted reasoning items across turns; this covers the lightweight calls
+/// (key validation, model catalog) the registry needs.
 ///
-/// Reference: https://dev.meta.ai/docs/api-reference/
+/// Reference: https://dev.meta.ai/docs/protocols/responses
 /// Base URL `https://api.meta.ai/v1`, bearer auth with `MODEL_API_KEY`.
-/// Endpoints used here:
+/// Endpoints:
 /// - `GET /v1/models` — list available models (also validates the key)
-/// - `POST /v1/chat/completions` — OpenAI-compatible messages-array endpoint (see MetaSession)
-/// The Responses API (`POST /v1/responses`) carries reasoning across turns via
-/// encrypted replay, but Chat Completions keeps the agent loop OpenAI-compatible
-/// and matches the rest of Tivano's native providers.
+/// - `POST /v1/responses` — OpenAI Responses streaming endpoint used by Tivano Code
 enum MetaAPI {
     static let baseURL = URL(string: "https://api.meta.ai/v1")!
     static let chatURL = URL(string: "https://api.meta.ai/v1/chat/completions")!

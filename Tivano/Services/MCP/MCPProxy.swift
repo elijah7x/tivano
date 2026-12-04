@@ -73,9 +73,21 @@ final class MCPProxy: @unchecked Sendable {
         var listener: NWListener?
         var connections: [ObjectIdentifier: TrackedConnection] = [:]
         var running = false
+        /// Whether `listener` is ready; `startAndWait` callers wait while running and not ready.
+        var ready = false
+        var startWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var onPortChange: (@Sendable (UInt16) -> Void)?
     }
 
     private let state = Mutex(State())
+
+    /// Called with the new port once a listener moved off a taken saved port is ready and no
+    /// `startAndWait` caller is waiting for it: provider configs and clients set up before then
+    /// still name the old one. `MCPStore` sets it once.
+    var onPortChange: (@Sendable (UInt16) -> Void)? {
+        get { state.withLock { $0.onPortChange } }
+        set { state.withLock { $0.onPortChange = newValue } }
+    }
 
     private init() {}
 
@@ -107,6 +119,41 @@ final class MCPProxy: @unchecked Sendable {
         listen(on: Self.port, canRepick: true)
     }
 
+    /// Starts the proxy, then returns once its listener is ready on its final port (a saved port
+    /// another copy of the app holds is re-picked first), it has given up, or `timeout` passes,
+    /// so whatever is resolved or written next names the port actually listening.
+    func startAndWait(timeout: Duration = .seconds(2)) async {
+        start()
+        let id = UUID()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let waiting = state.withLock { state -> Bool in
+                guard state.running, !state.ready else { return false }
+                state.startWaiters[id] = continuation
+                return true
+            }
+            guard waiting else {
+                continuation.resume()
+                return
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                self.state.withLock { $0.startWaiters.removeValue(forKey: id) }?.resume()
+            }
+        }
+    }
+
+    /// Wakes every `startAndWait` caller once the listener is ready on its final port or the
+    /// proxy has given up; while a listener is still starting they keep waiting.
+    private func wakeStartWaiters() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            guard state.ready || !state.running else { return [] }
+            let waiters = Array(state.startWaiters.values)
+            state.startWaiters.removeAll()
+            return waiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+
     /// Binds the loopback listener. The port rides in the required local endpoint alone:
     /// naming it a second time through `NWListener(using:on:)` is rejected outright
     /// (EINVAL), which left the proxy silent and every OAuth server unreachable. A port
@@ -121,6 +168,7 @@ final class MCPProxy: @unchecked Sendable {
         guard let listener = try? NWListener(using: parameters) else {
             Self.log.error("could not listen on \(port)")
             state.withLock { $0.running = false }
+            wakeStartWaiters()
             return
         }
         state.withLock { $0.listener = listener }
@@ -128,17 +176,33 @@ final class MCPProxy: @unchecked Sendable {
             switch newState {
             case .ready:
                 Self.log.info("listening on \(port)")
+                guard let self else { return }
+                let (current, awaited) = self.state.withLock { state -> (Bool, Bool) in
+                    guard state.listener === listener else { return (false, false) }
+                    state.ready = true
+                    return (true, !state.startWaiters.isEmpty)
+                }
+                guard current else { return }
+                // Only the listener on a re-picked port runs with no repick left. A waiting
+                // `startAndWait` caller resolves against the new port once woken; the hook is for
+                // configs written without one (a plain start, or a wait that already timed out).
+                if !canRepick, !awaited { self.onPortChange?(port) }
+                self.wakeStartWaiters()
             case .failed(let error):
                 Self.log.error("listener on \(port) failed: \(error)")
                 guard let self else { return }
                 listener.cancel()
                 self.state.withLock { state in
-                    if state.listener === listener { state.listener = nil }
+                    if state.listener === listener {
+                        state.listener = nil
+                        state.ready = false
+                    }
                 }
                 if canRepick {
                     self.listen(on: Self.repickPort(), canRepick: false)
                 } else {
                     self.state.withLock { $0.running = false }
+                    self.wakeStartWaiters()
                 }
             default:
                 break
@@ -157,8 +221,10 @@ final class MCPProxy: @unchecked Sendable {
             state.listener = nil
             state.connections.removeAll()
             state.running = false
+            state.ready = false
             return (listener, open)
         }
+        wakeStartWaiters()
         listener?.cancel()
         for tracked in open {
             tracked.task?.cancel()

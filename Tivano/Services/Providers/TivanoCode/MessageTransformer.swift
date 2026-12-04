@@ -55,7 +55,7 @@ enum MessageTransformer {
                     switch target.compat.reasoningReplay {
                     case .none:
                         break
-                    case .reasoningContent, .reasoning, .anthropicSignature:
+                    case .reasoningContent, .reasoning, .anthropicSignature, .openAIEncrypted:
                         if !text.isEmpty || signature != nil || redactedData != nil {
                             outputBlocks.append(.thinking(text: text, signature: signature, redactedData: redactedData))
                         }
@@ -65,7 +65,7 @@ enum MessageTransformer {
                     // then downgrade according to the target's reasoning replay capability.
                     guard !text.isEmpty else { continue }
                     switch target.compat.reasoningReplay {
-                    case .none:
+                    case .none, .openAIEncrypted:
                         break
                     case .reasoningContent, .reasoning:
                         outputBlocks.append(.thinking(text: text, signature: nil, redactedData: nil))

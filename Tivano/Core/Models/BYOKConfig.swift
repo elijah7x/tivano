@@ -87,6 +87,13 @@ struct WireCompat: Codable, Hashable, Sendable {
         case reasoningContent
         case reasoning
         case anthropicSignature
+        case openAIEncrypted
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            self = Self(rawValue: raw) ?? .none
+        }
     }
 
     var maxTokensField: MaxTokensField = .maxTokens

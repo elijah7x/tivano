@@ -352,10 +352,10 @@ final class AppControlService {
     }
 
     static func supportsExactContinuation(_ provider: ProviderKind) -> Bool {
-        // These adapters reconstruct transcripts, or only start a process without an
-        // acknowledged resume boundary. Do not advertise that as exact continuation.
+        // Transcript-reconstructing adapters have no acknowledged provider resume boundary;
+        // do not advertise that as exact continuation.
         switch provider {
-        case .tivanoCode, .commandcode: false
+        case .tivanoCode: false
         default: true
         }
     }

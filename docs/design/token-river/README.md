@@ -1,5 +1,7 @@
 # Token river
 
+> Status: The full-screen Token page was removed; the Settings › Token usage page remains.
+
 Feature spec for the token usage page in Tivano 3.0 preview. Data ownership, refresh, storage and motion rules are settled. The chosen hero is the watershed Tint variant in `v3-watershed.html`, with a time strip and brush; `v1-directions.html` preserves the earlier candidates. Source references describe the preview layout at the time of this spec.
 
 ## Goal and non-goals

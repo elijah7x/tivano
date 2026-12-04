@@ -282,7 +282,7 @@ extension ProductCaptures {
     private static var dshPreviewWindow: NSWindow?
 
     /// `--website-captures <folder> --settings-page-preview <page>`: Settings open on one
-    /// page (a `SettingsPage` raw value, such as `alpha`) for judging its layout by hand.
+    /// page (a `SettingsPage` raw value, such as `models`) for judging its layout by hand.
     static func settingsPagePreview(model: AppModel) async {
         await model.bootstrap()
         model.settings.hasSeenHydraIntro = true

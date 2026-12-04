@@ -1031,8 +1031,8 @@ enum HydraPrompts {
     /// case, and the end of that line.
     private static func delegationOpener(in text: String) -> Range<String.Index>? {
         acceptsChimeraFence
-            ? text.firstMatch(of: #/```[ \t]*(?:hydra|chimera)(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase())?.range
-            : text.firstMatch(of: #/```[ \t]*hydra(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase())?.range
+            ? text.firstMatch(of: chimeraBlockOpener)?.range
+            : text.firstMatch(of: hydraBlockOpener)?.range
     }
 
     /// Every three backticks that open a line from `start` on, in order. A fence with an
@@ -1070,8 +1070,8 @@ enum HydraPrompts {
     /// needs to scan what arrived since (see `HydraButton`).
     static func hasDelegationOpener(in tail: Substring) -> Bool {
         acceptsChimeraFence
-            ? tail.firstMatch(of: #/```[ \t]*(?:hydra|chimera)(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase()) != nil
-            : tail.firstMatch(of: #/```[ \t]*hydra(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase()) != nil
+            ? tail.firstMatch(of: chimeraBlockOpener) != nil
+            : tail.firstMatch(of: hydraBlockOpener) != nil
     }
 
     /// The delegation block at the end of a reply, if the lead wrote one. The body up to
@@ -1134,6 +1134,8 @@ enum HydraPrompts {
     // Built once: a regex literal is parsed and compiled again on every call, which was
     // most of installing a long history (one check per reply). `Regex` is not marked
     // Sendable, but a built one is only read when matching, so sharing it is safe.
+    nonisolated(unsafe) private static let hydraBlockOpener = #/```[ \t]*hydra(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase()
+    nonisolated(unsafe) private static let chimeraBlockOpener = #/```[ \t]*(?:hydra|chimera)(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase()
     nonisolated(unsafe) private static let sentBlockOpener = #/```[ \t]*hydra-(?:sent|leaving)[ \t]*\r?\n/#.ignoresCase()
     nonisolated(unsafe) private static let leavingBlockOpener = #/```[ \t]*hydra-leaving[ \t]*\r?\n/#.ignoresCase()
 

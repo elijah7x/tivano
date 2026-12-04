@@ -42,7 +42,7 @@ def replace_once(text, target, replacement, label):
 
 WEATHER_DOMAIN_CHECKS = """        try check(app.settings.weatherWindowEnabled && app.settings.showsWeatherNow, "weatherWindow setter restores visibility")
         try check(app.settings.weatherWindowMode == .full && app.settings.defaults.values["weatherWindow"] == nil && app.settings.defaults.values["weatherWindowMode"] as? String == "full" && app.settings.defaults.values["lastWeatherWindowMode"] as? String == "full", "weatherWindow computed setter persists weatherWindowMode and lastWeatherWindowMode without writing legacy weatherWindow")
-        for (index, legacyCase) in [(nil as Bool?, nil as Bool?, nil as String?, WeatherWindowMode.porthole), (true, nil, nil, .full), (false, nil, nil, .off), (nil, true, nil, .full), (nil, false, nil, .off), (false, nil, "porthole", .porthole)].enumerated() {
+        for (index, legacyCase) in [(nil as Bool?, nil as Bool?, nil as String?, WeatherWindowMode.porthole), (true, nil, nil, .porthole), (false, nil, nil, .porthole), (nil, true, nil, .porthole), (nil, false, nil, .porthole), (false, nil, "porthole", .porthole), (true, nil, "off", .off), (nil, nil, "full", .full), (false, true, "bogus", .porthole)].enumerated() {
             let domain = root.appendingPathComponent("weather-defaults-\\(index)").path
             let suite = UserDefaults(suiteName: domain)!
             suite.removePersistentDomain(forName: domain)
@@ -50,7 +50,7 @@ WEATHER_DOMAIN_CHECKS = """        try check(app.settings.weatherWindowEnabled &
             if let legacy = legacyCase.0 { suite.set(legacy, forKey: "weatherWindow") }
             if let skylight = legacyCase.1 { suite.set(skylight, forKey: "showsSkylight") }
             if let rawMode = legacyCase.2 { suite.set(rawMode, forKey: "weatherWindowMode") }
-            try check(Settings.resolveWeatherWindowMode(suite) == legacyCase.3, "resolveWeatherWindowMode case \\(index)")
+            try check(Settings.resolveWeatherWindowMode(suite) == legacyCase.3, "resolveWeatherWindowMode reads only weatherWindowMode, case \\(index)")
         }
         app.settings.weatherWindowMode = .porthole
         try check(app.settings.weatherWindowEnabled && !app.settings.showsWeatherNow && app.settings.showsPortholeNow, "porthole mode activates showsPortholeNow and not showsWeatherNow in Liquid Glass")
@@ -136,7 +136,7 @@ def main():
         "TURN_UPDATE_PRODUCTION": declaration(service, "struct ControlTurnUpdate {"),
         "THREAD_CACHE_PRODUCTION": next(line.strip().replace("@ObservationIgnored ", "") for line in (ROOT / service).read_text().splitlines() if "private var cachedThreadIDs:" in line),
         "SETTINGS_PRODUCTION": "\n".join(declaration(settings, marker) for marker in [
-            "    var alphaEnabled:", "    var externalControlEnabled:", "    var isExternalControlEnabled:",
+            "    var externalControlEnabled:", "    var isExternalControlEnabled:",
             "    var alphaChimeraEnabled:", "    var isChimeraEnabled:", "    var hydraEnabled:", "    func hydraPair(for",
             "    var cliInstallationTarget:", "    var themeStyle:", "    var weatherWindowMode:",
             "    var weatherWindowEnabled:", "    var showsWeatherNow:", "    var showsPortholeNow:",
@@ -249,8 +249,8 @@ def main():
         assert forbidden not in append, forbidden
     # An already-selected chat skips RootView's selection-change handler.
     reveal = declaration(draft, "    private func revealDraft(")
-    assert "app.appSpace = .session" in reveal and "setStageOpen(false)" in reveal
-    (output / "structural-results.json").write_text(json.dumps({"scope": "source-structure assertions only; behavioral cases are in domain-results.json", "checked": ["external delivery reuses startTurn", "no external session-start fallback", "no UI ensureModel await for external submission", "beginThreadTurn and thread persistence precede session.send", "reservation and submission recheck share runtime admission guards", "runtime failures delegate to production ControlFailureClassifier", "shutdown suspension precedes flush and restores on failure", "updater uses flush before installer and restores on failure", "draftAppend is admitted without the Local control switch and refused from Remote MCP", "draftAppend routes through performWrite to appendDraft", "draftAppend copies every image and rechecks the chat before one draft assignment, and never sends", "draftAppend reveal returns to the session view and closes the voice stage"]}, indent=2) + "\n")
+    assert "setStageOpen(false)" in reveal
+    (output / "structural-results.json").write_text(json.dumps({"scope": "source-structure assertions only; behavioral cases are in domain-results.json", "checked": ["external delivery reuses startTurn", "no external session-start fallback", "no UI ensureModel await for external submission", "beginThreadTurn and thread persistence precede session.send", "reservation and submission recheck share runtime admission guards", "runtime failures delegate to production ControlFailureClassifier", "shutdown suspension precedes flush and restores on failure", "updater uses flush before installer and restores on failure", "draftAppend is admitted without the Local control switch and refused from Remote MCP", "draftAppend routes through performWrite to appendDraft", "draftAppend copies every image and rechecks the chat before one draft assignment, and never sends", "draftAppend reveal closes the voice stage"]}, indent=2) + "\n")
     swift = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     paths = ["Tivano/Core/Models/LocalControl.swift", "Tivano/UI/Theme/ThemeStyle.swift", "Tivano/Core/Support/Coding.swift", "Tivano/Core/Models/ProviderAccount.swift", "Tivano/Core/Models/Chimera.swift", "Tivano/Core/Models/Hydra2.swift", "Tivano/Core/Models/Library.swift", "Tivano/Core/Support/StoragePaths.swift", "Tivano/Services/Control/ControlLedger.swift", "Tivano/App/Runtime/ControlFailureClassifier.swift"]

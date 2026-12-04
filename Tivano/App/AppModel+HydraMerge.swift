@@ -61,6 +61,13 @@ private enum HydraMergeActivity {
     static var retryBudgets: [ObjectIdentifier: [UUID: RetryBudget]] = [:]
 }
 
+@MainActor
+private enum HydraMergeSweepMemo {
+    // Leads that a completed recovery sweep loaded, evaluated, and found nothing to merge,
+    // keyed by AppModel identity then lead ID to the lead's `updatedAt` at evaluation time.
+    static var cleanUpdatedAt: [ObjectIdentifier: [UUID: Date]] = [:]
+}
+
 extension AppModel {
     /// One project's share of a job: the paths this merge takes, the turns and heads they
     /// settle, the paths that lie under no checkout, and the heads' files.
@@ -95,17 +102,47 @@ extension AppModel {
     /// and a claim of its heads could only hold those files from every later merge.
     private static var hydraMergeWindow: TimeInterval { 3 * 24 * 3600 }
 
-    /// A complete, settled v2 ledger proves no lead turn remains for recovery. Landed heads
-    /// need their own mark: a turn's merge state is not evidence of a head's work.
-    private func hydraRecoveryCanSkipHistoryLoad(_ lead: ChatThread) -> Bool {
-        let jobs = lead.hydraJobs
-        guard !jobs.isEmpty, jobs.allSatisfy({ job in
-            !job.isOpen && job.ending == .completed
-                && (job.merge == .merged || job.merge == .nothing)
-        }) else { return false }
-        return !hydraTeam(of: lead.id).contains {
+    private func hydraHasUnmergedLandedHead(_ leadID: UUID) -> Bool {
+        hydraTeam(of: leadID).contains {
             $0.hydra.map { $0.mergedAt == nil && ($0.landing?.landed ?? false) } ?? false
         }
+    }
+
+    private func dropHydraMergeSweepMemo(for leadID: UUID) {
+        let owner = ObjectIdentifier(self)
+        HydraMergeSweepMemo.cleanUpdatedAt[owner]?.removeValue(forKey: leadID)
+        if HydraMergeSweepMemo.cleanUpdatedAt[owner]?.isEmpty == true {
+            HydraMergeSweepMemo.cleanUpdatedAt.removeValue(forKey: owner)
+        }
+    }
+
+    private func pruneHydraMergeSweepMemo(keeping activeLeadIDs: Set<UUID>) {
+        let owner = ObjectIdentifier(self)
+        guard var memos = HydraMergeSweepMemo.cleanUpdatedAt[owner] else { return }
+        memos = memos.filter { activeLeadIDs.contains($0.key) }
+        if memos.isEmpty {
+            HydraMergeSweepMemo.cleanUpdatedAt.removeValue(forKey: owner)
+        } else {
+            HydraMergeSweepMemo.cleanUpdatedAt[owner] = memos
+        }
+    }
+
+    /// A complete, settled v2 ledger proves no lead turn remains for recovery, and a memo
+    /// from a prior clean sweep proves an unchanged empty-ledger lead has nothing pending.
+    /// Landed heads need their own mark: a turn's merge state is not evidence of a head's work.
+    private func hydraRecoveryCanSkipHistoryLoad(_ lead: ChatThread) -> Bool {
+        let jobs = lead.hydraJobs
+        let allJobsSettled = !jobs.isEmpty && jobs.allSatisfy { job in
+            !job.isOpen && job.ending == .completed
+                && (job.merge == .merged || job.merge == .nothing)
+        }
+        return HydraMergeSweep.canSkipHistoryLoad(
+            memoUpdatedAt: HydraMergeSweepMemo.cleanUpdatedAt[ObjectIdentifier(self)]?[lead.id],
+            currentUpdatedAt: lead.updatedAt,
+            hasUnmergedLandedHead: hydraHasUnmergedLandedHead(lead.id),
+            ledgerIsEmpty: jobs.isEmpty,
+            allJobsSettled: allJobsSettled
+        )
     }
 
     /// Merges the last run left unfinished: a lead chat with the auto-merge on, no turn
@@ -123,29 +160,52 @@ extension AppModel {
         let cutoff = Date.now.addingTimeInterval(-Self.hydraMergeWindow)
         let leads = threads.filter { !$0.isArchived && hydraIsOn($0) && $0.updatedAt > cutoff }
             .sorted { $0.id.uuidString < $1.id.uuidString }
+        pruneHydraMergeSweepMemo(keeping: Set(leads.map(\.id)))
         // Load every possible competitor before choosing the first winner. A settled v2
-        // lead with no unmerged landed head has no work or ordering claims in its history.
+        // lead, or an unchanged empty-ledger lead a prior sweep found clean, has no work
+        // or ordering claims in its history.
         for lead in leads where !hydraRecoveryCanSkipHistoryLoad(lead) {
+            dropHydraMergeSweepMemo(for: lead.id)
             await runtime(for: lead.id).ensureLoaded()
             guard settings.hydraAutoMerge, !Task.isCancelled else { return }
         }
+        var cleanLeads: [(id: UUID, updatedAt: Date)] = []
         for lead in leads {
+            guard settings.hydraAutoMerge, !Task.isCancelled else { return }
+            guard let currentLead = thread(lead.id), !currentLead.isArchived, hydraIsOn(currentLead) else { continue }
             guard openHydraJob(of: lead.id) == nil else { continue }
-            if let last = lead.hydraJobs.last, let ending = last.ending, ending != .completed { continue }
+            if let last = currentLead.hydraJobs.last, let ending = last.ending, ending != .completed { continue }
             guard let runtime = existingRuntime(for: lead.id),
                   runtime.isReadyForHydraMerge, !runtime.isHydraMerging else { continue }
             // The job is finished, whatever its turns read: a lead whose report-review turn
             // was booked spent while its head's work never went out has no unmerged turn
             // left, and requiring one here stranded exactly that head. A head whose landing
             // no merge has taken yet is work of its own, and the test below counts it.
-            let finished = runtime.hydraUnmergedTurns.filter { $0.status == .completed }
+            let unmerged = runtime.hydraUnmergedTurns
+            let finished = unmerged.filter { $0.status == .completed }
             // A chat with nothing of its own to show never merges: Hydra merely being
             // switched on is not work, and the checkout sweep would otherwise take whatever
             // else in that checkout had changed, another chat's files or the user's own.
             let hasOwnWork = finished.contains { !($0.touchedPaths ?? []).isEmpty }
-                || hydraTeam(of: lead.id).contains { $0.hydra.map { $0.mergedAt == nil && ($0.landing?.landed ?? false) } ?? false }
-            guard hasOwnWork else { continue }
+                || hydraHasUnmergedLandedHead(lead.id)
+            guard hasOwnWork else {
+                if currentLead.hydraJobs.isEmpty,
+                   !unmerged.contains(where: { !($0.touchedPaths ?? []).isEmpty }) {
+                    cleanLeads.append((lead.id, currentLead.updatedAt))
+                }
+                continue
+            }
+            dropHydraMergeSweepMemo(for: lead.id)
             await autoMergeHydraWork(of: lead.id, recovering: true)
+            guard settings.hydraAutoMerge, !Task.isCancelled else { return }
+        }
+        guard settings.hydraAutoMerge, !Task.isCancelled else { return }
+        for entry in cleanLeads {
+            guard let currentLead = thread(entry.id),
+                  currentLead.updatedAt == entry.updatedAt,
+                  currentLead.hydraJobs.isEmpty,
+                  !hydraHasUnmergedLandedHead(entry.id) else { continue }
+            HydraMergeSweepMemo.cleanUpdatedAt[owner, default: [:]][entry.id] = entry.updatedAt
         }
     }
 

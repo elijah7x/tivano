@@ -10,8 +10,6 @@ final class WhatsNew {
         static let installedVersion = "whatsNew_installedVersion"
         static let previousVersion = "whatsNew_previousVersion"
         static let seenVersion = "whatsNew_seenVersion"
-        static let legacyUpdateCheckerLastChecked = "updateChecker_lastChecked"
-        static let legacyUpdateCheckerRelease = "updateChecker_release"
     }
 
     struct Entry: Sendable {
@@ -53,8 +51,8 @@ final class WhatsNew {
         seenVersion = displayVersion
     }
 
-    /// Tracks version upgrades across launches. Existing users upgrading onto a build with this
-    /// feature for the first time see the current version's notes; fresh installs start marked seen.
+    /// Tracks version upgrades across launches. A launch with no recorded version starts marked
+    /// seen; an upgrade records the previous version so its notes show.
     static func recordLaunch() {
         let defaults = UserDefaults.standard
         let currentRaw = AppInfo.releaseVersion
@@ -65,13 +63,7 @@ final class WhatsNew {
                 defaults.set(installedRaw, forKey: Keys.previousVersion)
             }
         } else {
-            let isExistingUser = defaults.object(forKey: Keys.legacyUpdateCheckerLastChecked) != nil
-                || defaults.object(forKey: Keys.legacyUpdateCheckerRelease) != nil
-            if isExistingUser {
-                defaults.removeObject(forKey: Keys.previousVersion)
-            } else {
-                defaults.set(currentRaw, forKey: Keys.seenVersion)
-            }
+            defaults.set(currentRaw, forKey: Keys.seenVersion)
         }
         defaults.set(currentRaw, forKey: Keys.installedVersion)
         shared.reload()

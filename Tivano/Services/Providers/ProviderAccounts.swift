@@ -90,6 +90,7 @@ final class ProviderAccounts {
     private var book = ProviderAccountStore.load()
     private(set) var selectionRevision = UUID()
     @ObservationIgnored private weak var registry: ProviderRegistry?
+    @ObservationIgnored var onAuthenticationExpired: ((ProviderKind, String?) -> Void)?
     @ObservationIgnored private var generations: [UUID: UUID] = [:]
     @ObservationIgnored private var claudeReads: [UUID: Task<PlanLimits?, Never>] = [:]
     @ObservationIgnored private var claudeReadTail: Task<PlanLimits?, Never>?
@@ -341,15 +342,45 @@ final class ProviderAccounts {
         generations[account.id] = generation
         states[account.id, default: State()].isChecking = true
         let environment = registry.environment(for: account.provider, account: account)
-        let auth = await ProviderRegistry.auth(account.provider, executable, environment)
-        let limits = try? await CodexSession.readPlanLimits(executable: executable, environment: environment)
+        var auth = await ProviderRegistry.auth(account.provider, executable, environment)
+        let limits: PlanLimits?
+        let problem: String?
+        do {
+            limits = try await CodexSession.readPlanLimits(executable: executable, environment: environment)
+            problem = limits?.problem
+        } catch {
+            limits = nil
+            problem = error.localizedDescription
+        }
         guard generations[account.id] == generation, book.accounts.contains(where: { $0.id == account.id }) else { return }
+        let isAuthProblem = Self.isCodexAuthenticationProblem(problem)
+        if isAuthProblem {
+            auth = .signedOut
+        }
         states[account.id]?.auth = auth
         states[account.id]?.limits = limits
+        states[account.id]?.problem = problem
         states[account.id]?.fetchedAt = .now
         states[account.id]?.isChecking = false
         updateIdentity(account)
         if let limits { receiveLimits(limits, for: account.id, startedAt: startedAt) }
+        if isAuthProblem, activeAccount(for: account.provider)?.id == account.id {
+            registry.resetPlanLimits(account.provider)
+            onAuthenticationExpired?(account.provider, problem)
+        }
+    }
+
+    private static func isCodexAuthenticationProblem(_ problem: String?) -> Bool {
+        guard let problem, !problem.isEmpty else { return false }
+        let expiredKey = "Codex's stored login has expired. Run `codex login` in a terminal, then check again."
+        if problem == expiredKey || problem == AppText.localized(expiredKey) { return true }
+        let lowered = problem.lowercased()
+        return lowered.contains("token_expired")
+            || lowered.contains("401")
+            || lowered.contains("unauthenticated")
+            || lowered.contains("not logged in")
+            || lowered.contains("not authenticated")
+            || lowered.contains("authentication required")
     }
 
     private func updateIdentity(_ account: ProviderAccount) {
