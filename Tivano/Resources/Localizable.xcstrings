@@ -10995,13 +10995,13 @@
         }
       }
     },
-    "Add a starter preset or a custom OpenAI Chat or Anthropic Messages endpoint.": {
+    "Add a starter preset or a custom OpenAI Chat, OpenAI Responses, or Anthropic Messages endpoint.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加常用预设，或自定义 OpenAI Chat / Anthropic Messages 端点。"
+            "value": "添加常用预设，或自定义 OpenAI Chat / OpenAI Responses / Anthropic Messages 端点。"
           }
         }
       }
@@ -31196,6 +31196,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义 OpenAI Chat"
+          }
+        }
+      }
+    },
+    "Custom OpenAI Responses": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 OpenAI Responses"
           }
         }
       }
@@ -60525,6 +60536,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI Responses"
+          }
+        }
+      }
+    },
+    "OpenAI Responses endpoint URL (e.g. https://api.openai.com/v1).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI Responses 协议接口地址（例如 https://api.openai.com/v1）。"
           }
         }
       }

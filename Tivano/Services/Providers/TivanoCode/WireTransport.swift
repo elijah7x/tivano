@@ -97,7 +97,7 @@ enum WireTransports {
         case .anthropicMessages:
             return AnthropicMessagesTransport()
         case .openAIResponses:
-            throw ProviderError.failed("The OpenAI Responses wire protocol is not yet supported.")
+            return OpenAIResponsesTransport()
         }
     }
 }
@@ -204,7 +204,10 @@ struct RetryPolicy: Sendable {
 
     static func isNonRetryableQuotaBody(_ body: String) -> Bool {
         guard !body.isEmpty else { return false }
-        if body.localizedCaseInsensitiveContains("insufficient_quota") {
+        if body.localizedCaseInsensitiveContains("insufficient_quota")
+            || body.localizedCaseInsensitiveContains("credit_balance_exhausted")
+            || body.localizedCaseInsensitiveContains("billing_not_configured")
+        {
             return true
         }
         if let json = JSONValue.parse(body) {
@@ -417,14 +420,28 @@ enum WireErrorClassifier {
         if statusCode == 429 {
             return .rateLimited(retryAfter: retryAfter, statusCode: statusCode, rawBody: rawBody)
         }
-        if statusCode == 529 || (statusCode == 503 && rawBody.localizedCaseInsensitiveContains("overloaded")) {
+        if statusCode == 529 || (statusCode == 503 && isOverloadedBody(rawBody)) {
             return .overloaded(retryAfter: retryAfter, statusCode: statusCode, rawBody: rawBody)
         }
         return .httpError(statusCode: statusCode, rawBody: rawBody)
     }
 
+    static func isOverloadedBody(_ rawBody: String) -> Bool {
+        let markers = [
+            "overloaded",
+            "server_is_overloaded",
+            "service_overloaded",
+            "server_shutting_down",
+            "backend_unavailable",
+        ]
+        return markers.contains { rawBody.localizedCaseInsensitiveContains($0) }
+    }
+
     static func extractMessage(from rawBody: String) -> String {
         if let json = JSONValue.parse(rawBody) {
+            if let message = json["response"]?["error"]?["message"]?.string, !message.isEmpty {
+                return message
+            }
             if let message = json["error"]?["message"]?.string, !message.isEmpty {
                 return message
             }
@@ -455,6 +472,12 @@ enum WireErrorClassifier {
 }
 
 enum WireHelpers {
+    static let tokensPerImage = 1_600
+
+    static func estimateTokens(utf8ByteCount: Int) -> Int {
+        utf8ByteCount > 0 ? (utf8ByteCount + 3) / 4 : 0
+    }
+
     static func optionalPositiveInt(_ value: Int) -> Int? {
         value > 0 ? value : nil
     }

@@ -1429,7 +1429,8 @@ private struct ProviderSettingsSection: View {
             return false
         }()
         let showsUsage: Bool = settings.showsProviderUsage
-            && (PlanLimitsReader.exposesLimits(provider) || CreditsReader.exposesCredits(provider))
+            && (PlanLimitsReader.exposesLimits(provider, endpoints: settings.byokEndpoints)
+                || CreditsReader.exposesCredits(provider, endpoints: settings.byokEndpoints))
             && status.isInstalled && status.auth != .signedOut
         let showsSignIn: Bool = !status.isChecking && !isSignedIn && !provider.loginCommand.isEmpty
         let updateState: ProviderUpdateViewState? = makeUpdateState(settings: settings, registry: registry, status: status)
@@ -1582,10 +1583,10 @@ private struct ProviderSettingsSection: View {
     private var cardUsageSection: some View {
         ChromeRowDivider()
         VStack(alignment: .leading, spacing: 14) {
-            if PlanLimitsReader.exposesLimits(provider) {
+            if PlanLimitsReader.exposesLimits(provider, endpoints: model.settings.byokEndpoints) {
                 PlanLimitsView(provider: provider)
             }
-            if CreditsReader.exposesCredits(provider) {
+            if CreditsReader.exposesCredits(provider, endpoints: model.settings.byokEndpoints) {
                 CreditsView(provider: provider)
             }
         }

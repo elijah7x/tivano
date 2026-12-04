@@ -15,6 +15,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Bug fixes
 
 - Chats with Hydra on now keep the current sub-agent job open while background commands run and carry it forward once a finished command wakes the chat, instead of closing early and refusing later sub-agents.
+- ZCode and DeepSeek Harness keep using your Z.ai and DeepSeek keys when those endpoints are switched off in Tivano Code, and their plan limits, resets and balance now show whenever any provider that uses the account is on.
 - The Tivano Code card in Settings › Provider management now matches the icon size and alignment of the other provider cards.
 - Archive thread… now asks on the thread's row whenever the sidebar or the open Shelved projects list shows it, scrolling the row into view first, and archives right away when the sidebar is hidden, the window is minimized, or the thread isn't listed, instead of sometimes archiving without asking while Tivano was busy.
 - Archive thread… no longer deletes a new chat, and the message you just sent, while that first message is still waiting for its workspace to be ready.
@@ -29,6 +30,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
+- Tivano Code now speaks the OpenAI Responses protocol, and the Meta endpoint uses it, so Muse models keep their reasoning across tool calls. You can also add your own OpenAI Responses endpoint.
 - MiniMax Code is updated for newer CLI versions: supports image attachments, per-turn token counts, faster model discovery, and safer session permissions, with a cleaner Settings card showing your signed-in region, live update checks, and automatic refresh after Terminal sign-in.
 - The `@` button in the composer and Quick Chat is slightly larger and scales with your interface text size to sit evenly beside its neighbors.
 - Archiving a thread now slides it away like other sidebar changes instead of playing the Genie animation, and the archive question's Delete and Archive buttons use the standard capsule buttons.
@@ -43,6 +45,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 问题修复
 
 - 开启 Hydra 的对话在后台命令运行期间会保持当前多代理任务开启，待后台命令完成唤醒对话后继续衔接，不再因提前结束而拒绝后续派发子代理。
+- 在 Tivano Code 中关闭 Z.ai 或 DeepSeek 端点后，ZCode 与 DeepSeek Harness 仍可使用对应密钥；只要有任一使用该账号的服务商开启，就会显示其套餐额度、重置与余额。
 - 「设置 › 服务商配置」中的 Tivano Code 卡片图标和标题现在与其他服务商卡片对齐一致。
 - 「归档对话…」现在只要侧边栏或已打开的「已搁置项目」列表中列出该对话，就会先滚动到对应行并在行上询问；侧边栏隐藏、窗口最小化或对话未列出时直接归档，不再在 Tivano 繁忙时偶尔不询问就归档。
 - 新对话的第一条消息仍在等待工作区准备时，「归档对话…」不再把该对话连同刚发出的消息一起删除。
@@ -57,6 +60,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
+- Tivano Code 支持 OpenAI Responses 协议，Meta 端点已改用该协议，Muse 模型在多轮工具调用间能延续推理；你也可以添加自定义的 OpenAI Responses 端点。
 - MiniMax Code 适配新版 CLI：支持发送图片、统计单轮 token 用量、更快探测模型且切换权限不改本机配置；设置卡片同步精简，清晰显示已登录区域与版本更新状态，终端登录切回后自动刷新。
 - 主输入框与快速对话里的 `@` 按钮略微放大并随界面字号缩放，和旁边的按钮看着更协调。
 - 归档对话时改用与侧边栏其他变化一致的滑出动画，不再播放神灯（Genie）动画；归档询问中的「删除」与「归档」按钮改用标准胶囊按钮。

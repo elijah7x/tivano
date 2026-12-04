@@ -17,7 +17,7 @@ struct TivanoCodeSettingsSection: View {
                 ChromeRowDivider()
                 ChromeRow(
                     title: "No endpoints configured",
-                    detail: "Add a starter preset or a custom OpenAI Chat or Anthropic Messages endpoint."
+                    detail: "Add a starter preset or a custom OpenAI Chat, OpenAI Responses, or Anthropic Messages endpoint."
                 ) {
                     EmptyView()
                 }
@@ -69,6 +69,9 @@ struct TivanoCodeSettingsSection: View {
                     PopoverSectionHeader("Custom")
                     PopoverItem("Custom OpenAI Chat") {
                         addCustomEndpoint(wireProtocol: .openAIChat)
+                    }
+                    PopoverItem("Custom OpenAI Responses") {
+                        addCustomEndpoint(wireProtocol: .openAIResponses)
                     }
                     PopoverItem("Custom Anthropic Messages") {
                         addCustomEndpoint(wireProtocol: .anthropicMessages)
@@ -150,12 +153,7 @@ struct TivanoCodeSettingsSection: View {
 
     private func addCustomEndpoint(wireProtocol: WireProtocol) {
         let existingIDs = Set(model.settings.byokEndpoints.map(\.id))
-        var endpoint: BYOKEndpoint = switch wireProtocol {
-        case .anthropicMessages:
-            BYOKCatalog.customAnthropicEndpoint()
-        case .openAIChat, .openAIResponses:
-            BYOKCatalog.customOpenAIEndpoint()
-        }
+        var endpoint = BYOKCatalog.customEndpoint(wireProtocol: wireProtocol)
         if existingIDs.contains(endpoint.id) {
             let uniqueID = uniqueEndpointID(base: endpoint.id, existing: existingIDs)
             endpoint.id = uniqueID
@@ -299,6 +297,7 @@ private struct BYOKEndpointDrawer: View {
 
     private static let protocolOptions: [(value: WireProtocol, title: String)] = [
         (.openAIChat, "OpenAI Chat"),
+        (.openAIResponses, "OpenAI Responses"),
         (.anthropicMessages, "Anthropic Messages"),
     ]
 
@@ -483,9 +482,14 @@ private struct BYOKEndpointDrawer: View {
                 )
             }
         } else {
-            let detail = endpoint.wireProtocol == .anthropicMessages
-                ? "Anthropic Messages endpoint URL (e.g. https://api.anthropic.com)."
-                : "OpenAI-compatible endpoint URL (e.g. https://api.openai.com/v1)."
+            let detail: String = switch endpoint.wireProtocol {
+            case .anthropicMessages:
+                "Anthropic Messages endpoint URL (e.g. https://api.anthropic.com)."
+            case .openAIResponses:
+                "OpenAI Responses endpoint URL (e.g. https://api.openai.com/v1)."
+            case .openAIChat:
+                "OpenAI-compatible endpoint URL (e.g. https://api.openai.com/v1)."
+            }
             ChromeRow(title: "Base URL", detail: detail) {
                 TextField("", text: $baseURLDraft, prompt: Text(verbatim: "https://api.example.com/v1"))
                     .textFieldStyle(.roundedBorder)
@@ -506,17 +510,21 @@ private struct BYOKEndpointDrawer: View {
             GlassPickerButton(
                 options: Self.protocolOptions,
                 selection: Binding<WireProtocol>(
-                    get: { endpoint.wireProtocol == .anthropicMessages ? .anthropicMessages : .openAIChat },
+                    get: { endpoint.wireProtocol },
                     set: { selected in
                         guard selected != endpoint.wireProtocol else { return }
                         var updated = endpoint
                         updated.wireProtocol = selected
                         if updated.presetKind == nil {
-                            if selected == .anthropicMessages {
+                            switch selected {
+                            case .anthropicMessages:
                                 updated.compat.supportsPromptCache = true
                                 updated.compat.thinkingFormat = .anthropic
                                 updated.compat.reasoningReplay = .anthropicSignature
-                            } else {
+                            case .openAIResponses:
+                                updated.compat.thinkingFormat = .openAIReasoningEffort
+                                updated.compat.reasoningReplay = .openAIEncrypted
+                            case .openAIChat:
                                 updated.compat.thinkingFormat = .none
                                 updated.compat.reasoningReplay = .none
                             }

@@ -1133,10 +1133,12 @@ private struct ContextMeter: View {
         let usage = runtime.usage
         let fraction = usage?.fraction
         let activeModel = modelID ?? runtime.thread?.model
+        let endpoints = model.settings.byokEndpoints
         // A key with credit behind it has something to show from the first turn, before any
         // usage has been reported, so the ring is not waiting on a context window to exist.
-        let hasCredits = CreditsReader.exposesCredits(provider, model: activeModel) && hasCreditsKey(for: provider)
-        let exposesLimits = PlanLimitsReader.exposesLimits(provider, model: activeModel)
+        let hasCredits = CreditsReader.exposesCredits(provider, model: activeModel, endpoints: endpoints)
+            && hasCreditsKey(for: provider, model: activeModel, endpoints: endpoints)
+        let exposesLimits = PlanLimitsReader.exposesLimits(provider, model: activeModel, endpoints: endpoints)
         if fraction != nil || exposesLimits || hasCredits {
             Button {
                 isPresented.toggle()
@@ -1178,10 +1180,9 @@ private struct ContextMeter: View {
         }
     }
 
-    private func hasCreditsKey(for provider: ProviderKind) -> Bool {
-        if provider == .tivanoCode,
-           let deepseek = model.settings.byokEndpoints.first(where: { $0.presetKind == .deepseek }) {
-            return !model.settings.byokAPIKey(for: deepseek).trimmed.isEmpty
+    private func hasCreditsKey(for provider: ProviderKind, model activeModel: String?, endpoints: [BYOKEndpoint]) -> Bool {
+        if let preset = CreditsReader.creditsPreset(for: provider, model: activeModel, endpoints: endpoints) {
+            return !model.settings.presetAPIKey(preset).isEmpty
         }
         return model.settings.hasAPIKey(for: provider)
     }

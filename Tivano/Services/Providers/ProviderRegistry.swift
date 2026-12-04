@@ -126,11 +126,31 @@ final class ProviderRegistry {
     @ObservationIgnored private var limitsFetchedAt: [ProviderKind: Date] = [:]
     @ObservationIgnored private var limitReadGenerations: [ProviderKind: UUID] = [:]
     @ObservationIgnored private var limitReadTasks: [ProviderKind: Task<Void, Never>] = [:]
+    @ObservationIgnored private var zaiLimitReadGeneration: UUID?
+    /// A read already in flight when a turn spent from the account: its result shows but is not fresh.
+    @ObservationIgnored private var zaiLimitReadStaleGeneration: UUID?
+    @ObservationIgnored private var zaiLimitReadTask: Task<Void, Never>?
+    @ObservationIgnored private var zaiLimitReadKey: String?
+    @ObservationIgnored private var zaiLimitsFetchedAt: Date?
+    @ObservationIgnored private var zaiLastForcedAt: Date?
 
     /// Pay-as-you-go balances (DeepSeek's credit), shown where subscriptions show their windows.
     private(set) var credits: [ProviderKind: ProviderCredits] = [:]
     private(set) var loadingCredits: Set<ProviderKind> = []
     @ObservationIgnored private var creditsFetchedAt: [ProviderKind: Date] = [:]
+    @ObservationIgnored private var deepSeekCreditReadGeneration: UUID?
+    @ObservationIgnored private var deepSeekCreditReadStaleGeneration: UUID?
+    @ObservationIgnored private var deepSeekCreditReadTask: Task<Void, Never>?
+    @ObservationIgnored private var deepSeekCreditReadKey: String?
+    @ObservationIgnored private var deepSeekCreditsFetchedAt: Date?
+    @ObservationIgnored private var deepSeekLastForcedAt: Date?
+    @ObservationIgnored private var activeRefreshCycleStart: Date?
+    @ObservationIgnored private var accountConsumerSnapshot: AccountConsumerSnapshot?
+
+    private struct AccountConsumerSnapshot: Equatable {
+        var zai: [ProviderKind]
+        var deepSeek: [ProviderKind]
+    }
 
     private static let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
     private static let claudeSeed = [
@@ -291,6 +311,7 @@ final class ProviderRegistry {
         for provider in ProviderKind.allCases where provider.namesModelVariants || provider == .dsh || provider == .tivanoCode {
             if let list = catalogs[provider] { settings.adoptModelFamilies(list, for: provider) }
         }
+        observeAccountUsageConsumers()
     }
 
     private static func tivanoCodeStaticCatalog(endpoints: [BYOKEndpoint]) -> [ModelOption] {
@@ -300,25 +321,64 @@ final class ProviderRegistry {
         return BYOKCatalog.buildCatalog(endpoints: BYOKCatalog.defaultEndpoints(), keyResolver: { _ in "seed" })
     }
 
-    private func enabledPresetAPIKey(for preset: BuiltInPresetKind, fallbackID: String) -> String {
-        guard let endpoint = settings.byokEndpoints.first(where: {
-            $0.isEnabled && ($0.presetKind == preset || $0.id == fallbackID)
-        }) else {
-            return ""
+    private func activeBYOKEndpoints() -> [BYOKEndpoint] {
+        let configured = settings.byokEndpoints
+        return configured.isEmpty ? BYOKCatalog.defaultEndpoints() : configured
+    }
+
+    private func isTivanoCodePresetEnabled(_ preset: BuiltInPresetKind) -> Bool {
+        guard settings.isEnabled(.tivanoCode) else { return false }
+        return activeBYOKEndpoints().contains {
+            $0.isEnabled && ($0.presetKind == preset || ($0.presetKind == nil && $0.id == preset.rawValue))
         }
-        return settings.byokAPIKey(for: endpoint).trimmed
     }
 
-    private func deepSeekAPIKeyForDsh() -> String {
-        let direct = settings.apiKey(for: .dsh).trimmed
-        if !direct.isEmpty { return direct }
-        return enabledPresetAPIKey(for: .deepseek, fallbackID: "deepseek")
+    private func enabledConsumers(of preset: BuiltInPresetKind) -> [ProviderKind] {
+        switch preset {
+        case .zai:
+            var consumers: [ProviderKind] = []
+            if isTivanoCodePresetEnabled(.zai) { consumers.append(.tivanoCode) }
+            if settings.isEnabled(.zcode) { consumers.append(.zcode) }
+            return consumers
+        case .deepseek:
+            var consumers: [ProviderKind] = []
+            if isTivanoCodePresetEnabled(.deepseek) { consumers.append(.tivanoCode) }
+            if settings.isEnabled(.dsh) { consumers.append(.dsh) }
+            return consumers
+        default:
+            return []
+        }
     }
 
-    private func zaiAPIKeyForZCode() -> String {
-        let direct = settings.apiKey(for: .zcode).trimmed
-        if !direct.isEmpty { return direct }
-        return enabledPresetAPIKey(for: .zai, fallbackID: "zai")
+    private func observeAccountUsageConsumers() {
+        let snapshot = withObservationTracking {
+            AccountConsumerSnapshot(
+                zai: enabledConsumers(of: .zai),
+                deepSeek: enabledConsumers(of: .deepseek)
+            )
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeAccountUsageConsumers() }
+        }
+        defer { accountConsumerSnapshot = snapshot }
+        guard let previous = accountConsumerSnapshot, previous != snapshot else { return }
+
+        for provider in [ProviderKind.tivanoCode, .zcode] where !snapshot.zai.contains(provider) {
+            resetPlanLimits(provider)
+        }
+        if snapshot.zai.isEmpty {
+            cancelZaiPlanLimitsRead()
+        } else if snapshot.zai != previous.zai, settings.showsProviderUsage {
+            refreshZaiPlanLimits(force: false)
+        }
+
+        for provider in [ProviderKind.tivanoCode, .dsh] where !snapshot.deepSeek.contains(provider) {
+            clearSingleCredits(provider)
+        }
+        if snapshot.deepSeek.isEmpty {
+            cancelDeepSeekCreditsRead()
+        } else if snapshot.deepSeek != previous.deepSeek, settings.showsProviderUsage {
+            refreshDeepSeekCredits(force: false)
+        }
     }
 
     /// Starts watching DeepSeek key changes after the Keychain has been loaded off the
@@ -330,7 +390,7 @@ final class ProviderRegistry {
 
     private func observeDeepSeekKey() {
         let fingerprint = withObservationTracking {
-            deepSeekAPIKeyForDsh().hashValue
+            settings.presetAPIKey(.deepseek).hashValue
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeDeepSeekKey() }
         }
@@ -517,7 +577,7 @@ final class ProviderRegistry {
             if !key.isEmpty { environment["COMMAND_CODE_API_KEY"] = key }
         }
         if provider == .dsh {
-            DshCLI.applyBaseEnvironment(&environment, apiKey: deepSeekAPIKeyForDsh())
+            DshCLI.applyBaseEnvironment(&environment, apiKey: settings.presetAPIKey(.deepseek))
         }
         // OpenCode takes its MCP servers as config content in the environment,
         // so the connected servers reach it without a line written into its config files.
@@ -582,13 +642,18 @@ final class ProviderRegistry {
     func refreshEverything() async {
         guard !isRefreshing else { return }
         isRefreshing = true
-        defer { isRefreshing = false }
+        activeRefreshCycleStart = .now
+        defer {
+            activeRefreshCycleStart = nil
+            isRefreshing = false
+        }
         await LoginEnvironment.load(force: true)
         await refreshAll()
         // Tivano Code's credits and Z.ai plan limits were already re-read in `refreshTivanoCode`.
         if settings.showsProviderUsage {
-            for provider in ProviderKind.allCases where provider != .tivanoCode && status(provider).auth != .signedOut {
+            for provider in ProviderKind.allCases where provider != .tivanoCode && settings.isEnabled(provider) && status(provider).auth != .signedOut {
                 refreshPlanLimits(provider, force: true)
+                refreshCredits(provider, force: true)
             }
         }
         // Every installed provider, the ACP ones included: OpenCode, Cursor, Grok and Devin
@@ -673,13 +738,19 @@ final class ProviderRegistry {
             return
         }
         if provider == .zcode {
-            let auth: ProviderStatus.Auth = zaiAPIKeyForZCode().isEmpty
+            let zaiKey = settings.presetAPIKey(.zai)
+            let auth: ProviderStatus.Auth = zaiKey.isEmpty
                 ? .signedOut : .signedIn(AppText.localized("GLM Coding Plan key"))
             let authMessage = auth == .signedOut
                 ? AppText.localized("ZCode signs in with your GLM Coding Plan key. Add it to the Z.ai endpoint in Settings › Provider management › Tivano Code.") : nil
             let version = await ZCodeCLI.loadVersion(entry: executable)
             setStatus(ProviderStatus(executable: executable, version: version, auth: auth,
                                      authMessage: authMessage, catalogError: statuses[provider]?.catalogError), for: provider)
+            if zaiKey.isEmpty {
+                resetPlanLimits(.zcode)
+            } else if planLimits[.zcode] != nil, zaiLimitReadKey != Self.zaiRequestKey(apiKey: zaiKey) {
+                refreshPlanLimits(.zcode, force: true)
+            }
             return
         }
         if provider == .omp {
@@ -710,6 +781,14 @@ final class ProviderRegistry {
             ? AppText.localized("Not signed in") + " · " + AppText.localized("Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.")
             : nil
         setStatus(ProviderStatus(executable: executable, version: version, auth: auth, authMessage: authMessage, catalogError: statuses[provider]?.catalogError), for: provider)
+        if provider == .dsh {
+            let deepSeekKey = settings.presetAPIKey(.deepseek)
+            if deepSeekKey.isEmpty {
+                clearSingleCredits(.dsh)
+            } else if credits[.dsh] != nil, deepSeekCreditReadKey != deepSeekKey {
+                refreshCredits(.dsh, force: true)
+            }
+        }
     }
 
     /// Tivano Code has no binary: usable BYOK endpoints (key configured or auth == .none) are the install state.
@@ -720,8 +799,7 @@ final class ProviderRegistry {
         let usable = endpoints.filter { BYOKCatalog.isUsable($0, keyResolver: keyResolver) }
         if usable.isEmpty {
             setStatus(ProviderStatus(auth: .signedOut, apiKeyConfigured: false, keyRejected: false), for: .tivanoCode)
-            if credits[.tivanoCode] != nil { credits[.tivanoCode] = nil }
-            creditsFetchedAt[.tivanoCode] = nil
+            clearSingleCredits(.tivanoCode)
             resetPlanLimits(.tivanoCode)
             let staticCatalog = Self.tivanoCodeStaticCatalog(endpoints: endpoints)
             if !staticCatalog.isEmpty {
@@ -755,16 +833,15 @@ final class ProviderRegistry {
             keyRejected: !anyValid
         ), for: .tivanoCode)
 
-        if let deepSeekResult = validationResults.first(where: { $0.endpoint.presetKind == .deepseek || $0.endpoint.id == "deepseek" }),
-           deepSeekResult.valid {
+        if isTivanoCodePresetEnabled(.deepseek),
+           validationResults.contains(where: { $0.valid && ($0.endpoint.presetKind == .deepseek || ($0.endpoint.presetKind == nil && $0.endpoint.id == "deepseek")) }) {
             refreshCredits(.tivanoCode, force: true)
         } else {
-            if credits[.tivanoCode] != nil { credits[.tivanoCode] = nil }
-            creditsFetchedAt[.tivanoCode] = nil
+            clearSingleCredits(.tivanoCode)
         }
 
-        if let zaiResult = validationResults.first(where: { $0.endpoint.presetKind == .zai || $0.endpoint.id == "zai" }),
-           zaiResult.valid {
+        if isTivanoCodePresetEnabled(.zai),
+           validationResults.contains(where: { $0.valid && ($0.endpoint.presetKind == .zai || ($0.endpoint.presetKind == nil && $0.endpoint.id == "zai")) }) {
             refreshPlanLimits(.tivanoCode, force: true)
         } else {
             resetPlanLimits(.tivanoCode)
@@ -1154,6 +1231,42 @@ final class ProviderRegistry {
         limitsFetchedAt[provider] = nil
         planLimits[provider] = nil
         loadingLimits.remove(provider)
+        if (provider == .tivanoCode || provider == .zcode),
+           !loadingLimits.contains(.tivanoCode), !loadingLimits.contains(.zcode),
+           planLimits[.tivanoCode] == nil, planLimits[.zcode] == nil {
+            cancelZaiPlanLimitsRead()
+        }
+    }
+
+    private static func zaiRequestKey(apiKey: String) -> String {
+        "\(ZaiRegion.current.rawValue)\n\(apiKey)"
+    }
+
+    private func cancelZaiPlanLimitsRead() {
+        zaiLimitReadGeneration = nil
+        zaiLimitReadTask?.cancel()
+        zaiLimitReadTask = nil
+        zaiLimitReadKey = nil
+        zaiLimitsFetchedAt = nil
+    }
+
+    private func clearSingleCredits(_ provider: ProviderKind) {
+        if credits[provider] != nil { credits[provider] = nil }
+        creditsFetchedAt[provider] = nil
+        loadingCredits.remove(provider)
+        if (provider == .tivanoCode || provider == .dsh),
+           !loadingCredits.contains(.tivanoCode), !loadingCredits.contains(.dsh),
+           credits[.tivanoCode] == nil, credits[.dsh] == nil {
+            cancelDeepSeekCreditsRead()
+        }
+    }
+
+    private func cancelDeepSeekCreditsRead() {
+        deepSeekCreditReadGeneration = nil
+        deepSeekCreditReadTask?.cancel()
+        deepSeekCreditReadTask = nil
+        deepSeekCreditReadKey = nil
+        deepSeekCreditsFetchedAt = nil
     }
 
     /// Account reads share their cache and in-flight request with the account settings UI.
@@ -1169,11 +1282,16 @@ final class ProviderRegistry {
     }
 
     /// Claude's cache and read ownership live in ProviderAccounts, including failed reads.
-    /// Other providers retain their provider-level refresh policy.
+    /// Z.ai's quota and reset cards are shared across enabled Z.ai consumers (`.tivanoCode` `.zai` endpoint and `.zcode`).
     func refreshPlanLimits(_ provider: ProviderKind, force: Bool = false,
                            executable suppliedExecutable: URL? = nil,
                            environment suppliedEnvironment: [String: String]? = nil) {
-        guard !CaptureRun.isEnabled, PlanLimitsReader.exposesLimits(provider) else { return }
+        guard !CaptureRun.isEnabled else { return }
+        if provider == .tivanoCode || provider == .zcode {
+            refreshZaiPlanLimits(force: force)
+            return
+        }
+        guard PlanLimitsReader.exposesLimits(provider, endpoints: activeBYOKEndpoints()) else { return }
         if provider == .claude {
             guard let account = accounts.activeAccount(for: .claude),
                   !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
@@ -1202,13 +1320,6 @@ final class ProviderRegistry {
             }
             return
         }
-        if provider == .tivanoCode {
-            let apiKey = enabledPresetAPIKey(for: .zai, fallbackID: "zai")
-            guard !apiKey.isEmpty else {
-                resetPlanLimits(.tivanoCode)
-                return
-            }
-        }
         guard force || !loadingLimits.contains(provider) else { return }
         if !force, let fetched = limitsFetchedAt[provider], Date.now.timeIntervalSince(fetched) < 60 { return }
         let requestedAccount = accounts.activeAccount(for: provider)
@@ -1228,30 +1339,111 @@ final class ProviderRegistry {
         }
         limitReadTasks[provider] = Task {
             defer { watchdog.cancel() }
-            let limits: PlanLimits
-            if provider == .tivanoCode {
-                let apiKey = enabledPresetAPIKey(for: .zai, fallbackID: "zai")
-                guard !apiKey.isEmpty else {
-                    if limitReadGenerations[.tivanoCode] == generation {
-                        resetPlanLimits(.tivanoCode)
-                    }
-                    return
-                }
-                limits = await PlanLimitsReader.read(.tivanoCode, apiKey: apiKey)
-                    ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
-            } else {
-                await LoginEnvironment.load()
-                guard limitReadGenerations[provider] == generation, !Task.isCancelled else { return }
-                guard let executable = suppliedExecutable ?? executable(for: provider) else {
-                    finishPlanLimits(provider, generation: generation,
-                                     limits: PlanLimitsReader.failure(String(format: AppText.localized("%@ was not found on your PATH."), provider.displayName)))
-                    return
-                }
-                limits = await PlanLimitsReader.read(provider, executable: executable,
-                                                     environment: suppliedEnvironment ?? environment(for: provider, account: requestedAccount))
-                    ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
+            await LoginEnvironment.load()
+            guard limitReadGenerations[provider] == generation, !Task.isCancelled else { return }
+            guard let executable = suppliedExecutable ?? executable(for: provider) else {
+                finishPlanLimits(provider, generation: generation,
+                                 limits: PlanLimitsReader.failure(String(format: AppText.localized("%@ was not found on your PATH."), provider.displayName)))
+                return
             }
+            let limits = await PlanLimitsReader.read(provider, executable: executable,
+                                                     environment: suppliedEnvironment ?? environment(for: provider, account: requestedAccount))
+                ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
             finishPlanLimits(provider, generation: generation, limits: limits)
+        }
+    }
+
+    private func refreshZaiPlanLimits(force: Bool) {
+        let consumers = enabledConsumers(of: .zai)
+        for candidate in [ProviderKind.tivanoCode, .zcode] where !consumers.contains(candidate) {
+            resetPlanLimits(candidate)
+        }
+        let apiKey = settings.presetAPIKey(.zai)
+        guard !consumers.isEmpty, !apiKey.isEmpty else {
+            resetPlanLimits(.tivanoCode)
+            resetPlanLimits(.zcode)
+            cancelZaiPlanLimitsRead()
+            return
+        }
+        let requestKey = Self.zaiRequestKey(apiKey: apiKey)
+        if zaiLimitReadTask != nil, zaiLimitReadKey == requestKey {
+            for consumer in consumers where !loadingLimits.contains(consumer) {
+                loadingLimits.insert(consumer)
+            }
+            return
+        }
+        if !force, zaiLimitReadKey == requestKey,
+           let fetched = zaiLimitsFetchedAt, Date.now.timeIntervalSince(fetched) < 60,
+           let cached = consumers.compactMap({ planLimits[$0] }).first {
+            for consumer in consumers {
+                if planLimits[consumer] != cached { planLimits[consumer] = cached }
+                limitsFetchedAt[consumer] = fetched
+            }
+            return
+        }
+        if force, zaiLimitReadKey == requestKey,
+           let cycleStart = activeRefreshCycleStart,
+           let forcedAt = zaiLastForcedAt, forcedAt >= cycleStart {
+            if let cached = consumers.compactMap({ planLimits[$0] }).first {
+                for consumer in consumers where planLimits[consumer] != cached {
+                    planLimits[consumer] = cached
+                    limitsFetchedAt[consumer] = zaiLimitsFetchedAt
+                }
+            }
+            return
+        }
+        let generation = UUID()
+        zaiLimitReadGeneration = generation
+        zaiLimitReadKey = requestKey
+        zaiLimitReadTask?.cancel()
+        zaiLimitsFetchedAt = nil
+        if force {
+            zaiLastForcedAt = .now
+            ZaiAPI.invalidateSharedPlanLimits()
+        }
+        for consumer in consumers {
+            limitsFetchedAt[consumer] = nil
+            if !loadingLimits.contains(consumer) { loadingLimits.insert(consumer) }
+        }
+        let watchdog = Task {
+            do { try await Task.sleep(for: .seconds(90)) } catch { return }
+            guard zaiLimitReadGeneration == generation else { return }
+            zaiLimitReadTask?.cancel()
+            finishZaiPlanLimits(generation: generation,
+                                limits: PlanLimitsReader.failure("The usage request timed out. Try again."))
+        }
+        zaiLimitReadTask = Task {
+            defer { watchdog.cancel() }
+            let limits = await PlanLimitsReader.read(preset: .zai, apiKey: apiKey)
+                ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
+            finishZaiPlanLimits(generation: generation, limits: limits)
+        }
+    }
+
+    private func finishZaiPlanLimits(generation: UUID, limits: PlanLimits) {
+        guard zaiLimitReadGeneration == generation else { return }
+        zaiLimitReadGeneration = nil
+        zaiLimitReadTask = nil
+        let consumers = enabledConsumers(of: .zai)
+        for candidate in [ProviderKind.tivanoCode, .zcode] where !consumers.contains(candidate) {
+            loadingLimits.remove(candidate)
+            planLimits[candidate] = nil
+            limitsFetchedAt[candidate] = nil
+        }
+        var resolved = limits
+        if let fresh = resolved.resetCredits, fresh.credits.count < fresh.availableCount,
+           let previous = ([ProviderKind.tivanoCode, .zcode].compactMap { planLimits[$0]?.resetCredits }).first,
+           previous.availableCount == fresh.availableCount, previous.credits.count > fresh.credits.count {
+            resolved.resetCredits = previous
+        }
+        let startedBeforeSpend = zaiLimitReadStaleGeneration == generation
+        zaiLimitReadStaleGeneration = nil
+        let fetchedAt: Date? = resolved.problem == nil && !startedBeforeSpend ? .now : nil
+        zaiLimitsFetchedAt = fetchedAt
+        for consumer in consumers {
+            loadingLimits.remove(consumer)
+            if planLimits[consumer] != resolved { planLimits[consumer] = resolved }
+            limitsFetchedAt[consumer] = fetchedAt
         }
     }
 
@@ -1286,11 +1478,11 @@ final class ProviderRegistry {
             let outcome = try await CodexSession.consumeResetCredit(executable: executable, environment: environment, creditID: creditID)
             refreshPlanLimits(.codex, force: true)
             return outcome
-        case .tivanoCode:
-            let apiKey = enabledPresetAPIKey(for: .zai, fallbackID: "zai")
+        case .tivanoCode, .zcode:
+            let apiKey = settings.presetAPIKey(.zai)
             guard !apiKey.isEmpty, let creditID else { throw ResetCreditError.unknownOutcome }
             let outcome = try await ZaiAPI.consumeResetCredit(apiKey: apiKey, creditID: creditID)
-            refreshPlanLimits(.tivanoCode, force: true)
+            refreshPlanLimits(provider, force: true)
             return outcome
         default:
             throw ResetCreditError.unknownOutcome
@@ -1301,12 +1493,15 @@ final class ProviderRegistry {
     /// read unless forced. Like the plan limits, the read runs on its own task, so closing
     /// the popover that asked for it cannot cancel it.
     func refreshCredits(_ provider: ProviderKind, force: Bool = false) {
-        guard CreditsReader.exposesCredits(provider), !loadingCredits.contains(provider) else { return }
+        guard !CaptureRun.isEnabled else { return }
+        if provider == .tivanoCode || provider == .dsh {
+            refreshDeepSeekCredits(force: force)
+            return
+        }
+        guard CreditsReader.exposesCredits(provider, endpoints: activeBYOKEndpoints()), !loadingCredits.contains(provider) else { return }
         // Command Code's key is the CLI's own login unless Settings holds one.
-        // Tivano Code reads credits from its enabled DeepSeek endpoint.
         let apiKey: String = switch provider {
         case .commandcode: CommandCodeAPI.apiKey(environment: environment(for: .commandcode)) ?? ""
-        case .tivanoCode: enabledPresetAPIKey(for: .deepseek, fallbackID: "deepseek")
         default: settings.apiKey(for: provider)
         }
         guard !apiKey.isEmpty else {
@@ -1325,11 +1520,98 @@ final class ProviderRegistry {
         }
     }
 
+    private func refreshDeepSeekCredits(force: Bool) {
+        let consumers = enabledConsumers(of: .deepseek)
+        for candidate in [ProviderKind.tivanoCode, .dsh] where !consumers.contains(candidate) {
+            clearSingleCredits(candidate)
+        }
+        let apiKey = settings.presetAPIKey(.deepseek)
+        guard !consumers.isEmpty, !apiKey.isEmpty else {
+            clearSingleCredits(.tivanoCode)
+            clearSingleCredits(.dsh)
+            cancelDeepSeekCreditsRead()
+            return
+        }
+        if deepSeekCreditReadTask != nil, deepSeekCreditReadKey == apiKey {
+            for consumer in consumers where !loadingCredits.contains(consumer) {
+                loadingCredits.insert(consumer)
+            }
+            return
+        }
+        if !force, deepSeekCreditReadKey == apiKey,
+           let fetched = deepSeekCreditsFetchedAt, Date.now.timeIntervalSince(fetched) < 60,
+           let cached = consumers.compactMap({ credits[$0] }).first {
+            for consumer in consumers {
+                if credits[consumer] != cached { credits[consumer] = cached }
+                creditsFetchedAt[consumer] = fetched
+            }
+            return
+        }
+        if force, deepSeekCreditReadKey == apiKey,
+           let cycleStart = activeRefreshCycleStart,
+           let forcedAt = deepSeekLastForcedAt, forcedAt >= cycleStart {
+            if let cached = consumers.compactMap({ credits[$0] }).first {
+                for consumer in consumers where credits[consumer] != cached {
+                    credits[consumer] = cached
+                    creditsFetchedAt[consumer] = deepSeekCreditsFetchedAt
+                }
+            }
+            return
+        }
+        let generation = UUID()
+        deepSeekCreditReadGeneration = generation
+        deepSeekCreditReadKey = apiKey
+        deepSeekCreditReadTask?.cancel()
+        deepSeekCreditsFetchedAt = nil
+        if force {
+            deepSeekLastForcedAt = .now
+            DeepSeekAPI.invalidateSharedBalance()
+        }
+        for consumer in consumers {
+            creditsFetchedAt[consumer] = nil
+            if !loadingCredits.contains(consumer) { loadingCredits.insert(consumer) }
+        }
+        deepSeekCreditReadTask = Task {
+            let balance = await CreditsReader.read(preset: .deepseek, apiKey: apiKey)
+            guard deepSeekCreditReadGeneration == generation else { return }
+            deepSeekCreditReadGeneration = nil
+            deepSeekCreditReadTask = nil
+            let currentConsumers = enabledConsumers(of: .deepseek)
+            for candidate in [ProviderKind.tivanoCode, .dsh] where !currentConsumers.contains(candidate) {
+                loadingCredits.remove(candidate)
+                if credits[candidate] != nil { credits[candidate] = nil }
+                creditsFetchedAt[candidate] = nil
+            }
+            guard let balance else {
+                for consumer in currentConsumers { loadingCredits.remove(consumer) }
+                return
+            }
+            let startedBeforeSpend = deepSeekCreditReadStaleGeneration == generation
+            deepSeekCreditReadStaleGeneration = nil
+            let now: Date? = startedBeforeSpend ? nil : Date.now
+            deepSeekCreditsFetchedAt = now
+            for consumer in currentConsumers {
+                loadingCredits.remove(consumer)
+                if credits[consumer] != balance { credits[consumer] = balance }
+                creditsFetchedAt[consumer] = now
+            }
+        }
+    }
+
     /// A turn just spent tokens, so the cached balance is older than the spend. The next
     /// look reads the API again instead of handing back the number from before the turn.
     func invalidateCredits(_ provider: ProviderKind) {
         if provider == .commandcode { CommandCodeAPI.invalidateSharedCredits() }
-        guard CreditsReader.exposesCredits(provider) else { return }
+        if provider == .tivanoCode || provider == .dsh {
+            guard CreditsReader.exposesCredits(provider, endpoints: activeBYOKEndpoints()) else { return }
+            DeepSeekAPI.invalidateSharedBalance()
+            deepSeekCreditReadStaleGeneration = deepSeekCreditReadGeneration
+            deepSeekCreditsFetchedAt = nil
+            creditsFetchedAt[.tivanoCode] = nil
+            creditsFetchedAt[.dsh] = nil
+            return
+        }
+        guard CreditsReader.exposesCredits(provider, endpoints: activeBYOKEndpoints()) else { return }
         creditsFetchedAt[provider] = nil
     }
 
@@ -1338,7 +1620,16 @@ final class ProviderRegistry {
     /// before the turn.
     func invalidatePlanLimits(_ provider: ProviderKind) {
         if provider == .commandcode { CommandCodeAPI.invalidateSharedCredits() }
-        guard provider.isAPIKeyBased, PlanLimitsReader.exposesLimits(provider) else { return }
+        if provider == .tivanoCode || provider == .zcode {
+            guard PlanLimitsReader.exposesLimits(provider, endpoints: activeBYOKEndpoints()) else { return }
+            ZaiAPI.invalidateSharedPlanLimits()
+            zaiLimitReadStaleGeneration = zaiLimitReadGeneration
+            zaiLimitsFetchedAt = nil
+            limitsFetchedAt[.tivanoCode] = nil
+            limitsFetchedAt[.zcode] = nil
+            return
+        }
+        guard provider.isAPIKeyBased, PlanLimitsReader.exposesLimits(provider, endpoints: activeBYOKEndpoints()) else { return }
         limitsFetchedAt[provider] = nil
     }
 

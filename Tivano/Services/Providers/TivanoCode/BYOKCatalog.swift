@@ -77,13 +77,13 @@ enum BYOKCatalog {
     nonisolated static func metaEndpoint() -> BYOKEndpoint {
         var compat = WireCompat()
         compat.thinkingFormat = .openAIReasoningEffort
-        compat.reasoningReplay = .none
+        compat.reasoningReplay = .openAIEncrypted
         return BYOKEndpoint(
             id: "meta",
             name: "Meta",
             presetKind: .meta,
             baseURL: "https://api.meta.ai/v1",
-            wireProtocol: .openAIChat,
+            wireProtocol: .openAIResponses,
             auth: .keychain(account: "Meta API Key"),
             compat: compat,
             models: [
@@ -400,7 +400,7 @@ enum BYOKCatalog {
             defaultName = "Custom OpenAI"
         case .openAIResponses:
             compat.thinkingFormat = .openAIReasoningEffort
-            compat.reasoningReplay = .none
+            compat.reasoningReplay = .openAIEncrypted
             defaultName = "Custom OpenAI Responses"
         }
         return BYOKEndpoint(

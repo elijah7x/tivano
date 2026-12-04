@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Minimal OpenAI-compatible HTTP client for api.z.ai or open.bigmodel.cn by region (GLM Coding Plan).
 /// Chat streaming itself lives in ZaiSession; this covers the
@@ -105,18 +106,100 @@ enum ZaiAPI {
         return id.contains("flash") || id.hasSuffix("v")
     }
 
+    /// Coalesces concurrent fetches for the same key and generation without caching
+    /// finished results.
+    actor SharedFetch<Key: Hashable & Sendable, Value: Sendable> {
+        private struct InFlight {
+            let generation: Int
+            let token: UInt64
+            let task: Task<Value?, Never>
+        }
+
+        private var nextToken: UInt64 = 0
+        private var inFlight: [Key: InFlight] = [:]
+
+        var inFlightCount: Int { inFlight.count }
+
+        func value(for key: Key, generation: Int, fetch: @escaping @Sendable () async -> Value?) async -> Value? {
+            if let existing = inFlight[key], existing.generation == generation {
+                return await existing.task.value
+            }
+            let token = nextToken
+            nextToken &+= 1
+            let task: Task<Value?, Never> = Task.detached {
+                let result = await fetch()
+                await self.finish(key: key, token: token)
+                return result
+            }
+            if (inFlight[key]?.generation ?? Int.min) <= generation {
+                inFlight[key] = InFlight(generation: generation, token: token, task: task)
+            }
+            return await task.value
+        }
+
+        private func finish(key: Key, token: UInt64) {
+            if inFlight[key]?.token == token {
+                inFlight.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private struct QuotaFetchKey: Hashable, Sendable {
+        let region: ZaiRegion
+        let apiKey: String
+    }
+
+    private struct QuotaPayload: Sendable {
+        let quota: JSONValue
+        let resets: JSONValue?
+    }
+
+    private static let planLimitsGeneration = Mutex(0)
+    private static let sharedPlanLimits = SharedFetch<QuotaFetchKey, QuotaPayload>()
+
+    static func invalidateSharedPlanLimits() {
+        planLimitsGeneration.withLock { $0 &+= 1 }
+    }
+
+    private static func quotaURL(for region: ZaiRegion) -> URL {
+        URL(string: "https://\(region.host)/api/monitor/usage/quota/limit")!
+    }
+
+    private static func resetListURL(for region: ZaiRegion) -> URL {
+        URL(string: "https://\(region.host)/api/biz/customer-package-reset/list?targetType=PERSONAL")!
+    }
+
+    private static func fetchPlanLimitsPayload(region: ZaiRegion, key: String) async -> QuotaPayload? {
+        let generation = planLimitsGeneration.withLock { $0 }
+        let fetchKey = QuotaFetchKey(region: region, apiKey: key)
+        return await sharedPlanLimits.value(for: fetchKey, generation: generation) {
+            await fetchQuotaAndResets(region: region, key: key)
+        }
+    }
+
+    private static func fetchQuotaAndResets(region: ZaiRegion, key: String) async -> QuotaPayload? {
+        guard let quota = await fetchJSON(url: quotaURL(for: region), key: key),
+              quota["code"]?.int == 200 || quota["success"]?.bool == true else { return nil }
+        let resetRoot = await fetchJSON(url: resetListURL(for: region), key: key)
+        let resets = resetRoot?["code"]?.int == 200 ? resetRoot?["data"] : nil
+        return QuotaPayload(quota: quota, resets: resets)
+    }
+
+    private static func fetchJSON(url: URL, key: String) async -> JSONValue? {
+        let request = OpenAICompatibleAPI.bearerRequest(url: url, key: key)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return JSONValue.parse(data)
+    }
+
     /// The Coding Plan's rolling windows from the monitor quota endpoint. Nil when the
     /// key is missing, rejected or the API is unreachable.
     static func planLimits(apiKey: String) async -> PlanLimits? {
         let key = apiKey.trimmed
         guard !key.isEmpty else { return nil }
-        let request = OpenAICompatibleAPI.bearerRequest(url: quotaURL, key: key)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let json = JSONValue.parse(data) else { return nil }
-        guard json["code"]?.int == 200 || json["success"]?.bool == true else { return nil }
-        guard var limits = limits(from: json) else { return nil }
-        limits.resetCredits = await resetCredits(apiKey: key)
+        guard let payload = await fetchPlanLimitsPayload(region: ZaiRegion.current, key: key),
+              var limits = limits(from: payload.quota) else { return nil }
+        limits.resetCredits = payload.resets.map(parseResetCredits(from:))
         return limits
     }
 
@@ -187,13 +270,15 @@ enum ZaiAPI {
     /// The reset cards the account holds, one row per card: the 5-hour ones first, then
     /// the weekly ones. Nil when the list cannot be read, so the section stays hidden.
     static func resetCredits(apiKey: String) async -> PlanLimits.ResetCredits? {
-        var request = URLRequest(url: resetListURL, timeoutInterval: 15)
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let json = JSONValue.parse(data), json["code"]?.int == 200,
+        let key = apiKey.trimmed
+        guard !key.isEmpty,
+              let json = await fetchJSON(url: resetListURL(for: ZaiRegion.current), key: key),
+              json["code"]?.int == 200,
               let payload = json["data"] else { return nil }
+        return parseResetCredits(from: payload)
+    }
+
+    static func parseResetCredits(from payload: JSONValue) -> PlanLimits.ResetCredits {
         var credits: [PlanLimits.ResetCredit] = []
         for (key, type, title) in [("fiveHourResets", "FIVE_HOUR", "Resets the 5-hour limit"), ("weekResets", "WEEK", "Resets the weekly limit")] {
             for card in payload[key]?.array ?? [] {

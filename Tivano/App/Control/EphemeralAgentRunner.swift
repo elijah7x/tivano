@@ -1025,8 +1025,14 @@ import Foundation
             }
         }
 
-        let byokEndpoints = provider == .tivanoCode ? app.settings.byokEndpoints : []
-        let byokKeys = Dictionary(uniqueKeysWithValues: byokEndpoints.map { ($0.id, app.settings.byokAPIKey(for: $0)) })
+        let configuredEndpoints = app.settings.byokEndpoints
+        let byokEndpoints = provider == .tivanoCode
+            ? (configuredEndpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : configuredEndpoints)
+            : []
+        let byokKeys = Dictionary(
+            byokEndpoints.map { ($0.id, app.settings.byokAPIKey(for: $0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)?
         if provider == .tivanoCode {
             byokKeyResolver = { @Sendable endpoint in byokKeys[endpoint.id] ?? "" }
@@ -1055,7 +1061,7 @@ import Foundation
                 throw ProviderError.notInstalled(provider)
             }
             executable = found
-            apiKey = provider == .zcode ? app.settings.zaiAPIKey : nil
+            apiKey = provider == .zcode ? app.settings.presetAPIKey(.zai) : nil
         }
 
         await app.mcp.ensureReady()
@@ -1656,8 +1662,8 @@ import Foundation
                 let key = settings.byokAPIKey(for: endpoint).trimmingCharacters(in: .whitespacesAndNewlines)
                 if key.count >= 6 { secrets.insert(key) }
             }
-            for extra in [settings.deepSeekAPIKey, settings.zaiAPIKey] {
-                let key = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            for preset in [BuiltInPresetKind.deepseek, .meta, .zai] {
+                let key = settings.presetAPIKey(preset)
                 if key.count >= 6 { secrets.insert(key) }
             }
             for key in secrets.sorted(by: { $0.count > $1.count }) {

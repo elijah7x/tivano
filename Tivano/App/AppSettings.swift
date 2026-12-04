@@ -247,6 +247,7 @@ final class AppSettings {
         static let appearanceMode = "appearanceMode"
         static let retiredTivanoCodeMerged = "retiredTivanoCodeProvidersMerged"
         static let byokEndpoints = "byokEndpoints"
+        static let byokMetaResponsesMigrated = "byokMetaResponsesMigrated"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -1124,21 +1125,11 @@ final class AppSettings {
     }
 
     var deepSeekAPIKey: String {
-        if let endpoint = byokEndpoints.first(where: { $0.presetKind == .deepseek || $0.id == "deepseek" }) {
-            return byokAPIKey(for: endpoint)
-        }
-        let cached = rawBYOKKeychainInput(account: "DeepSeek API Key").trimmed
-        if !cached.isEmpty { return cached }
-        return (LoginEnvironment.current["DEEPSEEK_API_KEY"] ?? "").trimmed
+        presetAPIKey(.deepseek)
     }
 
     var zaiAPIKey: String {
-        if let endpoint = byokEndpoints.first(where: { $0.presetKind == .zai || $0.id == "zai" }) {
-            return byokAPIKey(for: endpoint)
-        }
-        let cached = rawBYOKKeychainInput(account: "Z.ai API Key").trimmed
-        if !cached.isEmpty { return cached }
-        return (LoginEnvironment.current["ZAI_API_KEY"] ?? "").trimmed
+        presetAPIKey(.zai)
     }
 
     var commandcodeAPIKey: String {
@@ -1444,6 +1435,25 @@ final class AppSettings {
             loadedEndpoints = decoded
         } else {
             loadedEndpoints = BYOKCatalog.defaultEndpoints(zaiRegion: initialZaiRegion)
+        }
+        // One-time migration moving the built-in Meta preset onto OpenAI Responses; delete in the next minor release.
+        if !defaults.bool(forKey: Key.byokMetaResponsesMigrated) {
+            defaults.set(true, forKey: Key.byokMetaResponsesMigrated)
+            var migratedMeta = false
+            for index in loadedEndpoints.indices {
+                if loadedEndpoints[index].presetKind == .meta,
+                   loadedEndpoints[index].wireProtocol == .openAIChat,
+                   URL(string: loadedEndpoints[index].baseURL.trimmed)?.host?.lowercased() == "api.meta.ai" {
+                    loadedEndpoints[index].wireProtocol = .openAIResponses
+                    loadedEndpoints[index].compat.reasoningReplay = .openAIEncrypted
+                    migratedMeta = true
+                }
+            }
+            if migratedMeta,
+               defaults.object(forKey: Key.byokEndpoints) != nil,
+               let data = try? JSONEncoder().encode(loadedEndpoints) {
+                defaults.set(data, forKey: Key.byokEndpoints)
+            }
         }
         binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
         let rawDefaultProvider = defaults.string(forKey: Key.defaultProvider)

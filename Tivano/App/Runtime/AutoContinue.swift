@@ -377,15 +377,17 @@ final class AutoContinue {
 
     /// The reset time of the account's most-spent window, read fresh.
     private func readResetTime(_ provider: ProviderKind, model: String?, claudeAccountID: UUID? = nil) async -> Date? {
-        guard let app, PlanLimitsReader.exposesLimits(provider, model: model) else { return nil }
+        guard let app else { return nil }
+        let endpoints = app.settings.byokEndpoints
+        guard PlanLimitsReader.exposesLimits(provider, model: model, endpoints: endpoints) else { return nil }
         let limits: PlanLimits?
         if provider == .claude {
             guard let claudeAccountID else { return nil }
             limits = await app.providers.refreshClaudePlanLimits(accountID: claudeAccountID, force: true)
-        } else if provider.isAPIKeyBased {
-            let apiKey = provider == .tivanoCode ? app.settings.zaiAPIKey : app.settings.apiKey(for: provider)
+        } else if let preset = PlanLimitsReader.limitsPreset(for: provider, model: model, endpoints: endpoints) {
+            let apiKey = app.settings.presetAPIKey(preset)
             guard !apiKey.isEmpty else { return nil }
-            limits = await PlanLimitsReader.read(provider, apiKey: apiKey)
+            limits = await PlanLimitsReader.read(preset: preset, apiKey: apiKey)
         } else {
             guard let executable = app.providers.executable(for: provider) else { return nil }
             limits = await PlanLimitsReader.read(provider, executable: executable, environment: app.providers.environment(for: provider))

@@ -17,7 +17,7 @@ struct PlanLimitsView: View {
     }
 
     var body: some View {
-        if !isChat || PlanLimitsReader.exposesLimits(provider, model: modelID) {
+        if PlanLimitsReader.exposesLimits(provider, model: modelID, endpoints: model.settings.byokEndpoints) {
             limitsContent
         }
     }
@@ -144,7 +144,7 @@ struct CreditsView: View {
     }
 
     var body: some View {
-        if modelID == nil || CreditsReader.exposesCredits(provider, model: modelID) {
+        if CreditsReader.exposesCredits(provider, model: modelID, endpoints: model.settings.byokEndpoints) {
             creditsContent
         }
     }

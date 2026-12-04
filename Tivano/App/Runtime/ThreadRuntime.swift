@@ -4042,11 +4042,11 @@ final class ThreadRuntime {
             self.usage = usage
             saveRevision += 1
             // The turn just spent from the account, so the balance read before it is stale.
-            if let thread {
-                if CreditsReader.exposesCredits(thread.provider, model: thread.model) {
+            if let thread, let endpoints = app?.settings.byokEndpoints {
+                if CreditsReader.exposesCredits(thread.provider, model: thread.model, endpoints: endpoints) {
                     app?.providers.invalidateCredits(thread.provider)
                 }
-                if PlanLimitsReader.exposesLimits(thread.provider, model: thread.model) {
+                if PlanLimitsReader.exposesLimits(thread.provider, model: thread.model, endpoints: endpoints) {
                     app?.providers.invalidatePlanLimits(thread.provider)
                 }
             }

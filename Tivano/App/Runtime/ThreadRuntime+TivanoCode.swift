@@ -45,8 +45,12 @@ extension ThreadRuntime {
         resumeID: String?,
         readOnlyFiles: [String] = []
     ) -> SessionConfiguration {
-        let byokEndpoints = app.settings.byokEndpoints
-        let byokKeys = Dictionary(uniqueKeysWithValues: byokEndpoints.map { ($0.id, app.settings.byokAPIKey(for: $0)) })
+        let configuredEndpoints = app.settings.byokEndpoints
+        let byokEndpoints = configuredEndpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : configuredEndpoints
+        let byokKeys = Dictionary(
+            byokEndpoints.map { ($0.id, app.settings.byokAPIKey(for: $0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let byokKeyResolver: @Sendable (BYOKEndpoint) -> String = { endpoint in
             byokKeys[endpoint.id] ?? ""
         }
