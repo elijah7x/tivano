@@ -31,11 +31,7 @@ struct RootView: View {
         // Initial library restoration must not dismiss an About deep link after relaunch.
         .onChange(of: model.selectedThreadID) { (old: UUID?, _: UUID?) in
             if old != nil { WindowManager.shared.hideSettings() }
-            if model.appSpace != .session { model.appSpace = .session }
             model.voice.setStageOpen(false)
-        }
-        .onChange(of: SettingsNavigation.shared.isPresented) { (_: Bool, presented: Bool) in
-            if presented, model.appSpace != .session { model.appSpace = .session }
         }
         .background {
             let _ = model.settings.themeStyle
@@ -45,8 +41,6 @@ struct RootView: View {
             RootWindowChromeConfigurator(sidebar: model.sidebar, settingsShown: settingsShown)
         }
         .ignoresSafeArea()
-        .coordinateSpace(.named(GenieAnimator.coordinateSpace))
-        .overlay { GenieLayer() }
         .overlay {
             if model.isCommandPalettePresented {
                 CommandPalette()
@@ -115,26 +109,9 @@ struct RootView: View {
                     // live resize all reach past the sheet for a few frames, and drew over the
                     // sidebar or off the window's edge until they landed.
                     .clipped()
-                    .opacity(settingsShown || model.appSpace == .tokens ? 0 : 1)
-                    .allowsHitTesting(!settingsShown && !(model.appSpace == .tokens))
-                    .accessibilityHidden(settingsShown || model.appSpace == .tokens)
-                if model.appSpace == .tokens {
-                    TokenUsagePage(model: model.tokenUsage, isActive: !settingsShown && !model.voice.stageOpen)
-                        .padding(.top, 52)
-                        .padding([.horizontal, .bottom], Chrome.contentHorizontalPadding)
-                        .overlay(alignment: .topLeading) {
-                            TokenUsageLeadingControls(sidebar: model.sidebar) {
-                                model.appSpace = .session
-                            }
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(1 - voiceReveal)
-                        .allowsHitTesting(!model.voice.stageOpen)
-                        .accessibilityHidden(model.voice.stageOpen)
-                        .opacity(settingsShown ? 0 : 1)
-                        .allowsHitTesting(!settingsShown)
-                        .accessibilityHidden(settingsShown)
-                }
+                    .opacity(settingsShown ? 0 : 1)
+                    .allowsHitTesting(!settingsShown)
+                    .accessibilityHidden(settingsShown)
                 if voiceStageShown {
                     VoiceStage(reveal: voiceReveal)
                         .disabled(settingsShown || !model.voice.stageOpen)
@@ -254,23 +231,6 @@ private struct CollapsedSidebarResizeHandle: View {
     }
 }
 
-private struct TokenUsageLeadingControls: View {
-    let sidebar: SidebarLayout
-    let onBack: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if !sidebar.holdsTrafficLights, !sidebar.isSliding {
-                SidebarToggleButton(inSidebar: false)
-                    .transition(.softAppear)
-            }
-            ChromeTextButton(symbol: "chevron.left", title: "Back", help: "Back", action: onBack)
-        }
-        .padding(.leading, sidebar.holdsTrafficLights ? Chrome.chromeHorizontalPadding : WindowChrome.collapsedTrafficLightClearance)
-        .padding(.top, Chrome.chromeTopPadding)
-    }
-}
-
 private struct EmptyStateSidebarToggle: View {
     @Environment(AppModel.self) private var model
     let sidebar: SidebarLayout
@@ -280,7 +240,6 @@ private struct EmptyStateSidebarToggle: View {
         // Waiting out the slide like the chat chrome's copy does, so it never
         // doubles the header's own toggle still riding the edge.
         if !settingsShown, !sidebar.holdsTrafficLights, !sidebar.isSliding,
-           model.appSpace == .session,
            model.selectedThreadID.flatMap({ model.thread($0) }) == nil {
             SidebarToggleButton(inSidebar: false)
                 .padding(.leading, WindowChrome.collapsedTrafficLightClearance)
@@ -304,7 +263,7 @@ struct DetailView: View {
     }
 
     private var isCovered: Bool {
-        SettingsNavigation.shared.isPresented || model.voice.stageOpen || model.appSpace == .tokens
+        SettingsNavigation.shared.isPresented || model.voice.stageOpen
     }
 
     var body: some View {
@@ -1175,7 +1134,7 @@ private struct OpenProvidersSettingsButton: View {
             WindowManager.shared.showSettings(page: .providers)
         }
         .themedGlassButton()
-        .help(Text(verbatim: Chrome.localized("Open Settings › Providers")))
+        .help(Text(verbatim: Chrome.localized("Open Settings › Provider management")))
     }
 }
 

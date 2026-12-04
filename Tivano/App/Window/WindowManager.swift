@@ -114,6 +114,12 @@ final class WindowManager {
         makeWindow(title: AppInfo.name, size: size, resizable: true) { RootView() }
     }
 
+    /// An interactive preview's capture window stands in for the main window, so Settings opens
+    /// in it and a shortcut that asks on a sidebar row asks there, as it does in the app.
+    func adoptPreviewWindow(_ window: NSWindow) {
+        mainWindow = window
+    }
+
     #if DEBUG
     func makeWeatherPreviewWindow<Overlay: View>(size: NSSize, @ViewBuilder overlay: () -> Overlay) -> NSWindow {
         let window = makeWindow(title: AppInfo.name, size: size, resizable: true) {

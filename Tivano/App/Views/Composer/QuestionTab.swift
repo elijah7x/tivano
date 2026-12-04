@@ -126,7 +126,7 @@ struct QuestionSheet: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Button("Skip") { send([:]) }
+                Button("Don't Answer") { send([:]) }
                     .buttonStyle(.bordered)
                     .help("Sends no answers and lets the agent carry on")
                 // Return moves on while an answer is still missing; once every question has

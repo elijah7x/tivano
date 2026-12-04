@@ -18,7 +18,6 @@ struct GlobalWeatherLayer: View {
             && !reduceMotion
             && model.settings.showsWeatherNow
             && !SettingsNavigation.shared.isPresented
-            && model.appSpace == .session
             && !model.voice.stageOpen
     }
 

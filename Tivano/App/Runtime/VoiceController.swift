@@ -387,7 +387,7 @@ final class VoiceController {
         if stageOpen { return true }
         guard let app else { return false }
         if app.sidebar.isVisible { return true }
-        return app.appSpace == .session && threadID != nil && app.selectedThreadID == threadID
+        return threadID != nil && app.selectedThreadID == threadID
     }
 
     /// Microphone and speaker meters, ten times a second while an orb is visible, once a second otherwise.

@@ -1129,6 +1129,7 @@ enum WebsiteCaptures {
             window.center()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+            WindowManager.shared.adoptPreviewWindow(window)
             blankHomeWindow = window
             return
         }
@@ -1170,6 +1171,7 @@ enum WebsiteCaptures {
             window.center()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+            WindowManager.shared.adoptPreviewWindow(window)
             mentionDemoWindow = window
             return
         }
@@ -1182,6 +1184,7 @@ enum WebsiteCaptures {
             window.center()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+            WindowManager.shared.adoptPreviewWindow(window)
             reviewDemoWindow = window
             return
         }

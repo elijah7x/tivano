@@ -26,7 +26,7 @@ extension AppModel {
             if let builtin = item.builtin {
                 let customSpecialty = (!trimmedPrompt.isEmpty && trimmedPrompt != builtin.defaultPrompt) ? trimmedPrompt : ""
                 if let idx = updated.firstIndex(where: { $0.builtin == builtin }) {
-                    updated[idx].pick = pick
+                    updated[idx].pick = ChimeraPreset.mergedPick(existing: updated[idx].pick, proposed: item.pick, validated: pick)
                     updated[idx].enabled = true
                     if !customSpecialty.isEmpty {
                         updated[idx].specialty = customSpecialty
@@ -42,7 +42,7 @@ extension AppModel {
                     $0.builtin == nil && $0.name.trimmed.caseInsensitiveCompare(trimmedName) == .orderedSame
                 }) {
                     updated[idx].specialty = trimmedPrompt
-                    updated[idx].pick = pick
+                    updated[idx].pick = ChimeraPreset.mergedPick(existing: updated[idx].pick, proposed: item.pick, validated: pick)
                     updated[idx].enabled = true
                 } else {
                     updated.append(ChimeraPreset(name: trimmedName, specialty: trimmedPrompt, pick: pick, enabled: true))

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The lightweight side of Command Code: where its login lives, the account's plan and
 /// credits from `api.commandcode.ai`, the model catalog from `cmd --list-models`, and the
@@ -77,7 +78,7 @@ enum CommandCodeAPI {
     /// the window has not started.
     static func planLimits(environment: [String: String]) async -> PlanLimits? {
         guard let key = apiKey(environment: environment) else { return nil }
-        async let creditsFetch = fetch("/alpha/billing/credits", key: key)
+        async let creditsFetch = fetchCredits(key: key)
         async let subscriptionFetch = fetch("/alpha/billing/subscriptions", key: key)
         let credits = await creditsFetch
         let subscription = await subscriptionFetch
@@ -109,7 +110,7 @@ enum CommandCodeAPI {
     }
 
     static func credits(apiKey key: String) async -> ProviderCredits? {
-        guard let json = await fetch("/alpha/billing/credits", key: key),
+        guard let json = await fetchCredits(key: key),
               let credits = json["credits"], !credits.isNull else { return nil }
         let monthly = credits["monthlyCredits"]?.double ?? 0
         let purchased = credits["purchasedCredits"]?.double ?? 0
@@ -163,6 +164,58 @@ enum CommandCodeAPI {
                 return part.prefix(1).uppercased() + part.dropFirst()
             }
         }.joined(separator: " ")
+    }
+
+    /// Coalesces concurrent fetches for the same key and generation without caching
+    /// finished results.
+    actor SharedFetch<Key: Hashable & Sendable, Value: Sendable> {
+        private struct InFlight {
+            let generation: Int
+            let token: UInt64
+            let task: Task<Value?, Never>
+        }
+
+        private var nextToken: UInt64 = 0
+        private var inFlight: [Key: InFlight] = [:]
+
+        var inFlightCount: Int { inFlight.count }
+
+        func value(for key: Key, generation: Int, fetch: @escaping @Sendable () async -> Value?) async -> Value? {
+            if let existing = inFlight[key], existing.generation == generation {
+                return await existing.task.value
+            }
+            let token = nextToken
+            nextToken &+= 1
+            let task: Task<Value?, Never> = Task.detached {
+                let result = await fetch()
+                await self.finish(key: key, token: token)
+                return result
+            }
+            if (inFlight[key]?.generation ?? Int.min) <= generation {
+                inFlight[key] = InFlight(generation: generation, token: token, task: task)
+            }
+            return await task.value
+        }
+
+        private func finish(key: Key, token: UInt64) {
+            if inFlight[key]?.token == token {
+                inFlight.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static let creditsGeneration = Mutex(0)
+    private static let sharedCredits = SharedFetch<String, JSONValue>()
+
+    static func invalidateSharedCredits() {
+        creditsGeneration.withLock { $0 &+= 1 }
+    }
+
+    private static func fetchCredits(key: String) async -> JSONValue? {
+        let generation = creditsGeneration.withLock { $0 }
+        return await sharedCredits.value(for: key, generation: generation) {
+            await fetch("/alpha/billing/credits", key: key)
+        }
     }
 
     private static func fetch(_ path: String, key: String) async -> JSONValue? {

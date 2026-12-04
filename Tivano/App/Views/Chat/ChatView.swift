@@ -310,11 +310,6 @@ struct ChatView: View {
         .modifier(ColumnPanelsSnapModifier(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching))
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { columnHeight = $0 }
         .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: runtime.isTerminalVisible))
-        // A merge or pull request link in this chat can hand its request to a helper, which
-        // opens in the panel and lands it on the same provider and model as this thread.
-        .environment(\.mergeRequestTarget, MergeRequestTarget(chatID: runtime.threadID) { link in
-            model.spawnSubagent(from: runtime.threadID, title: link.title, prompt: link.prompt)
-        })
         .modifier(ColumnGitRefreshReaction(visibility: columnVisibility, runtime: runtime, directory: directory, git: git))
         // The column is not rebuilt on a thread switch, so what belonged to the previous
         // thread's timeline and panels starts fresh here. The measured sizes

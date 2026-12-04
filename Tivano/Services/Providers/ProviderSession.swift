@@ -77,6 +77,8 @@ struct SessionConfiguration: Sendable {
     var byokEndpoints: [BYOKEndpoint] = []
     /// Resolves the live credential for a BYOK endpoint without coupling the session to Settings.
     var byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)? = nil
+    /// Whether the session attaches configured MCP servers (false for metadata probes).
+    var attachesMCPServers = true
 }
 
 /// One exchange of a conversation, for replaying it into a session that starts over.

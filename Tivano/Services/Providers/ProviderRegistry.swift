@@ -477,12 +477,12 @@ final class ProviderRegistry {
         }
     }
 
-    func environment(for provider: ProviderKind) -> [String: String] {
-        return environment(for: provider, account: accounts.activeAccount(for: provider))
+    func environment(for provider: ProviderKind, includesMCP: Bool = true) -> [String: String] {
+        return environment(for: provider, account: accounts.activeAccount(for: provider), includesMCP: includesMCP)
     }
 
-    func environment(for provider: ProviderKind, account: ProviderAccount?) -> [String: String] {
-        var environment = baseEnvironment(for: provider)
+    func environment(for provider: ProviderKind, account: ProviderAccount?, includesMCP: Bool = true) -> [String: String] {
+        var environment = baseEnvironment(for: provider, includesMCP: includesMCP)
         if provider == .claude, account?.isDefault == true {
             environment.removeValue(forKey: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST")
         }
@@ -503,7 +503,7 @@ final class ProviderRegistry {
         return environment
     }
 
-    func baseEnvironment(for provider: ProviderKind) -> [String: String] {
+    func baseEnvironment(for provider: ProviderKind, includesMCP: Bool = true) -> [String: String] {
         var environment = LoginEnvironment.current
         if let directory = executable(for: provider)?.deletingLastPathComponent().path,
            let path = environment["PATH"],
@@ -521,7 +521,7 @@ final class ProviderRegistry {
         }
         // OpenCode takes its MCP servers as config content in the environment,
         // so the connected servers reach it without a line written into its config files.
-        if provider == .opencode { environment.merge(MCPProviderConfig.opencodeEnvironment()) { _, new in new } }
+        if provider == .opencode, includesMCP { environment.merge(MCPProviderConfig.opencodeEnvironment()) { _, new in new } }
         return environment
     }
 
@@ -550,7 +550,7 @@ final class ProviderRegistry {
             let missing = String(format: AppText.localized("%@ was not found on your PATH."), provider.displayName)
             return LoginEnvironment.diagnostic.map { missing + " " + $0 } ?? missing
         }
-        let loginEnvironment = environment(for: provider)
+        let loginEnvironment = environment(for: provider, includesMCP: false)
         do {
             if provider == .dsh {
                 try await DshLogin.signIn(executable: executable, environment: loginEnvironment)
@@ -585,9 +585,9 @@ final class ProviderRegistry {
         defer { isRefreshing = false }
         await LoginEnvironment.load(force: true)
         await refreshAll()
-        // Credits were already re-read when the key proved itself in `refreshTivanoCode`.
+        // Tivano Code's credits and Z.ai plan limits were already re-read in `refreshTivanoCode`.
         if settings.showsProviderUsage {
-            for provider in ProviderKind.allCases where status(provider).auth != .signedOut {
+            for provider in ProviderKind.allCases where provider != .tivanoCode && status(provider).auth != .signedOut {
                 refreshPlanLimits(provider, force: true)
             }
         }
@@ -665,7 +665,7 @@ final class ProviderRegistry {
         let observedAccount = accounts.activeAccount(for: provider)?.id
         if provider == .claude, let observedAccount, !ProviderAccounts.beginRead(observedAccount) { return }
         defer { if provider == .claude, let observedAccount { ProviderAccounts.endRead(observedAccount) } }
-        let environment = environment(for: provider)
+        let environment = environment(for: provider, includesMCP: false)
         if provider == .claude, !(await Self.claudeAccountAllowsProbe(environment: environment)) {
             status.isChecking = false
             status.auth = .unknown
@@ -676,7 +676,7 @@ final class ProviderRegistry {
             let auth: ProviderStatus.Auth = zaiAPIKeyForZCode().isEmpty
                 ? .signedOut : .signedIn(AppText.localized("GLM Coding Plan key"))
             let authMessage = auth == .signedOut
-                ? AppText.localized("ZCode signs in with your GLM Coding Plan key. Add it in Settings › Provider management › Z.ai.") : nil
+                ? AppText.localized("ZCode signs in with your GLM Coding Plan key. Add it to the Z.ai endpoint in Settings › Provider management › Tivano Code.") : nil
             let version = await ZCodeCLI.loadVersion(entry: executable)
             setStatus(ProviderStatus(executable: executable, version: version, auth: auth,
                                      authMessage: authMessage, catalogError: statuses[provider]?.catalogError), for: provider)
@@ -704,7 +704,7 @@ final class ProviderRegistry {
         guard provider != .claude || accounts.selectionRevision == observedRevision else { return }
         guard provider != .dsh || (dshRevision == dshAuthenticationRevision && !Task.isCancelled) else { return }
         let authMessage = provider == .dsh && auth == .signedOut
-            ? AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Provider management › DeepSeek.")
+            ? AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.")
             // Grok CLI 1.x cannot sign in with a Cursor account; Grok Build 2.x can.
             : provider == .grok && auth == .signedOut && Self.isLegacyGrokBuild(version: version)
             ? AppText.localized("Not signed in") + " · " + AppText.localized("Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.")
@@ -903,7 +903,7 @@ final class ProviderRegistry {
         let observedAccount = accounts.activeAccount(for: provider)?.id
         if provider == .claude, let observedAccount, !ProviderAccounts.beginRead(observedAccount) { return }
         defer { if provider == .claude, let observedAccount { ProviderAccounts.endRead(observedAccount) } }
-        let environment = environment(for: provider)
+        let environment = environment(for: provider, includesMCP: false)
         let sharesCatalogProbe = sharedCatalogProbeCycles.remove(provider) != nil
         let forceCatalogProbe = force && !sharesCatalogProbe
         let raw: [ModelOption]? = switch provider {
@@ -980,7 +980,7 @@ final class ProviderRegistry {
             setDshCatalogError(AppText.localized("DeepSeek Harness is not installed or its binary path is unavailable."))
             return
         }
-        let environment = environment(for: .dsh)
+        let environment = environment(for: .dsh, includesMCP: false)
         let task = Task { () -> [ModelOption]? in
             do {
                 return try await ACPSession.probeModels(provider: .dsh, executable: executable, environment: environment)
@@ -1328,6 +1328,7 @@ final class ProviderRegistry {
     /// A turn just spent tokens, so the cached balance is older than the spend. The next
     /// look reads the API again instead of handing back the number from before the turn.
     func invalidateCredits(_ provider: ProviderKind) {
+        if provider == .commandcode { CommandCodeAPI.invalidateSharedCredits() }
         guard CreditsReader.exposesCredits(provider) else { return }
         creditsFetchedAt[provider] = nil
     }
@@ -1336,6 +1337,7 @@ final class ProviderRegistry {
     /// The next look reads the API again instead of handing back the numbers from
     /// before the turn.
     func invalidatePlanLimits(_ provider: ProviderKind) {
+        if provider == .commandcode { CommandCodeAPI.invalidateSharedCredits() }
         guard provider.isAPIKeyBased, PlanLimitsReader.exposesLimits(provider) else { return }
         limitsFetchedAt[provider] = nil
     }

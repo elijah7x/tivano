@@ -33051,41 +33051,6 @@
         }
       }
     },
-    "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Provider management › DeepSeek.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "DeepSeek Harness nécessite un compte DeepSeek connecté ou une clé API DeepSeek. Connectez-vous avec l’app DeepSeek Harness ou ajoutez une clé dans Réglages › Gestion des fournisseurs › DeepSeek."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "DeepSeek Harness にはサインイン済みの DeepSeek アカウントまたは DeepSeek API キーが必要です。DeepSeek Harness アプリでサインインするか、「設定」›「プロバイダー管理」›「DeepSeek」でキーを追加してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "DeepSeek Harness에는 로그인된 DeepSeek 계정 또는 DeepSeek API 키가 필요합니다. DeepSeek Harness 앱에서 로그인하거나 '설정 › 제공자 관리 › DeepSeek'에서 키를 추가하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "DeepSeek Harness 需要已登录的 DeepSeek 账号或 DeepSeek API 密钥。请在 DeepSeek Harness 应用中登录，或在“设置 › 服务商配置 › DeepSeek”中添加密钥。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "DeepSeek Harness 需要已登入的 DeepSeek 帳號或 DeepSeek API 金鑰。請在 DeepSeek Harness 應用程式中登入，或在「設定 › 供應商管理 › DeepSeek」中新增金鑰。"
-          }
-        }
-      }
-    },
     "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Providers › DeepSeek.": {
       "extractionState": "manual",
       "localizations": {
@@ -33152,6 +33117,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "DeepSeek Harness 需要已登入的 DeepSeek 帳號或 DeepSeek API 金鑰。請在 DeepSeek Harness 應用程式中登入，或在「設定 → 供應商管理 → DeepSeek」中新增金鑰。"
+          }
+        }
+      }
+    },
+    "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek Harness nécessite un compte DeepSeek connecté ou une clé API DeepSeek. Connectez-vous avec l’app DeepSeek Harness ou ajoutez une clé au point de terminaison DeepSeek dans Réglages › Gestion des fournisseurs › Tivano Code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek Harness にはサインイン済みの DeepSeek アカウントまたは DeepSeek API キーが必要です。DeepSeek Harness アプリでサインインするか、「設定 › プロバイダー管理 › Tivano Code」の DeepSeek エンドポイントでキーを追加してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek Harness에는 로그인된 DeepSeek 계정 또는 DeepSeek API 키가 필요합니다. DeepSeek Harness 앱에서 로그인하거나 '설정 › 제공자 관리 › Tivano Code'의 DeepSeek 엔드포인트에 키를 추가하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek Harness 需要已登录的 DeepSeek 账号或 DeepSeek API 密钥。请在 DeepSeek Harness 应用中登录，或在“设置 › 服务商配置 › Tivano Code”的 DeepSeek 端点中添加密钥。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek Harness 需要已登入的 DeepSeek 帳號或 DeepSeek API 金鑰。請在 DeepSeek Harness 應用程式中登入，或在「設定 › 供應商管理 › Tivano Code」的 DeepSeek 端點中新增金鑰。"
           }
         }
       }
@@ -36005,6 +36005,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "不會自動開啟懸浮面板。對話中仍會顯示哪些子代理正在執行，需要時可手動開啟面板。"
+          }
+        }
+      }
+    },
+    "Don't Answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne pas répondre"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答しない"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답변하지 않기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不作答"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不作答"
           }
         }
       }
@@ -60485,7 +60520,7 @@
         }
       }
     },
-    "Open Settings › Providers": {
+    "Open Settings › Provider management": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
@@ -79666,41 +79701,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "技能 · %@"
-          }
-        }
-      }
-    },
-    "Skip": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignorer"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スキップ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "건너뛰기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跳过"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "略過"
           }
         }
       }
@@ -106637,41 +106637,6 @@
         }
       }
     },
-    "ZCode needs your GLM Coding Plan key. Add it in Settings › Provider management › Z.ai.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode nécessite votre clé GLM Coding Plan. Ajoutez-la dans Réglages › Gestion des fournisseurs › Z.ai."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode には GLM Coding Plan キーが必要です。「設定 › プロバイダー管理 › Z.ai」で追加してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode에는 GLM Coding Plan 키가 필요합니다. 설정 › 제공자 관리 › Z.ai에서 추가하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode 需要你的 GLM Coding Plan 密钥。请在“设置 › 服务商配置 › Z.ai”中添加。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode 需要你的 GLM Coding Plan 金鑰。請在「設定 › 供應商管理 › Z.ai」中新增。"
-          }
-        }
-      }
-    },
     "ZCode needs your GLM Coding Plan key. Add it in Settings › Providers › Z.ai.": {
       "extractionState": "manual",
       "localizations": {
@@ -106742,6 +106707,41 @@
         }
       }
     },
+    "ZCode needs your GLM Coding Plan key. Add it to the Z.ai endpoint in Settings › Provider management › Tivano Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode nécessite votre clé GLM Coding Plan. Ajoutez-la au point de terminaison Z.ai dans Réglages › Gestion des fournisseurs › Tivano Code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode には GLM Coding Plan キーが必要です。「設定 › プロバイダー管理 › Tivano Code」の Z.ai エンドポイントに追加してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode에는 GLM Coding Plan 키가 필요합니다. 설정 › 제공자 관리 › Tivano Code의 Z.ai 엔드포인트에 추가하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode 需要你的 GLM Coding Plan 密钥。请在“设置 › 服务商配置 › Tivano Code”的 Z.ai 端点中添加。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode 需要你的 GLM Coding Plan 金鑰。請在「設定 › 供應商管理 › Tivano Code」的 Z.ai 端點中新增。"
+          }
+        }
+      }
+    },
     "ZCode reported an error.": {
       "extractionState": "manual",
       "localizations": {
@@ -106773,41 +106773,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "ZCode 回報了一個錯誤。"
-          }
-        }
-      }
-    },
-    "ZCode signs in with your GLM Coding Plan key. Add it in Settings › Provider management › Z.ai.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode se connecte avec votre clé GLM Coding Plan. Ajoutez-la dans Réglages › Gestion des fournisseurs › Z.ai."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode は GLM Coding Plan キーでサインインします。「設定 › プロバイダー管理 › Z.ai」で追加してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode는 GLM Coding Plan 키로 로그인합니다. 설정 › 제공자 관리 › Z.ai에서 추가하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode 使用你的 GLM Coding Plan 密钥登录。请在“设置 › 服务商配置 › Z.ai”中添加。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ZCode 使用你的 GLM Coding Plan 金鑰登入。請在「設定 › 供應商管理 › Z.ai」中新增。"
           }
         }
       }
@@ -106878,6 +106843,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "ZCode 使用你的 GLM Coding Plan 金鑰登入。請在「設定 → 供應商管理 → Z.ai」中新增。"
+          }
+        }
+      }
+    },
+    "ZCode signs in with your GLM Coding Plan key. Add it to the Z.ai endpoint in Settings › Provider management › Tivano Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode se connecte avec votre clé GLM Coding Plan. Ajoutez-la au point de terminaison Z.ai dans Réglages › Gestion des fournisseurs › Tivano Code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode は GLM Coding Plan キーでサインインします。「設定 › プロバイダー管理 › Tivano Code」の Z.ai エンドポイントに追加してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode는 GLM Coding Plan 키로 로그인합니다. 설정 › 제공자 관리 › Tivano Code의 Z.ai 엔드포인트에 추가하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode 使用你的 GLM Coding Plan 密钥登录。请在“设置 › 服务商配置 › Tivano Code”的 Z.ai 端点中添加。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode 使用你的 GLM Coding Plan 金鑰登入。請在「設定 › 供應商管理 › Tivano Code」的 Z.ai 端點中新增。"
           }
         }
       }

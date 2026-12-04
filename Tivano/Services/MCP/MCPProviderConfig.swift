@@ -260,6 +260,15 @@ enum MCPProviderConfig {
         return arguments
     }
 
+    static func copilotProbeArguments() -> [String] {
+        var arguments: [String] = []
+        for name in copilotUserServerNames() {
+            arguments += ["--disable-mcp-server", name]
+        }
+        arguments.append("--disable-builtin-mcps")
+        return arguments
+    }
+
     /// A per-process copy of the resolved Copilot config. Stale session files belong to
     /// dead launches — each edition has a single writer for this directory — and are dropped.
     private static func sessionConfigFile(json: String) -> URL? {

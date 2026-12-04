@@ -105,9 +105,27 @@ enum MCPBridge {
       return error instanceof Error ? error.message : String(error);
     }
 
+    // https://modelcontextprotocol.io/specification/2025-06-18/server/tools#tool-result
     function contentText(content) {
       const items = Array.isArray(content) ? content : [];
-      return items.map((item) => (item && item.type === "text" && typeof item.text === "string" ? item.text : "[image]")).join("\n");
+      return items.map((item) => {
+        const type = object(item) ? item.type : undefined;
+        switch (type) {
+          case "text": return typeof item.text === "string" ? item.text : "";
+          case "image": return "[image]";
+          case "audio": return "[audio]";
+          case "resource": {
+            const resource = object(item.resource) ? item.resource : {};
+            return typeof resource.text === "string" ? resource.text : "[resource: " + resource.uri + "]";
+          }
+          case "resource_link": {
+            // MCP's display label is `title`; `name` stands in when it is absent.
+            const label = [item.title, item.name].find((value) => typeof value === "string" && value);
+            return "[resource link: " + (label ? label + " " : "") + item.uri + "]";
+          }
+          default: return "[" + type + "]";
+        }
+      }).join("\n");
     }
 
     function describe(entry, fallback) {
@@ -154,7 +172,12 @@ enum MCPBridge {
               throw new BridgeError("invalid MCP tool result");
             }
             const isError = !!result.isError;
-            return { text: contentText(result.content) || (isError ? "tool failed" : ""), isError };
+            const rendered = contentText(result.content);
+            // Items that render to nothing (none, or only empty text) leave the structured output to answer.
+            const text = !rendered.trim() && own(result, "structuredContent")
+              ? JSON.stringify(result.structuredContent)
+              : rendered;
+            return { text: text || (isError ? "tool failed" : ""), isError };
           } catch (error) {
             return { text: errorText(error), isError: true };
           }

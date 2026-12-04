@@ -122,10 +122,53 @@ struct AvailableUpdate: Codable, Equatable, Sendable {
     var releasedAt: Date?
     /// The release page, for reading the notes in the browser.
     var pageURL: URL
+    /// True for GitHub prereleases; static feeds and old cached values default to Stable.
+    var isPrerelease: Bool = false
 
-    /// Only exact, checksummed assets can move between the two trusted origins.
+    private enum CodingKeys: String, CodingKey {
+        case version, tag, downloadURL, size, sha256, notes, releasedAt, pageURL, isPrerelease
+    }
+
+    init(
+        version: String,
+        tag: String,
+        downloadURL: URL,
+        size: Int64?,
+        sha256: String? = nil,
+        notes: String,
+        releasedAt: Date?,
+        pageURL: URL,
+        isPrerelease: Bool = false
+    ) {
+        self.version = version
+        self.tag = tag
+        self.downloadURL = downloadURL
+        self.size = size
+        self.sha256 = sha256
+        self.notes = notes
+        self.releasedAt = releasedAt
+        self.pageURL = pageURL
+        self.isPrerelease = isPrerelease
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(String.self, forKey: .version)
+        tag = try container.decode(String.self, forKey: .tag)
+        downloadURL = try container.decode(URL.self, forKey: .downloadURL)
+        size = try container.decodeIfPresent(Int64.self, forKey: .size)
+        sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)
+        notes = try container.decode(String.self, forKey: .notes)
+        releasedAt = try container.decodeIfPresent(Date.self, forKey: .releasedAt)
+        pageURL = try container.decode(URL.self, forKey: .pageURL)
+        isPrerelease = try container.decodeIfPresent(Bool.self, forKey: .isPrerelease) ?? false
+    }
+
+    /// Only exact, checksummed Stable assets can move between the two trusted origins.
     var fallbackDownloadURL: URL? {
-        guard let sha256, sha256.count == 64,
+        guard !isPrerelease,
+              let parsedVersion = AppVersion(version), !parsedVersion.isPrerelease,
+              let sha256, sha256.count == 64,
               sha256.allSatisfy({ "0123456789abcdef".contains($0) }) else { return nil }
         let mirror = "https://elijah.ac.cn/tivano/releases/\(tag)/Tivano-\(version).dmg"
         let canonical = "https://github.com/elijah7x/tivano/releases/download/\(tag)/Tivano-\(version).dmg"
@@ -500,7 +543,8 @@ final class UpdateChecker {
                 sha256: asset.sha256,
                 notes: release.body ?? "",
                 releasedAt: release.releasedAt,
-                pageURL: projectURL.appending(path: "releases/tag/\(release.tagName)")
+                pageURL: projectURL.appending(path: "releases/tag/\(release.tagName)"),
+                isPrerelease: release.isPrerelease
             )
             if let current = best, current.0 >= version { continue }
             best = (version, candidate)

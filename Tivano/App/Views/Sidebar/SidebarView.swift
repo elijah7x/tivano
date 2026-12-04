@@ -262,6 +262,29 @@ struct SidebarView: View {
                         proxy.scrollTo(SidebarItem.id(for: thread), anchor: .center)
                     }
                 }
+                // The shortcut's question lands on the thread's own row when one is in the list
+                // or the open shelf popover, and archives directly otherwise.
+                .onChange(of: inPopover ? nil : model.archiveRequest) { (_: AppModel.ArchiveRequest?, request: AppModel.ArchiveRequest?) in
+                    guard let request else { return }
+                    model.archiveRequest = nil
+                    guard let thread = model.thread(request.threadID) else { return }
+                    if isShelfPresented,
+                       let project = model.project(thread.projectID), project.isShelved,
+                       model.threads(in: project).contains(where: { $0.id == thread.id }) {
+                        if !project.isExpanded {
+                            model.updateProject(project.id) { $0.isExpanded = true }
+                        }
+                        shelfRevealThreadID = thread.id
+                        pendingArchiveID = thread.id
+                        return
+                    }
+                    if let rowID = archiveQuestionRowID(for: thread, placements: placements, helpers: helpers) {
+                        withAnimation(Chrome.panelSlide) { proxy.scrollTo(rowID, anchor: .center) }
+                        pendingArchiveID = thread.id
+                    } else {
+                        withAnimation(Chrome.panelSlide) { model.archive(thread.id) }
+                    }
+                }
                 .onChange(of: projectDrag.id) { (old: UUID?, new: UUID?) in
                     guard let old, new == nil else { return }
                     withAnimation(Chrome.panelSlide) {
@@ -312,12 +335,6 @@ struct SidebarView: View {
             } else {
                 model.delete(thread.id)
             }
-        }
-        // The shortcut's question lands on the thread's own row.
-        .onChange(of: model.archiveRequest) { (_: AppModel.ArchiveRequest?, request: AppModel.ArchiveRequest?) in
-            guard let request, model.thread(request.threadID) != nil else { return }
-            model.archiveRequest = nil
-            pendingArchiveID = request.threadID
         }
         .task(id: popoverSearchTaskKey) {
             let trimmed = popoverSearchTaskKey.query
@@ -433,6 +450,30 @@ struct SidebarView: View {
         pendingDeletionID = nil
         pendingArchiveID = nil
         if !isDeletePopoverShown { carryOutConfirmedDeletion() }
+    }
+
+    private func archiveQuestionRowID(
+        for thread: ChatThread,
+        placements: [ThreadPlacement],
+        helpers: [UUID: [ChatThread]]
+    ) -> AnyHashable? {
+        if query.isEmpty {
+            let itemID = SidebarItem.id(for: thread)
+            let hasRow = listItems(placements: placements, helpers: helpers).contains { item in
+                guard item.id == itemID else { return false }
+                switch item.kind {
+                case .thread, .helper: return true
+                default: return false
+                }
+            }
+            return hasRow ? AnyHashable(itemID) : nil
+        }
+        let hasRow = searchResults(helpers: helpers).contains { result in
+            guard result.threads.contains(where: { $0.id == thread.id }) else { return false }
+            return result.project != nil
+                || (!model.settings.sidebarTasksCollapsed && !thread.isHelper && !thread.isHydraHead)
+        }
+        return hasRow ? AnyHashable(thread.id) : nil
     }
 
     /// The shortcut's question on a row: archive, which Return answers, or delete. The
@@ -1445,20 +1486,17 @@ private struct ArchiveThreadPopover: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
-                    Button(action: onDelete) {
-                        Text("Delete").foregroundStyle(.red)
-                    }
-                    .chromeGlassButtonStyle()
-                    .help(Text(verbatim: Chrome.localized("Remove the thread and its history")))
+                    Button("Delete", role: .destructive, action: onDelete)
+                        .chromePillButton()
+                        .help(Text(verbatim: Chrome.localized("Remove the thread and its history")))
                     Button("Archive", action: onArchive)
-                        .chromeGlassButtonStyle(prominent: true)
+                        .chromePillButton(prominent: true)
                         .keyboardShortcut(.defaultAction)
                         .focusable()
                         .focused($isFocused)
                         .focusEffectDisabled()
                         .help(Text(verbatim: Chrome.localized("Move it to Archived (Return)")))
                 }
-                .controlSize(.small)
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
@@ -2442,7 +2480,6 @@ private struct HelperConnectorShape: Shape {
 /// switching layouts animates its height and contents rather than swapping one row for another.
 private struct SidebarThreadRow: View, Equatable {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var colorScheme
     /// The thread as the list last built it; `thread` below is the live record.
     let snapshot: ChatThread
     /// The row reads its own thread through the model's per-thread cell, so a change to it
@@ -2469,8 +2506,6 @@ private struct SidebarThreadRow: View, Equatable {
     let onRename: () -> Void
     let onDelete: () -> Void
 
-    @State private var windowFrame = FrameHolder()
-
     var body: some View {
         let thread = self.thread
         // Through the thread's own cell (see `AppModel.isSelected`): a selection change
@@ -2496,13 +2531,12 @@ private struct SidebarThreadRow: View, Equatable {
             isDragged: isDragged,
             foldsHelpers: thread.foldsHelpers,
             updatedAt: thread.updatedAt,
-            windowFrame: windowFrame,
             onSelect: {
                 SidebarCuePeekController.shared.interruptAndHide()
                 model.openThread(thread.id)
             },
             onWarm: { model.warmDocuments([thread.id], urgent: true) },
-            onArchive: archiveWithGenie,
+            onArchive: archive,
             onToggleFold: onToggleFold,
             actions: makeActions,
             label:
@@ -2571,19 +2605,8 @@ private struct SidebarThreadRow: View, Equatable {
 
     // MARK: Archiving
 
-    private func archiveWithGenie() {
+    private func archive() {
         SidebarCuePeekController.shared.interruptAndHide()
-        let isSelected = model.selectedThreadID == thread.id
-        // The ghost mirrors the row's label — same text, badge, padding and
-        // translucent fill — so the row hands over to it without a visible change.
-        let fill = Chrome.overlay(isSelected ? 0.12 : 0.06)
-        let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
-        let badge = ThreadGhostBadge(thread: thread, runtime: model.existingRuntime(for: thread.id))
-        let ghostClearance: CGFloat = 52 + (onToggleFold != nil ? 20 : 0)
-        GenieAnimator.shared.launch(frame: windowFrame.frame, colorScheme: colorScheme) {
-            ThreadRowFace(thread: thread, projectName: projectName, projectIcon: projectIcon, isSelected: isSelected, trailingClearance: ghostClearance) { badge }
-                .background { shape.fill(fill) }
-        }
         withAnimation(Chrome.panelSlide) { model.archive(thread.id) }
     }
 }
@@ -2601,7 +2624,6 @@ private struct SidebarThreadInteraction<Label: View>: View {
     let isDragged: Bool
     let foldsHelpers: Bool
     let updatedAt: Date
-    let windowFrame: FrameHolder
     let onSelect: () -> Void
     let onWarm: () -> Void
     let onArchive: () -> Void
@@ -2689,15 +2711,6 @@ private struct SidebarThreadInteraction<Label: View>: View {
             isDragged: isDragged,
             isMenuPresented: isMenuPresented
         )
-        .background {
-            if isDragged || isHovering {
-                Color.clear
-                    .allowsHitTesting(false)
-                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(GenieAnimator.coordinateSpace)) }) { frame in
-                        windowFrame.note(frame)
-                    }
-            }
-        }
     }
 
     private var fill: Double {
@@ -2811,22 +2824,6 @@ private struct ThreadRowFace<Badge: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-}
-
-/// The badge as a ghost carries it: the same marks as ThreadBadge, from a snapshot of the
-/// runtime, with the spinner held still because a ghost is an image and cannot animate.
-private struct ThreadGhostBadge: View {
-    let thread: ChatThread
-    let status: ThreadActivityStatus
-
-    init(thread: ChatThread, runtime: ThreadRuntime?) {
-        self.thread = thread
-        status = threadActivityStatus(thread, runtime: runtime)
-    }
-
-    var body: some View {
-        ThreadStatusMark(status: status, isStill: true)
-    }
 }
 
 private struct ThreadBadge: View {
@@ -3013,18 +3010,6 @@ func threadActivityStatus(_ thread: ChatThread, runtime: ThreadRuntime?) -> Thre
         needsAnswer: runtime?.needsUserAnswer == true,
         isWorking: runtime?.isRunning == true || runtime?.isHydraMerging == true || runtime?.hasWorkingHelpers == true || !(runtime?.backgroundTasks.isEmpty ?? true) || runtime?.isWaitingForLimit == true
     )
-}
-
-/// A row's latest frame, kept out of SwiftUI's observation: scrolling updates it on every frame,
-/// and only an archive tap ever reads it. Writes skip when unchanged, so a resize frame
-/// that moved nothing in the row costs nothing.
-private final class FrameHolder {
-    var frame: CGRect = .zero
-
-    func note(_ frame: CGRect) {
-        guard frame != self.frame else { return }
-        self.frame = frame
-    }
 }
 
 /// Every row's measured height, kept out of observation for the same reason: the list writes

@@ -15,22 +15,54 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Bug fixes
 
 - The Tivano Code card in Settings › Provider management now matches the icon size and alignment of the other provider cards.
+- Archive thread… now asks on the thread's row whenever the sidebar or the open Shelved projects list shows it, scrolling the row into view first, and archives right away when the sidebar is hidden, the window is minimized, or the thread isn't listed, instead of sometimes archiving without asking while Tivano was busy.
+- Archive thread… no longer deletes a new chat, and the message you just sent, while that first message is still waiting for its workspace to be ready.
+- Cursor's Fast toggle now reaches Cursor as an on/off value when Cursor declares it as a boolean option, and Tivano reads its current state whether Cursor reports it as a boolean or as text, so turning Fast on or off takes effect.
+- Checking models, sign-in status, and plan limits for GitHub Copilot, OpenCode, and ACP agents no longer starts your connected MCP servers.
+- Command Code's balance and usage now share one billing request when they refresh together, instead of fetching credits twice.
+- Preview and Beta updates no longer fall back to the Stable download mirror when their GitHub download fails.
+- Sign-in hints for ZCode and DeepSeek Harness, and the help on the providers' Add key button, now point to Settings › Provider management, where the Z.ai and DeepSeek keys live on their Tivano Code endpoints since 3.2.0.
+- Applying a Chimera role proposal now reads providers written with extra spaces or by a retired name such as `zai`, keeps a role's current model when the proposed model or provider isn't available, and still clears it when you choose Follow the lead.
+- Pi, omp, and Command Code now receive MCP tool results that aren't text by type (audio as "[audio]", resources with their text when available, and resource links by title) instead of "[image]", and a tool's structured result when it returns no text.
+- When the MCP proxy's saved port is taken, by another copy of Tivano for example, the MCP configs given to agents now follow the port the proxy actually moves to.
 
 ### Refinements
 
 - MiniMax Code is updated for newer CLI versions: supports image attachments, per-turn token counts, faster model discovery, and safer session permissions, with a cleaner Settings card showing your signed-in region, live update checks, and automatic refresh after Terminal sign-in.
 - The `@` button in the composer and Quick Chat is slightly larger and scales with your interface text size to sit evenly beside its neighbors.
+- Archiving a thread now slides it away like other sidebar changes instead of playing the Genie animation, and the archive question's Delete and Archive buttons use the standard capsule buttons.
+- Renamed Skip on agent questions to Don't Answer.
+- Removed Merge from merge and pull request links in chats, along with the helper thread it opened.
+- The prompt editor popover now follows the theme's surfaces like other popovers.
+- Chimera leads now get a one-line delegation reminder with each message instead of an extra copy of the full policy, saving context on every turn.
+- Hydra's background merge check, which runs every 5 minutes, no longer reloads recent chats from disk that it already found clean and that haven't changed since.
 
 ### 简体中文
 
 ### 问题修复
 
 - 「设置 › 服务商配置」中的 Tivano Code 卡片图标和标题现在与其他服务商卡片对齐一致。
+- 「归档对话…」现在只要侧边栏或已打开的「已搁置项目」列表中列出该对话，就会先滚动到对应行并在行上询问；侧边栏隐藏、窗口最小化或对话未列出时直接归档，不再在 Tivano 繁忙时偶尔不询问就归档。
+- 新对话的第一条消息仍在等待工作区准备时，「归档对话…」不再把该对话连同刚发出的消息一起删除。
+- Cursor 将「快速」声明为布尔选项时，Tivano 现在以开关值发送，并能识别 Cursor 以布尔或文本形式报告的当前状态，开关「快速」模式可如实生效。
+- 读取 GitHub Copilot、OpenCode 与 ACP 智能体的模型、登录状态和套餐额度时，不再启动你连接的 MCP 服务器。
+- Command Code 的余额与用量同时刷新时共用一次计费请求，不再重复拉取额度。
+- 预览版与测试版（Beta）更新在 GitHub 下载失败时，不再回退到只提供稳定版的下载镜像。
+- ZCode 与 DeepSeek Harness 的登录提示以及服务商「添加密钥」按钮的帮助文字现在指向「设置 › 服务商配置」；自 3.2.0 起，Z.ai 与 DeepSeek 的密钥保存在 Tivano Code 的对应端点中。
+- 应用 Chimera 角色方案时，服务商名带多余空格或使用旧名称（如 `zai`）也能正确识别；方案给出的模型或服务商不可用时保留该角色当前的模型，选择「跟随主代理」时仍会清除。
+- Pi、omp 与 Command Code 收到的非文本 MCP 工具结果现在按类型呈现（音频显示为「[audio]」、资源附带其文本、资源链接显示标题），不再一律显示为「[image]」；工具没有返回文本时改用其结构化结果。
+- MCP 代理保存的端口被占用时（例如另一份 Tivano 正在运行），交给智能体的 MCP 配置会跟随代理实际改用的端口。
 
 ### 优化改进
 
 - MiniMax Code 适配新版 CLI：支持发送图片、统计单轮 token 用量、更快探测模型且切换权限不改本机配置；设置卡片同步精简，清晰显示已登录区域与版本更新状态，终端登录切回后自动刷新。
 - 主输入框与快速对话里的 `@` 按钮略微放大并随界面字号缩放，和旁边的按钮看着更协调。
+- 归档对话时改用与侧边栏其他变化一致的滑出动画，不再播放神灯（Genie）动画；归档询问中的「删除」与「归档」按钮改用标准胶囊按钮。
+- 智能体提问中的「跳过」按钮更名为「不作答」。
+- 移除对话中合并请求与拉取请求链接上的「合并」操作，以及它打开的辅助对话。
+- 提示词编辑弹窗现在与其他弹窗一样跟随主题的界面表面。
+- Chimera 主代理每条消息只附带一行委派提醒，不再额外重复一份完整规则，节省每轮上下文。
+- Hydra 每 5 分钟一次的后台合并检查，不再从磁盘重新加载已确认无可合并内容且此后没有变化的近期对话。
 
 ## [3.2.0] - 2026-12-03
 

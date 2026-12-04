@@ -8,11 +8,6 @@ struct AppAlert: Identifiable {
     var message: String
 }
 
-enum AppSpace: Equatable {
-    case session
-    case tokens
-}
-
 /// The app's library of projects and threads, plus everything that spans threads.
 @MainActor
 @Observable
@@ -35,7 +30,6 @@ final class AppModel {
     let terminals: TerminalStore
     let sidebar: SidebarLayout
     let tokenUsage = TokenUsageModel()
-    var appSpace: AppSpace = .session
     /// Picks chats back up once a spent usage limit resets, with the setting on.
     @ObservationIgnored private(set) var autoContinue: AutoContinue!
     @ObservationIgnored private(set) var voice: VoiceController!
@@ -2149,36 +2143,33 @@ final class AppModel {
         updateDockBadge()
     }
 
-    /// Asks before archiving the selected thread: its row shows the question, with
-    /// Archive the answer Return gives and Delete beside it.
+    /// Asks before archiving the selected thread: the window's sidebar list claims the
+    /// request in the same update, and either asks on the row or archives.
     func askToArchiveSelectedThread() {
         guard let id = selectedThreadID, thread(id) != nil else { return }
         // Nothing in it, nothing typed for it: there is nothing to keep, so it goes the way
         // an empty tab does, with no question. A history still being read is not "nothing".
-        if let runtime = existingRuntime(for: id), !runtime.isLoadingHistory, runtime.turns.isEmpty,
+        if let runtime = existingRuntime(for: id), !runtime.isLoadingHistory, !runtime.isSubmitting, runtime.turns.isEmpty,
            runtime.continuation == nil, runtime.draft.isEmpty, runtime.followUps.isEmpty, !runtime.isRunning {
             withAnimation(Chrome.panelSlide) { delete(id) }
             return
         }
-        let request = ArchiveRequest(threadID: id)
-        archiveRequest = request
-        Task {
-            // No row to ask on (the sidebar is hidden, say): the thread is archived, which
-            // is what Return would have done.
-            try? await Task.sleep(for: .milliseconds(80))
-            guard archiveRequest == request else { return }
-            archiveRequest = nil
+        if !sidebar.isVisible || SettingsNavigation.shared.isPresented || !WindowManager.shared.isMainVisible {
             withAnimation(Chrome.panelSlide) { archive(id) }
+            return
         }
+        archiveRequest = ArchiveRequest(threadID: id)
     }
 
-    /// An archive asked for with the shortcut, which the thread's row takes up as a
-    /// question on itself.
+    /// An archive asked for with the shortcut: the window's sidebar list claims it in the
+    /// same update, and either asks on the row or archives.
     struct ArchiveRequest: Equatable {
         let id = UUID()
         let threadID: UUID
     }
 
+    /// Pending shortcut archive request, claimed in the same update by the window's sidebar
+    /// list, which either asks on the row or archives.
     var archiveRequest: ArchiveRequest?
 
     func delete(_ id: UUID, removeWorktree: Bool = false) {
@@ -2373,45 +2364,6 @@ final class AppModel {
     func insertThread(_ thread: ChatThread) {
         threads.append(thread)
         scheduleSave()
-    }
-
-    /// Spawns a helper thread beside `parentID` and sends it `prompt` at once. The helper
-    /// runs on its parent's provider, model, effort and permissions, so it works exactly as
-    /// the chat that spawned it would, in the project folder itself: a merge lands on the
-    /// main checkout, never in a thread's worktree. A parent already showing a helper hands
-    /// the prompt to that one instead: sent now when it is idle, queued behind its running
-    /// turn otherwise.
-    @discardableResult
-    func spawnSubagent(from parentID: UUID, title: String, prompt: String) -> ChatThread? {
-        guard let parent = thread(parentID) else { return nil }
-        if let existing = subagent(of: parentID) {
-            let runtime = runtime(for: existing.id)
-            if runtime.isRunning {
-                runtime.enqueueFollowUp(text: prompt, attachments: [])
-            } else {
-                runtime.draft = ComposerDraft(text: prompt)
-                runtime.send()
-            }
-            return existing
-        }
-        var thread = ChatThread(
-            projectID: parent.projectID,
-            provider: parent.provider,
-            model: parent.model,
-            effort: parent.effort,
-            runtimeMode: parent.runtimeMode,
-            fastMode: parent.fastMode
-        )
-        thread.parentThreadID = parentID
-        thread.isInPanel = settings.hydraAutoOpensPanels
-        thread.title = title
-        thread.hasCustomTitle = true
-        threads.append(thread)
-        scheduleSave()
-        let runtime = runtime(for: thread.id)
-        runtime.draft = ComposerDraft(text: prompt)
-        runtime.send()
-        return thread
     }
 
     /// Closes a helper's panel: its turn stops, and it moves to the sidebar under the thread

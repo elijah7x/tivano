@@ -111,6 +111,7 @@ final class ACPSession: ProviderSession {
     var effortConfigID: String?
     /// Cursor's Fast toggle (`model_config` / `fast`), when the parameterized picker is on.
     private var fastConfigID: String?
+    private var fastConfigIsBoolean = false
     var hasModeAPI = false
     var availableModeIDs: Set<String> = []
     private var planMode: String?
@@ -121,7 +122,7 @@ final class ACPSession: ProviderSession {
     private var dshReportGuardReady = false
     private var dshDegradationWarningSent = false
     var currentEffort: String?
-    private var currentFast: String?
+    private var currentFast: Bool?
     /// Cursor only exposes effort/fast selectors when the client opts into its parameterized picker.
     private var usesParameterizedModels: Bool { configuration.provider.acpCapabilities.usesParameterizedModels }
 
@@ -600,7 +601,7 @@ final class ACPSession: ProviderSession {
     }
 
     private static var dshAPIKeyRequired: ProviderError {
-        .failed(AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Provider management › DeepSeek."))
+        .failed(AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code."))
     }
 
     /// dsh's ACP bridge reports failures as -32603 "Internal error": a bridge-known
@@ -664,14 +665,16 @@ final class ACPSession: ProviderSession {
     static func probeModels(provider: ProviderKind, executable: URL, environment: [String: String]) async throws -> [ModelOption] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tivano-catalog", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let session = ACPSession(configuration: SessionConfiguration(
+        var configuration = SessionConfiguration(
             provider: provider,
             executable: executable,
             workingDirectory: directory,
             environment: environment,
             runtimeMode: .supervised,
             interactionMode: .build
-        ))
+        )
+        configuration.attachesMCPServers = false
+        let session = ACPSession(configuration: configuration)
         defer { session.stop() }
         return try await withDeadline(seconds: 180, provider: provider.displayName, operation: "probeModels") {
             _ = try await session.start(applyingSelection: false)
@@ -709,6 +712,9 @@ final class ACPSession: ProviderSession {
     }
 
     func openSession(_ connection: JSONRPCConnection) async throws -> JSONValue {
+        guard configuration.attachesMCPServers else {
+            return try await openSession(connection, servers: .array([]))
+        }
         // The connected servers ride into every new session through ACP's own field,
         // HTTP ones directly where the agent says it speaks HTTP MCP, else through `mcp-remote`.
         let (servers, skipped) = MCPProviderConfig.acpServers(allowsHTTP: supportsHTTPMCP)
@@ -849,6 +855,8 @@ final class ACPSession: ProviderSession {
         resetAntigravityConfigOptions()
         effortConfigID = nil
         fastConfigID = nil
+        fastConfigIsBoolean = false
+        currentFast = nil
         for option in options {
             guard let id = option["id"]?.string else { continue }
             if shouldSkipMiniMaxConfigOption(option) { continue }
@@ -908,7 +916,8 @@ final class ACPSession: ProviderSession {
             case "model_config":
                 if id == "fast" {
                     fastConfigID = id
-                    currentFast = current
+                    fastConfigIsBoolean = option["type"]?.string == "boolean"
+                    currentFast = Self.boolValue(of: option["currentValue"])
                     hasFast = true
                 }
             default:
@@ -1012,6 +1021,15 @@ final class ACPSession: ProviderSession {
         }
     }
 
+    private static func boolValue(of value: JSONValue?) -> Bool? {
+        if let bool = value?.bool { return bool }
+        switch value?.string?.lowercased() {
+        case "true": return true
+        case "false": return false
+        default: return nil
+        }
+    }
+
     /// Values that belong on the effort slider, as opposed to a boolean thinking toggle.
     private static func isEffortScale(_ values: [String]) -> Bool {
         let known: Set<String> = ["off", "none", "low", "medium", "high", "xhigh", "max", "extra-high"]
@@ -1095,13 +1113,14 @@ final class ACPSession: ProviderSession {
             try confirmMiniMaxEffortSelection(effort)
             currentEffort = effort
         }
-        if let fastConfigID {
-            let wanted = fastMode ? "true" : "false"
-            if wanted != currentFast {
-                try await setConfigOption(fastConfigID, value: wanted)
-                try checkSelectionActive(generation)
-                currentFast = wanted
+        if let fastConfigID, currentFast != fastMode {
+            if fastConfigIsBoolean {
+                try await setBooleanConfigOption(fastConfigID, value: fastMode)
+            } else {
+                try await setConfigOption(fastConfigID, value: fastMode ? "true" : "false")
             }
+            try checkSelectionActive(generation)
+            currentFast = fastMode
         }
         guard configuration.provider.acpCapabilities.usesSessionModes else { return }
         let wantedMode = try resolveKimiWantedMode(interaction: interaction, defaultMode: interaction == .plan ? planMode : buildMode)
@@ -1130,6 +1149,17 @@ final class ACPSession: ProviderSession {
             "value": .string(value),
         ])
         try validateMiniMaxConfigResult(result)
+        if let options = result["configOptions"]?.array { applyConfigOptions(options) }
+    }
+
+    private func setBooleanConfigOption(_ configID: String, value: Bool) async throws {
+        guard let connection, let sessionID else { throw ProviderError.notRunning }
+        let result = try await deadlineRequest(connection, "session/set_config_option", [
+            "sessionId": .string(sessionID),
+            "configId": .string(configID),
+            "type": .string("boolean"),
+            "value": .bool(value),
+        ])
         if let options = result["configOptions"]?.array { applyConfigOptions(options) }
     }
 

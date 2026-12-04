@@ -49,6 +49,10 @@ final class MCPStore {
     nonisolated private static let latestReadyTask = Mutex<Task<Void, Never>?>(nil)
 
     init() {
+        // A taken saved port moves the proxy after configs may already name the old one.
+        MCPProxy.shared.onPortChange = { [weak self] _ in
+            Task { @MainActor in await self?.proxyPortChanged() }
+        }
         startLoad()
     }
 
@@ -388,9 +392,6 @@ final class MCPStore {
                 self.drafts.removeAll()
                 self.configurationLoadError = nil
                 self.hasLoadedConfiguration = true
-                // Up before anything resolves a route to it: the probe, the hub and every launch
-                // reach signed-in servers through the proxy. `MCPProxy.port` was loaded off-main.
-                MCPProxy.shared.start()
                 self.exportAll(preResolved: resolvedServers, reloadHub: false)
                 await self.persistence.waitForIdle()
                 await MCPHub.shared.reload()
@@ -416,8 +417,11 @@ final class MCPStore {
                     nextStates[connection.catalogID] = .connected(toolCount: connection.tools.count)
                 }
             }
-            // Warm the proxy port (reads/writes `proxy-port`) off-main before resolving OAuth routes.
-            _ = MCPProxy.port
+            // Up before anything resolves a route to it: the probe, the hub and every launch
+            // reach signed-in servers through the proxy. Awaited off-main (it reads and writes
+            // `proxy-port`) so the OAuth routes below name the port it settles on: a saved port
+            // another copy of the app holds is re-picked first.
+            await MCPProxy.shared.startAndWait()
             let resolvedServers: [MCPResolvedServer] = nextConnections.values
                 .filter { $0.isEnabled && $0.connectedAt != nil }
                 .compactMap { connection in
@@ -501,6 +505,16 @@ final class MCPStore {
                 }
         }
         persistence.export(targets, preResolved: preResolved, reloadHub: reloadHub)
+    }
+
+    /// The proxy moved off a taken saved port: rewrites the provider configs against the new one
+    /// and reloads the hub, as a configuration load does. Waits for the initial load first, so
+    /// its export cannot land after this one with the old port.
+    private func proxyPortChanged() async {
+        await ensureReady()
+        exportAll(reloadHub: false)
+        await persistence.waitForIdle()
+        await MCPHub.shared.reload()
     }
 
     /// Non-secret values from the connection, overlaid with the Keychain's secrets.

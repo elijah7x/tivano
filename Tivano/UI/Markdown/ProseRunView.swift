@@ -325,7 +325,6 @@ struct ProseRunRepresentable: NSViewRepresentable {
         view.onInvalidateLayout = onInvalidateLayout
         onHost?(view)
         view.linkBase = base
-        view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
         syncContent(view, context: context)
         return view
@@ -342,7 +341,6 @@ struct ProseRunRepresentable: NSViewRepresentable {
         view.linkBase = base
         view.onOpenHead = onOpenHead
         view.onInvalidateLayout = onInvalidateLayout
-        view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
     }
 
@@ -377,7 +375,6 @@ struct ProseRunRepresentable: NSViewRepresentable {
         view.onOpenHead = nil
         view.onInvalidateLayout = nil
         view.linkBase = nil
-        view.mergeTarget = nil
         view.selectionOwner = nil
     }
 
@@ -830,7 +827,6 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         view.onInvalidateLayout = onInvalidateLayout
         onHost?(view)
         view.linkBase = base
-        view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
         syncContent(view, widthHint: view.bounds.width, context: context)
         return view
@@ -857,7 +853,6 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         view.linkBase = base
         view.onOpenHead = onOpenHead
         view.onInvalidateLayout = onInvalidateLayout
-        view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
     }
 
@@ -889,7 +884,6 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         view.onOpenHead = nil
         view.onInvalidateLayout = nil
         view.linkBase = nil
-        view.mergeTarget = nil
         view.selectionOwner = nil
         view.streamVeil.detach(view)
     }

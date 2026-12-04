@@ -50,20 +50,23 @@ extension HydraPrompts {
     /// In front of every user message of a v2 job, follow-ups included: the delegation
     /// decision, short enough to sit on every turn.
     static func v2DelegationRequest(_ launch: HydraLaunch) -> String {
-        if launch.isChimera { return ChimeraPrompts.policy(launch) + "\n\n---\n\n" }
         let (name, rule) = switch launch.tilt {
         case .restrained: ("restrained", "send heads only the parts that would crowd your context: audits, broad research, several parallel pieces")
         case .active: ("proactive", "send heads any part you can brief that would take more than a few tool calls; keep short work and work you must judge while reading")
         case .aggressive: ("aggressive", "send heads nearly everything you can brief; keep only quick answers, one-step edits and work you cannot brief")
         }
+        if launch.isChimera {
+            return "[Chimera, \(name)] Before you start, decide which parts go to heads: \(rule). Every new entry needs \"role\" and \"files\" ([] for read-only).\n\n---\n\n"
+        }
         return "[Hydra 2, \(name)] Before you start, decide which parts go to heads: \(rule). Every new-head entry needs \"files\" ([] for read-only).\n\n---\n\n"
     }
 
     /// In front of a report message: team state and whether another round is available.
-    static func v2ReportNote(team: String?, merge: String? = nil, canDelegate: Bool, remainingRounds: Int? = nil, stalledByIdleRounds: Bool = false, nearIdleStall: Bool = false) -> String {
+    static func v2ReportNote(team: String?, merge: String? = nil, canDelegate: Bool, remainingRounds: Int? = nil, stalledByIdleRounds: Bool = false, nearIdleStall: Bool = false, isChimera: Bool = false) -> String {
         var more: String
         if canDelegate {
-            more = "If the reports open up the next stage of the work, or a head failed, or a piece of the user's request is still undone, send heads out again for exactly that, with the same ```hydra block at the end of your reply; to rework the own part of a head of this request, prefer an entry with \"continue\": \"<head name>\" and the instruction in \"prompt\", which continues in its own session and copy."
+            let fence = isChimera ? "```chimera" : "```hydra"
+            more = "If the reports open up the next stage of the work, or a head failed, or a piece of the user's request is still undone, send heads out again for exactly that, with the same \(fence) block at the end of your reply; to rework the own part of a head of this request, prefer an entry with \"continue\": \"<head name>\" and the instruction in \"prompt\", which continues in its own session and copy."
             if let remaining = remainingRounds, remaining > 0, remaining <= HydraDelegationBudget.lowRemainingWarningThreshold {
                 more += " (\(remaining == 1 ? "1 round of heads remains" : "\(remaining) rounds of heads remain") for this request; plan to wrap up.)"
             }

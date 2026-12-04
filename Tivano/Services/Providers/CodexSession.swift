@@ -325,7 +325,7 @@ final class CodexSession: ProviderSession {
         return id
     }
 
-    private static let ordinaryThreadInstructions = "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra block; do the work and answer directly."
+    private static let ordinaryThreadInstructions = "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra or chimera block; do the work and answer directly."
     private static let shellDisabledInstructions = "Shell command execution is disabled in this session. Do not attempt to run shell commands; complete the task using the available file tools."
 
     private func mergedDeveloperInstructions(base: String) -> String {

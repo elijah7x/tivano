@@ -51,9 +51,8 @@ extension AppControlService {
         WindowManager.shared.hideSettings()
         WindowManager.shared.showMain()
         app.openThread(id)
-        // RootView leaves the tokens page and the voice stage only when the selection
+        // RootView leaves the voice stage only when the selection
         // changes; a chat that was already selected needs it done here.
-        if app.appSpace != .session { app.appSpace = .session }
         app.voice?.setStageOpen(false)
         // Switching chats mounts the target composer on the next UI update pass, so defer the focus request by one tick.
         DispatchQueue.main.async { NotificationCenter.default.post(name: .composerFocusRequest, object: id) }

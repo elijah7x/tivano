@@ -1528,7 +1528,7 @@ final class ThreadRuntime {
             app?.unshelveForWork(thread.projectID)
         }
         draft = ComposerDraft()
-        Task { await ensureLoaded(); await startTurn(text: outgoing, attachments: attachments, preservesHeadTiming: preservesHeadTiming, userInitiated: true) }
+        beginSubmission { await self.startTurn(text: outgoing, attachments: attachments, preservesHeadTiming: preservesHeadTiming, userInitiated: true) }
     }
 
     func sendHydraBrief(_ text: String, attachments: [Attachment]) {
@@ -2310,7 +2310,7 @@ final class ThreadRuntime {
                             addedContextOrPrefix = true
                         }
                     } else {
-                        let note = HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall)
+                        let note = HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall, isChimera: launch.isChimera)
                         if !note.isEmpty {
                             promptBody = note + promptBody
                             addedContextOrPrefix = true
@@ -2321,7 +2321,7 @@ final class ThreadRuntime {
                         let note = HydraPrompts.fallbackTurnNote(team: team, merge: merge)
                         promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + (note.isEmpty ? "---\n\n" : note) + promptBody
                     } else {
-                        promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall) + promptBody
+                        promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall, isChimera: launch.isChimera) + promptBody
                     }
                     addedContextOrPrefix = true
                 }

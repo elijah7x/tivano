@@ -63,7 +63,6 @@ struct LinkParagraphView: NSViewRepresentable {
         context.coordinator.linkBase = base
         view.delegate = context.coordinator
         view.linkBase = base
-        view.mergeTarget = context.environment.mergeRequestTarget
         view.selectionOwner = context.environment.markdownSelectionOwner
         view.passesProseThrough = !context.environment.markdownBlockSelection
         view.onOpenHead = onOpenHead
@@ -94,7 +93,6 @@ struct LinkParagraphView: NSViewRepresentable {
             coordinator.lastRenderScope = scope
             view.streamVeil.update(view, active: veiled, scope: scope)
         }
-        view.mergeTarget = context.environment.mergeRequestTarget
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: LinkTextView, context: Context) -> CGSize? {
@@ -127,7 +125,6 @@ struct LinkParagraphView: NSViewRepresentable {
         view.onOpenHead = nil
         view.onInvalidateLayout = nil
         view.linkBase = nil
-        view.mergeTarget = nil
         view.selectionOwner = nil
         view.streamVeil.detach(view)
     }
@@ -397,21 +394,6 @@ extension NSAttributedString.Key {
     static let hydraHead = NSAttributedString.Key("tivano.hydraHead")
 }
 
-/// What a merge or pull request link in a chat hands its request to, set by a chat that can
-/// spawn a merge helper; a link then offers "Merge" at the top of its menu. Compared by the
-struct MergeRequestTarget: Equatable {
-    let chatID: UUID
-    let merge: @MainActor (MergeRequestLink) -> Void
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.chatID == rhs.chatID
-    }
-}
-
-private struct MergeRequestTargetKey: EnvironmentKey {
-    static let defaultValue: MergeRequestTarget? = nil
-}
-
 private struct MarkdownLinkBaseKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
@@ -419,11 +401,6 @@ private struct MarkdownLinkBaseKey: EnvironmentKey {
 extension EnvironmentValues {
     /// Identity of the enclosing message menu; unrelated to the rendered text or frame.
     @Entry var markdownSelectionOwner: UUID? = nil
-
-    var mergeRequestTarget: MergeRequestTarget? {
-        get { self[MergeRequestTargetKey.self] }
-        set { self[MergeRequestTargetKey.self] = newValue }
-    }
 
     var markdownLinkBase: String? {
         get { self[MarkdownLinkBaseKey.self] }
@@ -539,10 +516,6 @@ final class LinkTextView: NSTextView {
     /// loop (blank replies). With no context those writes sync nothing; the view never takes
     /// text input, so the context had nothing to do.
     override var inputContext: NSTextInputContext? { nil }
-
-    /// Receives a merge or pull request link when its popover's Merge row is chosen. Nil
-    /// leaves Merge off every link's popover.
-    var mergeTarget: MergeRequestTarget?
 
     var linkBase: String?
 
@@ -832,7 +805,7 @@ final class LinkTextView: NSTextView {
         let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
         if rect.isEmpty { rect = NSRect(x: point.x, y: point.y, width: 1, height: 1) }
-        LinkPopover.shared.show(url: url, linkBase: linkBase, mergeTarget: mergeTarget, relativeTo: rect, of: self)
+        LinkPopover.shared.show(url: url, linkBase: linkBase, relativeTo: rect, of: self)
         return true
     }
 

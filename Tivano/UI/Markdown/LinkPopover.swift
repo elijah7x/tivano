@@ -24,14 +24,10 @@ final class LinkPopover: NSObject, NSPopoverDelegate {
 
     /// Opens under `rect` (in `view`'s coordinates), the link's own bounds, so the arrow
     /// points at the words that were clicked.
-    func show(url: URL, linkBase: String? = nil, mergeTarget: MergeRequestTarget?, relativeTo rect: NSRect, of view: NSView) {
+    func show(url: URL, linkBase: String? = nil, relativeTo rect: NSRect, of view: NSView) {
         if popover.isShown { popover.close() }
-        let request = mergeTarget == nil ? nil : MergeRequestLink(url: url)
-        let content = LinkPopoverContent(url: url, linkBase: linkBase, request: request) { [weak self] request in
-            self?.close()
-            mergeTarget?.merge(request)
-        }
-        .environment(\.closePopoverBox, closeBox)
+        let content = LinkPopoverContent(url: url, linkBase: linkBase)
+            .environment(\.closePopoverBox, closeBox)
         var size = NSHostingView(rootView: content).intrinsicContentSize
         if size.width <= 0 || size.height <= 0 { size = NSSize(width: 220, height: 110) }
         popover.setFixedContent(content, size: size)
@@ -68,10 +64,6 @@ final class LinkPopover: NSObject, NSPopoverDelegate {
 private struct LinkPopoverContent: View {
     let url: URL
     let linkBase: String?
-    let request: MergeRequestLink?
-    let merge: @MainActor (MergeRequestLink) -> Void
-
-    @State private var favicon: NSImage?
 
     var body: some View {
         let target = MarkdownLinkTarget.resolve(url, base: linkBase)
@@ -88,17 +80,6 @@ private struct LinkPopoverContent: View {
                     NSPasteboard.general.setString(fileURL.path, forType: .string)
                 }
             } else {
-                if let request {
-                    PopoverItem(
-                        request.title,
-                        text: Text("\(Text("Merge").fontWeight(.semibold)) \(Text(verbatim: request.label))"),
-                        symbol: favicon == nil ? "arrow.triangle.merge" : nil,
-                        image: favicon
-                    ) {
-                        merge(request)
-                    }
-                    PopoverDivider()
-                }
                 PopoverItem("Open Link", symbol: "safari") {
                     MarkdownLinkOpener.open(url, base: linkBase)
                 }
@@ -110,14 +91,5 @@ private struct LinkPopoverContent: View {
         }
         .padding(6)
         .frame(width: 220, alignment: .leading)
-        .task {
-            // The paragraph usually has the icon already; a link whose host has none yet gets it here.
-            guard case .web = target, request != nil, let host = url.host?.lowercased() else { return }
-            if let cached = FaviconCache.cached(host: host) {
-                favicon = cached
-            } else {
-                favicon = await FaviconCache.image(for: host)
-            }
-        }
     }
 }

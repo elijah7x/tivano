@@ -256,6 +256,15 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
         return builtins + customs
     }
 
+    static func mergedPick(existing: ChimeraPick?, proposed: ChimeraPick?, validated: ChimeraPick?) -> ChimeraPick? {
+        guard let proposed else { return nil }
+        guard let validated else { return existing }
+        if proposed.model?.trimmed.nilIfEmpty != nil, validated.model == nil {
+            return existing
+        }
+        return validated
+    }
+
     private enum CodingKeys: String, CodingKey { case id, name, specialty, role, pick, builtin, enabled }
 
     init(from decoder: Decoder) throws {
@@ -366,7 +375,7 @@ struct ChimeraRoleProposalItem: Codable, Hashable, Identifiable, Sendable {
             )
         }
         let rawProvider = (try? container.decodeIfPresent(String.self, forKey: .provider))?.trimmed.nilIfEmpty
-        provider = try? container.decodeIfPresent(ProviderKind.self, forKey: .provider)
+        provider = rawProvider.flatMap { ProviderKind(storedValue: $0) }
         let decodedModel = (try? container.decodeIfPresent(String.self, forKey: .model))?.trimmed.nilIfEmpty
         model = migratedChimeraTivanoCodeModel(decodedModel, rawProvider: rawProvider)
         effort = (try? container.decodeIfPresent(String.self, forKey: .effort))?.trimmed.nilIfEmpty
