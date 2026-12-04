@@ -83,10 +83,18 @@ struct PlanLimitsView: View {
                                 .foregroundStyle(Chrome.secondaryText)
                         }
                         HStack(spacing: 8) {
-                            if limits.problemKind == .authentication, !provider.isAPIKeyBased, !scoped {
+                            if limits.problemKind == .authentication,
+                               !provider.isAPIKeyBased,
+                               !scoped,
+                               registry.status(provider).isInstalled,
+                               provider.supportsSignIn {
                                 Button("Login") {
                                     loginError = nil
-                                    Task { loginError = await registry.signIn(provider) }
+                                    if provider == .claude || provider == .dsh {
+                                        Task { loginError = await registry.signIn(provider) }
+                                    } else {
+                                        ProviderTerminalActions.shared.launchSignIn(for: provider, registry: registry)
+                                    }
                                 }
                                 .chromePillButton(.compact)
                                 .disabled(registry.signingIn != nil || isLoading)

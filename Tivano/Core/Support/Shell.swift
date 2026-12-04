@@ -495,7 +495,14 @@ enum LoginEnvironment {
         let path = (environment ?? current)["PATH"] ?? augmentedPath(nil)
         let key = WhichKey(name: name, path: path)
         if let cached = whichCache.withLock({ $0[key] }) {
-            return cached
+            if fileManager.isExecutableFile(atPath: cached.path) {
+                return cached
+            }
+            whichCache.withLock { cache in
+                if cache[key] == cached {
+                    cache.removeValue(forKey: key)
+                }
+            }
         }
         for directory in path.split(separator: ":") {
             let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent(name)
@@ -528,6 +535,7 @@ enum LoginEnvironment {
         let common = [
             "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "\(home)/.local/bin",
             "\(home)/.bun/bin", "\(home)/.cargo/bin", "\(home)/.npm-global/bin", "\(home)/.volta/bin",
+            "\(home)/.opencode/bin", "\(home)/Library/pnpm",
             "/usr/bin", "/bin", "/usr/sbin", "/sbin",
         ]
         for directory in common where !entries.contains(directory) {

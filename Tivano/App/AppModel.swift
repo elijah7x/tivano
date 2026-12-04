@@ -1684,6 +1684,10 @@ final class AppModel {
     /// An explicit choice (quick chat's picker) wins over the project's pair; the passive default does not.
     private func makeThread(in project: Project?, carrying current: ChatThread?, modelSelection: NewThreadDefault? = nil, explicitSelection: Bool = false) -> ChatThread {
         let installed = ProviderKind.allCases.filter { providers.status($0).isInstalled && settings.isEnabled($0) }
+        let ready = ProviderKind.allCases.filter {
+            let status = providers.status($0)
+            return status.isInstalled && status.isSignedIn && settings.isEnabled($0)
+        }
         // The project's own pair, when it has one, sets the provider before anything else.
         var projectPair = HydraPair.projectPair(project?.hydraPairID, hydraOn: settings.hydraEnabled, in: hydraPickerPairs)
         if projectPair == nil || explicitSelection, let defaultChoice = modelSelection {
@@ -1704,7 +1708,9 @@ final class AppModel {
                     )
                 }
             case .pair(let id):
-                if settings.hydraEnabled, let pair = hydraPickerPairs.first(where: { $0.id == id }) {
+                if settings.hydraEnabled,
+                   let pair = hydraPickerPairs.first(where: { $0.id == id }),
+                   providers.availableProviders.contains(pair.provider) {
                     // A pair with no lead model runs on any model, so the chat keeps the
                     // current chat's model when it is on the pair's provider, as the picker does.
                     let keepsCurrent = pair.orchestratorModel == nil && current?.provider == pair.provider
@@ -1733,7 +1739,11 @@ final class AppModel {
             ? lastPairID.flatMap { id in hydraPickerPairs.first { $0.id == id } }
             : nil
         var provider = projectPair?.provider ?? current?.provider ?? lastPair?.provider ?? settings.defaultProvider
-        if !installed.isEmpty, !installed.contains(provider) { provider = installed[0] }
+        if !ready.isEmpty {
+            if !ready.contains(provider) { provider = ready[0] }
+        } else if !installed.isEmpty, !installed.contains(provider) {
+            provider = installed[0]
+        }
         if projectPair?.provider != provider { projectPair = nil }
         // A chat that starts on the project's pair takes that pair's lead model. A pair with
         // no lead model keeps the current chat's model, as the picker does.

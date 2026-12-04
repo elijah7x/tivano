@@ -201,6 +201,36 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Whether the provider offers an interactive sign-in flow from the app.
+    var supportsSignIn: Bool { !isAPIKeyBased && (self == .dsh || !loginCommand.isEmpty) }
+
+    /// Whether macOS Codex desktop app or shared `.codex` credentials exist on disk.
+    nonisolated static func hasCodexDesktopArtifacts(home: String? = nil) -> Bool {
+        let resolvedHome = home ?? NSHomeDirectory()
+        return [
+            "/Applications/Codex.app",
+            "\(resolvedHome)/Applications/Codex.app",
+            "\(resolvedHome)/.codex/auth.json",
+        ].contains { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Verified official CLI install command, when one exists for opening in Terminal.
+    var installCommand: String? {
+        switch self {
+        case .codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+        case .claude: "curl -fsSL https://claude.ai/install.sh | bash"
+        case .opencode: "curl -fsSL https://opencode.ai/install | bash"
+        case .grok: "curl -fsSL https://x.ai/cli/unified/install.sh | bash"
+        case .devin: "curl -fsSL https://cli.devin.ai/install.sh | sh"
+        case .antigravity: "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        case .copilot: "npm install -g @github/copilot"
+        case .commandcode: "npm install -g command-code"
+        case .pi: "curl -fsSL https://pi.dev/install.sh | sh"
+        case .kimi: "npm install -g @moonshot-ai/kimi-code"
+        case .tivanoCode, .omp, .dsh, .minimaxCode, .zcode: nil
+        }
+    }
+
     var installURL: URL {
         switch self {
         case .codex: URL(string: "https://developers.openai.com/codex/cli")!

@@ -27,6 +27,15 @@ final class ProviderTerminalActions {
 
     private init() {}
 
+    func launchSignIn(for provider: ProviderKind, registry: ProviderRegistry) {
+        let command = provider == .minimaxCode
+            ? ACPSession.miniMaxLoginCommand(environment: registry.environment(for: .minimaxCode, includesMCP: false))
+            : provider.loginCommand
+        guard !command.isEmpty else { return }
+        let arguments = Array(command.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init))
+        launch(provider: provider, arguments: arguments, fallbackCommand: command, registry: registry)
+    }
+
     func launch(
         provider: ProviderKind,
         arguments: [String],
@@ -153,8 +162,13 @@ final class ProviderTerminalActions {
     }
 
     private static func refreshProvider(_ provider: ProviderKind, registry: ProviderRegistry) async {
+        await LoginEnvironment.load(force: true)
         await registry.refresh(provider)
         await registry.checkCLIUpdate(provider, force: true)
         await registry.loadCatalog(provider, force: true)
+        if registry.settings.showsProviderUsage && registry.status(provider).isSignedIn {
+            registry.refreshPlanLimits(provider, force: true)
+            registry.refreshCredits(provider, force: true)
+        }
     }
 }

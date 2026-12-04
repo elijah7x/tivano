@@ -20,6 +20,7 @@ struct ProviderStatus: Equatable, Sendable {
     var keyRejected = false
 
     var isInstalled: Bool { executable != nil || apiKeyConfigured }
+    var isSignedIn: Bool { if case .signedIn = auth { return true }; return false }
 
     var summary: String {
         guard isInstalled else { return AppText.localized("Not installed") }
@@ -36,8 +37,15 @@ struct ProviderStatus: Equatable, Sendable {
 @MainActor
 @Observable
 final class ProviderRegistry {
-    @ObservationIgnored lazy var accounts = ProviderAccounts(registry: self)
+    @ObservationIgnored lazy var accounts: ProviderAccounts = {
+        let manager = ProviderAccounts(registry: self)
+        manager.onAuthenticationExpired = { [weak self] provider, message in
+            self?.markAuthenticationExpired(for: provider, message: message)
+        }
+        return manager
+    }()
     private(set) var statuses: [ProviderKind: ProviderStatus] = [:]
+    private var checkedProviders: Set<ProviderKind> = []
     private(set) var catalogs: [ProviderKind: [ModelOption]] = [:] {
         didSet {
             for provider in sortedModelCache.keys where oldValue[provider] != catalogs[provider] {
@@ -430,7 +438,13 @@ final class ProviderRegistry {
     }
 
     var availableProviders: [ProviderKind] {
-        ProviderKind.allCases.filter { settings.isEnabled($0) && countsAsInstalled($0) }
+        ProviderKind.allCases.filter { provider in
+            guard settings.isEnabled(provider), countsAsInstalled(provider) else { return false }
+            if !CaptureRun.isEnabled, checkedProviders.contains(provider), statuses[provider]?.isSignedIn != true {
+                return false
+            }
+            return true
+        }
     }
 
     /// Whether a provider counts as installed with its first check still out: a check that
@@ -439,7 +453,9 @@ final class ProviderRegistry {
     /// no pair and no provider: every one of them read as missing.
     func countsAsInstalled(_ provider: ProviderKind) -> Bool {
         if CaptureRun.simulatesNoProviders { return false }
-        return statuses[provider]?.isInstalled ?? true
+        if CaptureRun.isEnabled { return true }
+        if !checkedProviders.contains(provider) { return true }
+        return statuses[provider]?.isInstalled ?? false
     }
 
     func status(_ provider: ProviderKind) -> ProviderStatus {
@@ -465,7 +481,7 @@ final class ProviderRegistry {
         if provider == .zcode {
             if custom.isEmpty { return Self.fallbackExecutables(for: provider).first }
             let entry = URL(fileURLWithPath: custom)
-            return FileManager.default.fileExists(atPath: entry.path) ? entry : nil
+            return ZCodeCLI.isValidEntry(entry) ? entry : nil
         }
         guard !custom.isEmpty || !provider.executableName.isEmpty else { return nil }
         if provider == .dsh, custom.isEmpty {
@@ -473,6 +489,11 @@ final class ProviderRegistry {
             let bundled = ["/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh", "\(LoginEnvironment.homeDirectory)/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"]
             if let path = bundled.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
                 return URL(fileURLWithPath: path)
+            }
+        }
+        if provider == .commandcode, custom.isEmpty {
+            for name in ["command-code", "commandcode", "cmd"] {
+                if let found = LoginEnvironment.which(name) { return found }
             }
         }
         if let found = LoginEnvironment.which(custom.isEmpty ? provider.executableName : custom) { return found }
@@ -525,6 +546,32 @@ final class ProviderRegistry {
             if provider == .dsh {
                 candidates.append("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
                 candidates.append("\(home)/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
+            }
+            return candidates.map { URL(fileURLWithPath: $0) }
+        case .opencode:
+            let home = LoginEnvironment.homeDirectory
+            return [
+                "\(home)/.opencode/bin/opencode",
+                "/opt/homebrew/bin/opencode",
+                "/usr/local/bin/opencode",
+                "\(home)/.local/bin/opencode",
+                "\(home)/.npm-global/bin/opencode",
+                "\(home)/.volta/bin/opencode",
+                "\(home)/.bun/bin/opencode",
+            ].map { URL(fileURLWithPath: $0) }
+        case .codex, .claude, .devin, .antigravity:
+            let home = LoginEnvironment.homeDirectory
+            let name = provider.executableName
+            var candidates = [
+                "\(home)/.local/bin/\(name)",
+                "/opt/homebrew/bin/\(name)",
+                "/usr/local/bin/\(name)",
+                "\(home)/.npm-global/bin/\(name)",
+                "\(home)/.volta/bin/\(name)",
+                "\(home)/.bun/bin/\(name)",
+            ]
+            if provider == .claude {
+                candidates.insert("\(home)/.claude/local/claude", at: 0)
             }
             return candidates.map { URL(fileURLWithPath: $0) }
         default:
@@ -594,7 +641,11 @@ final class ProviderRegistry {
                   !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
                 return AppText.localized("The Claude account operation failed. Try again or sign in with Claude.")
             }
-            return await accounts.signIn(account)
+            let error = await accounts.signIn(account)
+            if error == nil {
+                await refresh(.claude)
+            }
+            return error
         }
         guard signingIn == nil else { return nil }
         guard !provider.isAPIKeyBased, provider == .dsh || !provider.loginCommand.isEmpty else { return nil }
@@ -611,7 +662,8 @@ final class ProviderRegistry {
                 try await DshLogin.signIn(executable: executable, environment: loginEnvironment)
             } else {
                 // The login command starts with the executable's own name; the rest are its arguments.
-                let arguments = provider.loginCommand.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init)
+                let command = provider == .minimaxCode ? ACPSession.miniMaxLoginCommand(environment: loginEnvironment) : provider.loginCommand
+                let arguments = command.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init)
                 let result = try await Shell.run(executable, arguments, environment: loginEnvironment, timeout: 300)
                 if !result.succeeded {
                     let output = TextCleanup.stripANSI(result.output + result.errorOutput)
@@ -688,8 +740,57 @@ final class ProviderRegistry {
     }
 
     private func setStatus(_ status: ProviderStatus, for provider: ProviderKind) {
+        if !status.isChecking, !checkedProviders.contains(provider) {
+            checkedProviders.insert(provider)
+        }
         guard statuses[provider] != status else { return }
         statuses[provider] = status
+    }
+
+    func markAuthenticationExpired(for provider: ProviderKind, message: String?) {
+        guard provider != .claude, !provider.isAPIKeyBased, provider != .zcode,
+              var current = statuses[provider], current.isSignedIn else { return }
+        current.auth = .signedOut
+        current.authMessage = message
+        setStatus(current, for: provider)
+    }
+
+    private func codexAuthentication(
+        executable: URL,
+        environment: [String: String],
+        observedAccount: UUID?
+    ) async -> (auth: ProviderStatus.Auth, message: String?) {
+        guard let result = try? await Shell.run(executable, ["login", "status"], environment: environment, timeout: 20) else {
+            return (.unknown, nil)
+        }
+        let text = result.output + result.errorOutput
+        let signedIn = text.localizedCaseInsensitiveContains("logged in") || text.localizedCaseInsensitiveContains("api key configured")
+        guard result.succeeded && signedIn else {
+            return (.signedOut, nil)
+        }
+        // API-key logins do not expose subscription rate-limit windows; OAuth logins validate against the app-server so stale tokens fail closed.
+        if text.localizedCaseInsensitiveContains("api key") {
+            return (.signedIn(nil), nil)
+        }
+        let startedAt = Date.now
+        do {
+            if let limits = try await CodexSession.readPlanLimits(executable: executable, environment: environment) {
+                if planLimits[.codex] != limits { planLimits[.codex] = limits }
+                limitsFetchedAt[.codex] = limits.problem == nil ? .now : nil
+                if let observedAccount {
+                    accounts.receiveLimits(limits, for: observedAccount, startedAt: startedAt)
+                }
+                if limits.problemKind == .authentication {
+                    return (.signedOut, limits.problem)
+                }
+            }
+            return (.signedIn(nil), nil)
+        } catch {
+            if CodexSession.isAuthenticationProblem(error) {
+                return (.signedOut, CodexSession.plainProblem(error))
+            }
+            return (.signedIn(nil), nil)
+        }
     }
 
     func refresh(_ provider: ProviderKind) async {
@@ -766,6 +867,18 @@ final class ProviderRegistry {
                                      authMessage: authentication.message, catalogError: statuses[provider]?.catalogError), for: provider)
             return
         }
+        if provider == .copilot {
+            let authentication = await CopilotSession.authentication(executable: executable, environment: environment)
+            setStatus(ProviderStatus(executable: executable, version: version, auth: authentication.auth,
+                                     authMessage: authentication.message, catalogError: statuses[provider]?.catalogError), for: provider)
+            return
+        }
+        if provider == .codex {
+            let authentication = await codexAuthentication(executable: executable, environment: environment, observedAccount: observedAccount)
+            setStatus(ProviderStatus(executable: executable, version: version, auth: authentication.auth,
+                                     authMessage: authentication.message, catalogError: statuses[provider]?.catalogError), for: provider)
+            return
+        }
         let auth = await Self.auth(provider, executable, environment, version: version)
         guard provider != .claude || accounts.selectionRevision == observedRevision else { return }
         guard provider != .dsh || (dshRevision == dshAuthenticationRevision && !Task.isCancelled) else { return }
@@ -803,48 +916,52 @@ final class ProviderRegistry {
             return
         }
 
-        let validationResults: [(endpoint: BYOKEndpoint, valid: Bool)] = await withTaskGroup(
-            of: (BYOKEndpoint, Bool).self
+        let validationResults: [(endpoint: BYOKEndpoint, outcome: BYOKCatalog.EndpointValidation)] = await withTaskGroup(
+            of: (BYOKEndpoint, BYOKCatalog.EndpointValidation).self
         ) { group in
             for endpoint in usable {
                 let key = endpoint.auth == .none ? "" : (resolvedKeys[endpoint.id] ?? "")
                 group.addTask {
-                    let valid = await BYOKCatalog.validateEndpoint(endpoint, apiKey: key)
-                    return (endpoint, valid)
+                    let outcome = await BYOKCatalog.checkEndpoint(endpoint, apiKey: key)
+                    return (endpoint, outcome)
                 }
             }
-            var results: [(BYOKEndpoint, Bool)] = []
+            var results: [(BYOKEndpoint, BYOKCatalog.EndpointValidation)] = []
             for await result in group {
                 results.append(result)
             }
             return results
         }
 
-        let anyValid = validationResults.contains(where: \.valid)
+        let anyValid = validationResults.contains { $0.outcome == .valid }
+        let allRejected = !validationResults.isEmpty && validationResults.allSatisfy { $0.outcome == .rejected }
         setStatus(ProviderStatus(
             version: "API",
-            auth: anyValid ? .signedIn(nil) : .signedOut,
-            apiKeyConfigured: anyValid,
-            keyRejected: !anyValid
+            auth: anyValid ? .signedIn(nil) : (allRejected ? .signedOut : .unknown),
+            authMessage: anyValid ? nil : AppText.localized("API key could not be verified"),
+            apiKeyConfigured: true,
+            keyRejected: allRejected
         ), for: .tivanoCode)
 
         if isTivanoCodePresetEnabled(.deepseek),
-           validationResults.contains(where: { $0.valid && ($0.endpoint.presetKind == .deepseek || ($0.endpoint.presetKind == nil && $0.endpoint.id == "deepseek")) }) {
+           validationResults.contains(where: { $0.outcome == .valid && ($0.endpoint.presetKind == .deepseek || ($0.endpoint.presetKind == nil && $0.endpoint.id == "deepseek")) }) {
             refreshCredits(.tivanoCode, force: true)
         } else {
             clearSingleCredits(.tivanoCode)
         }
 
         if isTivanoCodePresetEnabled(.zai),
-           validationResults.contains(where: { $0.valid && ($0.endpoint.presetKind == .zai || ($0.endpoint.presetKind == nil && $0.endpoint.id == "zai")) }) {
+           validationResults.contains(where: { $0.outcome == .valid && ($0.endpoint.presetKind == .zai || ($0.endpoint.presetKind == nil && $0.endpoint.id == "zai")) }) {
             refreshPlanLimits(.tivanoCode, force: true)
         } else {
             resetPlanLimits(.tivanoCode)
         }
 
-        let discovered = await BYOKCatalog.discoverAndBuildCatalog(endpoints: endpoints, keyResolver: keyResolver)
+        let rejectedIDs = Set(validationResults.filter { $0.outcome == .rejected }.map(\.endpoint.id))
+        let catalogEndpoints = endpoints.filter { !rejectedIDs.contains($0.id) }
+        let discovered = await BYOKCatalog.discoverAndBuildCatalog(endpoints: catalogEndpoints, keyResolver: keyResolver)
         let list = discovered.isEmpty
-            ? BYOKCatalog.buildCatalog(endpoints: endpoints, keyResolver: keyResolver)
+            ? BYOKCatalog.buildCatalog(endpoints: catalogEndpoints, keyResolver: keyResolver)
             : discovered
         let collapsed = ModelFamilies.collapsed(list)
         if !collapsed.isEmpty {
@@ -1453,6 +1570,11 @@ final class ProviderRegistry {
         }
         if planLimits[provider] != limits { planLimits[provider] = limits }
         limitsFetchedAt[provider] = limits.problem == nil ? .now : nil
+        if provider != .claude && !provider.isAPIKeyBased && provider != .zcode,
+           limits.problemKind == .authentication,
+           statuses[provider]?.isSignedIn == true {
+            markAuthenticationExpired(for: provider, message: limits.problem)
+        }
         if let account = accounts.activeAccount(for: provider) {
             accounts.receiveLimits(limits, for: account.id)
         }
@@ -1875,7 +1997,7 @@ final class ProviderRegistry {
         case .claude:
             guard await claudeAccountAllowsProbe(environment: environment) else { return .unknown }
             guard let result = try? await Shell.run(executable, ["auth", "status"], environment: environment, timeout: 20),
-                  let json = JSONValue.parse(result.stdout) else { return .unknown }
+                  let json = JSONValue.parse(TextCleanup.stripANSI(result.output)) else { return .unknown }
             if environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "1" {
                 guard json["authMethod"]?.string == "claude.ai",
                       json["configDirectory"]?.string == environment["CLAUDE_CONFIG_DIR"] else { return .signedOut }
@@ -1941,11 +2063,16 @@ final class ProviderRegistry {
             guard let result = try? await Shell.run(executable, ["whoami", "--format", "json"], environment: environment, timeout: 20),
                   let decided = grokWhoami(TextCleanup.stripANSI(result.output))
                       ?? grokWhoami(TextCleanup.stripANSI(result.output + result.errorOutput)) else { return .unknown }
-            return decided.signedIn ? .signedIn(decided.account) : (hasAPIKey ? .unknown : .signedOut)
+            return decided.signedIn ? .signedIn(decided.account) : (hasAPIKey ? .signedIn(AppText.localized("API key")) : .signedOut)
         }
-        let url = URL(fileURLWithPath: (LoginEnvironment.homeDirectory as NSString).appendingPathComponent(".grok/auth.json"))
+        let url: URL
+        if let customHome = environment["GROK_HOME"]?.trimmed, !customHome.isEmpty {
+            url = URL(fileURLWithPath: (customHome as NSString).expandingTildeInPath).appendingPathComponent("auth.json")
+        } else {
+            url = URL(fileURLWithPath: (LoginEnvironment.homeDirectory as NSString).appendingPathComponent(".grok/auth.json"))
+        }
         if !FileManager.default.fileExists(atPath: url.path) {
-            return hasAPIKey ? .unknown : .signedOut
+            return hasAPIKey ? .signedIn(AppText.localized("API key")) : .signedOut
         }
         guard let data = try? Data(contentsOf: url), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .unknown
@@ -1959,7 +2086,7 @@ final class ProviderRegistry {
         }
         if !entries.isEmpty { return .signedIn(nil) }
         // A file without account entries (such as `{}`) still allows an API key.
-        return hasAPIKey ? .unknown : .signedOut
+        return hasAPIKey ? .signedIn(AppText.localized("API key")) : .signedOut
     }
 
     /// `grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]`: the unified CLI. "If the version
@@ -2011,9 +2138,10 @@ final class ProviderRegistry {
     // Accept legacy ● credential lines and V2 provider / credential / source table rows.
     static func opencodeCredentialNames(from output: String) -> [String] {
         let text = TextCleanup.stripANSI(output)
+        let border = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "│┃"))
         var inLegacyEnvironment = false
         return text.components(separatedBy: "\n").compactMap { line -> String? in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let trimmed = line.trimmingCharacters(in: border)
             if !trimmed.hasPrefix("\u{25CF}") {
                 let columns = trimmed.replacingOccurrences(of: #"\s{2,}|\t+"#, with: "\t", options: .regularExpression)
                     .components(separatedBy: "\t")
