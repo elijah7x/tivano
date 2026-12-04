@@ -1221,7 +1221,6 @@ private struct ProvidersSettingsPage: View {
     @Environment(AppModel.self) private var model
     let query: String
     @State private var selection: ProviderKind?
-    @State private var pendingTerminalRefresh: ProviderKind?
 
     var body: some View {
         let settings = model.settings
@@ -1274,15 +1273,6 @@ private struct ProvidersSettingsPage: View {
                 model.providers.cliMonitoringChanged(provider)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard let target = pendingTerminalRefresh else { return }
-            pendingTerminalRefresh = nil
-            Task {
-                await model.providers.refresh(target)
-                await model.providers.checkCLIUpdate(target, force: true)
-                await model.providers.loadCatalog(target, force: true)
-            }
-        }
     }
 
     @ViewBuilder
@@ -1293,8 +1283,7 @@ private struct ProvidersSettingsPage: View {
         } else {
             ProviderSettingsSection(
                 provider: provider,
-                alignsCardTop: alignsCardTop,
-                onTerminalAction: { pendingTerminalRefresh = $0 }
+                alignsCardTop: alignsCardTop
             )
         }
     }
@@ -1428,7 +1417,6 @@ private struct ProviderSettingsSection: View {
     @Environment(AppModel.self) private var model
     let provider: ProviderKind
     var alignsCardTop = false
-    var onTerminalAction: ((ProviderKind) -> Void)? = nil
 
     @State private var binaryPath = ""
     @State private var apiKey = ""
@@ -1588,8 +1576,13 @@ private struct ProviderSettingsSection: View {
                     onCheck: { Task { await registry.checkCLIUpdate(provider, force: true) } },
                     onUpdate: {
                         if let terminalCommand = updateState.terminalUpdateCommand {
-                            onTerminalAction?(provider)
-                            Workspace.openTerminal(running: terminalCommand)
+                            let arguments = Array(terminalCommand.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init))
+                            ProviderTerminalActions.shared.launch(
+                                provider: provider,
+                                arguments: arguments,
+                                fallbackCommand: terminalCommand,
+                                registry: registry
+                            )
                         } else {
                             Task { await registry.updateCLI(provider) }
                         }
@@ -1714,8 +1707,13 @@ private struct ProviderSettingsSection: View {
                         let command = provider == .minimaxCode
                             ? ACPSession.miniMaxLoginCommand(environment: registry.environment(for: .minimaxCode))
                             : provider.loginCommand
-                        onTerminalAction?(provider)
-                        Workspace.openTerminal(running: command)
+                        let arguments = Array(command.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init))
+                        ProviderTerminalActions.shared.launch(
+                            provider: provider,
+                            arguments: arguments,
+                            fallbackCommand: command,
+                            registry: registry
+                        )
                     } label: {
                         Text(verbatim: Chrome.localized("Sign in"))
                     }
