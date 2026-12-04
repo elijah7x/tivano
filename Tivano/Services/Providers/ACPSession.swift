@@ -544,19 +544,23 @@ final class ACPSession: ProviderSession {
     }
 
     func answerQuestion(_ requestID: String, answers: [String: [String]]) {
-        answerQuestion(requestID, answers: answers, delivered: { _ in })
+        answerQuestion(requestID, answers: answers, written: [:], delivered: { _ in })
     }
 
     func answerQuestion(_ requestID: String, answers: [String: [String]], delivered: @escaping @MainActor (Bool) -> Void) {
+        answerQuestion(requestID, answers: answers, written: [:], delivered: delivered)
+    }
+
+    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String], delivered: @escaping @MainActor (Bool) -> Void) {
         guard !isStopping, let connection, !connection.isClosed, let pending = pendingQuestions[requestID] else {
             delivered(false)
             return
         }
         let response: JSONValue
-        if answers.values.allSatisfy({ $0.isEmpty }) {
+        if answers.values.allSatisfy({ $0.isEmpty }), written.values.allSatisfy({ $0.trimmed.isEmpty }) {
             response = pending.form == nil ? ["outcome": ["outcome": "cancelled"]] : ["action": "cancel"]
         } else if let form = pending.form {
-            guard let accepted = form.response(answers: answers) else { delivered(false); return }
+            guard let accepted = form.response(answers: answers, written: written) else { delivered(false); return }
             response = accepted
         } else {
             guard let selected = answers["q0"]?.first, let optionID = pending.permissionOptions[selected] else {
@@ -1321,7 +1325,7 @@ final class ACPSession: ProviderSession {
                 connection?.respond(to: id, result: ["action": "cancel"])
                 return
             }
-            guard let form = ACPQuestionForm(params, usesOptionTitles: configuration.provider.acpCapabilities.elicitationUsesOptionTitles) else {
+            guard let form = ACPQuestionForm(params) else {
                 onEvent?(.notice(Notice(level: .warning, message: AppText.localized(configuration.provider.acpCapabilities.declinedFormElicitationMessage))))
                 connection?.respond(to: id, errorCode: -32602, message: "Unsupported question form")
                 return

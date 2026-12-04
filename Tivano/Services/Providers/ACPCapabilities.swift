@@ -50,8 +50,6 @@ struct ACPCapabilities: Sendable {
     var usesSessionModes = true
     /// Supports ACP `elicitation/create` form prompts.
     var supportsFormElicitation = false
-    /// Maps form elicitation option values using human-readable titles.
-    var elicitationUsesOptionTitles = false
     /// Image prompts go only to an agent whose `initialize` advertises `promptCapabilities.image`
     /// (Grok Build 1.0.92 and 2.x, MiniMax Code 0.8.2+, Command Code 1.74.0+); a build that does not fails the turn before it starts.
     var requiresAdvertisedImages = false
@@ -109,7 +107,6 @@ extension ProviderKind {
                 prefersSessionResume: true,
                 usesExactModelIDs: true,
                 supportsFormElicitation: true,
-                elicitationUsesOptionTitles: true,
                 requiresAdvertisedImages: true,
                 rejectsFinalReport: true,
                 declinedFormElicitationMessage: "MiniMax Code asked a question in a form Tivano cannot display. The request was declined."

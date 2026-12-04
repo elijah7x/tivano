@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline guard: ACP probe MCP suppression, boolean fast config option, and DSH settings copy.
+"""Offline guard: ACP probe MCP suppression, boolean fast config option, form elicitation, and DSH settings copy.
 
 Compiles production `ACPSession.swift` and `ProviderSession.swift` with fail-closed in-memory
 shims (injecting an MCP server and a skipped MCP server without ever reading user MCP files)
@@ -14,6 +14,10 @@ and drives a scripted fake ACP peer (`scripts/fixtures/acp_config_peer.py`) over
   both JSON booleans and `"true"`/`"false"` strings.
 - A peer advertising `fast` with `type: "select"` receives the string value id `"true"`/`"false"`
   without `"type": "boolean"` and parses `currentValue` from both strings and JSON booleans.
+- `ACPQuestionForm` parses Antigravity multi/single `qN`+`qN_other` forms, standalone `q1_other`,
+  Kimi multi-question forms, and `enum`+`enumNames`, and maps choice/free-form answers back to wire values.
+- `.antigravity` sessions advertise `clientCapabilities.elicitation.form`, present human-readable
+  elicitation questions, and reply with `accept` wire content or `cancel` on skip.
 - `ACPSession.dshAPIKeyRequired` points to `Settings › Provider management › Tivano Code`.
 """
 from __future__ import annotations
@@ -167,11 +171,14 @@ struct Failure: Error, CustomStringConvertible {
     var notices: [String] = []
     var turns: [TurnStatus] = []
     var errors: [String] = []
+    var questions: [QuestionRequest] = []
 
     func receive(_ event: ProviderEvent) {
         switch event {
         case .notice(let notice):
             notices.append(notice.message)
+        case .question(let request):
+            questions.append(request)
         case .turnCompleted(let status, let error):
             turns.append(status)
             if let error { errors.append(error) }
@@ -218,6 +225,73 @@ struct Failure: Error, CustomStringConvertible {
             return (session, recorder)
         }
 
+        func parseJSON(_ raw: String) throws -> JSONValue {
+            guard let value = JSONValue.parse(raw) else {
+                throw Failure(message: "Invalid fixture JSON")
+            }
+            return value
+        }
+
+        func expectResponse(
+            _ form: ACPQuestionForm,
+            answers: [String: [String]],
+            written: [String: String] = [:],
+            equals expected: JSONValue,
+            _ label: String
+        ) throws {
+            let actual = form.response(answers: answers, written: written)
+            try require(
+                actual == expected,
+                "\(label): expected \(expected.compactString), got \(actual?.compactString ?? "nil")"
+            )
+        }
+
+        func waitForQuestion(
+            _ recorder: Recorder,
+            expectedCount: Int = 1
+        ) async throws -> QuestionRequest {
+            let deadline = Date.now.addingTimeInterval(8)
+            while recorder.questions.count < expectedCount, recorder.turns.isEmpty, Date.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try require(
+                recorder.questions.count >= expectedCount,
+                "Expected \(expectedCount) question request(s), got \(recorder.questions.count) (turns=\(recorder.turns), notices=\(recorder.notices), errors=\(recorder.errors))"
+            )
+            return recorder.questions[expectedCount - 1]
+        }
+
+        func waitForCompletedTurn(
+            _ recorder: Recorder,
+            expectedCount: Int
+        ) async throws {
+            let deadline = Date.now.addingTimeInterval(8)
+            while recorder.turns.count < expectedCount, Date.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try require(
+                recorder.turns.count == expectedCount,
+                "Expected \(expectedCount) completed turns, got \(recorder.turns.count): \(recorder.errors.joined(separator: "; "))"
+            )
+            try require(
+                recorder.turns[expectedCount - 1] == .completed,
+                "Turn \(expectedCount) ended with \(recorder.turns[expectedCount - 1]): \(recorder.errors.joined(separator: "; "))"
+            )
+        }
+
+        func answerQuestion(
+            _ session: ACPSession,
+            requestID: String,
+            answers: [String: [String]]
+        ) async throws {
+            let delivered: Bool = await withCheckedContinuation { continuation in
+                session.answerQuestion(requestID, answers: answers) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+            try require(delivered, "answerQuestion was not delivered for \(requestID)")
+        }
+
         func sendTurn(
             _ session: ACPSession,
             fastMode: Bool,
@@ -233,18 +307,7 @@ struct Failure: Error, CustomStringConvertible {
                 runtimeMode: .supervised,
                 interactionMode: .build
             ))
-            let deadline = Date.now.addingTimeInterval(8)
-            while recorder.turns.count < expectedCount, Date.now < deadline {
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            try require(
-                recorder.turns.count == expectedCount,
-                "Expected \(expectedCount) completed turns, got \(recorder.turns.count): \(recorder.errors.joined(separator: "; "))"
-            )
-            try require(
-                recorder.turns[expectedCount - 1] == .completed,
-                "Turn \(expectedCount) ended with \(recorder.turns[expectedCount - 1]): \(recorder.errors.joined(separator: "; "))"
-            )
+            try await waitForCompletedTurn(recorder, expectedCount: expectedCount)
         }
 
         do {
@@ -321,6 +384,354 @@ struct Failure: Error, CustomStringConvertible {
                 try await sendTurn(session, fastMode: false, recorder: recorder, expectedCount: 1)
                 try await sendTurn(session, fastMode: false, recorder: recorder, expectedCount: 2)
 
+            case "form-unit":
+                // 1. Antigravity 2-question q1+q1_other & q2+q2_other
+                let agyMultiParams = try parseJSON(#"""
+                {
+                  "mode": "form",
+                  "message": "The agent has 2 questions.",
+                  "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                      "q1": {
+                        "type": "string",
+                        "title": "你要留档的「两套方案」具体指哪两组？",
+                        "oneOf": [
+                          {"const": "1", "title": "方案 A (Recommended)"},
+                          {"const": "2", "title": "方案 B"},
+                          {"const": "3", "title": "方案 C"}
+                        ]
+                      },
+                      "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": "Optional free-form answer to: 你要留档的「两套方案」具体指哪两组？"
+                      },
+                      "q2": {
+                        "type": "array",
+                        "title": "你希望采用哪种留档方式？",
+                        "items": {
+                          "anyOf": [
+                            {"const": "1", "title": "写入文档"},
+                            {"const": "2", "title": "写入记忆"}
+                          ]
+                        }
+                      },
+                      "q2_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": "Optional free-form answer to: 你希望采用哪种留档方式？"
+                      }
+                    }
+                  }
+                }
+                """#)
+                guard let agyMulti = ACPQuestionForm(agyMultiParams) else {
+                    throw Failure(message: "Failed to parse Antigravity 2-question form")
+                }
+                try require(agyMulti.questions.count == 2, "Expected 2 Antigravity questions, got \(agyMulti.questions.count)")
+                try require(agyMulti.required.isEmpty, "Expected no required keys on Antigravity form, got \(agyMulti.required)")
+                let aq1 = agyMulti.questions[0]
+                let aq2 = agyMulti.questions[1]
+                try require(aq1.id == "q1", "Expected aq1.id == q1, got \(aq1.id)")
+                try require(aq1.header == "", "Expected empty header for aq1, got \(aq1.header)")
+                try require(aq1.prompt == "你要留档的「两套方案」具体指哪两组？", "Unexpected aq1.prompt: \(aq1.prompt)")
+                try require(
+                    aq1.choices.map(\.label) == ["方案 A (Recommended)", "方案 B", "方案 C"],
+                    "Unexpected aq1 choices: \(aq1.choices.map(\.label))"
+                )
+                try require(!aq1.allowsMultiple && aq1.allowsOther, "Expected aq1 single-select with allowsOther=true")
+                try require(aq2.id == "q2", "Expected aq2.id == q2, got \(aq2.id)")
+                try require(aq2.header == "", "Expected empty header for aq2, got \(aq2.header)")
+                try require(aq2.prompt == "你希望采用哪种留档方式？", "Unexpected aq2.prompt: \(aq2.prompt)")
+                try require(
+                    aq2.choices.map(\.label) == ["写入文档", "写入记忆"],
+                    "Unexpected aq2 choices: \(aq2.choices.map(\.label))"
+                )
+                try require(aq2.allowsMultiple && aq2.allowsOther, "Expected aq2 multi-select with allowsOther=true")
+                try expectResponse(
+                    agyMulti,
+                    answers: ["q1": ["方案 A (Recommended)"], "q2": ["写入文档", "写入记忆"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1":"1","q2":["1","2"]}}"#),
+                    "Antigravity choice-only"
+                )
+                try expectResponse(
+                    agyMulti,
+                    answers: ["q1": ["自定义两组"], "q2": ["仅记入日志"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1_other":"自定义两组","q2_other":"仅记入日志"}}"#),
+                    "Antigravity free-form-only"
+                )
+                try expectResponse(
+                    agyMulti,
+                    answers: ["q1": ["方案 B"], "q2": ["写入文档", "保留历史"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1":"2","q2":["1"],"q2_other":"保留历史"}}"#),
+                    "Antigravity choice+free-form"
+                )
+
+                // 2. Antigravity 1-question ("The agent has a question.")
+                let agySingleParams = try parseJSON(#"""
+                {
+                  "mode": "form",
+                  "message": "The agent has a question.",
+                  "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                      "q1": {
+                        "type": "string",
+                        "title": "是否继续执行迁移？",
+                        "oneOf": [
+                          {"const": "1", "title": "继续 (Recommended)"},
+                          {"const": "2", "title": "先暂停"}
+                        ]
+                      },
+                      "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": "Optional free-form answer to: 是否继续执行迁移？"
+                      }
+                    }
+                  }
+                }
+                """#)
+                guard let agySingle = ACPQuestionForm(agySingleParams) else {
+                    throw Failure(message: "Failed to parse Antigravity 1-question form")
+                }
+                try require(agySingle.questions.count == 1, "Expected 1 Antigravity question, got \(agySingle.questions.count)")
+                let single = agySingle.questions[0]
+                try require(single.id == "q1", "Expected single.id == q1, got \(single.id)")
+                try require(single.header == "", "Expected empty header for Antigravity 1-question, got \(single.header)")
+                try require(single.prompt == "是否继续执行迁移？", "Unexpected single.prompt: \(single.prompt)")
+                try require(
+                    single.choices.map(\.label) == ["继续 (Recommended)", "先暂停"],
+                    "Unexpected single choices: \(single.choices.map(\.label))"
+                )
+                try require(!single.allowsMultiple && single.allowsOther, "Expected single-select with allowsOther=true")
+                try expectResponse(
+                    agySingle,
+                    answers: ["q1": ["先暂停"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1":"2"}}"#),
+                    "Antigravity 1-question choice"
+                )
+                try expectResponse(
+                    agySingle,
+                    answers: ["q1": ["稍后再说"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1_other":"稍后再说"}}"#),
+                    "Antigravity 1-question free-form"
+                )
+
+                // 3. Standalone q1_other with no q1
+                let standaloneOtherParams = try parseJSON(#"""
+                {
+                  "mode": "form",
+                  "message": "The agent has a question.",
+                  "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                      "q1_other": {
+                        "type": "string",
+                        "title": "请补充具体说明"
+                      }
+                    }
+                  }
+                }
+                """#)
+                guard let standaloneOther = ACPQuestionForm(standaloneOtherParams) else {
+                    throw Failure(message: "Failed to parse standalone q1_other form")
+                }
+                try require(standaloneOther.questions.count == 1, "Expected 1 standalone question, got \(standaloneOther.questions.count)")
+                let solo = standaloneOther.questions[0]
+                try require(solo.id == "q1_other", "Expected solo.id == q1_other, got \(solo.id)")
+                try require(solo.header == "", "Expected empty header for standalone q1_other, got \(solo.header)")
+                try require(solo.prompt == "请补充具体说明", "Expected solo.prompt == title, got \(solo.prompt)")
+                try require(solo.choices.isEmpty && !solo.allowsMultiple && solo.allowsOther, "Expected standalone free-form question")
+                try expectResponse(
+                    standaloneOther,
+                    answers: ["q1_other": ["补充内容"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1_other":"补充内容"}}"#),
+                    "Standalone q1_other response"
+                )
+
+                // 4. Kimi 2-question (q0/q1)
+                let kimiParams = try parseJSON(#"""
+                {
+                  "mode": "form",
+                  "message": "Which auth?\nWhich style?",
+                  "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                      "q0": {
+                        "type": "string",
+                        "title": "Auth",
+                        "oneOf": [
+                          {"const": "OAuth", "title": "OAuth", "description": "Browser sign-in"},
+                          {"const": "API Key", "title": "API Key", "description": "Static token"}
+                        ]
+                      },
+                      "q1": {
+                        "type": "array",
+                        "title": "Style",
+                        "items": {
+                          "anyOf": [
+                            {"const": "Compact", "title": "Compact"},
+                            {"const": "Verbose", "title": "Verbose"}
+                          ]
+                        }
+                      }
+                    },
+                    "required": ["q0", "q1"]
+                  }
+                }
+                """#)
+                guard let kimiForm = ACPQuestionForm(kimiParams) else {
+                    throw Failure(message: "Failed to parse Kimi 2-question form")
+                }
+                try require(kimiForm.questions.count == 2, "Expected 2 Kimi questions, got \(kimiForm.questions.count)")
+                try require(kimiForm.required == ["q0", "q1"], "Expected Kimi required [q0, q1], got \(kimiForm.required)")
+                let kq0 = kimiForm.questions[0]
+                let kq1 = kimiForm.questions[1]
+                try require(kq0.id == "q0" && kq0.header == "Auth" && kq0.prompt == "Which auth?", "Unexpected Kimi q0: \(kq0)")
+                try require(!kq0.allowsMultiple && !kq0.allowsOther, "Expected Kimi q0 single-select with allowsOther=false")
+                try require(kq0.choices.map(\.label) == ["OAuth", "API Key"], "Unexpected Kimi q0 choices: \(kq0.choices.map(\.label))")
+                try require(kq1.id == "q1" && kq1.header == "Style" && kq1.prompt == "Which style?", "Unexpected Kimi q1: \(kq1)")
+                try require(kq1.allowsMultiple && !kq1.allowsOther, "Expected Kimi q1 multi-select with allowsOther=false")
+                try require(kq1.choices.map(\.label) == ["Compact", "Verbose"], "Unexpected Kimi q1 choices: \(kq1.choices.map(\.label))")
+                try require(kimiForm.response(answers: ["q0": ["OAuth"]]) == nil, "Kimi form must reject missing required q1")
+                try require(kimiForm.response(answers: ["q0": ["Custom"], "q1": ["Compact"]]) == nil, "Kimi form must reject free-form when allowsOther=false")
+                try expectResponse(
+                    kimiForm,
+                    answers: ["q0": ["OAuth"], "q1": ["Compact", "Verbose"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q0":"OAuth","q1":["Compact","Verbose"]}}"#),
+                    "Kimi 2-question response"
+                )
+
+                // 5. enum + enumNames
+                let enumParams = try parseJSON(#"""
+                {
+                  "mode": "form",
+                  "message": "Pick a priority.",
+                  "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                      "choice": {
+                        "type": "string",
+                        "title": "Priority",
+                        "enum": ["1", "2"],
+                        "enumNames": ["First", "Second"]
+                      }
+                    },
+                    "required": ["choice"]
+                  }
+                }
+                """#)
+                guard let enumForm = ACPQuestionForm(enumParams) else {
+                    throw Failure(message: "Failed to parse enum+enumNames form")
+                }
+                try require(enumForm.questions.count == 1, "Expected 1 enum question, got \(enumForm.questions.count)")
+                let eq = enumForm.questions[0]
+                try require(eq.id == "choice", "Expected eq.id == choice, got \(eq.id)")
+                try require(eq.choices.map(\.label) == ["First", "Second"], "Expected enumNames labels [First, Second], got \(eq.choices.map(\.label))")
+                try require(!eq.allowsOther, "Expected enum question allowsOther=false")
+                try expectResponse(
+                    enumForm,
+                    answers: ["choice": ["First"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"choice":"1"}}"#),
+                    "enum+enumNames First -> 1"
+                )
+                try expectResponse(
+                    enumForm,
+                    answers: ["choice": ["Second"]],
+                    equals: try parseJSON(#"{"action":"accept","content":{"choice":"2"}}"#),
+                    "enum+enumNames Second -> 2"
+                )
+
+                // 6. Written Other text matching an unselected choice label stays in _other
+                try expectResponse(
+                    agyMulti,
+                    answers: ["q1": ["方案 B"], "q2": ["写入文档", "写入记忆"]],
+                    written: ["q1": "方案 B", "q2": "写入记忆"],
+                    equals: try parseJSON(#"{"action":"accept","content":{"q1_other":"方案 B","q2":["1"],"q2_other":"写入记忆"}}"#),
+                    "Antigravity written Other matching unselected choice label"
+                )
+
+                // 7. Multi-field form without title/description keeps shared single-line message
+                let untitledMultiParams = try parseJSON(#"""
+                {
+                  "mode": "form",
+                  "message": "Sign in to continue.",
+                  "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                      "q1": {"type": "string"},
+                      "q2": {"type": "string", "format": "password"}
+                    },
+                    "required": ["q1", "q2"]
+                  }
+                }
+                """#)
+                guard let untitledMulti = ACPQuestionForm(untitledMultiParams) else {
+                    throw Failure(message: "Failed to parse untitled multi-field form")
+                }
+                try require(untitledMulti.questions.count == 2, "Expected 2 untitled questions, got \(untitledMulti.questions.count)")
+                try require(
+                    untitledMulti.questions[0].header == "q1" && untitledMulti.questions[0].prompt == "Sign in to continue."
+                        && untitledMulti.questions[1].header == "q2" && untitledMulti.questions[1].prompt == "Sign in to continue.",
+                    "Expected shared single-line message with key headers on untitled fields, got \(untitledMulti.questions)"
+                )
+
+            case "antigravity-elicitation-answer":
+                let (session, recorder) = makeSession(provider: .antigravity)
+                _ = try await session.start()
+                try await session.send(TurnInput(
+                    text: "fixture",
+                    images: [],
+                    model: nil,
+                    effort: nil,
+                    fastMode: false,
+                    runtimeMode: .supervised,
+                    interactionMode: .build
+                ))
+                let request = try await waitForQuestion(recorder)
+                try require(request.questions.count == 2, "Expected 2 elicitation questions, got \(request.questions.count)")
+                let q1 = request.questions[0]
+                let q2 = request.questions[1]
+                try require(q1.id == "q1" && q1.header == "", "Expected q1 with empty header, got id=\(q1.id) header=\(q1.header)")
+                try require(q1.prompt == "你要留档的「两套方案」具体指哪两组？", "Unexpected q1.prompt: \(q1.prompt)")
+                try require(
+                    q1.choices.map(\.label) == ["方案 A (Recommended)", "方案 B", "方案 C"],
+                    "Unexpected q1 labels: \(q1.choices.map(\.label))"
+                )
+                try require(!q1.allowsMultiple && q1.allowsOther, "Expected q1 single-select with allowsOther=true")
+                try require(q2.id == "q2" && q2.header == "", "Expected q2 with empty header, got id=\(q2.id) header=\(q2.header)")
+                try require(q2.prompt == "你希望采用哪种留档方式？", "Unexpected q2.prompt: \(q2.prompt)")
+                try require(
+                    q2.choices.map(\.label) == ["写入文档", "写入记忆"],
+                    "Unexpected q2 labels: \(q2.choices.map(\.label))"
+                )
+                try require(q2.allowsMultiple && q2.allowsOther, "Expected q2 multi-select with allowsOther=true")
+                try await answerQuestion(
+                    session,
+                    requestID: request.id,
+                    answers: ["q1": ["方案 B"], "q2": ["写入文档", "保留历史"]]
+                )
+                try await waitForCompletedTurn(recorder, expectedCount: 1)
+
+            case "antigravity-elicitation-skip":
+                let (session, recorder) = makeSession(provider: .antigravity)
+                _ = try await session.start()
+                try await session.send(TurnInput(
+                    text: "fixture",
+                    images: [],
+                    model: nil,
+                    effort: nil,
+                    fastMode: false,
+                    runtimeMode: .supervised,
+                    interactionMode: .build
+                ))
+                let request = try await waitForQuestion(recorder)
+                try require(request.questions.count == 2, "Expected 2 elicitation questions, got \(request.questions.count)")
+                try await answerQuestion(session, requestID: request.id, answers: [:])
+                try await waitForCompletedTurn(recorder, expectedCount: 1)
+
             default:
                 throw Failure(message: "Unknown case \(name)")
             }
@@ -384,6 +795,21 @@ CASES: Tuple[Tuple[str, Dict[str, str]], ...] = (
             "ACP_FIX_FAST_TYPE": "select",
             "ACP_FIX_FAST_CURRENT": "bool:true",
             "ACP_FIX_FAST_ECHO_FORM": "bool",
+        },
+    ),
+    ("form-unit", {}),
+    (
+        "antigravity-elicitation-answer",
+        {
+            "ACP_FIX_FAST_TYPE": "none",
+            "ACP_FIX_ELICITATION": "antigravity-multi",
+        },
+    ),
+    (
+        "antigravity-elicitation-skip",
+        {
+            "ACP_FIX_FAST_TYPE": "none",
+            "ACP_FIX_ELICITATION": "antigravity-multi",
         },
     ),
 )
@@ -526,6 +952,31 @@ def verify_wire(case_name: str, wire: List[Dict[str, Any]]) -> None:
         expect_select_calls(["true", "false"])
     elif case_name == "fast-select-bool-current":
         expect_select_calls(["false"])
+    elif case_name in ("antigravity-elicitation-answer", "antigravity-elicitation-skip"):
+        inits = [m for m in wire if m.get("method") == "initialize"]
+        if len(inits) != 1:
+            fail(f"[{case_name}] expected 1 initialize, got {len(inits)}")
+        client_caps = inits[0].get("params", {}).get("clientCapabilities", {})
+        elicitation_cap = client_caps.get("elicitation") if isinstance(client_caps, dict) else None
+        if not isinstance(elicitation_cap, dict) or not isinstance(elicitation_cap.get("form"), dict):
+            fail(f"[{case_name}] initialize must advertise clientCapabilities.elicitation.form, got {client_caps!r}")
+        replies = [m for m in wire if m.get("method") is None and m.get("id") == "elicit-agy-1"]
+        if len(replies) != 1:
+            fail(f"[{case_name}] expected 1 client reply to elicit-agy-1, got {len(replies)}: {replies!r}")
+        actual = replies[0].get("result")
+        if case_name == "antigravity-elicitation-answer":
+            expected: Dict[str, Any] = {
+                "action": "accept",
+                "content": {
+                    "q1": "2",
+                    "q2": ["1"],
+                    "q2_other": "保留历史",
+                },
+            }
+        else:
+            expected = {"action": "cancel"}
+        if actual != expected:
+            fail(f"[{case_name}] expected elicit-agy-1 result {expected!r}, got {actual!r}")
     else:
         fail(f"Unhandled case {case_name!r}")
 
@@ -625,6 +1076,8 @@ def check_behaviour() -> None:
                 fail(f"[{case_name}] harness exited {run.returncode}:\n{detail}")
             if not wait_peer_exited(case_dir):
                 fail(f"[{case_name}] fake ACP peer process stayed alive after session stopped")
+            if case_name == "form-unit":
+                continue
             wire_file = case_dir / "wire.jsonl"
             if not wire_file.is_file():
                 fail(f"[{case_name}] fake ACP peer recorded no wire.jsonl")
@@ -633,7 +1086,7 @@ def check_behaviour() -> None:
 
     print(
         f"PASS: all {len(CASES)} ACP session fix checks passed "
-        "(probe MCP suppression, boolean/select fast config option, and DSH settings copy)."
+        "(probe MCP suppression, boolean/select fast config option, Antigravity/ACP form elicitation, and DSH settings copy)."
     )
 
 

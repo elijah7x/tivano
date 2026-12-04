@@ -3195,7 +3195,7 @@ final class ThreadRuntime {
             reportDelivery(succeeded)
         }
         guard let session else { delivered(false); return }
-        session.answerQuestion(request.id, answers: answers, delivered: delivered)
+        session.answerQuestion(request.id, answers: answers, written: draft.written.compactMapValues { $0.trimmed.nilIfEmpty }, delivered: delivered)
     }
 
     private func answerDeliveryHandler() -> @MainActor (Bool) -> Void {

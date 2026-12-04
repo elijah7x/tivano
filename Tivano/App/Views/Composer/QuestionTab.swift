@@ -234,7 +234,12 @@ private struct QuestionPage: View {
             if question.allowsOther || question.choices.isEmpty {
                 let binding = Binding(
                     get: { written[question.id] ?? "" },
-                    set: { written[question.id] = $0 }
+                    set: {
+                        written[question.id] = $0
+                        if !question.allowsMultiple, !$0.trimmed.isEmpty {
+                            selections[question.id] = []
+                        }
+                    }
                 )
                 Group {
                     if question.isSecret {
@@ -271,6 +276,9 @@ private struct QuestionPage: View {
                 if isSelected { current.removeAll { $0 == choice.label } } else { current.append(choice.label) }
             } else {
                 current = isSelected ? [] : [choice.label]
+                if !current.isEmpty {
+                    written[question.id] = nil
+                }
             }
             selections[question.id] = current
             if current.contains(choice.label) { onPick() }

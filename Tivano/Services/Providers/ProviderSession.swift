@@ -185,6 +185,7 @@ protocol ProviderSession: AnyObject {
     func answerQuestion(_ requestID: String, answers: [String: [String]])
     func resolveApproval(_ requestID: String, optionID: String, delivered: @escaping @MainActor (Bool) -> Void)
     func answerQuestion(_ requestID: String, answers: [String: [String]], delivered: @escaping @MainActor (Bool) -> Void)
+    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String], delivered: @escaping @MainActor (Bool) -> Void)
     func compact() async throws
     func stopAndWait(timeout: TimeInterval) async
     func stop()
@@ -203,6 +204,10 @@ extension ProviderSession {
     func answerQuestion(_ requestID: String, answers: [String: [String]], delivered: @escaping @MainActor (Bool) -> Void) {
         answerQuestion(requestID, answers: answers)
         delivered(true)
+    }
+
+    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String], delivered: @escaping @MainActor (Bool) -> Void) {
+        answerQuestion(requestID, answers: answers, delivered: delivered)
     }
 
     func stopAndWait(timeout: TimeInterval) async { stop() }
