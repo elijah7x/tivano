@@ -9809,6 +9809,28 @@
         }
       }
     },
+    "API key (China)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 密钥（中国站）"
+          }
+        }
+      }
+    },
+    "API key (Global)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 密钥（国际站）"
+          }
+        }
+      }
+    },
     "API key (optional)": {
       "extractionState": "manual",
       "localizations": {
@@ -51186,6 +51208,17 @@
         }
       }
     },
+    "Managed provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "托管服务商"
+          }
+        }
+      }
+    },
     "Managed provider route selected in mcode · local configuration present, server authentication not verified": {
       "extractionState": "manual",
       "localizations": {
@@ -71589,6 +71622,17 @@
         }
       }
     },
+    "Run mcode login to sign in, or mcode login --region global for Global accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行 mcode login 登录，国际站账号请加 --region global。"
+          }
+        }
+      }
+    },
     "Run remote chats without approval": {
       "localizations": {
         "fr": {
@@ -89763,6 +89807,17 @@
         }
       }
     },
+    "The selected API-key route has no key. Run mcode provider set-minimax-key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选 API 密钥路由未配置密钥，请运行 mcode provider set-minimax-key。"
+          }
+        }
+      }
+    },
     "The selected OpenAI Codex route in mcode needs sign-in. Open mcode to connect it.": {
       "extractionState": "manual",
       "localizations": {
@@ -95875,6 +95930,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "顯示或隱藏終端機"
+          }
+        }
+      }
+    },
+    "Token Plan (China)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token Plan（中国站）"
+          }
+        }
+      }
+    },
+    "Token Plan (Global)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token Plan（国际站）"
           }
         }
       }

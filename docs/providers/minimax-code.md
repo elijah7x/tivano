@@ -16,10 +16,15 @@ A compatible Node installation can use the documented npm command:
 npm install -g @minimax-ai/code@latest --registry=https://registry.npmjs.org/ --ignore-scripts=false --include=optional --allow-scripts=@minimax-ai/code,better-sqlite3
 ```
 
-Tivano checks the public npm version feed but does not update this CLI. Users
-should update MiniMax Code with `mcode update`, its official installer, or the
-documented npm command; its optional native dependency needs the official
-installation flags, which the generic updater does not implement.
+Tivano checks the public npm version feed for `@minimax-ai/code` and displays
+standard up-to-date or update-available status on the MiniMax Code Settings
+card. When a newer version is available (and no custom binary path is set),
+clicking **Update** opens Terminal running `mcode update` rather than invoking
+the generic in-app npm updater, because MiniMax Code's optional native
+dependency needs its official update/install flow. Returning to Tivano after
+running Terminal sign-in or `mcode update` automatically refreshes the provider
+status, CLI version check, and model catalog. Users can also update manually
+with `mcode update`, the official installer, or the documented npm command.
 
 Credentials remain CLI-owned. Tivano does not add a MiniMax Keychain entry or
 rewrite the CLI's configuration. Token Plan uses `mcode login`; Global accounts
@@ -47,13 +52,18 @@ managed/OAuth routes it uses ACP authentication with
 `clientCapabilities.auth.terminal` advertised and selects the region-aware
 method (`minimax-code-login` vs `minimax-code-login-global`) based on
 `mcode-region.json` / `MAVIS_REGION`; that method checks the selected
-authentication route and does not initiate login. An accepted local check
-remains `unknown`. The message distinguishes locally configured routes
-(API-key, Token Plan, managed provider, OpenAI Codex OAuth) from verified
-server authentication. Missing credentials get guidance for the selected route,
-not a request to switch routes. Neither configuration nor model enumeration
-proves that a server accepted a credential. No automatic model request runs
-here.
+authentication route and does not initiate login. Verified local routes report
+`.signedIn(<route + region>)` (for example `Token Plan (China)`, `Token Plan
+(Global)`, `API key (China)`, `API key (Global)`, `Managed provider`, or
+`OpenAI Codex`), which hides the **Sign in** button on the Settings card when
+signed in. The Settings card matches other CLI providers (the earlier static
+MiniMax prose rows were removed): when signed out, it shows the standard
+**Sign in** row launching the region-aware `mcode login` / `mcode login
+--region global` command in Terminal, and returning to Tivano automatically
+refreshes the provider status, version check, and model catalog. Missing
+credentials still get guidance for the selected route, not a request to switch
+routes. Neither local configuration nor model enumeration proves that a server
+accepted a credential. No automatic model request runs here.
 
 ## ACP contract
 
@@ -373,11 +383,15 @@ Updated the MiniMax Code adapter, Settings copy, and localizations for
   and uses `session/resume` with `session/load` fallback.
 - **Model variants:** Preserves ACP model variant IDs verbatim, including
   thinking suffixes.
-- **Transport diagnostics and update guidance:** Separates explicit local
-  transport-close diagnostics (unexpected stdout output, buffer overflow,
-  unexpected exit with status, premature exit) from remote ACP errors, and
-  updates CLI update guidance and Settings links to point to `mcode update` and
-  `https://code.minimax.io/docs/cli/configuration`.
+- **Transport diagnostics and streamlined Settings card:** Separates explicit
+  local transport-close diagnostics (unexpected stdout output, buffer overflow,
+  unexpected exit with status, premature exit) from remote ACP errors; reports
+  verified local routes as `.signedIn(<route + region>)` (hiding the **Sign
+  in** button when signed in), removes the redundant static MiniMax prose rows
+  from Settings, shows npm version up-to-date/available status with a terminal
+  `mcode update` action when an update is available, and automatically
+  refreshes the provider when returning to Tivano after Terminal sign-in or
+  update.
 
 **Verification status (2026-12-04):**
 

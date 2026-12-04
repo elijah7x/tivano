@@ -1221,6 +1221,7 @@ private struct ProvidersSettingsPage: View {
     @Environment(AppModel.self) private var model
     let query: String
     @State private var selection: ProviderKind?
+    @State private var pendingTerminalRefresh: ProviderKind?
 
     var body: some View {
         let settings = model.settings
@@ -1273,6 +1274,15 @@ private struct ProvidersSettingsPage: View {
                 model.providers.cliMonitoringChanged(provider)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard let target = pendingTerminalRefresh else { return }
+            pendingTerminalRefresh = nil
+            Task {
+                await model.providers.refresh(target)
+                await model.providers.checkCLIUpdate(target, force: true)
+                await model.providers.loadCatalog(target, force: true)
+            }
+        }
     }
 
     @ViewBuilder
@@ -1281,7 +1291,11 @@ private struct ProvidersSettingsPage: View {
             TivanoCodeSettingsSection()
                 .modifier(ProviderCardTopAlignment(enabled: alignsCardTop))
         } else {
-            ProviderSettingsSection(provider: provider, alignsCardTop: alignsCardTop)
+            ProviderSettingsSection(
+                provider: provider,
+                alignsCardTop: alignsCardTop,
+                onTerminalAction: { pendingTerminalRefresh = $0 }
+            )
         }
     }
 }
@@ -1414,6 +1428,7 @@ private struct ProviderSettingsSection: View {
     @Environment(AppModel.self) private var model
     let provider: ProviderKind
     var alignsCardTop = false
+    var onTerminalAction: ((ProviderKind) -> Void)? = nil
 
     @State private var binaryPath = ""
     @State private var apiKey = ""
@@ -1462,9 +1477,6 @@ private struct ProviderSettingsSection: View {
                         ChromeRow(title: "Models", detail: error) {
                             EmptyView()
                         }
-                    }
-                    if provider == .minimaxCode {
-                        minimaxRows
                     }
                     if provider.acceptsAPIKey {
                         apiKeySection
@@ -1536,16 +1548,18 @@ private struct ProviderSettingsSection: View {
         case .updated: phase = .updated
         case .failed: phase = .failed
         }
+        let terminalUpdateCommand: String? = provider == .minimaxCode ? "mcode update" : nil
         return ProviderUpdateViewState(
             phase: phase,
             installed: update?.installed ?? status.version,
             latest: update?.latest,
-            command: update?.channel?.command,
+            command: update?.channel?.command ?? terminalUpdateCommand,
             error: update?.error,
             updateFailed: update?.updateFailed ?? false,
             monitoringEnabled: registry.monitorsCLIUpdates(provider),
             customBinaryPath: !settings.binaryPath(for: provider).isEmpty,
-            channelKnown: update?.channel != nil
+            channelKnown: update?.channel != nil,
+            terminalUpdateCommand: terminalUpdateCommand
         )
     }
 
@@ -1572,7 +1586,14 @@ private struct ProviderSettingsSection: View {
                 ProviderUpdateAction(
                     state: updateState,
                     onCheck: { Task { await registry.checkCLIUpdate(provider, force: true) } },
-                    onUpdate: { Task { await registry.updateCLI(provider) } }
+                    onUpdate: {
+                        if let terminalCommand = updateState.terminalUpdateCommand {
+                            onTerminalAction?(provider)
+                            Workspace.openTerminal(running: terminalCommand)
+                        } else {
+                            Task { await registry.updateCLI(provider) }
+                        }
+                    }
                 )
             }
         }
@@ -1594,28 +1615,6 @@ private struct ProviderSettingsSection: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    @ViewBuilder
-    private var minimaxRows: some View {
-        ChromeRowDivider()
-        ChromeRow(title: "Authentication", detail: "Tivano uses the authentication route already selected in mcode. Token Plan uses your existing mcode sign-in; API-key users keep their configured key. Local checks and model lists do not verify server authentication.") {
-            Link(destination: URL(string: "https://code.minimax.io/docs/cli/configuration")!) {
-                Text("Setup guide")
-            }
-            .chromePillButton()
-        }
-        ChromeRowDivider()
-        ChromeRow(title: "CLI updates", detail: "Update MiniMax Code with mcode update, its official installer, or the documented npm command.") {
-            Link(destination: provider.installURL) {
-                Text("Setup guide")
-            }
-            .chromePillButton()
-        }
-        ChromeRowDivider()
-        ChromeRow(title: "Attachments and usage", detail: "MiniMax Code supports image attachments and per-turn token usage in Tivano when advertised by the CLI (0.7.6+). Plan balances are not yet exposed by mcode ACP.") {
-            EmptyView()
-        }
     }
 
     @ViewBuilder
@@ -1685,11 +1684,10 @@ private struct ProviderSettingsSection: View {
             }
         } else if showsSignIn {
             ChromeRowDivider()
-            let rowTitle: String = provider == .minimaxCode ? "Token Plan sign-in" : "Sign in"
             let rowDetail: String = provider == .minimaxCode
-                ? "Use mcode login for Token Plan, or mcode login --region global for Global accounts. If already signed in, refresh the provider. API-key users do not need this step."
+                ? "Run mcode login to sign in, or mcode login --region global for Global accounts."
                 : signInDetail(registry: registry)
-            ChromeRow(title: rowTitle, detail: rowDetail) {
+            ChromeRow(title: "Sign in", detail: rowDetail) {
                 if provider == .dsh {
                     HStack(spacing: 8) {
                         if registry.signingIn == .dsh {
@@ -1713,7 +1711,11 @@ private struct ProviderSettingsSection: View {
                     }
                 } else {
                     Button {
-                        Workspace.openTerminal(running: provider.loginCommand)
+                        let command = provider == .minimaxCode
+                            ? ACPSession.miniMaxLoginCommand(environment: registry.environment(for: .minimaxCode))
+                            : provider.loginCommand
+                        onTerminalAction?(provider)
+                        Workspace.openTerminal(running: command)
                     } label: {
                         Text(verbatim: Chrome.localized("Sign in"))
                     }

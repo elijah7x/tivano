@@ -46,7 +46,7 @@ CASES = (
     'invalid-json', 'invalid-envelope', 'missing-result', 'unknown-stop',
     'eof', 'cancel-silent', 'internal-detail', 'internal-start',
     'effort-discovery', 'effort-switch', 'effort-revoked', 'empty-variant', 'empty-variant-api',
-    'auth-global', 'auth-provider-kinds',
+    'auth-global', 'auth-china', 'auth-signed-out', 'auth-provider-kinds',
     'images-advertised', 'images-unsupported',
     'token-spend', 'single-session-effort-probe', 'process-scoped-permission',
     'legacy-permission-restore-upgrade',
@@ -67,7 +67,8 @@ effort = 'deep'
 revoked = False
 pending = None
 v082_cases = {
-    'auth-global', 'images-advertised', 'images-unsupported',
+    'auth-global', 'auth-china', 'auth-signed-out',
+    'images-advertised', 'images-unsupported',
     'token-spend', 'single-session-effort-probe', 'process-scoped-permission',
     'legacy-permission-restore-upgrade', 'resume-082',
 }
@@ -117,7 +118,7 @@ for line in sys.stdin:
         init_result = {'protocolVersion': 1,
                        'agentInfo': {'name': 'minimax-code', 'version': version},
                        'agentCapabilities': caps}
-        if case == 'auth-global':
+        if case in ('auth-global', 'auth-china', 'auth-signed-out'):
             client_caps = message.get('params', {}).get('clientCapabilities', {})
             auth_caps = client_caps.get('auth') if isinstance(client_caps, dict) else None
             if isinstance(auth_caps, dict) and auth_caps.get('terminal') is True:
@@ -135,6 +136,13 @@ for line in sys.stdin:
                 send({'id': ident, 'result': {}})
             else:
                 send({'id': ident, 'error': {'code': -32000, 'message': 'Authentication required'}})
+        elif case == 'auth-china':
+            if method_id == 'minimax-code-login':
+                send({'id': ident, 'result': {}})
+            else:
+                send({'id': ident, 'error': {'code': -32000, 'message': 'Authentication required'}})
+        elif case == 'auth-signed-out':
+            send({'id': ident, 'error': {'code': -32000, 'message': 'Authentication required'}})
         else:
             send({'id': ident, 'result': {}})
     elif method == 'session/new':
@@ -286,17 +294,67 @@ struct Failure: Error { let message: String }
                 let auth = await ACPSession.minimaxCodeAuthentication(
                     executable: configuration.executable!, environment: environment)
                 await waitForPeerExit()
-                try require(auth.auth == .unknown, "Expected .unknown for auth-global, got \(auth.auth)")
-                try require(auth.message.contains("Token Plan"), "Expected Token Plan message, got '\(auth.message)'")
+                try require(auth.auth == .signedIn("Token Plan (Global)"), "Expected .signedIn(\"Token Plan (Global)\") for auth-global, got \(auth.auth)")
+                try require(auth.message == nil, "Expected nil message for auth-global, got \(String(describing: auth.message))")
+                let loginCommand = ACPSession.miniMaxLoginCommand(environment: environment)
+                try require(loginCommand == "mcode login --region global", "Expected global login command, got '\(loginCommand)'")
+                print("PASS \(name)")
+                exit(0)
+            }
+            if name == "auth-china" {
+                try writeProviderList(#"{"providers":[{"kind":"minimax-oauth","active":true}]}"#)
+                let auth = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                await waitForPeerExit()
+                try require(auth.auth == .signedIn("Token Plan (China)"), "Expected .signedIn(\"Token Plan (China)\") for auth-china, got \(auth.auth)")
+                try require(auth.message == nil, "Expected nil message for auth-china, got \(String(describing: auth.message))")
+                let loginCommand = ACPSession.miniMaxLoginCommand(environment: environment)
+                try require(loginCommand == "mcode login", "Expected China login command, got '\(loginCommand)'")
+                print("PASS \(name)")
+                exit(0)
+            }
+            if name == "auth-signed-out" {
+                try writeProviderList(#"{"providers":[{"kind":"minimax-oauth","active":true}]}"#)
+                let auth = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                await waitForPeerExit()
+                try require(auth.auth == .signedOut, "Expected .signedOut for auth-signed-out, got \(auth.auth)")
+                try require(auth.message == nil, "Expected nil message for auth-signed-out, got \(String(describing: auth.message))")
                 print("PASS \(name)")
                 exit(0)
             }
             if name == "auth-provider-kinds" {
+                try writeProviderList(#"{"providers":[{"kind":"minimax-api-key","active":true,"hasApiKey":true}]}"#)
+                let apiKeyCN = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                try require(apiKeyCN.auth == .signedIn("API key (China)"), "Expected .signedIn(\"API key (China)\") for minimax-api-key CN, got \(apiKeyCN.auth)")
+                try require(apiKeyCN.message == nil, "Expected nil message for minimax-api-key CN, got \(String(describing: apiKeyCN.message))")
+
+                var globalEnv = environment
+                globalEnv["MAVIS_REGION"] = "global"
+                let apiKeyGlobal = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: globalEnv)
+                try require(apiKeyGlobal.auth == .signedIn("API key (Global)"), "Expected .signedIn(\"API key (Global)\") for minimax-api-key Global, got \(apiKeyGlobal.auth)")
+                try require(apiKeyGlobal.message == nil, "Expected nil message for minimax-api-key Global, got \(String(describing: apiKeyGlobal.message))")
+
+                try writeProviderList(#"{"providers":[{"kind":"minimax-api-key","active":true,"hasApiKey":false}]}"#)
+                let apiKeyMissing = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                try require(apiKeyMissing.auth == .signedOut, "Expected .signedOut for missing minimax-api-key, got \(apiKeyMissing.auth)")
+                try require(apiKeyMissing.message?.contains("mcode provider set-minimax-key") == true,
+                            "Expected set-minimax-key guidance for missing minimax-api-key, got \(String(describing: apiKeyMissing.message))")
+
+                try writeProviderList(#"{"providers":[{"kind":"custom","active":true,"hasApiKey":true}]}"#)
+                let custom = await ACPSession.minimaxCodeAuthentication(
+                    executable: configuration.executable!, environment: environment)
+                try require(custom.auth == .signedIn("API key"), "Expected .signedIn(\"API key\") for custom, got \(custom.auth)")
+                try require(custom.message == nil, "Expected nil message for custom, got \(String(describing: custom.message))")
+
                 try writeProviderList(#"{"providers":[{"kind":"subscription","active":true,"modelAccess":{"bindingKind":"subscription","status":"active"}}]}"#)
                 let sub = await ACPSession.minimaxCodeAuthentication(
                     executable: configuration.executable!, environment: environment)
-                try require(sub.auth == .unknown, "Expected .unknown for subscription, got \(sub.auth)")
-                try require(sub.message.contains("Managed provider route"), "Expected Managed provider route message, got '\(sub.message)'")
+                try require(sub.auth == .signedIn("Managed provider"), "Expected .signedIn(\"Managed provider\") for subscription, got \(sub.auth)")
+                try require(sub.message == nil, "Expected nil message for subscription, got \(String(describing: sub.message))")
 
                 try writeProviderList(#"{"providers":[{"kind":"public","active":true,"modelAccess":{"bindingKind":"public","status":"disconnected"}}]}"#)
                 let pub = await ACPSession.minimaxCodeAuthentication(
@@ -306,8 +364,8 @@ struct Failure: Error { let message: String }
                 try writeProviderList(#"{"providers":[{"kind":"codex-oauth","active":true,"status":{"state":"connected"}}]}"#)
                 let codex = await ACPSession.minimaxCodeAuthentication(
                     executable: configuration.executable!, environment: environment)
-                try require(codex.auth == .unknown, "Expected .unknown for codex-oauth, got \(codex.auth)")
-                try require(codex.message.contains("OpenAI Codex OAuth"), "Expected OpenAI Codex OAuth message, got '\(codex.message)'")
+                try require(codex.auth == .signedIn("OpenAI Codex"), "Expected .signedIn(\"OpenAI Codex\") for codex-oauth, got \(codex.auth)")
+                try require(codex.message == nil, "Expected nil message for codex-oauth, got \(String(describing: codex.message))")
 
                 print("PASS \(name)")
                 exit(0)
@@ -534,8 +592,8 @@ def main():
             rejected = case in (
                 'auth-required', 'permission-mismatch', 'internal-start',
                 'effort-discovery', 'empty-variant', 'empty-variant-api',
-                'auth-global', 'auth-provider-kinds', 'images-unsupported',
-                'single-session-effort-probe', 'local-exit-initialize',
+                'auth-global', 'auth-china', 'auth-signed-out', 'auth-provider-kinds',
+                'images-unsupported', 'single-session-effort-probe', 'local-exit-initialize',
             )
             pid_file = out / case / 'peer.pid'
             alive = False
@@ -557,6 +615,12 @@ def main():
             if case == 'auth-global':
                 auth_calls = [event for event in wire if event.get('method') == 'authenticate']
                 extra_ok = any(event.get('params', {}).get('methodId') == 'minimax-code-login-global' for event in auth_calls)
+            elif case == 'auth-china':
+                auth_calls = [event for event in wire if event.get('method') == 'authenticate']
+                extra_ok = any(event.get('params', {}).get('methodId') == 'minimax-code-login' for event in auth_calls)
+            elif case == 'auth-signed-out':
+                auth_calls = [event for event in wire if event.get('method') == 'authenticate']
+                extra_ok = bool(auth_calls)
             elif case == 'images-advertised':
                 prompt_blocks = [
                     block

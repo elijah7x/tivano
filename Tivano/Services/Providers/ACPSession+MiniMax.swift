@@ -114,7 +114,7 @@ extension ACPSession {
     /// Inspects `mcode provider list --json` and, for the Token Plan OAuth route, runs an
     /// ACP `initialize` + `authenticate` check; passing local route checks is not proof that
     /// a remote model accepted the credential.
-    static func minimaxCodeAuthentication(executable: URL, environment: [String: String]) async -> (auth: ProviderStatus.Auth, message: String) {
+    static func minimaxCodeAuthentication(executable: URL, environment: [String: String]) async -> (auth: ProviderStatus.Auth, message: String?) {
         let authPhase = MiniMaxAuthPhase()
         do {
             // The documented snapshot exposes credential-presence metadata, not raw keys.
@@ -131,13 +131,23 @@ extension ACPSession {
             } ?? providers.first { $0["active"]?.bool == true }
 
             switch active?["kind"]?.string {
-            case "minimax-api-key", "custom":
+            case "minimax-api-key":
+                guard let hasKey = active?["hasApiKey"]?.bool else {
+                    return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
+                }
+                if hasKey {
+                    let isGlobal = Self.isMiniMaxGlobalRegion(environment: environment)
+                    return (.signedIn(AppText.localized(isGlobal ? "API key (Global)" : "API key (China)")), nil)
+                }
+                return (.signedOut, AppText.localized("The selected API-key route has no key. Run mcode provider set-minimax-key."))
+
+            case "custom":
                 guard let hasKey = active?["hasApiKey"]?.bool else {
                     return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
                 }
                 return hasKey
-                    ? (.unknown, AppText.localized("API-key route selected in mcode · key present, server authentication not verified"))
-                    : (.signedOut, AppText.localized("The selected API-key route has no key. Configure it with mcode provider set-minimax-key; mcode login is for the separate Token Plan route."))
+                    ? (.signedIn(AppText.localized("API key")), nil)
+                    : (.signedOut, AppText.localized("The selected API-key route has no key. Run mcode provider set-minimax-key."))
 
             case "public", "subscription":
                 let modelAccess = active?["modelAccess"].flatMap { $0.isNull ? nil : $0 }
@@ -152,14 +162,14 @@ extension ACPSession {
                     return (.signedOut, AppText.localized("The selected provider route in mcode needs authentication. Open mcode to sign in or configure it."))
                 }
                 if modelAccess != nil || active?["hasApiKey"]?.bool == true {
-                    return (.unknown, AppText.localized("Managed provider route selected in mcode · local configuration present, server authentication not verified"))
+                    return (.signedIn(AppText.localized("Managed provider")), nil)
                 }
                 return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
 
             case "codex-oauth":
                 switch active?["status"]?["state"]?.string?.lowercased() {
                 case "connected":
-                    return (.unknown, AppText.localized("OpenAI Codex OAuth route selected in mcode · local sign-in available, server authentication not verified"))
+                    return (.signedIn("OpenAI Codex"), nil)
                 case "disconnected", "pending", "failed":
                     return (.signedOut, AppText.localized("The selected OpenAI Codex route in mcode needs sign-in. Open mcode to connect it."))
                 default:
@@ -197,7 +207,7 @@ extension ACPSession {
                     guard result.object != nil else {
                         throw ProviderError.failed(AppText.localized("MiniMax Code returned an invalid ACP result."))
                     }
-                    return (.unknown, AppText.localized("Token Plan route selected in mcode · local sign-in available, server authentication not verified"))
+                    return (.signedIn(AppText.localized(isGlobalRegion ? "Token Plan (Global)" : "Token Plan (China)")), nil)
                 }
 
             default:
@@ -205,7 +215,7 @@ extension ACPSession {
             }
         } catch let error as RPCError where !error.isLocalClose && error.code == -32000
             && error.message.localizedCaseInsensitiveContains("authentication required") {
-            return (.signedOut, AppText.localized("The selected Token Plan route needs sign-in. Run mcode login; Global accounts use mcode login --region global."))
+            return (.signedOut, nil)
         } catch let error as RPCError {
             return (.unknown, String(
                 format: AppText.localized("MiniMax Code authentication could not be checked: %@"),
@@ -224,6 +234,10 @@ extension ACPSession {
         } catch {
             return (.unknown, AppText.localized("MiniMax Code authentication could not be checked."))
         }
+    }
+
+    static func miniMaxLoginCommand(environment: [String: String]) -> String {
+        isMiniMaxGlobalRegion(environment: environment) ? "mcode login --region global" : "mcode login"
     }
 
     private static func miniMaxDataDirectory(environment: [String: String]) -> URL {
