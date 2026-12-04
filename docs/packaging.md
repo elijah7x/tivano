@@ -168,8 +168,9 @@ or beta lines in parallel requires updating those tools first. On `preview` or
 `beta`, set `config/release.xcconfig` with
 `scripts/set_version.py release X.Y.Z-preview.N` (or `X.Y.Z-beta.N`) and write a
 `## [X.Y.Z-preview.N] - YYYY-MM-DD` (or `## [X.Y.Z-beta.N] - YYYY-MM-DD`)
-CHANGELOG section. `MARKETING_VERSION` stays numeric; `TivanoReleaseVersion`
-carries the full identity.
+CHANGELOG section following the same Release-note prose standard below (matching
+`## [3.0.0]`). `MARKETING_VERSION` stays numeric; `TivanoReleaseVersion` carries
+the full identity.
 
 An explicit owner request ("发 preview") authorizes `scripts/ship_preview.sh`;
 an explicit owner request ("发 beta") authorizes `scripts/ship_beta.sh`. Each
@@ -214,7 +215,8 @@ packaging never changes it.
   `preview` or `beta` branch is active, keep its integration worktree detached,
   e.g. `integrate-preview` or `integrate-beta`.)
 - Landing changes on `main`: include a `## [Unreleased]` CHANGELOG entry for
-  user-facing changes, and optionally advance the local Dev version
+  user-facing changes — written in the same concise Release-note prose style
+  defined below — and optionally advance the local Dev version
   (`python3 scripts/set_version.py dev patch` or `<x.y.z>`) to distinguish
   incremental local builds. A local merge never packages or pushes; afterwards
   ask the owner before discarding a task worktree.
@@ -249,13 +251,33 @@ packaging never changes it.
   [public releases](public-release.md)). It stops if the target version is not
   newer than the last stable tag on `main` or if `[Unreleased]` is empty, and it
   never installs or overwrites local Release.
-- Release-note prose: describe what changed since the previous stable release
-  for its users. Merge every change to one feature or problem — even across
-  versions or previews — into one line about its final state. A bug introduced
-  and fixed between two stable releases (including in previews) is not a fix.
-  Leave out internal work, and write plain, short sentences using the app's
-  current UI names. A stable `X.Y.Z` entry aggregates its preview sections this
-  way, and the preview sections remain below it as history.
+- Release-note prose (all channels): applies equally to Stable (`X.Y.Z`),
+  Preview (`X.Y.Z-preview.N`), Beta (`X.Y.Z-beta.N`), and `## [Unreleased]`,
+  using `## [3.0.0]` in `CHANGELOG.md` as the style benchmark:
+  - **Length and scannability:** write 1–2 short, scannable sentences per bullet
+    (typically ~15–40 English words / ~25–80 Chinese characters). Avoid
+    multi-clause walls of text and stacked parentheses or semicolons.
+  - **Lead with the user-visible subject or outcome:** open with what changed
+    for the user rather than mechanical commit-log past-tense verbs ("Added…",
+    "Fixed…", "Refined…").
+  - **User perspective and UI names only:** use the app's current UI names
+    (`docs/i18n/CONVENTIONS.md`). Omit internal refactors, protocols, CLI
+    subcommands/flags, dependency or CLI version matrices, code symbols, and
+    pixel measurements.
+  - **Consolidate and group:** merge repeated changes to one feature or problem
+    (across commits, previews, or betas) into a single final-state line, drop
+    bugs introduced and fixed within the same unreleased cycle, and group minor
+    fixes or polish (e.g. `Provider fixes` / `Smaller things` / `Retired`;
+    `服务商修复` / `一些小改动` / `移除`).
+  - **Independent bilingual cadence:** write idiomatic English and `zh-Hans`
+    with matching rhythm instead of translating nested English modifiers
+    word-for-word.
+  - **Channel scope and pre-ship review:** Stable aggregates all changes since
+    the previous stable release (keeping prior preview and beta sections below
+    as history), while Preview and Beta cover changes since the previous release
+    on that channel (or since the last stable release if first in the line).
+    Review and tighten the section to this standard before every
+    `scripts/ship.sh`, `scripts/ship_preview.sh`, or `scripts/ship_beta.sh`.
 - Contributor credits (`### Thanks`): every `## [x.y.z]` entry in `CHANGELOG.md`
   that ships outside work carries a `### Thanks` section after Refinements, one
   bullet per person in the form `- Name (@github-handle): what they did (#PR).`.

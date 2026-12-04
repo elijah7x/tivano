@@ -109,6 +109,13 @@
   Explicit "发 beta" authorizes `scripts/ship_beta.sh`.
   Public GitHub Releases upload only one installer (`Tivano-<version>.dmg`, never an App ZIP) and credit
   contributors via `### Thanks` + `release_credits.py --check`.
+- **Release notes (all channels):** Applies to Stable (`X.Y.Z`), Preview (`X.Y.Z-preview.N`), Beta
+  (`X.Y.Z-beta.N`), and `## [Unreleased]`, using `## [3.0.0]` in `CHANGELOG.md` as the style benchmark. Write
+  1–2 short user-facing sentences per bullet leading with the subject or outcome rather than commit verbs;
+  omit internal work, CLI flags/subcommands, CLI version gates, protocols, code symbols, and pixel specs;
+  group small fixes/tweaks; write natural English and idiomatic `zh-Hans` independently instead of translating
+  nested English clauses word-for-word. Review and tighten before every `ship.sh`, `ship_preview.sh`, or
+  `ship_beta.sh` (full criteria in `docs/packaging.md`).
 - Runbooks: `docs/packaging.md` (editions, packaging, versions, Preview/Beta, outside-PR credits, release-note prose)
   and `docs/public-release.md` (single-mainline release pipeline, notarization, static update feeds, publication).
 

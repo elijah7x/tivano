@@ -6,27 +6,31 @@ All notable changes to Tivano are documented here, newest first. The format foll
 
 New entries use `### English` and `### 简体中文` sections, each with the existing third-level category headings: New features / Bug fixes / Refinements in English, 新功能 / 问题修复 / 优化改进 in Chinese. Settings › Version selects the app's active language; a missing Chinese section, or one containing only whitespace and category headings, falls back to English. A single shared `### Thanks` section follows both languages.
 
+Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
+
 ## [Unreleased]
 
 ### English
 
 ### Bug fixes
 
-- Fixed the Tivano Code card header in Settings › Provider management so its icon matches the 28pt size used by other provider cards and Settings › Model selection, keeping its title and subtitle aligned flush with the cards above it.
+- The Tivano Code card in Settings › Provider management now matches the icon size and alignment of the other provider cards.
 
 ### Refinements
 
-- Upgraded the MiniMax Code adapter for `@minimax-ai/code` 0.8.2: enabled image attachments when advertised by the CLI (0.7.6+) and per-turn token usage accounting (plan balances remain unexposed by `mcode` ACP), added Global/CN region-aware ACP authentication and recognition of newer `mcode` provider routes (managed public/subscription providers and OpenAI Codex OAuth), accelerated model and reasoning-effort probing within a single session on 0.7.10+ with `session/resume` restoration (falling back to `session/load`), adopted process-scoped permissions on 0.7.7+ without mutating CLI config, clarified local startup and exit diagnostics, and streamlined the MiniMax Code Settings card with standard signed-in status including CN/Global region labels, removal of redundant static guidance rows, live npm version checks with one-click terminal `mcode update`, and automatic provider refresh when returning from Terminal sign-in or update.
+- MiniMax Code is updated for newer CLI versions: supports image attachments, per-turn token counts, faster model discovery, and safer session permissions, with a cleaner Settings card showing your signed-in region, live update checks, and automatic refresh after Terminal sign-in.
+- The `@` button in the composer and Quick Chat is slightly larger and scales with your interface text size to sit evenly beside its neighbors.
 
 ### 简体中文
 
 ### 问题修复
 
-- 修复「设置 › 服务商配置」中 Tivano Code 卡片头部图标偏小且标题左偏的问题，统一使用与其他服务商卡片及「设置 › 模型选择」一致的 28pt 图标与左对齐排版。
+- 「设置 › 服务商配置」中的 Tivano Code 卡片图标和标题现在与其他服务商卡片对齐一致。
 
 ### 优化改进
 
-- 升级 MiniMax Code 适配至 `@minimax-ai/code` 0.8.2：在 CLI 声明支持时（0.7.6+）启用图片附件与单轮 token 消耗统计（套餐余额暂未由 `mcode` ACP 开放）；新增区分 Global/CN 区域的 ACP 认证与更多 `mcode` 服务商路由识别（托管服务商与 OpenAI Codex OAuth）；在 0.7.10+ 上改为单会话探测模型与推理档位并优先通过 `session/resume` 恢复会话（不支持时回退至 `session/load`）；在 0.7.7+ 上使用进程级权限模式而不再触动 CLI 全局配置；细化启动与异常退出诊断提示；并精简 MiniMax Code 设置卡片：采用含中国站/国际站区域标签的标准登录状态、移除冗余静态说明行、提供实时 npm 版本检测与一键终端 `mcode update` 更新，以及从终端登录或更新切回 Tivano 后的自动刷新。
+- MiniMax Code 适配新版 CLI：支持发送图片、统计单轮 token 用量、更快探测模型且切换权限不改本机配置；设置卡片同步精简，清晰显示已登录区域与版本更新状态，终端登录切回后自动刷新。
+- 主输入框与快速对话里的 `@` 按钮略微放大并随界面字号缩放，和旁边的按钮看着更协调。
 
 ## [3.2.0] - 2026-12-03
 
