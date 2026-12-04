@@ -25790,107 +25790,37 @@
         }
       }
     },
-    "Command Code compacts its context on its own.": {
+    "Command Code did not advertise the requested permission mode. No prompt was sent.": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code compacte son contexte automatiquement."
+            "value": "Command Code n’a pas annoncé le mode d’autorisation demandé. Aucun prompt n’a été envoyé."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code はコンテキストを自動で圧縮します。"
+            "value": "Command Code は指定された権限モードに対応していません。プロンプトは送信されませんでした。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code는 컨텍스트를 자체적으로 압축합니다."
+            "value": "Command Code가 요청한 권한 모드를 제공하지 않아 프롬프트를 전송하지 않았습니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code 自行压缩上下文。"
+            "value": "Command Code 未提供所选权限模式，未发送提示词。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code 會自行壓縮上下文。"
-          }
-        }
-      }
-    },
-    "Command Code could not start: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Impossible de démarrer Command Code : %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code を起動できませんでした：%@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code를 시작할 수 없습니다: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 无法启动：%@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 無法啟動：%@"
-          }
-        }
-      }
-    },
-    "Command Code exited with code %d.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code s’est terminé avec le code %d."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code が終了コード %d で終了しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code가 종료 코드 %d(으)로 종료되었습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 以代码 %d 退出。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 已結束，結束碼為 %d。"
+            "value": "Command Code 未提供所選權限模式，未發送提示詞。"
           }
         }
       }
@@ -26000,282 +25930,37 @@
         }
       }
     },
-    "Command Code is still on the last turn.": {
+    "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again.": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code est encore sur le tour précédent."
+            "value": "Command Code nécessite cmd 1.74.0 ou une version ultérieure pour les discussions Tivano. Mettez à jour Command Code et réessayez."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code はまだ前のターンを処理中です。"
+            "value": "Tivano のチャットには cmd 1.74.0 以降が必要です。Command Code を更新して、もう一度お試しください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code가 아직 이전 턴을 처리 중입니다."
+            "value": "Tivano 대화를 사용하려면 cmd 1.74.0 이상이 필요합니다. Command Code를 업데이트한 후 다시 시도하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code 仍在上一轮中。"
+            "value": "Tivano 对话需要 cmd 1.74.0 或更高版本。请更新 Command Code 后重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command Code 仍在上一輪中。"
-          }
-        }
-      }
-    },
-    "Command Code listed no models.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code n’a listé aucun modèle."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code にモデルが一覧表示されませんでした。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code가 모델을 나열하지 않았습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 未列出任何模型。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 未列出任何模型。"
-          }
-        }
-      }
-    },
-    "Command Code no longer has this conversation; starting a new one.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code ne dispose plus de cette conversation ; démarrage d’une nouvelle conversation."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code にこの会話がなくなったため、新しい会話を開始します。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code에 이 대화가 더 이상 없어 새 대화를 시작합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 已没有这段对话，将开始新的对话。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 已沒有這段對話；將開啟新的對話。"
-          }
-        }
-      }
-    },
-    "Command Code reported a credit error. Check your billing status at commandcode.ai/billing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code a signalé une erreur de crédit. Vérifiez votre facturation sur commandcode.ai/billing."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code がクレジットエラーを報告しました。commandcode.ai/billing で請求状況を確認してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code가 크레딧 오류를 보고했습니다. commandcode.ai/billing에서 결제 상태를 확인하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 报告了额度错误。请在 commandcode.ai/billing 查看账单状态。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 回報了額度錯誤。請前往 commandcode.ai/billing 檢查帳單狀態。"
-          }
-        }
-      }
-    },
-    "Command Code stopped at its cap of %d round trips for one message. Send another to carry on.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code s’est arrêté à sa limite de %d allers-retours pour un message. Envoyez-en un autre pour continuer."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code は 1 メッセージあたり %d ラウンドトリップの上限に達したため停止しました。続けるには新しいメッセージを送信してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code가 단일 메시지당 최대 %d회 왕복 한도에 도달하여 중지되었습니다. 계속하려면 새 메시지를 보내세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 已达单条消息 %d 轮往返的上限。再发一条消息即可继续。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 已達到單則訊息 %d 輪往返的上限而停止。再傳送一則訊息即可繼續。"
-          }
-        }
-      }
-    },
-    "Command Code stopped before finishing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code s’est arrêté avant d’avoir terminé."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code は完了する前に停止しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code가 완료되기 전에 중지되었습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 未完成即停止。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 尚未完成即停止。"
-          }
-        }
-      }
-    },
-    "Command Code was denied permission.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’autorisation a été refusée à Command Code."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code のアクセス権が拒否されました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code의 권한 요청이 거부되었습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 的权限请求被拒绝。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 的權限要求遭到拒絕。"
-          }
-        }
-      }
-    },
-    "Command Code's API returned a server error. Try again in a moment.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’API de Command Code a renvoyé une erreur serveur. Réessayez dans un instant."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code の API からサーバーエラーが返されました。しばらくしてからもう一度お試しください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code API가 서버 오류를 반환했습니다. 잠시 후 다시 시도하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 的 API 返回服务器错误。请稍后重试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code 的 API 傳回伺服器錯誤。請稍後再試。"
+            "value": "Tivano 對話需要 cmd 1.74.0 或更新版本。請更新 Command Code 後再試一次。"
           }
         }
       }
@@ -26311,41 +25996,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "命令面板"
-          }
-        }
-      }
-    },
-    "Command · %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Commande · %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コマンド · %@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "명령 · %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令 · %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令 · %@"
           }
         }
       }
@@ -26731,76 +26381,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "提交…"
-          }
-        }
-      }
-    },
-    "Compacted context, freeing %@ tokens.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Contexte compacté, %@ tokens libérés."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コンテキストを圧縮し、%@ tokens を解放しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "컨텍스트를 압축하여 %@ tokens를 확보했습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已压缩上下文，释放 %@ token。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已壓縮上下文，釋放 %@ tokens。"
-          }
-        }
-      }
-    },
-    "Compacted context.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Contexte compacté."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コンテキストを圧縮しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "컨텍스트가 압축되었습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上下文已压缩。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上下文已壓縮。"
           }
         }
       }
@@ -29632,41 +29212,6 @@
         }
       }
     },
-    "Could not reach Command Code. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Impossible de joindre Command Code. Vérifiez votre connexion et réessayez."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code に接続できませんでした。接続を確認してやり直してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command Code에 연결할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法连接 Command Code。请检查网络后重试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無法連線至 Command Code。請檢查網路連線後重試。"
-          }
-        }
-      }
-    },
     "Could not read MCP configuration at %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -31636,41 +31181,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已拒絕"
-          }
-        }
-      }
-    },
-    "Declined.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refusé."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拒否されました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "거부되었습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已拒绝。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已拒絕。"
           }
         }
       }
@@ -87204,41 +86714,6 @@
         }
       }
     },
-    "The model produced no response.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le modèle n’a produit aucune réponse."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "モデルから応答がありませんでした。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "모델이 응답을 반환하지 않았습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型没有返回任何内容。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型未傳回任何回應。"
-          }
-        }
-      }
-    },
     "The model writes a TypeScript program per step and calls the tools from it.": {
       "extractionState": "manual",
       "localizations": {
@@ -89508,41 +88983,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此對話的執行目錄無法使用。"
-          }
-        }
-      }
-    },
-    "The tool failed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’outil a échoué."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ツールが失敗しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "도구 실행에 실패했습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具执行失败。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具執行失敗。"
           }
         }
       }
@@ -106305,41 +105745,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 分鐘後"
-          }
-        }
-      }
-    },
-    "in the background": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "en arrière-plan"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "バックグラウンドで実行"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "백그라운드에서 실행"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在背景執行"
           }
         }
       }

@@ -237,10 +237,6 @@ final class ProviderRegistry {
     /// the account's models behind it; a fresh install starts with just this row.
     static let copilotAuto = ModelOption(id: "auto", name: "Auto", detail: "Copilot picks the model for each request", isDefault: true)
 
-    /// Command Code's starting catalog; `cmd --list-models` replaces it with the account's
-    /// seventy-odd models, led by the one the CLI itself is set to.
-    static let commandcodeSeed = CommandCodeAPI.seed
-
     /// omp's starting catalog; its live model list replaces it.
     static let ompSeed = [ModelOption(id: "default", name: "Default", detail: "The model omp itself is set to", efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], defaultEffort: "medium", isDefault: true)]
 
@@ -304,7 +300,6 @@ final class ProviderRegistry {
             initialCatalogs[.antigravity] = Self.antigravitySeed
         }
         if initialCatalogs[.copilot]?.isEmpty ?? true { initialCatalogs[.copilot] = [Self.copilotAuto] }
-        if initialCatalogs[.commandcode]?.isEmpty ?? true { initialCatalogs[.commandcode] = Self.commandcodeSeed }
         if initialCatalogs[.pi]?.isEmpty ?? true { initialCatalogs[.pi] = Self.piSeed }
         if initialCatalogs[.omp]?.isEmpty ?? true { initialCatalogs[.omp] = Self.ompSeed }
         if catalogs != initialCatalogs { catalogs = initialCatalogs }
@@ -960,13 +955,11 @@ final class ProviderRegistry {
             await loadTivanoCodeCatalog(force: force)
             return
         }
-        // Copilot's seed is only its Auto row, and Command Code's a handful of its seventy
-        // models, so the account's list is fetched on first use. An OpenCode list cached before the probe walked the
-        // models for their reasoning levels holds a scale for one model at most, so it is
-        // probed again.
+        // Copilot's seed is only its Auto row, so the account's list is fetched on first use.
+        // An OpenCode list cached before the probe walked the models for their reasoning
+        // levels holds a scale for one model at most, so it is probed again.
         let seeded = provider == .claude || provider == .codex || provider == .zcode
             || (provider == .copilot && models(for: provider) == [Self.copilotAuto])
-            || (provider == .commandcode && models(for: provider) == Self.commandcodeSeed)
             || (provider == .pi && models(for: provider) == Self.piSeed)
             || (provider == .omp && models(for: provider) == Self.ompSeed)
             || (provider == .opencode && Self.lacksEffortWalk(models(for: provider)))
@@ -988,13 +981,12 @@ final class ProviderRegistry {
         case .codex: try? await CodexSession.listModels(executable: executable, environment: environment)
         case .antigravity: try? await AntigravitySession.listModels(executable: executable, environment: environment, force: forceCatalogProbe)
         case .copilot: try? await CopilotSession.listModels(executable: executable, environment: environment)
-        case .commandcode: try? await CommandCodeAPI.listModels(executable: executable, environment: environment)
         case .pi: try? await PiCLI.listModels(executable: executable, environment: environment)
         case .omp: try? await OmpCLI.listModels(executable: executable, environment: environment, force: forceCatalogProbe)
         case .zcode: await ZCodeCLI.loadModels(entry: executable, region: ZaiRegion.current)
         case .minimaxCode:
             await loadMiniMaxCodeCatalog(executable: executable, environment: environment)
-        case .grok, .devin, .kimi, .dsh: try? await ACPSession.probeModels(provider: provider, executable: executable, environment: environment)
+        case .grok, .devin, .kimi, .dsh, .commandcode: try? await ACPSession.probeModels(provider: provider, executable: executable, environment: environment)
         case .opencode: await openCodeCatalog(force: force, executable: executable, environment: environment)
         case .tivanoCode: nil
         }

@@ -1107,11 +1107,10 @@ import Foundation
         case .codex: CodexSession(configuration: configuration)
         case .claude: ClaudeSession(configuration: configuration)
         case .copilot: CopilotSession(configuration: configuration)
-        case .commandcode: CommandCodeSession(configuration: configuration)
         case .pi: PiSession(configuration: configuration)
         case .omp: OmpSession(configuration: configuration)
         case .zcode: ZCodeSession(configuration: configuration)
-        case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode: ACPSession(configuration: configuration)
+        case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode: ACPSession(configuration: configuration)
         case .tivanoCode: TivanoCodeSession(configuration: configuration)
         }
     }

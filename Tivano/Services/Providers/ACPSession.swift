@@ -117,6 +117,7 @@ final class ACPSession: ProviderSession {
     private var planMode: String?
     private var buildMode: String?
     var currentMode: String?
+    var appliedSessionMode = false
     var currentModel: String?
     private var initialDSHModel: String?
     private var dshReportGuardReady = false
@@ -262,6 +263,7 @@ final class ACPSession: ProviderSession {
                 connection.close()
                 sessionID = nil
                 expectedSessionID = nil
+                appliedSessionMode = false
             }
         }
         try connection.start()
@@ -280,9 +282,13 @@ final class ACPSession: ProviderSession {
             if configuration.provider == .antigravity, !(error is CancellationError) {
                 throw Self.antigravityStartError(error, tail: process.errorTail)
             }
+            if !(error is CancellationError), let mapped = mapCapabilityStartError(error, tail: process.errorTail) {
+                throw mapped
+            }
             throw error
         }
         try await validateMiniMaxHandshake(initialized, executable: executable, environment: environment)
+        try validateMinimumAgentVersion(initialized)
         canLoadSessions = initialized["agentCapabilities"]?["loadSession"]?.bool ?? false
         canResumeSessions = initialized["agentCapabilities"]?["sessionCapabilities"]?["resume"]
             .map { !$0.isNull && $0.bool != false } ?? false
@@ -298,6 +304,7 @@ final class ACPSession: ProviderSession {
             && error.message.localizedCaseInsensitiveContains("auth") && !authMethods.isEmpty
             && !(configuration.provider == .dsh && configuration.resumeID != nil) {
             if configuration.provider == .kimi { throw Self.kimiLoginRequired }
+            if let mapped = mapCapabilityStartError(error, tail: process.errorTail) { throw mapped }
             // Their authenticate opens a browser sign-in: a model probe or warm-up must not
             // pop one up unasked. The user signs in from Settings when they choose to.
             if configuration.provider.acpCapabilities.suppressesAutoAuthenticate {
@@ -312,6 +319,9 @@ final class ACPSession: ProviderSession {
         } catch {
             if configuration.provider == .antigravity, !(error is CancellationError) {
                 throw Self.antigravityStartError(error, tail: process.errorTail)
+            }
+            if !(error is CancellationError), let mapped = mapCapabilityStartError(error, tail: process.errorTail) {
+                throw mapped
             }
             throw error
         }
@@ -1123,6 +1133,7 @@ final class ACPSession: ProviderSession {
             currentFast = fastMode
         }
         guard configuration.provider.acpCapabilities.usesSessionModes else { return }
+        if try await applyMappedSessionMode(interaction: interaction, generation: generation) { return }
         let wantedMode = try resolveKimiWantedMode(interaction: interaction, defaultMode: interaction == .plan ? planMode : buildMode)
         try validateMiniMaxModeSelection(wantedMode)
         if let mode = wantedMode, mode != currentMode {
@@ -1463,6 +1474,14 @@ final class ACPSession: ProviderSession {
             automatic = true
         case .autoAcceptEdits:
             automatic = (kind == .edit || kind == .read || kind == .search) && areToolPathsAllowed(toolCall)
+        case .auto where configuration.provider.acpCapabilities.autoApprovesReadOnlyShell:
+            if kind == .command {
+                guard let command = toolCall?["rawInput"]?["command"]?.string,
+                      !command.trimmed.isEmpty,
+                      !ShellCommandKind.mayWriteFiles(command) else { return nil }
+                return options.first { $0["kind"]?.string == "allow_once" }?["optionId"]?.string
+            }
+            automatic = (kind == .edit || kind == .read || kind == .search) && areToolPathsAllowed(toolCall)
         default:
             automatic = false
         }
@@ -1511,6 +1530,7 @@ final class ACPSession: ProviderSession {
             }
         }
         emitMiniMaxTokenSpend(usage)
+        emitTurnTokenSpend(usage)
         if cancelRequested || stopReason == "cancelled" {
             onEvent?(.turnCompleted(status: .interrupted, error: nil))
         } else if let error {
@@ -1526,6 +1546,8 @@ final class ACPSession: ProviderSession {
                 let evidence = Self.antigravityErrorText(error)
                 // Keep RPCError.data details in the failure text so isTransientFailure can classify retryable turns.
                 detail = AntigravitySession.loginHint(in: evidence) ?? evidence
+            } else if let mapped = mapCapabilityPromptError(error) {
+                detail = mapped
             } else {
                 detail = error.localizedDescription
             }
@@ -1817,7 +1839,7 @@ final class ACPSession: ProviderSession {
             "webfetch", "websearch", "fetch", "todowrite", "todoread", "task", "tool", "apply_patch", "read_file",
             "write_file", "edit_file", "list_files", "search_files", "run_command", "run_terminal_cmd", "web_search",
             "web_fetch", "codebase_search", "file_search", "grep_search", "list_dir", "view_file", "replace_file_content",
-            "read_image", "run_code", "todo_write",
+            "read_image", "run_code", "todo_write", "shell_command", "monitor_command", "read_directory",
         ]
         return bare.contains(title.lowercased())
     }
@@ -1878,7 +1900,7 @@ final class ACPSession: ProviderSession {
         case "web_fetch", "webfetch", "web_search", "websearch", "search_web",
              "fetch", "fetch_url", "read_url_content", "fetch_page", "browse":
             return .web
-        case "bash", "shell", "run_code", "run_command", "run_terminal_cmd",
+        case "bash", "shell", "run_code", "run_command", "run_terminal_cmd", "shell_command", "monitor_command",
              "execute_command", "terminal", "powershell", "run command", "shell command":
             return .command
         case "read", "read_file", "read_image", "view_file", "view_file_outline",
@@ -1891,7 +1913,7 @@ final class ACPSession: ProviderSession {
             return .edit
         case "glob", "grep", "search", "find", "find_by_name", "find_files", "grep_search",
              "ripgrep", "codebase_search", "file_search", "search_files", "search_text",
-             "list", "ls", "list_dir", "list_directory", "list_files",
+             "list", "ls", "list_dir", "list_directory", "list_files", "read_directory",
              "find files", "list files", "list directory":
             return .search
         default:

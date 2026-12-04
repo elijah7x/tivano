@@ -30,6 +30,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
+- Command Code chats now stay on one running session instead of restarting Command Code for every message, so replies start sooner, approvals appear right away, and models and reasoning levels come straight from your account.
 - Tivano Code now speaks the OpenAI Responses protocol, and the Meta endpoint uses it, so Muse models keep their reasoning across tool calls. You can also add your own OpenAI Responses endpoint.
 - MiniMax Code is updated for newer CLI versions: supports image attachments, per-turn token counts, faster model discovery, and safer session permissions, with a cleaner Settings card showing your signed-in region, live update checks, and automatic refresh after Terminal sign-in.
 - The `@` button in the composer and Quick Chat is slightly larger and scales with your interface text size to sit evenly beside its neighbors.
@@ -60,6 +61,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
+- Command Code 对话改为持续使用同一个会话，不再每条消息都重新启动 Command Code：回复更快开始，审批请求即时弹出，模型与推理强度直接来自你的账号。
 - Tivano Code 支持 OpenAI Responses 协议，Meta 端点已改用该协议，Muse 模型在多轮工具调用间能延续推理；你也可以添加自定义的 OpenAI Responses 端点。
 - MiniMax Code 适配新版 CLI：支持发送图片、统计单轮 token 用量、更快探测模型且切换权限不改本机配置；设置卡片同步精简，清晰显示已登录区域与版本更新状态，终端登录切回后自动刷新。
 - 主输入框与快速对话里的 `@` 按钮略微放大并随界面字号缩放，和旁边的按钮看着更协调。

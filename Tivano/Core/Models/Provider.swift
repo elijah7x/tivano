@@ -228,7 +228,7 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     /// Driven over the Agent Client Protocol by `ACPSession` with the catalog its sessions
     /// report. Antigravity also runs on `ACPSession` but keeps the `agy models` catalog.
-    var usesACP: Bool { self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode }
+    var usesACP: Bool { self == .opencode || self == .grok || self == .devin || self == .kimi || self == .dsh || self == .minimaxCode || self == .commandcode }
 
     /// Providers with a single API key field in Settings: Command Code, whose CLI takes
     /// a Studio key through `COMMAND_CODE_API_KEY` as an alternative to `cmd login`.
@@ -267,9 +267,9 @@ enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Whether the provider's session accepts image attachments. Grok Build and MiniMax Code
-    /// take them when their ACP `initialize` advertises them; a build that does not refuses
-    /// them before the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
+    /// Whether the provider's session accepts image attachments. Grok Build, MiniMax Code,
+    /// and Command Code take them when their ACP `initialize` advertises them; a build that
+    /// does not refuses them before the turn starts (`ACPCapabilities.requiresAdvertisedImages`).
     var supportsImages: Bool { self != .dsh && self != .zcode }
 
     func supports(_ mode: RuntimeMode) -> Bool {
