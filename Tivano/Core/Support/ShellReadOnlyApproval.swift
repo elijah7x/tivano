@@ -8,17 +8,94 @@ import Foundation
 enum ShellReadOnlyApproval {
     static func allows(_ text: String) -> Bool {
         let command = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !command.isEmpty else { return false }
-        // Redirection writes; command and process substitution run what this cannot see.
-        for marker in [">", "<(", "$(", "`"] where command.contains(marker) { return false }
-        var separated = command
-        for separator in ["&&", "||", ";", "|", "\n", "&"] {
-            separated = separated.replacingOccurrences(of: separator, with: "\u{1}")
+        guard !command.isEmpty, let commands = simpleCommands(command), !commands.isEmpty else { return false }
+        return commands.allSatisfy(onlyReads)
+    }
+
+    /// A word as the program receives it, once the shell has removed quotes and backslashes.
+    private struct Word {
+        var text = ""
+        /// An unquoted glob or brace character: the shell may put file names in its place,
+        /// and a file can be named like a flag.
+        var expands = false
+    }
+
+    /// The simple commands in `text`, split at unquoted `;`, `&`, `|` and newlines, each read
+    /// into words the way the shell reads them: `find . '-delete'` deletes, so the check has
+    /// to see `-delete`. Nil for whatever this cannot know the outcome of: an unterminated
+    /// quote, a control character, an expansion (`$` or a backtick outside single quotes),
+    /// a redirection, or an unquoted parenthesis (a subshell, process substitution, or a zsh
+    /// glob qualifier that runs code).
+    private static func simpleCommands(_ text: String) -> [[Word]]? {
+        // A NUL cuts the string the shell receives short; no other control character
+        // belongs in a typed command.
+        guard !text.unicodeScalars.contains(where: { ($0.value < 0x20 && $0 != "\t" && $0 != "\n") || $0.value == 0x7F })
+        else { return nil }
+        let scalars = Array(text.unicodeScalars)
+        var commands: [[Word]] = []
+        var words: [Word] = []
+        var word: Word?
+        func append(_ scalar: Unicode.Scalar) {
+            if word == nil { word = Word() }
+            word?.text.unicodeScalars.append(scalar)
         }
-        let parts = separated.split(separator: "\u{1}")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return !parts.isEmpty && parts.allSatisfy(onlyReads)
+        func endWord() {
+            if let word { words.append(word) }
+            word = nil
+        }
+        func endCommand() {
+            endWord()
+            if !words.isEmpty { commands.append(words) }
+            words = []
+        }
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            index += 1
+            switch scalar {
+            case "'":
+                guard let close = scalars[index...].firstIndex(of: "'") else { return nil }
+                if word == nil { word = Word() }
+                for quoted in scalars[index..<close] { append(quoted) }
+                index = close + 1
+            case "\"":
+                if word == nil { word = Word() }
+                var closed = false
+                while index < scalars.count {
+                    let quoted = scalars[index]
+                    index += 1
+                    if quoted == "\"" {
+                        closed = true
+                        break
+                    }
+                    if quoted == "$" || quoted == "`" { return nil }
+                    // Inside double quotes a backslash escapes only these; elsewhere it stays.
+                    if quoted == "\\", index < scalars.count, "$`\"\\\n".unicodeScalars.contains(scalars[index]) {
+                        if scalars[index] != "\n" { append(scalars[index]) }
+                        index += 1
+                    } else {
+                        append(quoted)
+                    }
+                }
+                guard closed else { return nil }
+            case "\\":
+                guard index < scalars.count else { return nil }
+                // A backslash before a newline joins the lines; before anything else it quotes it.
+                if scalars[index] != "\n" { append(scalars[index]) }
+                index += 1
+            case "$", "`", "<", ">", "(", ")":
+                return nil
+            case ";", "&", "|", "\n":
+                endCommand()
+            case " ", "\t":
+                endWord()
+            default:
+                append(scalar)
+                if "*?[]{}".unicodeScalars.contains(scalar) { word?.expands = true }
+            }
+        }
+        endCommand()
+        return commands
     }
 
     /// Tools that only read, whatever their arguments.
@@ -44,12 +121,17 @@ enum ShellReadOnlyApproval {
         "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
     ]
 
-    private static func onlyReads(_ part: String) -> Bool {
-        let tokens = part.split(whereSeparator: \.isWhitespace).map(String.init)
+    private static func onlyReads(_ words: [Word]) -> Bool {
         // A path (`./ls`) is whatever that file is, not the tool it is named after; an
         // assignment in front (`PAGER=… git log`) changes what the tool runs.
-        guard let tool = tokens.first, !tool.contains("/"), !tool.contains("=") else { return false }
-        let arguments = Array(tokens.dropFirst())
+        guard let first = words.first, !first.expands, !first.text.contains("/"), !first.text.contains("=")
+        else { return false }
+        let tool = first.text
+        if readers.contains(tool) { return true }
+        // The tools below read only given the right arguments, so each argument has to be
+        // the text the tool receives: a glob can expand into a file named like a flag.
+        guard !words.contains(where: \.expands) else { return false }
+        let arguments = words.dropFirst().map(\.text)
         let flags = arguments.filter { $0.hasPrefix("-") }
         let positionals = arguments.filter { !$0.hasPrefix("-") }
         func shortFlag(_ letter: Character) -> Bool {
@@ -84,7 +166,7 @@ enum ShellReadOnlyApproval {
         case "hostname":
             return positionals.isEmpty
         default:
-            return readers.contains(tool)
+            return false
         }
     }
 
@@ -114,8 +196,7 @@ enum ShellReadOnlyApproval {
         guard arguments.filter({ $0.hasPrefix("-") }) == ["-n"],
               let script = arguments.first(where: { !$0.hasPrefix("-") })
         else { return false }
-        // `$` is the last line only inside single quotes; elsewhere the shell expands it.
-        let patterns = [#"^'(\d+|\$)(,(\d+|\$))?p'$"#, #"^"?\d+(,\d+)?p"?$"#]
-        return patterns.contains { script.range(of: $0, options: .regularExpression) != nil }
+        // A `$` here (the last line) came from single quotes: the reader refuses it anywhere else.
+        return script.range(of: #"^(\d+|\$)(,(\d+|\$))?p$"#, options: .regularExpression) != nil
     }
 }

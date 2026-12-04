@@ -590,6 +590,13 @@ func expectString(_ actual: String, _ expected: String, _ label: String) {
             "find . -fprint out.txt", "find . -delete", "fd -x rm", "fd --exec rm", "rg --pre sh foo",
             "tree -o out.txt", "file -C -m magic", "date 0101000026", "awk 'BEGIN { system (\"rm x\") }'",
             "env rm -rf build", "xargs rm", "ls; rm -rf build",
+            // The tool gets the words after the shell removes quotes and backslashes, and an
+            // expansion or glob can put a flag where the text shows none.
+            "find . -type f '-delete'", "find . -type f \"-delete\"", "find . -type f -de\\lete",
+            "find . $'-delete'", "find . -type f ${IFS}-delete", "find . -{delete,print}", "find . -type f -delet?",
+            "fd '-x' rm", "sort '-o' out.txt in.txt", "git log '--output=log.txt'", "rg '--pre=sh' foo",
+            "ls *(e:'touch x':)", "ls ${(e):-\\$\\(touch\\ x\\)}", "echo \"$(rm x)\"",
+            "find . -type f -delete\u{0}x", "cat 'unterminated",
         ] {
             expectOptional(
                 commandCodeAuto.evaluate(for: .command, toolCall: ["rawInput": ["command": .string(command)]], options: bothAllowOptions),
@@ -602,6 +609,8 @@ func expectString(_ actual: String, _ expected: String, _ label: String) {
             "git log --oneline -5", "git --no-pager diff --stat", "git show HEAD:README.md", "git branch",
             "git branch --show-current", "git remote -v", "sed -n '10,40p' file.swift", "sed -n '$p' f",
             "rg foo Tivano", "cat a.txt | head -5", "find . -name '*.swift'", "date +%s", "ls -la && pwd",
+            "rg 'foo|bar' Tivano", "grep -rn \"a; b\" docs", "git log --format='%h %s' -5", "sed -n \"10,40p\" f",
+            "date '+%Y-%m-%d %H:%M'", "ls *.swift", "find . \\( -name '*.swift' -o -name '*.md' \\) -type f",
         ] {
             expectOptional(
                 commandCodeAuto.evaluate(for: .command, toolCall: ["rawInput": ["command": .string(command)]], options: bothAllowOptions),

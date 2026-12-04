@@ -19,7 +19,8 @@ drives the scripted fake `cmd acp` peer over stdio across:
   fails start with the minimum-version message before any `session/new`.
 - h. Existing `resumeID` sends `session/resume` (neither `session/new` nor `session/load`).
 - i. In `.auto` mode, a read-only shell command auto-answers `allow_once` with no `.approval`
-  event, while a writing command surfaces an `.approval` request.
+  event, while a writing command surfaces an `.approval` request, including one whose flag is
+  quoted (`find . -type f '-delete'`).
 - Self-running negative controls mutate temporary copies of the Swift sources and verify detection.
 """
 from __future__ import annotations
@@ -542,7 +543,7 @@ struct Failure: Error, CustomStringConvertible {
                 try await sendCompletedTurn(session, recorder: recorder, runtimeMode: .auto, interactionMode: .build)
                 try require(recorder.approvals.isEmpty, "Read-only shell in .auto mode must not emit approval: \(recorder.approvals)")
 
-            case "permission-write", "permission-git-branch-delete":
+            case "permission-write", "permission-git-branch-delete", "permission-quoted-find-delete":
                 let expectedTitle = ProcessInfo.processInfo.environment["CMD_ACP_COMMAND"] ?? "rm -rf build"
                 let (session, recorder) = makeSession(runtimeMode: .auto, interactionMode: .build)
                 recorder.onApproval = { request in
@@ -662,6 +663,13 @@ CASES: Tuple[Tuple[str, Dict[str, str]], ...] = (
             "CMD_ACP_COMMAND": "git branch -D feature",
         },
     ),
+    (
+        "permission-quoted-find-delete",
+        {
+            "CMD_ACP_CASE": "permission",
+            "CMD_ACP_COMMAND": "find . -type f '-delete'",
+        },
+    ),
     ("final-report-rejected", {"CMD_ACP_INITIAL_MODE": "bypass"}),
 )
 
@@ -698,6 +706,13 @@ SELF_NEGATIVE_CONTROLS: Tuple[Tuple[str, str, str, str, str], ...] = (
         "permission-git-branch-delete",
     ),
     (
+        "shell-quote-removal",
+        "Tivano/Core/Support/ShellReadOnlyApproval.swift",
+        "                for quoted in scalars[index..<close] { append(quoted) }",
+        "                for quoted in scalars[(index - 1)...close] { append(quoted) }",
+        "permission-quoted-find-delete",
+    ),
+    (
         "final-report-refused",
         "Tivano/Services/Providers/ACPSession.swift",
         "        if configuration.provider.acpCapabilities.rejectsFinalReport, input.isFinalReport {",
@@ -714,6 +729,11 @@ SELF_NEGATIVE_CONTROLS: Tuple[Tuple[str, str, str, str, str], ...] = (
 )
 
 DOCUMENTED_NEGATIVE_CONTROLS: Tuple[Tuple[str, str, str], ...] = (
+    (
+        "Tivano/Core/Support/ShellReadOnlyApproval.swift",
+        "`for quoted in scalars[index..<close]` -> `scalars[(index - 1)...close]` (quotes stay in the word)",
+        "permission-quoted-find-delete",
+    ),
     (
         "Tivano/Services/Providers/ACPSession+CommandCode.swift",
         '`fullAccess: "bypass",` -> `fullAccess: "default",`',
@@ -969,7 +989,7 @@ def verify_wire(case_name: str, case_dir: Path, wire: List[Dict[str, Any]]) -> O
             return f"[{case_name}] a refused final report must send no session/prompt, got {prompts!r}"
         return None
 
-    if case_name in ("permission-readonly", "permission-write", "permission-git-branch-delete"):
+    if case_name in ("permission-readonly", "permission-write", "permission-git-branch-delete", "permission-quoted-find-delete"):
         if len(set_modes) < 1 or set_modes[0].get("params", {}).get("modeId") != "auto-accept":
             return f"[{case_name}] expected .auto mode to set 'auto-accept', got {set_modes!r}"
         perm_file = case_dir / "permission.json"
