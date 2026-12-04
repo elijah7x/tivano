@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Offline source guards for popover chrome, archive buttons, Skip copy, and Genie removal.
+"""Offline source guards for popover chrome, archive buttons, Skip copy, Genie, and diff colors.
 
-Read-only check enforcing four invariants:
+Read-only check enforcing five invariants:
 1. PromptEditorPopover's NSHostingController rootView in PromptEditor.swift applies
    .presentedChrome().
 2. ArchiveThreadPopover in SidebarView.swift has no .foregroundStyle(.red) and no
@@ -10,6 +10,10 @@ Read-only check enforcing four invariants:
 3. QuestionTab.swift has no Button("Skip") and QuestionSheet uses Button("Don't Answer").
 4. Genie.swift and Genie.metal are gone, no Swift file under Tivano/ references
    GenieAnimator or GenieLayer, and SidebarView's ghost helpers are removed.
+5. Diff views draw in theme colors: DiffInspector.swift and DiffStatLabel in
+   Components.swift avoid fixed system/semantic colors, DiffInspector.swift uses
+   Chrome.diffAddition/diffDeletion/diffAdditionFill/diffDeletionFill, and
+   Chrome+Diff.swift resolves diffAddition/diffDeletion from success/danger.
 """
 from __future__ import annotations
 
@@ -27,6 +31,24 @@ SIDEBAR_VIEW = 'Tivano/App/Views/Sidebar/SidebarView.swift'
 QUESTION_TAB = 'Tivano/App/Views/Composer/QuestionTab.swift'
 GENIE_SWIFT = 'Tivano/UI/Common/Genie.swift'
 GENIE_METAL = 'Tivano/UI/Common/Genie.metal'
+DIFF_INSPECTOR = 'Tivano/App/Views/Diff/DiffInspector.swift'
+CHROME_DIFF = 'Tivano/UI/Chrome/Chrome+Diff.swift'
+COMPONENTS = 'Tivano/UI/Common/Components.swift'
+
+DIFF_BANNED_COLOR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r'(?<![\w.])\.(green|red|blue|orange|yellow|mint|teal)\b'),
+    re.compile(
+        r'\bColor\.(green|red|blue|orange|yellow|mint|teal|accentColor|primary|secondary)\b'
+    ),
+    re.compile(r'\bNSColor\.system\w+'),
+    re.compile(r'(?<![\w.])\.(primary|secondary|tertiary|quaternary)\b'),
+)
+DIFF_REQUIRED_CHROME_MEMBERS: tuple[str, ...] = (
+    'diffAddition',
+    'diffDeletion',
+    'diffAdditionFill',
+    'diffDeletionFill',
+)
 
 
 def strip_comments_and_mask_strings(source: str) -> tuple[str, str]:
@@ -361,12 +383,91 @@ def check_genie_removed(failures: list[str]) -> int:
     return len(swift_files)
 
 
+def scan_banned_diff_colors(
+    rel: str,
+    raw: str,
+    region_masked: str,
+    base_offset: int,
+    failures: list[str],
+) -> None:
+    hits: list[tuple[int, int, str]] = []
+    for pattern in DIFF_BANNED_COLOR_PATTERNS:
+        for match in pattern.finditer(region_masked):
+            hits.append((base_offset + match.start(), base_offset + match.end(), match.group(0)))
+    hits.sort(key=lambda item: (item[0], item[1]))
+    for start, _, matched in hits:
+        line = raw.count('\n', 0, start) + 1
+        failures.append(f'{rel}:{line}: unexpected non-theme color {matched}')
+
+
+def check_diff_theme_colors(failures: list[str]) -> None:
+    diff_loaded = read_swift(DIFF_INSPECTOR, failures)
+    if diff_loaded is not None:
+        diff_raw, diff_code, diff_masked = diff_loaded
+        for struct_name in ('DiffFileCard', 'DiffLinesView'):
+            try:
+                find_block_by_pattern(
+                    diff_code,
+                    diff_masked,
+                    rf'\bstruct\s+{struct_name}\b[^{{]*\{{',
+                    f'struct {struct_name}',
+                )
+            except ValueError as exc:
+                failures.append(f'{DIFF_INSPECTOR}: {exc}')
+
+        scan_banned_diff_colors(DIFF_INSPECTOR, diff_raw, diff_masked, 0, failures)
+
+        for member in DIFF_REQUIRED_CHROME_MEMBERS:
+            if not re.search(rf'\bChrome\s*\.\s*{member}\b', diff_masked):
+                failures.append(
+                    f'{DIFF_INSPECTOR}: missing required theme token Chrome.{member}'
+                )
+
+    chrome_loaded = read_swift(CHROME_DIFF, failures)
+    if chrome_loaded is not None:
+        _, chrome_code, chrome_masked = chrome_loaded
+        for prop_name, expected_ident in (('diffAddition', 'success'), ('diffDeletion', 'danger')):
+            label = f'static var {prop_name}: Color'
+            try:
+                _, _, _, getter_masked = find_block_by_pattern(
+                    chrome_code,
+                    chrome_masked,
+                    rf'\bstatic\s+var\s+{prop_name}\s*:\s*Color\s*\{{',
+                    label,
+                )
+            except ValueError as exc:
+                failures.append(f'{CHROME_DIFF}: {exc}')
+            else:
+                if not re.search(rf'\b{expected_ident}\b', getter_masked[1:-1]):
+                    failures.append(
+                        f'{CHROME_DIFF}: {label} getter must reference {expected_ident}'
+                    )
+
+    comp_loaded = read_swift(COMPONENTS, failures)
+    if comp_loaded is not None:
+        comp_raw, comp_code, comp_masked = comp_loaded
+        try:
+            stat_open, _, _, stat_masked = find_block_by_pattern(
+                comp_code,
+                comp_masked,
+                r'\bstruct\s+DiffStatLabel\b[^{]*\{',
+                'struct DiffStatLabel',
+            )
+        except ValueError as exc:
+            failures.append(f'{COMPONENTS}: {exc}')
+        else:
+            scan_banned_diff_colors(
+                COMPONENTS, comp_raw, stat_masked, stat_open, failures
+            )
+
+
 def main() -> int:
     failures: list[str] = []
     check_prompt_editor(failures)
     check_sidebar(failures)
     check_question_tab(failures)
     scanned = check_genie_removed(failures)
+    check_diff_theme_colors(failures)
 
     if failures:
         for failure in failures:
@@ -376,7 +477,8 @@ def main() -> int:
     print(
         f'PASS: popover_chrome_checks '
         f'(PromptEditor .presentedChrome(), ArchiveThreadPopover pill buttons, '
-        f'QuestionTab "Don\'t Answer", Genie removed across {scanned} Swift files)'
+        f'QuestionTab "Don\'t Answer", Genie removed across {scanned} Swift files, '
+        f'Diff views draw in theme colors)'
     )
     return 0
 
