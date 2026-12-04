@@ -10,6 +10,7 @@ def prepare(root, kit):
         'Tivano/Services/Providers/ACPCapabilities.swift',
         'Tivano/Services/Providers/ACPSession.swift',
         'Tivano/Services/Providers/ACPSession+Antigravity.swift',
+        'Tivano/Services/Providers/ACPSession+CommandCode.swift',
         'Tivano/Services/Providers/ACPSession+Kimi.swift',
         'Tivano/Services/Providers/ACPSession+MiniMax.swift',
         'Tivano/Services/Providers/DshCLI.swift',
@@ -39,6 +40,7 @@ def prepare(root, kit):
     ]
     extracted = {
         'Tivano/Core/Models/Timeline.swift': ['Attachment', 'ToolCall', 'FileEdit', 'TodoStep', 'Notice', 'LimitNotice', 'TurnStatus', 'ContextUsage'],
+        'Tivano/Core/Support/Shell.swift': ['ShellCommandKind'],
         'Tivano/Services/Providers/ProviderRegistry.swift': ['ProviderStatus'],
     }
     declarations = []

@@ -48,6 +48,7 @@ SWIFT_SOURCES: Tuple[str, ...] = (
     "Tivano/Services/Providers/ACPCapabilities.swift",
     "Tivano/Services/Providers/ACPSession.swift",
     "Tivano/Services/Providers/ACPSession+Antigravity.swift",
+    "Tivano/Services/Providers/ACPSession+CommandCode.swift",
     "Tivano/Services/Providers/ACPSession+Kimi.swift",
     "Tivano/Services/Providers/ACPSession+MiniMax.swift",
     "Tivano/Services/Providers/DshCLI.swift",
@@ -87,6 +88,7 @@ EXTRACTED_TYPES: Dict[str, Tuple[str, ...]] = {
         "TurnStatus",
         "ContextUsage",
     ),
+    "Tivano/Core/Support/Shell.swift": ("ShellCommandKind",),
     "Tivano/Services/Providers/ProviderRegistry.swift": ("ProviderStatus",),
 }
 

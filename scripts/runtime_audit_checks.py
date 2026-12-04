@@ -338,6 +338,8 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     func restoreMiniMaxPermission(_ original: String) async {}
     func stopMiniMaxPermissionGuard() -> Bool { false }
     func emitMiniMaxTokenSpend(_ usage: JSONValue?) {}
+    func emitTurnTokenSpend(_ usage: JSONValue?) {}
+    func mapCapabilityPromptError(_ error: Error) -> String? { nil }
     static func miniMaxFailure(_ error: RPCError, operation: String) -> String { error.message }
     static func dshFailure(_ error: Error) -> String { error.localizedDescription }
     static func isDshBridgeDisposed(_ error: Error) -> Bool { false }

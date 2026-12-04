@@ -35,7 +35,7 @@ TASK_SOURCES = (
     'Tivano/Core/Support/Text.swift',
 )
 ACP_SOURCES = (
-    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+Kimi.swift ACPSession+MiniMax.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
+    *paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift ACPSession+Antigravity.swift ACPSession+CommandCode.swift ACPSession+Kimi.swift ACPSession+MiniMax.swift DshCLI.swift DshPatches.swift DshReportGuard.swift '
            'DshMarketplace.swift DshMarketplaceBootstrap.swift ACPQuestionForm.swift '
            'ProviderSession.swift SessionSupport.swift ProviderRegistry.swift'),
     *paths(SUPPORT, 'JSONRPC.swift StdioProcess.swift StdioFramer.swift JSONValue.swift '
@@ -155,7 +155,8 @@ CHECKS = (
            'Tivano/Core/Models/Provider.swift',
            'Tivano/Resources/Localizable.xcstrings'), 'none (read-only)'),
     check('acp_permission_checks', 'fast', (), 60, SWIFT,
-          (*paths(PROVIDERS, 'ACPSession.swift'),
+          (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift'),
+           'Tivano/Core/Support/Shell.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift'), 'none (read-only)'),
     check('ephemeral_agent_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/LocalControl.swift',
@@ -377,6 +378,8 @@ CHECKS = (
            'Tivano/Resources/Localizable.xcstrings')),
     check('acp_session_fix_checks', 'fast', (), 180, SWIFT,
           ('scripts/fixtures/acp_config_peer.py', 'Tivano/Core/Models/BYOKConfig.swift', *ACP_SOURCES)),
+    check('commandcode_acp_checks', 'fast', (), 180, SWIFT,
+          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Support/Shell.swift', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
     check('provider_probe_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Core/Support/JSONValue.swift',
            *paths(PROVIDERS, 'CopilotSession.swift ProviderRegistry.swift ZCodeSession.swift ACPSession.swift'),
@@ -546,6 +549,7 @@ CHECKS = (
            'Tivano/Services/Providers/ACPCapabilities.swift',
            'Tivano/Services/Providers/ACPSession.swift',
            'Tivano/Services/Providers/ACPSession+Antigravity.swift',
+           'Tivano/Services/Providers/ACPSession+CommandCode.swift',
            'Tivano/Services/Providers/ACPSession+Kimi.swift',
            'Tivano/Services/Providers/ACPSession+MiniMax.swift',
            'Tivano/Services/Providers/AntigravitySession.swift',

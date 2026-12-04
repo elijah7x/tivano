@@ -698,7 +698,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         try check(try app.localControl.continuation(.automatic, resumed) == .transcript, "API automatic continuation explicitly reconstructs transcript")
         try rejects(.continuationUnavailable, "API exact provider continuation fails explicitly") { _ = try app.localControl.continuation(.providerSession, resumed) }
         resumed.provider = .commandcode; resumed.providerSessionID = "synthetic"
-        try rejects(.continuationUnavailable, "unacknowledged process-only resume is not exact capability") { _ = try app.localControl.continuation(.providerSession, resumed) }
+        try check(try app.localControl.continuation(.providerSession, resumed) == .providerSession, "Command Code resumes through cmd acp session/resume, an acknowledged boundary")
         resumed.provider = .antigravity
         try check(try app.localControl.continuation(.providerSession, resumed) == .providerSession, "Antigravity resumes through ACP session/resume, an acknowledged boundary")
 

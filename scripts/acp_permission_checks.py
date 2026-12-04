@@ -17,13 +17,18 @@ decline/cancel `.command`, `.tool`, `.permissions`, and `.plan`.
 Functions are extracted verbatim from their Swift sources (failing loudly on missing
 markers or parse errors) and compiled into a minimal Swift test program to verify behavior.
 """
+from __future__ import annotations
+
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('TIVANO_CHECK_ROOT') or Path(__file__).resolve().parents[1]).resolve()
 ACP = ROOT / 'Tivano/Services/Providers/ACPSession.swift'
+ACP_CAPABILITIES = ROOT / 'Tivano/Services/Providers/ACPCapabilities.swift'
+SHELL = ROOT / 'Tivano/Core/Support/Shell.swift'
 EPHEMERAL = ROOT / 'Tivano/App/Control/EphemeralAgentRunner.swift'
 
 HANDLE_REQUEST_MARKER = 'private func handleRequest(_ id: RPCID, _ method: String, _ params: JSONValue)'
@@ -38,6 +43,7 @@ AUTOMATIC_OPTION_MARKER = 'private func automaticOption(for kind: ToolCall.Kind,
 CLEAN_TITLE_MARKER = 'private static func cleanTitle(_ title: String?) -> String'
 INFERRED_KIND_MARKER = 'private static func inferredToolKind(_ title: String?) -> ToolCall.Kind'
 DSH_KIND_MARKER = 'private static func dshKind(_ title: String?) -> ToolCall.Kind'
+SHELL_COMMAND_KIND_MARKER = 'enum ShellCommandKind'
 APPROVAL_OPTION_MARKER = 'private static func approvalOptionID(for request: ApprovalRequest) -> String'
 
 SWIFT_TEMPLATE = r'''import Foundation
@@ -55,12 +61,60 @@ struct ToolCall {
     }
 }
 
-enum RuntimeMode {
+enum RuntimeMode: Sendable {
     case supervised
     case autoAcceptEdits
     case auto
     case fullAccess
 }
+
+enum InteractionMode: Sendable {
+    case build
+    case plan
+}
+
+enum ProviderKind: String, Sendable {
+    case codex
+    case claude
+    case opencode
+    case grok
+    case tivanoCode
+    case devin
+    case antigravity
+    case copilot
+    case commandcode
+    case pi
+    case kimi
+    case omp
+    case dsh
+    case minimaxCode
+    case zcode
+}
+
+enum CommandCodeACP {
+    static let modeMap = ACPSessionModeMap(
+        plan: "plan",
+        supervised: "default",
+        autoAcceptEdits: "auto-accept",
+        autoAcceptEditsWithoutShell: "default",
+        auto: "auto-accept",
+        fullAccess: "bypass",
+        missingModeMessage: "Command Code did not advertise the requested permission mode. No prompt was sent."
+    )
+    static let minimumVersion = ACPMinimumVersion(
+        major: 1,
+        minor: 74,
+        patch: 0,
+        message: "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again."
+    )
+    static let unauthenticatedMessage = "Command Code is not signed in."
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+__SHELL_COMMAND_KIND_ENUM__
 
 enum JSONValue: Equatable, ExpressibleByStringLiteral, ExpressibleByDictionaryLiteral, ExpressibleByArrayLiteral {
     case string(String)
@@ -90,6 +144,7 @@ enum JSONValue: Equatable, ExpressibleByStringLiteral, ExpressibleByDictionaryLi
 }
 
 struct SessionConfiguration {
+    var provider: ProviderKind = .opencode
     var deniesShell: Bool
     var additionalDirectories: [String] = []
 }
@@ -396,6 +451,9 @@ func expectString(_ actual: String, _ expected: String, _ label: String) {
         precondition(PermissionHarness.inferredKind("write_file") == .edit, "inferredKind(write_file)")
         precondition(PermissionHarness.inferredKind("replace_file_content") == .edit, "inferredKind(replace_file_content)")
         precondition(PermissionHarness.inferredKind("run_command") == .command, "inferredKind(run_command)")
+        precondition(PermissionHarness.inferredKind("shell_command") == .command, "inferredKind(shell_command)")
+        precondition(PermissionHarness.inferredKind("monitor_command") == .command, "inferredKind(monitor_command)")
+        precondition(PermissionHarness.inferredKind("read_directory") == .search, "inferredKind(read_directory)")
         precondition(PermissionHarness.inferredKind("read_url_content") == .web, "inferredKind(read_url_content)")
         precondition(PermissionHarness.inferredKind("custom_mcp_tool") == .other, "inferredKind(custom_mcp_tool)")
         expectOptional(
@@ -459,6 +517,112 @@ func expectString(_ actual: String, _ expected: String, _ label: String) {
             rejectAlwaysID: nil
         )
         precondition(unknownOption == nil, "unadvertised non-decline optionID must be rejected")
+
+        // (i) .commandcode in .auto runtime mode (autoApprovesReadOnlyShell)
+        precondition(ProviderKind.commandcode.acpCapabilities.autoApprovesReadOnlyShell, "commandcode must enable autoApprovesReadOnlyShell")
+        precondition(!ProviderKind.kimi.acpCapabilities.autoApprovesReadOnlyShell, "kimi must not enable autoApprovesReadOnlyShell")
+
+        let commandCodeAuto = PermissionHarness(
+            configuration: SessionConfiguration(provider: .commandcode, deniesShell: false, additionalDirectories: ["/tmp/extra"]),
+            runtimeMode: .auto,
+            workingDirectory: "/tmp/work"
+        )
+        let commandCodeAutoDenyShell = PermissionHarness(
+            configuration: SessionConfiguration(provider: .commandcode, deniesShell: true, additionalDirectories: ["/tmp/extra"]),
+            runtimeMode: .auto,
+            workingDirectory: "/tmp/work"
+        )
+        let kimiAuto = PermissionHarness(
+            configuration: SessionConfiguration(provider: .kimi, deniesShell: false, additionalDirectories: ["/tmp/extra"]),
+            runtimeMode: .auto,
+            workingDirectory: "/tmp/work"
+        )
+
+        // (1) Read-only execute commands inside allowed paths auto-select allow_once.
+        let gitStatusCall: JSONValue = ["rawInput": ["command": "git status", "cwd": "/tmp/work"]]
+        let lsCall: JSONValue = ["rawInput": ["command": "ls -la", "cwd": "/tmp/extra"]]
+        let bareGitStatusCall: JSONValue = ["rawInput": ["command": "git status"]]
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: gitStatusCall, options: bothAllowOptions),
+            "allow-once",
+            "commandcode .auto read-only git status auto-selects allow_once"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: lsCall, options: bothAllowOptions),
+            "allow-once",
+            "commandcode .auto read-only ls -la auto-selects allow_once"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: bareGitStatusCall, options: bothAllowOptions),
+            "allow-once",
+            "commandcode .auto bare git status auto-selects allow_once"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: gitStatusCall, options: allowAlwaysOnlyOptions),
+            nil,
+            "commandcode .auto read-only shell never falls back to allow_always"
+        )
+        expectOptional(
+            commandCodeAutoDenyShell.evaluate(for: .command, toolCall: gitStatusCall, options: bothAllowOptions),
+            nil,
+            "commandcode .auto deniesShell=true still blocks read-only shell"
+        )
+
+        // (2) Writing commands get no automatic option, so they ask.
+        let rmCall: JSONValue = ["rawInput": ["command": "rm -rf build"]]
+        let redirectCall: JSONValue = ["rawInput": ["command": "echo x > f"]]
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: rmCall, options: bothAllowOptions),
+            nil,
+            "commandcode .auto writing rm -rf build asks"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: redirectCall, options: bothAllowOptions),
+            nil,
+            "commandcode .auto redirection echo x > f asks"
+        )
+
+        // (3) Empty or missing command asks.
+        let emptyCommandCall: JSONValue = ["rawInput": ["command": ""]]
+        let whitespaceCommandCall: JSONValue = ["rawInput": ["command": "   \n "]]
+        let missingCommandCall: JSONValue = ["rawInput": [:]]
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: emptyCommandCall, options: bothAllowOptions),
+            nil,
+            "commandcode .auto empty command asks"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: whitespaceCommandCall, options: bothAllowOptions),
+            nil,
+            "commandcode .auto whitespace-only command asks"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: missingCommandCall, options: bothAllowOptions),
+            nil,
+            "commandcode .auto missing command key asks"
+        )
+        expectOptional(
+            commandCodeAuto.evaluate(for: .command, toolCall: nil, options: bothAllowOptions),
+            nil,
+            "commandcode .auto nil toolCall asks"
+        )
+
+        // (4) Same read-only command on a provider without autoApprovesReadOnlyShell (e.g. .kimi) returns nil (asks).
+        expectOptional(
+            kimiAuto.evaluate(for: .command, toolCall: gitStatusCall, options: bothAllowOptions),
+            nil,
+            "kimi .auto read-only git status keeps pre-existing nil automaticOption"
+        )
+        expectOptional(
+            kimiAuto.evaluate(for: .command, toolCall: lsCall, options: bothAllowOptions),
+            nil,
+            "kimi .auto read-only ls -la keeps pre-existing nil automaticOption"
+        )
+        expectOptional(
+            kimiAuto.evaluate(for: .read, toolCall: inCwdCall, options: bothAllowOptions),
+            nil,
+            "kimi .auto read tool keeps pre-existing nil automaticOption"
+        )
 
         print("PASS: ACP automaticOption, option validation, toolKind inference, and EphemeralAgentRunner approvalOptionID match permission contracts.")
     }
@@ -560,6 +724,8 @@ def require(snippet, tokens, label, path):
 
 def check_sources():
     acp = source(ACP)
+    _ = source(ACP_CAPABILITIES)
+    shell = source(SHELL)
     ephemeral = source(EPHEMERAL)
 
     handle_request_fn = extract_block(acp, HANDLE_REQUEST_MARKER, ACP)
@@ -608,6 +774,8 @@ def check_sources():
             'if configuration.deniesShell, kind == .command { return nil }',
             'case .fullAccess:',
             'case .autoAcceptEdits:',
+            'case .auto where configuration.provider.acpCapabilities.autoApprovesReadOnlyShell:',
+            '!ShellCommandKind.mayWriteFiles(command)',
             '(kind == .edit || kind == .read || kind == .search) && areToolPathsAllowed(toolCall)',
             '$0["kind"]?.string == "allow_once"',
             '$0["kind"]?.string == "allow_always"',
@@ -631,6 +799,8 @@ def check_sources():
         'inferredToolKind(_:)',
         ACP,
     )
+
+    shell_command_kind_enum = extract_block(shell, SHELL_COMMAND_KIND_MARKER, SHELL)
 
     approval_option_fn = extract_block(ephemeral, APPROVAL_OPTION_MARKER, EPHEMERAL)
     require(
@@ -659,6 +829,7 @@ def check_sources():
         '__CLEAN_TITLE_FN__': clean_title_fn,
         '__INFERRED_KIND_FN__': inferred_kind_fn,
         '__DSH_KIND_FN__': dsh_kind_fn,
+        '__SHELL_COMMAND_KIND_ENUM__': shell_command_kind_enum,
         '__APPROVAL_OPTION_ID_FN__': approval_option_fn,
     }
 
@@ -671,16 +842,44 @@ def check_behaviour(replacements):
         swift_source = swift_source.replace(placeholder, snippet)
     with tempfile.TemporaryDirectory(prefix='tivano-acp-permission-') as temp:
         directory = Path(temp)
+        cache_dir = directory / 'cache'
+        home_dir = directory / 'home'
+        tmp_dir = directory / 'tmp'
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        home_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
         swift, binary = directory / 'Checks.swift', directory / 'checks'
         swift.write_text(swift_source, encoding='utf-8')
+        env = {
+            'PATH': '/usr/bin:/bin:/usr/sbin:/sbin',
+            'HOME': str(home_dir),
+            'TMPDIR': str(tmp_dir) + '/',
+            'CLANG_MODULE_CACHE_PATH': str(cache_dir),
+            'LANG': 'en_US.UTF-8',
+        }
+        if 'DEVELOPER_DIR' in os.environ:
+            env['DEVELOPER_DIR'] = os.environ['DEVELOPER_DIR']
         build = subprocess.run(
-            ['xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library', str(swift), '-o', str(binary)],
+            [
+                '/usr/bin/xcrun',
+                'swiftc',
+                '-swift-version',
+                '5',
+                '-parse-as-library',
+                '-module-cache-path',
+                str(cache_dir),
+                str(ACP_CAPABILITIES),
+                str(swift),
+                '-o',
+                str(binary),
+            ],
+            env=env,
             capture_output=True,
             text=True,
         )
         if build.returncode != 0:
             fail(f'extracted ACP permission checks do not compile:\n{build.stderr.strip()}')
-        run = subprocess.run([str(binary)], capture_output=True, text=True)
+        run = subprocess.run([str(binary)], env=env, capture_output=True, text=True)
         if run.returncode != 0:
             fail(f'ACP permission checks failed:\n{(run.stderr or run.stdout).strip()}')
         print(run.stdout.strip())
