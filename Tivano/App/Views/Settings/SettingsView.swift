@@ -11,7 +11,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case shortcuts
     case archive
     case tokenUsage
-    case alpha
     case about
     case credits
 
@@ -28,7 +27,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: "Shortcuts"
         case .archive: "Storage"
         case .tokenUsage: "Token usage"
-        case .alpha: "Labs"
         case .about: "Version"
         case .credits: "Credits"
         }
@@ -45,7 +43,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: "command"
         case .archive: "internaldrive"
         case .tokenUsage: "chart.bar.xaxis"
-        case .alpha: "flask"
         case .about: "info.circle"
         case .credits: "tag"
         }
@@ -62,7 +59,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: Color(red: 0.32, green: 0.48, blue: 0.93)
         case .archive: Chrome.orange
         case .tokenUsage: Color(red: 0.36, green: 0.55, blue: 0.95)
-        case .alpha: Color(red: 0.95, green: 0.55, blue: 0.20)
         case .about: Color(red: 0.204, green: 0.780, blue: 0.349)
         case .credits: Color(red: 0.204, green: 0.780, blue: 0.349)
         }
@@ -142,14 +138,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "사용량", "통계", "비용",
             "utilisation", "statistiques", "jeton", "jetons", "coût",
         ]
-        case .alpha: [
-            "alpha", "labs", "experimental", "beta", "preview",
-            "实验室", "实验",
-            "實驗室", "實驗", "搶先體驗",
-            "ラボ", "実験", "実験的", "プレビュー",
-            "실험실", "실험", "미리보기",
-            "labo", "laboratoire", "expérimental", "aperçu",
-        ]
         case .about: [
             "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
             "版本", "关于", "更新", "通道", "稳定性", "稳定版", "预览版", "测试版",
@@ -169,14 +157,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    private static var visibleCases: [SettingsPage] {
-        allCases.filter { $0 != .alpha }
-    }
-
     static func filtered(matching rawQuery: String) -> [SettingsPage] {
         let query = rawQuery.trimmed
-        guard !query.isEmpty else { return visibleCases }
-        return visibleCases.filter { page in
+        guard !query.isEmpty else { return allCases }
+        return allCases.filter { page in
             ([page.title] + page.keywords).contains { key in
                 [key, Chrome.localized(key)].contains {
                     $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
@@ -720,7 +704,6 @@ private struct SettingsPageScroll: View {
         case .shortcuts: ShortcutsSettingsPage()
         case .archive: StorageSettingsPage(filter: $archiveFilter)
         case .tokenUsage: TokenUsageSettingsPage()
-        case .alpha: AlphaSettingsPage()
         case .about: VersionSettingsPage()
         case .credits: CreditsSettingsPage()
         }

@@ -67,6 +67,9 @@
 - Any change to library load, partition, or recovery paths (`Storage.loadLibraryRecovering`,
   `Storage.recoverLibraryElements`, `LibraryPartitionStore.swift`) must add or extend a
   `scripts/library_split_checks.py` case in the same commit.
+- Downgrades are unsupported; migrations only guarantee forward upgrades. A one-time migration that writes the new
+  format can go in the next minor release; a fallback that only reads an old key needs a write-back release first.
+  Decoders for stored threads, and migrations whose removal would change a security default, stay.
 - Bug-fix commits on `main` should carry a `Fix-Class: <bucket>` trailer (`render`, `lifecycle`, `vendor`,
   `storage`, `checks`, `other`), with bucket names validated by `python3 scripts/fix_ledger.py --check`. Do not
   start proactive structural refactors; see `docs/architecture/maintenance-triggers.md`.

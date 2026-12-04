@@ -153,7 +153,6 @@ enum MCPProviderConfig {
     }
 
     static func writeAll(_ servers: [MCPResolvedServer]) {
-        try? FileManager.default.removeItem(at: legacyGeminiSettingsURL)
         if servers.isEmpty {
             for url in [MCPPaths.claudeConfigURL, MCPPaths.codexConfigURL, MCPPaths.copilotConfigURL] {
                 try? FileManager.default.removeItem(at: url)
@@ -334,9 +333,6 @@ enum MCPProviderConfig {
         }
         return result
     }
-
-    // Earlier builds wrote `gemini-settings.json` for Antigravity; `writeAll` cleans up stale copies.
-    private static let legacyGeminiSettingsURL = MCPPaths.directory.appendingPathComponent("gemini-settings.json")
 
     private static func write(_ value: JSONValue, to url: URL) {
         MCPPaths.writePrivate(value.data(pretty: true), to: url)

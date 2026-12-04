@@ -206,7 +206,6 @@ final class AppSettings {
         static let defaultProvider = "defaultProvider"
         static let runtimeMode = "defaultRuntimeMode"
         static let workspaceMode = "defaultWorkspaceMode"
-        static let newThreadModelSelection = "newThreadModelSelection"
         static let newThreadDefault = "newThreadDefault"
         static let newThreadLocation = "newThreadLocation"
         static let quickChatEnabled = "quickChatEnabled"
@@ -231,11 +230,9 @@ final class AppSettings {
         static let codexVoice = "codexVoice"
         static let voiceEnabled = "voiceEnabled"
         static let alphaEnabled = "alphaEnabled"
-        static let alphaVoiceEnabled = "alphaVoiceEnabled"
         static let promptPredictionsEnabled = "promptPredictionsEnabled"
         static let threadCuesEnabled = "threadCuesEnabled"
         static let alphaChimeraEnabled = "alphaChimeraEnabled"
-        static let chimeraLeftAlpha = "chimeraLeftAlpha"
         static let externalControlEnabled = "externalControlEnabled"
         static let remoteMCPEnabled = "remoteMCPEnabled"
         static let controlLeftAlpha = "controlLeftAlpha"
@@ -244,13 +241,10 @@ final class AppSettings {
         static let remoteMCPFullAccess = "remoteMCPFullAccess"
         static let cliInstallationTarget = "cliInstallationTarget"
         static let appTheme = "appTheme"
-        static let appearance = "appearance"
         static let themeStyle = "themeStyle"
         static let appIconChoice = "appIconChoice"
         static let accentThemeBeforeCreation = "accentThemeBeforeCreation"
         static let appearanceMode = "appearanceMode"
-        static let accentFamiliesMigrated = "accentFamiliesMigrated"
-        static let retiredCursorMerged = "retiredCursorProviderMerged"
         static let retiredTivanoCodeMerged = "retiredTivanoCodeProvidersMerged"
         static let byokEndpoints = "byokEndpoints"
         static let backdropOpacity = "backdropOpacity"
@@ -471,13 +465,6 @@ final class AppSettings {
         didSet { defaults.set(codexVoice, forKey: Key.codexVoice) }
     }
 
-    /// Alpha's master switch: off hides every experimental feature, whatever its own switch.
-    var alphaEnabled: Bool {
-        didSet {
-            defaults.set(alphaEnabled, forKey: Key.alphaEnabled)
-        }
-    }
-
     var voiceEnabled: Bool {
         didSet { defaults.set(voiceEnabled, forKey: Key.voiceEnabled) }
     }
@@ -602,15 +589,30 @@ final class AppSettings {
     }
 
     static func resolveWeatherWindowMode(_ defaults: UserDefaults) -> WeatherWindowMode {
-        if let raw = defaults.string(forKey: Key.weatherWindowMode),
-           let stored = WeatherWindowMode(rawValue: raw) {
-            return stored
+        WeatherWindowMode(rawValue: defaults.string(forKey: Key.weatherWindowMode) ?? "") ?? .porthole
+    }
+
+    /// Earlier builds kept these preferences under keys `init` no longer reads. Runs first in
+    /// `init`: copies a legacy value into the current key only while that key holds no valid
+    /// value, then deletes the legacy keys. One-time; the next minor release deletes it.
+    static func writeBackLegacyPreferences(_ defaults: UserDefaults) {
+        if TaskSleepMode(rawValue: defaults.string(forKey: Key.taskSleepMode) ?? "") == nil,
+           defaults.object(forKey: Key.preventSleepDuringTasks) as? Bool == false {
+            defaults.set(TaskSleepMode.off.rawValue, forKey: Key.taskSleepMode)
         }
-        if let legacy = (defaults.object(forKey: Key.weatherWindow) as? Bool)
+        if WeatherWindowMode(rawValue: defaults.string(forKey: Key.weatherWindowMode) ?? "") == nil,
+           let legacy = (defaults.object(forKey: Key.weatherWindow) as? Bool)
             ?? (defaults.object(forKey: "showsSkylight") as? Bool) {
-            return legacy ? .full : .off
+            defaults.set((legacy ? WeatherWindowMode.full : .off).rawValue, forKey: Key.weatherWindowMode)
         }
-        return .porthole
+        if defaults.object(forKey: Key.themeStyle) == nil,
+           defaults.object(forKey: "performanceMode") as? Bool == true
+            || defaults.object(forKey: "clearerBackdrop") as? Bool == false {
+            defaults.set(ThemeStyle.texture.rawValue, forKey: Key.themeStyle)
+        }
+        for key in [Key.preventSleepDuringTasks, Key.weatherWindow, "showsSkylight", "performanceMode", "clearerBackdrop"] {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     @ObservationIgnored private var isSyncingCreationTheme = false
@@ -671,7 +673,7 @@ final class AppSettings {
 
     private var restoredAccentTheme: AppTheme {
         if let raw = defaults.string(forKey: Key.accentThemeBeforeCreation),
-           let stored = AppTheme.migrated(fromLegacy: raw) {
+           let stored = AppTheme(rawValue: raw) {
             return stored
         }
         return .breeze
@@ -1346,33 +1348,19 @@ final class AppSettings {
 
     init() {
         let defaults = CaptureRun.defaults ?? .standard
+        Self.writeBackLegacyPreferences(defaults)
         defaultProvider = ProviderKind(storedValue: defaults.string(forKey: Key.defaultProvider) ?? "") ?? .codex
         defaultRuntimeMode = RuntimeMode(rawValue: defaults.string(forKey: Key.runtimeMode) ?? "") ?? .fullAccess
         defaultWorkspaceMode = WorkspaceMode(rawValue: defaults.string(forKey: Key.workspaceMode) ?? "") ?? .auto
-        if defaults.object(forKey: Key.newThreadDefault) != nil {
-            newThreadDefault = Self.load(NewThreadDefault.self, forKey: Key.newThreadDefault)
-        } else if let legacy = Self.load(NewThreadModelSelection.self, forKey: Key.newThreadModelSelection) {
-            let migrated = NewThreadDefault.model(legacy)
-            newThreadDefault = migrated
-            if let data = try? JSONEncoder().encode(migrated) { defaults.set(data, forKey: Key.newThreadDefault) }
-        } else {
-            newThreadDefault = nil
-        }
+        newThreadDefault = Self.load(NewThreadDefault.self, forKey: Key.newThreadDefault)
         newThreadLocation = NewThreadLocation(rawValue: defaults.string(forKey: Key.newThreadLocation) ?? "") ?? .recent
         quickChatEnabled = defaults.bool(forKey: Key.quickChatEnabled)
         quickChatChord = defaults.bool(forKey: Key.quickChatChordCleared) ? nil : (Self.load(KeyChord.self, forKey: Key.quickChatChord) ?? Self.defaultQuickChatChord)
         chimeWhenFinished = defaults.object(forKey: Key.chime) as? Bool ?? true
-        // Read-only fallbacks: these older keys are never rewritten, so a preference saved
-        // under them before 2.0 still applies until the user changes it.
-        taskSleepMode = TaskSleepMode(rawValue: defaults.string(forKey: Key.taskSleepMode) ?? "")
-            ?? (defaults.object(forKey: Key.preventSleepDuringTasks) as? Bool == false ? .off : .system)
+        taskSleepMode = TaskSleepMode(rawValue: defaults.string(forKey: Key.taskSleepMode) ?? "") ?? .system
         confirmBeforeDeleting = defaults.object(forKey: Key.confirmDelete) as? Bool ?? true
         let storedAutoShelveDays = defaults.integer(forKey: Key.autoShelveDays)
         autoShelveDays = ProjectShelfPolicy.dayOptions.contains(storedAutoShelveDays) ? storedAutoShelveDays : 0
-        // Auto-continue is now chosen per chat. Drop the old global setting.
-        if defaults.object(forKey: "autoContinueAfterLimit") != nil {
-            defaults.removeObject(forKey: "autoContinueAfterLimit")
-        }
         showReasoning = defaults.object(forKey: Key.showReasoning) as? Bool ?? false
         autoUpdateEnabled = defaults.object(forKey: Key.autoUpdateEnabled) as? Bool ?? true
         updateChannel = UpdateChannel.resolved(from: defaults.string(forKey: Key.updateChannel))
@@ -1387,29 +1375,15 @@ final class AppSettings {
         sidebarTasksCollapsed = defaults.bool(forKey: Key.sidebarTasksCollapsed)
         weatherWindowMode = Self.resolveWeatherWindowMode(defaults)
         codexVoice = defaults.string(forKey: Key.codexVoice)
-        let storedAlphaEnabled = defaults.bool(forKey: Key.alphaEnabled)
-        let storedAlphaVoiceEnabled = defaults.bool(forKey: Key.alphaVoiceEnabled)
-        alphaEnabled = storedAlphaEnabled
-        if defaults.object(forKey: Key.voiceEnabled) == nil {
-            let migratedVoiceEnabled = storedAlphaEnabled && storedAlphaVoiceEnabled
-            voiceEnabled = migratedVoiceEnabled
-            defaults.set(migratedVoiceEnabled, forKey: Key.voiceEnabled)
-        } else {
-            voiceEnabled = defaults.bool(forKey: Key.voiceEnabled)
-        }
+        voiceEnabled = defaults.bool(forKey: Key.voiceEnabled)
         promptPredictionsEnabled = defaults.object(forKey: Key.promptPredictionsEnabled) as? Bool ?? true
         threadCuesEnabled = defaults.object(forKey: Key.threadCuesEnabled) as? Bool ?? false
-        // Chimera used to need Alpha too; keep what was in effect when leaving Labs.
-        var storedChimera = defaults.bool(forKey: Key.alphaChimeraEnabled)
-        if !defaults.bool(forKey: Key.chimeraLeftAlpha) {
-            storedChimera = storedAlphaEnabled && storedChimera
-            defaults.set(storedChimera, forKey: Key.alphaChimeraEnabled)
-            defaults.set(true, forKey: Key.chimeraLeftAlpha)
-        }
+        let storedChimera = defaults.bool(forKey: Key.alphaChimeraEnabled)
         alphaChimeraEnabled = storedChimera
         HydraPrompts.acceptsChimeraFence = storedChimera
         chimeraAutoDispatch = defaults.bool(forKey: Key.chimeraAutoDispatch)
         // Local control and Remote MCP used to need Alpha too; keep what was in effect.
+        let storedAlphaEnabled = defaults.bool(forKey: Key.alphaEnabled)
         var storedExternalControl = defaults.bool(forKey: Key.externalControlEnabled)
         var storedRemoteMCP = defaults.bool(forKey: Key.remoteMCPEnabled)
         if !defaults.bool(forKey: Key.controlLeftAlpha) {
@@ -1427,25 +1401,8 @@ final class AppSettings {
         cliInstallationTarget = defaults.string(forKey: Key.cliInstallationTarget)
         backdropOpacity = defaults.object(forKey: Key.backdropOpacity) as? Double ?? Self.defaultBackdropOpacity(for: .liquidGlass)
         collapseTopControls = defaults.object(forKey: Key.collapseTopControls) as? Bool ?? true
-        // Migrate legacy light/dark theme variants onto merged accent families and appearanceMode.
-        let rawAppTheme = defaults.string(forKey: Key.appTheme)
-        let rawAppearanceTheme = defaults.string(forKey: Key.appearance)
-        let storedThemeRaw = [rawAppTheme, rawAppearanceTheme]
-            .compactMap { $0 }
-            .first { AppTheme.migrated(fromLegacy: $0) != nil }
-        let initialTheme = storedThemeRaw.flatMap(AppTheme.migrated(fromLegacy:)) ?? .breeze
-        var initialThemeStyle: ThemeStyle
-        if let rawStyle = defaults.string(forKey: Key.themeStyle),
-           let storedStyle = ThemeStyle(rawValue: rawStyle) {
-            initialThemeStyle = storedStyle
-        } else if defaults.object(forKey: Key.themeStyle) != nil {
-            initialThemeStyle = .liquidGlass
-        } else if defaults.object(forKey: "performanceMode") as? Bool == true
-            || defaults.object(forKey: "clearerBackdrop") as? Bool == false {
-            initialThemeStyle = .texture
-        } else {
-            initialThemeStyle = .liquidGlass
-        }
+        let initialTheme = AppTheme(rawValue: defaults.string(forKey: Key.appTheme) ?? "") ?? .breeze
+        var initialThemeStyle = ThemeStyle(rawValue: defaults.string(forKey: Key.themeStyle) ?? "") ?? .liquidGlass
         if !initialThemeStyle.isAvailable {
             initialThemeStyle = .texture
             defaults.set(initialThemeStyle.rawValue, forKey: Key.themeStyle)
@@ -1459,33 +1416,7 @@ final class AppSettings {
         ThemeManager.apply(theme: initialTheme, style: initialThemeStyle)
         TypeScale.shared.serif = ThemeManager.spec.serif
         TypeScale.shared.handDrawnIcons = ThemeManager.spec.handDrawnIcons
-        let legacyScheme = storedThemeRaw.flatMap(AppTheme.legacyScheme(ofRaw:))
-        let hasMigratedAccentFamilies = defaults.bool(forKey: Key.accentFamiliesMigrated)
-        if let rawAppearance = defaults.string(forKey: Key.appearanceMode),
-           let storedAppearance = AppearanceMode(rawValue: rawAppearance) {
-            if storedAppearance == .system, !hasMigratedAccentFamilies, let legacyScheme {
-                let migrated: AppearanceMode = legacyScheme == .light ? .light : .dark
-                appearanceMode = migrated
-                defaults.set(migrated.rawValue, forKey: Key.appearanceMode)
-            } else {
-                appearanceMode = storedAppearance
-            }
-        } else {
-            let derived: AppearanceMode = switch legacyScheme {
-            case .light: .light
-            case .dark: .dark
-            case nil: .system
-            @unknown default: .system
-            }
-            appearanceMode = derived
-            defaults.set(derived.rawValue, forKey: Key.appearanceMode)
-        }
-        if !hasMigratedAccentFamilies {
-            defaults.set(true, forKey: Key.accentFamiliesMigrated)
-            defaults.set(initialTheme.rawValue, forKey: Key.appTheme)
-        } else if storedThemeRaw != nil, rawAppTheme != initialTheme.rawValue {
-            defaults.set(initialTheme.rawValue, forKey: Key.appTheme)
-        }
+        appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: Key.appearanceMode) ?? "") ?? .system
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Key.appLanguage) ?? "") ?? .system
         textGeneration = TextGenerationChoice(rawValue: defaults.string(forKey: Key.textGeneration) ?? "") ?? .automatic
         textGenerationModelID = defaults.string(forKey: Key.textGenerationModelID)
@@ -1520,15 +1451,6 @@ final class AppSettings {
         let rawLastEfforts = defaults.dictionary(forKey: Key.efforts) as? [String: String] ?? [:]
         let rawPinProviders = (Self.load([StoredPin].self, forKey: Key.modelList) ?? []).map(\.provider)
         var disabled = defaults.stringArray(forKey: Key.disabledProviders) ?? []
-        if !defaults.bool(forKey: Key.retiredCursorMerged) {
-            defaults.set(true, forKey: Key.retiredCursorMerged)
-            let merged = Self.enablingGrokForCursorUser(
-                disabled, defaultProvider: rawDefaultProvider,
-                lastModelProviders: Array(rawLastModels.keys),
-                pinProviders: rawPinProviders)
-            if merged != disabled { defaults.set(merged, forKey: Key.disabledProviders) }
-            disabled = merged
-        }
         if !defaults.bool(forKey: Key.retiredTivanoCodeMerged) {
             defaults.set(true, forKey: Key.retiredTivanoCodeMerged)
             let retired = ["deepseek", "meta", "zai"]
@@ -1799,17 +1721,6 @@ final class AppSettings {
             return section
         }
         return (kept, moved)
-    }
-
-    /// Cursor CLI is part of Grok Build now: someone who used Cursor in Tivano (as the default,
-    /// with a last-used model or a pin) and had switched Grok off finds Grok Build on, since their
-    /// Cursor chats and picks live there. Anyone else keeps their own Grok choice; applied once.
-    static func enablingGrokForCursorUser(_ disabled: [String], defaultProvider: String?,
-                                          lastModelProviders: [String], pinProviders: [String]) -> [String] {
-        let cursor = ProviderKind.retiredCursorRawValue
-        guard !disabled.contains(cursor),
-              defaultProvider == cursor || lastModelProviders.contains(cursor) || pinProviders.contains(cursor) else { return disabled }
-        return disabled.filter { $0 != ProviderKind.grok.rawValue }
     }
 
     /// A stored pin's provider as written, a retired raw value included.
