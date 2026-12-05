@@ -95,7 +95,8 @@ def generated_source():
         read("Tivano/Core/Support/RecentCache.swift"), cache,
         read("Tivano/UI/Markdown/MarkdownParser.swift"),
         read("Tivano/Core/Models/Requests.swift"),
-        "extension String {\n" + declaration("Tivano/Core/Support/Text.swift", "    var trimmed: String") + "\n}",
+        "extension String {\n" + declaration("Tivano/Core/Support/Text.swift", "    var nilIfEmpty: String?") + "\n"
+        + declaration("Tivano/Core/Support/Text.swift", "    var trimmed: String") + "\n}",
         "enum ToolTitles {\n" + declaration("Tivano/Services/Providers/ProviderSession.swift", "    static func relativePath(") + "\n}",
         declaration("Tivano/App/Views/Composer/ComposerView.swift", "@MainActor\n@Observable\nfinal class FileIndex"),
         coordinator,
