@@ -102,14 +102,21 @@ enum DiffParser {
             deletions = 0
         }
 
-        var cursor = patch.startIndex
-        while cursor < patch.endIndex {
+        let utf8 = patch.utf8
+        var cursor = utf8.startIndex
+        while cursor < utf8.endIndex {
             if Task.isCancelled { return [] }
             let start = cursor
-            let end = patch[start...].firstIndex(of: "\n") ?? patch.endIndex
-            cursor = end < patch.endIndex ? patch.index(after: end) : end
-            let rawLine = patch[start..<end]
-            let line = String(rawLine)
+            let end = utf8[start...].firstIndex(of: 0x0A) ?? utf8.endIndex
+            cursor = end < utf8.endIndex ? utf8.index(after: end) : end
+            let lineEnd: String.Index
+            if start < end {
+                let last = utf8.index(before: end)
+                lineEnd = utf8[last] == 0x0D ? last : end
+            } else {
+                lineEnd = end
+            }
+            let line = String(decoding: utf8[start..<lineEnd], as: UTF8.self)
             if line.hasPrefix("diff --git ") {
                 closeFile(at: start)
                 fileStart = start
@@ -122,7 +129,7 @@ enum DiffParser {
 
             let isHunkHeader = line.hasPrefix("@@")
             if inHunk || isHunkHeader {
-                hunkBytes += rawLine.utf8.count + (end < patch.endIndex ? 1 : 0)
+                hunkBytes += utf8[start..<end].count + (end < utf8.endIndex ? 1 : 0)
                 if !isHunkHeader {
                     hunkLines += 1
                     if line.hasPrefix("+") { additions += 1 }
@@ -179,7 +186,7 @@ enum DiffParser {
             } else if line.hasPrefix("\\") {
                 hunk?.lines.append(DiffLine(id: lineID, kind: .note, text: String(line.dropFirst(2))))
             } else if line.hasPrefix(" ") || line.isEmpty {
-                if line.isEmpty, rawLine.endIndex == patch.endIndex { continue }
+                if line.isEmpty, end == utf8.endIndex { continue }
                 hunk?.lines.append(DiffLine(id: lineID, kind: .context, text: String(line.dropFirst()), oldNumber: oldLine, newNumber: newLine))
                 oldLine += 1
                 newLine += 1

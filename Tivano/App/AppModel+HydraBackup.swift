@@ -54,12 +54,15 @@ extension AppModel {
     /// the app's own checkouts and chat worktrees live there.
     nonisolated static func hydraPathTouchesProtectedRoot(_ path: String, roots: [String], taskWorkspaces: String, worktreeRoots: [String] = AppModel.hydraWorktreeRoots()) -> Bool {
         let canonical = HydraPaths.canonical(path)
-        if canonical == taskWorkspaces || canonical.hasPrefix(taskWorkspaces + "/") { return false }
+        let canonicalTaskWorkspaces = HydraPaths.canonical(taskWorkspaces)
+        if !canonicalTaskWorkspaces.isEmpty, PathIdentity.isInside(canonical, canonicalTaskWorkspaces) { return false }
         for root in worktreeRoots where !root.isEmpty {
-            if canonical.hasPrefix(root + "/") { return false }
+            let canonicalRoot = HydraPaths.canonical(root)
+            if canonical != canonicalRoot, PathIdentity.isInside(canonical, canonicalRoot) { return false }
         }
         for root in roots where !root.isEmpty {
-            if canonical == root || canonical.hasPrefix(root + "/") || root.hasPrefix(canonical + "/") { return true }
+            let canonicalRoot = HydraPaths.canonical(root)
+            if PathIdentity.isInside(canonical, canonicalRoot) || PathIdentity.isInside(canonicalRoot, canonical) { return true }
         }
         return false
     }
@@ -89,7 +92,7 @@ extension AppModel {
             let canonical = HydraPaths.canonical(path)
             if includeSystemRoots {
                 if canonical == "/" || Self.canonicalSystemRoots.contains(where: {
-                    canonical == $0 || canonical.hasPrefix($0 + "/")
+                    PathIdentity.isInside(canonical, $0)
                 }) {
                     return true
                 }
@@ -111,34 +114,39 @@ extension AppModel {
         guard !(path as NSString).isAbsolutePath else { return false }
         let relative = (path as NSString).standardizingPath
         guard relative != "..", !relative.hasPrefix("../") else { return false }
-        let root = URL(fileURLWithPath: base).resolvingSymlinksInPath().standardizedFileURL.path
-        let resolved = URL(fileURLWithPath: base).appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL.path
-        return resolved == root || resolved.hasPrefix(root + "/")
+        let root = PathIdentity.resolved(base)
+        guard !root.isEmpty else { return false }
+        let resolved = PathIdentity.resolved(URL(fileURLWithPath: root).appendingPathComponent(path).path)
+        return PathIdentity.isInside(resolved, root)
     }
 
     nonisolated static func hydraOwnedDirectory(_ files: [String], base: String) -> String? {
         let manager = FileManager.default
-        var common: URL?
+        let resolvedBase = PathIdentity.resolved(base)
+        guard !resolvedBase.isEmpty else { return nil }
+        var common: String?
         for file in files {
-            var directory = URL(fileURLWithPath: base).appendingPathComponent(file).resolvingSymlinksInPath().standardizedFileURL
+            let candidate = PathIdentity.resolved(URL(fileURLWithPath: resolvedBase).appendingPathComponent(file).path)
+            var directory = URL(fileURLWithPath: candidate)
             var isDirectory: ObjCBool = false
             while !manager.fileExists(atPath: directory.path, isDirectory: &isDirectory) || !isDirectory.boolValue {
                 let parent = directory.deletingLastPathComponent()
-                guard parent != directory else { break }
+                guard parent.path != directory.path else { break }
                 directory = parent
             }
+            let resolvedDirectory = PathIdentity.resolved(directory.path)
             if var current = common {
-                while directory.path != current.path && !directory.path.hasPrefix(current.path + "/") {
-                    let parent = current.deletingLastPathComponent()
+                while !PathIdentity.isInside(resolvedDirectory, current) {
+                    let parent = URL(fileURLWithPath: current).deletingLastPathComponent().path
                     guard parent != current else { break }
                     current = parent
                 }
                 common = current
             } else {
-                common = directory
+                common = resolvedDirectory
             }
         }
-        return common?.path
+        return common
     }
 
     func prepareHydraBackup(_ id: UUID, checkout: String) async {
@@ -182,9 +190,9 @@ extension AppModel {
             guard hydraOwnedPathIsSafe(relative, base: base) else { skipped.append(relative); return }
             let source = URL(fileURLWithPath: base).appendingPathComponent(relative)
             // Never copy the backup storage into itself.
-            let sourcePath = source.resolvingSymlinksInPath().standardizedFileURL.path
-            let storage = folder.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
-            guard sourcePath != storage, !sourcePath.hasPrefix(storage + "/"), !storage.hasPrefix(sourcePath + "/") else {
+            let sourcePath = PathIdentity.resolved(source.path)
+            let storage = PathIdentity.resolved(folder.deletingLastPathComponent().path)
+            guard !PathIdentity.isInside(sourcePath, storage), !PathIdentity.isInside(storage, sourcePath) else {
                 skipped.append(relative)
                 return
             }
@@ -222,11 +230,6 @@ extension AppModel {
     }
 
     @concurrent
-    static func hydraBackupReport(_ info: HydraHeadInfo) async -> String? {
-        await hydraBackupOutcome(info).report
-    }
-
-    @concurrent
     static func hydraBackupOutcome(_ info: HydraHeadInfo) async -> (report: String?, changedFiles: Bool) {
         guard let backup = info.backupPath, let checkout = info.targetCheckout else { return (nil, false) }
         let base = info.filesBase ?? checkout
@@ -247,13 +250,13 @@ extension AppModel {
         let backed = info.backedUpFiles ?? []
         let skipped = info.notBackedUpFiles ?? []
         var current = Set<String>()
-        let storage = URL(fileURLWithPath: backup).deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        let storage = PathIdentity.resolved(URL(fileURLWithPath: backup).deletingLastPathComponent().path)
         func collect(_ raw: String) {
             let path = (raw as NSString).standardizingPath
-            let resolved = URL(fileURLWithPath: base).appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL.path
-            guard resolved != storage, !resolved.hasPrefix(storage + "/"), !storage.hasPrefix(resolved + "/") else { return }
+            let resolved = PathIdentity.resolved(URL(fileURLWithPath: base).appendingPathComponent(path).path)
+            guard !PathIdentity.isInside(resolved, storage), !PathIdentity.isInside(storage, resolved) else { return }
             guard hydraOwnedPathIsSafe(path, base: base),
-                  !skipped.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return }
+                  !skipped.contains(where: { PathIdentity.isInside(path, $0) }) else { return }
             let url = URL(fileURLWithPath: base).appendingPathComponent(path)
             guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]),
                   values.isSymbolicLink != true else { return }

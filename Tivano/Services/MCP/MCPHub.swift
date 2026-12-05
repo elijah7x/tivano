@@ -240,74 +240,28 @@ private actor MCPClient {
     private var initialized = false
     private var didRestart = false
     private var dead = false
-    private var sessionID: String?
     private var generation = UUID()
     private var stopped = false
     private var stdioInitialization: Task<MCPStdioConnection, Error>?
-    private var httpInitialization: Task<String?, Error>?
+    private let httpSession = MCPHTTPSessionRecovery()
     private var httpRequests: [UUID: Task<MCPHTTPReply, Error>] = [:]
-
-    /// Cancels only this waiter, leaving the shared initialization owned by the client.
-    private final class InitializationWaiter<Value: Sendable>: Sendable {
-        private struct State {
-            var cancelled = false
-            var continuation: CheckedContinuation<Value, Error>?
-        }
-        private let state = Mutex(State())
-
-        func value(of task: Task<Value, Error>) async throws -> Value {
-            try await withTaskCancellationHandler {
-                try Task.checkCancellation()
-                return try await withCheckedThrowingContinuation { continuation in
-                    let cancelled = state.withLock { state in
-                        guard !state.cancelled else { return true }
-                        state.continuation = continuation
-                        return false
-                    }
-                    if cancelled {
-                        continuation.resume(throwing: CancellationError())
-                        return
-                    }
-                    Task {
-                        let result = await task.result
-                        let waiting = self.state.withLock { state in
-                            let waiting = state.continuation
-                            state.continuation = nil
-                            return waiting
-                        }
-                        waiting?.resume(with: result)
-                    }
-                }
-            } onCancel: {
-                let waiting = self.state.withLock { state in
-                    state.cancelled = true
-                    let waiting = state.continuation
-                    state.continuation = nil
-                    return waiting
-                }
-                waiting?.resume(throwing: CancellationError())
-            }
-        }
-    }
 
     init(id: String, spec: MCPServerSpec) {
         self.id = id
         self.spec = spec
     }
 
-    func stop() {
+    func stop() async {
         stopped = true
         generation = UUID()
         stdioInitialization?.cancel()
         stdioInitialization = nil
-        httpInitialization?.cancel()
-        httpInitialization = nil
         for request in httpRequests.values { request.cancel() }
         httpRequests.removeAll()
         stdio?.stop()
         stdio = nil
         initialized = false
-        sessionID = nil
+        await httpSession.stop()
     }
 
     func listTools() async throws -> [MCPHub.Tool] {
@@ -465,7 +419,7 @@ private actor MCPClient {
             stdioInitialization = task
         }
         // An individual caller's cancellation does not cancel the shared handshake.
-        let connection = try await InitializationWaiter<MCPStdioConnection>().value(of: task)
+        let connection = try await MCPInitializationWaiter<MCPStdioConnection>().value(of: task)
         try Task.checkCancellation()
         guard !stopped, generation == epoch, stdio === connection else { throw CancellationError() }
         return connection
@@ -510,13 +464,27 @@ private actor MCPClient {
         guard let url = URL(string: urlString) else {
             throw MCPHubError.server(String(localized: "The server address is invalid."))
         }
-        let session = try await ensureHTTP(url: url, headers: headers)
         try Task.checkCancellation()
         guard !stopped else { throw CancellationError() }
         let epoch = generation
-        let id = nextID
-        nextID += 1
-        let posted = try await post(url: url, headers: headers, sessionID: session, payload: MCPWire.request(id: id, method: method, params: params), id: id, timeout: timeout)
+        let posted = try await httpSession.perform(
+            initialize: {
+                try await self.initializeHTTP(url: url, headers: headers, generation: epoch)
+            },
+            send: { session in
+                try await self.postRPC(
+                    url: url,
+                    headers: headers,
+                    sessionID: session,
+                    method: method,
+                    params: params,
+                    timeout: timeout
+                )
+            },
+            mapExpiredStatus: { status in
+                Self.httpStatusError(status)
+            }
+        )
         try Task.checkCancellation()
         guard !stopped, generation == epoch else { throw CancellationError() }
         guard let body = posted.body else {
@@ -526,57 +494,47 @@ private actor MCPClient {
         return body
     }
 
-    private func ensureHTTP(url: URL, headers: [String: String]) async throws -> String? {
+    private func postRPC(url: URL, headers: [String: String], sessionID: String?, method: String, params: JSONValue?, timeout: TimeInterval) async throws -> MCPHTTPReply {
         try Task.checkCancellation()
-        if stopped { throw CancellationError() }
-        if initialized { return sessionID }
-        let task: Task<String?, Error>
-        let epoch: UUID
-        if let existing = httpInitialization {
-            task = existing
-            epoch = generation
-        } else {
-            generation = UUID()
-            epoch = generation
-            task = Task { try await self.initializeHTTP(url: url, headers: headers, generation: epoch) }
-            httpInitialization = task
+        guard !stopped else { throw CancellationError() }
+        let id = nextID
+        nextID += 1
+        return try await post(
+            url: url,
+            headers: headers,
+            sessionID: sessionID,
+            payload: MCPWire.request(id: id, method: method, params: params),
+            id: id,
+            timeout: timeout
+        )
+    }
+
+    private func initializeHTTP(url: URL, headers: [String: String], generation epoch: UUID) async throws -> String? {
+        try Task.checkCancellation()
+        guard !stopped, generation == epoch else { throw CancellationError() }
+        let id = nextID
+        nextID += 1
+        let posted = try await post(url: url, headers: headers, sessionID: nil, payload: MCPWire.request(id: id, method: "initialize", params: MCPWire.initializeParams()), id: id, timeout: 60)
+        guard let body = posted.body else {
+            throw MCPHubError.server(String(localized: "The server sent something unexpected: empty reply."))
         }
-        let session = try await InitializationWaiter<String?>().value(of: task)
+        try checkReply(body)
+        try checkInitialization(body)
+        try Task.checkCancellation()
+        guard !stopped, generation == epoch else { throw CancellationError() }
+        let session = posted.sessionID
+        do {
+            _ = try await post(url: url, headers: headers, sessionID: session, payload: MCPWire.notification(method: "notifications/initialized"), id: nil, timeout: 30)
+        } catch MCPHTTPSessionError.expired(let status) {
+            throw Self.httpStatusError(status)
+        }
         try Task.checkCancellation()
         guard !stopped, generation == epoch else { throw CancellationError() }
         return session
     }
 
-    private func initializeHTTP(url: URL, headers: [String: String], generation epoch: UUID) async throws -> String? {
-        do {
-            try Task.checkCancellation()
-            guard !stopped, generation == epoch else { throw CancellationError() }
-            let id = nextID
-            nextID += 1
-            let posted = try await post(url: url, headers: headers, sessionID: nil, payload: MCPWire.request(id: id, method: "initialize", params: MCPWire.initializeParams()), id: id, timeout: 60)
-            guard let body = posted.body else {
-                throw MCPHubError.server(String(localized: "The server sent something unexpected: empty reply."))
-            }
-            try checkReply(body)
-            try checkInitialization(body)
-            try Task.checkCancellation()
-            guard !stopped, generation == epoch else { throw CancellationError() }
-            let session = posted.sessionID
-            _ = try await post(url: url, headers: headers, sessionID: session, payload: MCPWire.notification(method: "notifications/initialized"), id: nil, timeout: 30)
-            try Task.checkCancellation()
-            guard !stopped, generation == epoch else { throw CancellationError() }
-            sessionID = session
-            initialized = true
-            httpInitialization = nil
-            return session
-        } catch {
-            if generation == epoch {
-                initialized = false
-                sessionID = nil
-                httpInitialization = nil
-            }
-            throw error
-        }
+    private nonisolated static func httpStatusError(_ status: Int) -> MCPHubError {
+        .server(String(format: String(localized: "The server answered %lld."), Int64(status)))
     }
 
     private func post(url: URL, headers: [String: String], sessionID: String?, payload: JSONValue, id: Int?, timeout: TimeInterval) async throws -> MCPHTTPReply {
@@ -604,7 +562,10 @@ private actor MCPClient {
                 guard let status = error.status else {
                     throw MCPHubError.server(String(localized: "The server sent something unexpected: invalid reply."))
                 }
-                throw MCPHubError.server(String(format: String(localized: "The server answered %lld."), Int64(status)))
+                if MCPHTTPSessionRecovery.isSessionExpired(status: status, sessionID: sessionID) {
+                    throw MCPHTTPSessionError.expired(status: status)
+                }
+                throw Self.httpStatusError(status)
             }
             if let error = error as? MCPWireError, case .timedOut = error {
                 throw MCPHubError.server(String(localized: "The server didn't answer in time."))
@@ -618,6 +579,7 @@ private actor MCPClient {
 /// The server processes alive this run, behind a lock so the quit path can reach them
 /// from any thread without an actor hop.
 private final class MCPLiveProcesses: Sendable {
+    private static let graceTimeout: Duration = .seconds(3)
     private let state = Mutex<[StdioProcess]>([])
 
     func add(_ process: StdioProcess) {
@@ -629,34 +591,29 @@ private final class MCPLiveProcesses: Sendable {
         }
     }
 
-    var hasLiveProcesses: Bool { state.withLock { $0.contains(where: \.isRunning) } }
+    var hasLiveProcesses: Bool {
+        state.withLock { $0.contains { !$0.isFinished } }
+    }
 
     func terminateAndWait() async {
-        let running = state.withLock { $0 }
-        guard !running.isEmpty else { return }
-        for process in running { process.terminate() }
-        // Wait the full grace even if the root exits before its descendants.
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.resume() }
+        let active = state.withLock { $0.filter { !$0.isFinished } }
+        guard !active.isEmpty else { return }
+        for process in active { process.terminate() }
+        let deadline = ContinuousClock.now.advanced(by: Self.graceTimeout)
+        while !Task.isCancelled, ContinuousClock.now < deadline, active.contains(where: { !$0.isFinished }) {
+            try? await Task.sleep(for: .milliseconds(50))
         }
-        await withTaskGroup(of: Void.self) { group in
-            for process in running {
-                group.addTask { await process.terminateAndWait(timeout: 0.5) }
-            }
+        for process in active where !process.isFinished {
+            process.killNow()
         }
-        for process in running where process.isRunning {
-            let pid = process.processIdentifier
-            kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
-        }
+        state.withLock { $0.removeAll(where: \.isFinished) }
     }
 
     func terminateAll() {
-        let running = state.withLock { $0.filter(\.isRunning) }
-        for process in running { process.terminate() }
-        // The app is quitting, so the delayed SIGKILL in terminate() never fires.
-        for process in running where process.isRunning {
-            let pid = process.processIdentifier
-            kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
+        let active = state.withLock { $0.filter { !$0.isFinished } }
+        for process in active {
+            process.killNow()
         }
+        state.withLock { $0.removeAll(where: \.isFinished) }
     }
 }

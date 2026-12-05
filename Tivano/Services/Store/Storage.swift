@@ -685,7 +685,10 @@ enum Storage {
             var cost = data.count
             if let index = document.turnIndex {
                 let count = max(0, 6 - document.turns.count)
-                let requested = recentOnly ? Array(index.suffix(count)) : index
+                // A turn an earlier load could not read stays listed and is no part of the recent
+                // window: it would fail the read, and a chat whose newer turns read fine would go
+                // aside whole. It stays in the index, so the older-turn read still asks for it.
+                let requested = recentOnly ? Array(index.filter { $0.unread != true }.suffix(count)) : index
                 guard let stored = readTurnsUnlocked(id, references: requested) else { return nil }
                 document.items = stored.document.items + document.items
                 document.turns = stored.document.turns + document.turns
@@ -706,21 +709,44 @@ enum Storage {
     /// when nothing of the thread could be read, copied when only older turns failed (the
     /// newer ones are in use, and the next save prunes what its head no longer lists).
     /// Returns the folder, or nil when there was nothing to keep or it could not be made.
+    /// A failed call rolls back only what it placed; a failed move with any source still in
+    /// place holds the thread (`DiskWriter.hold`), and a move that completes releases any hold.
     nonisolated static func setAside(_ id: UUID, moving: Bool) -> URL? {
         DiskWriter.shared.readThreadSynchronously(for: id) {
             let manager = FileManager.default
             let sources = [threadURL(id), turnsURL(id)].filter { manager.fileExists(atPath: $0.path) }
             guard !sources.isEmpty else { return nil }
             let folder = unreadableFolder(for: id)
+            let existed = manager.fileExists(atPath: folder.path)
+            var placed: [(source: URL, target: URL)] = []
             do {
                 try manager.createDirectory(at: folder, withIntermediateDirectories: true)
                 for source in sources {
                     let target = folder.appendingPathComponent(source.lastPathComponent)
                     if moving { try manager.moveItem(at: source, to: target) } else { try manager.copyItem(at: source, to: target) }
+                    placed.append((source, target))
                 }
+                if moving { DiskWriter.shared.releaseHold(id) }
                 return folder
             } catch {
                 NSLog("Tivano could not set aside %@: %@", id.uuidString, error.localizedDescription)
+                // Undo only what this call placed: the second-granularity folder may already hold an earlier set-aside.
+                for item in placed.reversed() {
+                    if moving {
+                        if !manager.fileExists(atPath: item.source.path) {
+                            try? manager.moveItem(at: item.target, to: item.source)
+                        }
+                    } else {
+                        try? manager.removeItem(at: item.target)
+                    }
+                }
+                if !existed, (try? manager.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
+                    try? manager.removeItem(at: folder)
+                }
+                // Held under this thread's lock, so no save of it can land in between.
+                if moving, sources.contains(where: { manager.fileExists(atPath: $0.path) }) {
+                    DiskWriter.shared.hold(id)
+                }
                 return nil
             }
         }
@@ -793,6 +819,9 @@ enum Storage {
     /// Deletes several threads' files in one hop to the writer, so a bulk delete waits for
     /// the queued saves once rather than once per thread. A save of a thread may still be
     /// on its way to the writer; the removal takes its place, so the thread never comes back.
+    /// A held thread's files move into `Unreadable/` instead of being deleted, so the history
+    /// that would not read stays preserved without leaving unreadable files in `threads/`;
+    /// any item that fails to move stays in place with the hold kept.
     static func deleteDocuments(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
         for id in ids { DocumentPrefetch.shared.forget(id) }
@@ -1056,6 +1085,28 @@ final class DiskWriter: Sendable {
     }
     private let pendingThreads = Mutex<[URL: PendingThread]>([:])
     private let errors = Mutex<[URL: String]>([:])
+    /// Threads whose history would neither read nor move aside (`Storage.setAside`). While
+    /// held, no save of theirs writes or prunes. Released only when the files move aside
+    /// (`Storage.setAside(..., moving: true)` or `removeSynchronously` on delete) or when the
+    /// thread runtime's own history load decodes the head again; other readers (search,
+    /// @-mention snapshots, control reads) must never release a hold, or an open runtime
+    /// holding an empty history would save over the files.
+    private let held = Mutex<Set<UUID>>([])
+
+    /// Holds `id` so saves skip it until its files move aside (`Storage.setAside(..., moving: true)`,
+    /// or `removeSynchronously` on delete) or the runtime's own history load decodes the head.
+    /// Other readers (search, @-mention snapshots, control reads) must never release it.
+    func hold(_ id: UUID) {
+        held.withLock { _ = $0.insert(id) }
+    }
+
+    func releaseHold(_ id: UUID) {
+        held.withLock { _ = $0.remove(id) }
+    }
+
+    func isHolding(_ id: UUID) -> Bool {
+        held.withLock { $0.contains(id) }
+    }
 
     func lastWriteError(of url: URL) -> String? {
         errors.withLock { $0[url] }
@@ -1158,6 +1209,10 @@ final class DiskWriter: Sendable {
     private func writeThread(_ snapshot: ThreadSave) -> Bool {
         let head = snapshot.head
         let url = Storage.threadURL(head.threadID)
+        // A held thread writes and prunes nothing. Reported as saved: a failed save brings a
+        // banner and retries that could never succeed, and a quit that would not finish;
+        // the chat's own notice says its changes are not kept.
+        guard !isHolding(head.threadID) else { return true }
         do {
             let directory = Storage.turnsURL(head.threadID)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1291,7 +1346,40 @@ final class DiskWriter: Sendable {
         }
         queue.sync {
             threadQueue.sync(flags: .barrier) {
-                for url in urls { try? FileManager.default.removeItem(at: url) }
+                let manager = FileManager.default
+                // Read behind the barrier, after any set-aside still running has held its thread.
+                var heldByURL: [URL: UUID] = [:]
+                for id in held.withLock({ $0 }) {
+                    heldByURL[Storage.threadURL(id)] = id
+                    heldByURL[Storage.turnsURL(id)] = id
+                }
+                var heldItems: [UUID: [URL]] = [:]
+                var seen = Set<URL>()
+                for url in urls where seen.insert(url).inserted {
+                    if let id = heldByURL[url] {
+                        heldItems[id, default: []].append(url)
+                    } else {
+                        try? manager.removeItem(at: url)
+                    }
+                }
+                // Move held files out of threads/ into Unreadable/ rather than deleting or stranding them.
+                for (id, items) in heldItems {
+                    let existing = items.filter { manager.fileExists(atPath: $0.path) }
+                    if !existing.isEmpty {
+                        let folder = Storage.unreadableFolder(for: id)
+                        let existed = manager.fileExists(atPath: folder.path)
+                        if (try? manager.createDirectory(at: folder, withIntermediateDirectories: true)) != nil {
+                            for url in existing {
+                                try? manager.moveItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent))
+                            }
+                            if !existed, (try? manager.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
+                                try? manager.removeItem(at: folder)
+                            }
+                        }
+                    }
+                    let remaining = [Storage.threadURL(id), Storage.turnsURL(id)].contains { manager.fileExists(atPath: $0.path) }
+                    if !remaining { releaseHold(id) }
+                }
             }
             for completion in threadCompletions { completion(false) }
             for completion in completions { completion(false) }

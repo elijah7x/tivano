@@ -42,9 +42,13 @@ final class ACPSession: ProviderSession {
     let configuration: SessionConfiguration
     var process: StdioProcess?
     var connection: JSONRPCConnection?
-    var eventTask: Task<Void, Never>?
-    private var eventQueue: [(@MainActor () async -> Void)?] = []
-    private var eventQueueHead = 0
+    private let eventQueue = SessionEventQueue()
+    var eventTask: Task<Void, Never>? { eventQueue.task }
+    /// Set while a failed `session/prompt` drains the updates queued before the failure: a
+    /// close queued behind them is held, then handled once the turn has ended with the
+    /// request's own error.
+    private var holdsClose = false
+    private var heldCloseTail: String?
     var antigravityState = AntigravityACPState()
     var antigravityLogTailer: AntigravityLogTailer? {
         get { antigravityState.logTailer }
@@ -136,10 +140,7 @@ final class ACPSession: ProviderSession {
     isolated deinit {
         antigravityLogTailer?.shutDown()
         kimiState.shutDownForDeinit()
-        eventQueue.removeAll()
-        eventQueueHead = 0
-        eventTask?.cancel()
-        eventTask = nil
+        eventQueue.cancel()
     }
 
     var isRunning: Bool {
@@ -235,13 +236,15 @@ final class ACPSession: ProviderSession {
             rejectsInvalidJSON: configuration.provider.acpCapabilities.usesStrictJSONRPC
         )
         let connection = JSONRPCConnection(process: process, sendsVersion: true, strictResponses: configuration.provider.acpCapabilities.usesStrictJSONRPC)
-        connection.onNotification = { [weak self] method, params in
-            self?.enqueueEvent { [weak self] in
+        connection.onNotification = { [weak self, weak connection] method, params in
+            guard let self else { return }
+            self.enqueueEvent(hold: connection?.holdCurrentFrame()) { [weak self] in
                 await self?.handleNotification(method, params)
             }
         }
-        connection.onRequest = { [weak self] id, method, params in
-            self?.enqueueEvent { [weak self] in
+        connection.onRequest = { [weak self, weak connection] id, method, params in
+            guard let self else { return }
+            self.enqueueEvent(hold: connection?.holdCurrentFrame()) { [weak self] in
                 self?.handleRequest(id, method, params)
             }
         }
@@ -261,6 +264,7 @@ final class ACPSession: ProviderSession {
                 connection.onRequest = nil
                 connection.onClose = nil
                 connection.close()
+                eventQueue.cancel()
                 sessionID = nil
                 expectedSessionID = nil
                 appliedSessionMode = false
@@ -446,8 +450,17 @@ final class ACPSession: ProviderSession {
                 }
                 self.finishPrompt(result["stopReason"]?.string, error: nil, generation: generation, usage: result["usage"])
             } catch {
+                // Updates queued before the failure land before the turn ends; a close queued
+                // behind them waits until the turn has ended with this error, as before the drain.
+                self.holdsClose = true
+                await self.eventTask?.value
+                self.holdsClose = false
                 self.noteKimiPromptError()
                 self.finishPrompt(nil, error: error, generation: generation)
+                if let tail = self.heldCloseTail {
+                    self.heldCloseTail = nil
+                    self.handleClose(tail)
+                }
             }
         }
     }
@@ -606,8 +619,10 @@ final class ACPSession: ProviderSession {
         antigravityLogTailer = nil
         antigravityEmittedRetryAttempts.removeAll()
         shutDownKimiWire(clearBackgroundTasks: true)
-        if stopMiniMaxPermissionGuard() { return }
-        connection?.close()
+        if !stopMiniMaxPermissionGuard() {
+            connection?.close()
+        }
+        eventQueue.cancel()
     }
 
     private static func browserLoginRequired(_ provider: ProviderKind) -> ProviderError {
@@ -1192,31 +1207,11 @@ final class ACPSession: ProviderSession {
         }
     }
 
-    func enqueueEvent(_ operation: @escaping @MainActor () async -> Void) {
-        eventQueue.append(operation)
-        guard eventTask == nil else { return }
-        eventTask = Task { [weak self] in
-            await self?.drainEvents()
-        }
-    }
-
-    private func drainEvents() async {
-        defer {
-            eventTask = nil
-        }
-        while eventQueueHead < eventQueue.count {
-            let operation = eventQueue[eventQueueHead]
-            eventQueue[eventQueueHead] = nil
-            eventQueueHead += 1
-            if eventQueueHead == eventQueue.count {
-                eventQueue.removeAll(keepingCapacity: eventQueue.capacity <= 256)
-                eventQueueHead = 0
-            } else if eventQueueHead >= 64, eventQueueHead * 2 >= eventQueue.count {
-                eventQueue.removeFirst(eventQueueHead)
-                eventQueueHead = 0
-            }
-            await operation?()
-        }
+    func enqueueEvent(
+        hold: StdioProcess.BacklogHold? = nil,
+        _ operation: @escaping @MainActor () async -> Void
+    ) {
+        eventQueue.enqueue(hold: hold, operation)
     }
 
     func handleNotification(_ method: String, _ params: JSONValue) async {
@@ -1231,6 +1226,7 @@ final class ACPSession: ProviderSession {
         case "agent_message_chunk":
             if let content = update["content"], content["type"]?.string == "image",
                let image = await ToolImages.attachment(block: content) {
+                guard !isStopping else { return }
                 promptProducedOutput = true
                 messageID = nil
                 thoughtID = nil
@@ -1265,6 +1261,7 @@ final class ACPSession: ProviderSession {
             toolKinds[id] = call.kind
             onEvent?(.toolStarted(id: id, call: call))
             let initial = await makeToolUpdate(update)
+            guard !isStopping else { return }
             if initial.output != nil || initial.status != nil || initial.images != nil { onEvent?(.toolUpdated(id: id, update: initial)) }
         case "tool_call_update":
             guard let id = update["toolCallId"]?.string else { return }
@@ -1277,6 +1274,7 @@ final class ACPSession: ProviderSession {
                 return
             }
             let result = await makeToolUpdate(update)
+            guard !isStopping else { return }
             onEvent?(.toolUpdated(id: id, update: result))
         case "plan":
             let steps = Self.parseTodoItems(update["entries"])
@@ -1583,6 +1581,10 @@ final class ACPSession: ProviderSession {
     }
 
     private func handleClose(_ tail: String) {
+        if holdsClose {
+            heldCloseTail = tail
+            return
+        }
         if handleAntigravityClose(tail) { return }
         if configuration.provider == .kimi {
             // Leave ThreadRuntime's last reported backgroundTasks intact on unexpected exit

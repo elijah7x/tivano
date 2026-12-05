@@ -34,9 +34,12 @@ final class CodexSession: ProviderSession {
 
     private let configuration: SessionConfiguration
     private var connection: JSONRPCConnection?
-    private var eventTask: Task<Void, Never>?
-    private var eventQueue: [(@MainActor () async -> Void)?] = []
-    private var eventQueueHead = 0
+    private let eventQueue = SessionEventQueue()
+    /// Set while a failed `turn/start` drains the events queued before the failure: a close
+    /// queued behind them is held, then queued again once the caller has the request's own
+    /// error.
+    private var holdsClose = false
+    private var heldCloseTail: String?
     private var threadID: String?
     private var turnID: String?
     private var completionFallback: Task<Void, Never>?
@@ -72,10 +75,7 @@ final class CodexSession: ProviderSession {
     }
 
     isolated deinit {
-        eventQueue.removeAll()
-        eventQueueHead = 0
-        eventTask?.cancel()
-        eventTask = nil
+        eventQueue.cancel()
     }
 
     var isRunning: Bool {
@@ -101,35 +101,41 @@ final class CodexSession: ProviderSession {
 
     func start() async throws -> String {
         guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        var started = false
+        defer {
+            if !started {
+                self.connection?.onNotification = nil
+                self.connection?.onRequest = nil
+                self.connection?.onClose = nil
+                self.connection?.close()
+                self.connection = nil
+                eventQueue.cancel()
+            }
+        }
         let connection = try await Self.connect(
             executable: executable,
             directory: configuration.workingDirectory,
             environment: configuration.environment
         ) { [weak self] connection in
-            connection.onNotification = { [weak self] method, params in
-                self?.enqueueEvent { [weak self] in
+            connection.onNotification = { [weak self, weak connection] method, params in
+                guard let self else { return }
+                self.eventQueue.enqueue(hold: connection?.holdCurrentFrame()) { [weak self] in
                     await self?.handleNotification(method, params)
                 }
             }
-            connection.onRequest = { [weak self] id, method, params in
-                self?.enqueueEvent { [weak self] in
+            connection.onRequest = { [weak self, weak connection] id, method, params in
+                guard let self else { return }
+                self.eventQueue.enqueue(hold: connection?.holdCurrentFrame()) { [weak self] in
                     self?.handleRequest(id, method, params)
                 }
             }
             connection.onClose = { [weak self] tail in
-                self?.enqueueEvent { [weak self] in
+                self?.eventQueue.enqueue { [weak self] in
                     self?.handleClose(tail)
                 }
             }
         }
         self.connection = connection
-        var started = false
-        defer {
-            if !started {
-                connection.close()
-                self.connection = nil
-            }
-        }
         await MCPStore.waitUntilReady()
         let params = threadParameters
 
@@ -212,7 +218,21 @@ final class CodexSession: ProviderSession {
                 ],
             ]
         }
-        let result = try await Self.deadlineRequest(connection, "turn/start", .object(params), seconds: 90, mutating: true)
+        let result: JSONValue
+        do {
+            result = try await Self.deadlineRequest(connection, "turn/start", .object(params), seconds: 90, mutating: true)
+        } catch {
+            // Drain events queued before turn/start failed so they land before the turn ends;
+            // a close queued behind them waits until the caller has handled the thrown error.
+            holdsClose = true
+            await eventQueue.drainCurrent()
+            holdsClose = false
+            if let tail = heldCloseTail {
+                heldCloseTail = nil
+                eventQueue.enqueue { [weak self] in self?.handleClose(tail) }
+            }
+            throw error
+        }
         if let id = result["turn"]?["id"]?.string { turnID = id }
     }
 
@@ -488,7 +508,7 @@ final class CodexSession: ProviderSession {
         let connection = connection
         stop()
         await connection?.closeAndWait(timeout: timeout)
-        await eventTask?.value
+        await eventQueue.drainCurrent()
     }
 
     func stop() {
@@ -496,6 +516,7 @@ final class CodexSession: ProviderSession {
         completionFallback = nil
         isStopping = true
         connection?.close()
+        eventQueue.cancel()
     }
 
     func stopAgent(_ id: String) async -> Bool {
@@ -835,34 +856,8 @@ final class CodexSession: ProviderSession {
 
     // MARK: - Notifications
 
-    private func enqueueEvent(_ operation: @escaping @MainActor () async -> Void) {
-        eventQueue.append(operation)
-        guard eventTask == nil else { return }
-        eventTask = Task { [weak self] in
-            await self?.drainEvents()
-        }
-    }
-
-    private func drainEvents() async {
-        defer {
-            eventTask = nil
-        }
-        while eventQueueHead < eventQueue.count {
-            let operation = eventQueue[eventQueueHead]
-            eventQueue[eventQueueHead] = nil
-            eventQueueHead += 1
-            if eventQueueHead == eventQueue.count {
-                eventQueue.removeAll(keepingCapacity: eventQueue.capacity <= 256)
-                eventQueueHead = 0
-            } else if eventQueueHead >= 64, eventQueueHead * 2 >= eventQueue.count {
-                eventQueue.removeFirst(eventQueueHead)
-                eventQueueHead = 0
-            }
-            await operation?()
-        }
-    }
-
     private func handleNotification(_ method: String, _ params: JSONValue) async {
+        guard !isStopping else { return }
         if method.hasPrefix("thread/realtime/") || method == "account/updated" {
             onVoiceNotification?(method, params)
             return
@@ -997,7 +992,9 @@ final class CodexSession: ProviderSession {
             guard completionFallback == nil else { return }
             completionFallback = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard let self, self.turnID == id else { return }
+                guard let self else { return }
+                await self.eventQueue.drainCurrent()
+                guard !self.isStopping, self.turnID == id else { return }
                 if let message = self.lastAgentMessage {
                     self.onEvent?(.messageCompleted(id: message.id, text: message.text))
                 }
@@ -1137,6 +1134,7 @@ final class CodexSession: ProviderSession {
             if let call = toolCall(from: item) {
                 sink(.toolStarted(id: id, call: call))
                 let update = await toolUpdate(from: item)
+                guard !isStopping else { return }
                 sink(.toolUpdated(id: id, update: update))
             }
             // On either target: the payload says whose head it is, whatever thread the
@@ -1323,6 +1321,7 @@ final class CodexSession: ProviderSession {
     // MARK: - Requests
 
     private func handleRequest(_ id: RPCID, _ method: String, _ params: JSONValue) {
+        guard !isStopping else { return }
         switch method {
         case "item/commandExecution/requestApproval":
             let (options, payloads) = decisionOptions(params["availableDecisions"]?.array, command: true)
@@ -1433,6 +1432,10 @@ final class CodexSession: ProviderSession {
     }
 
     private func handleClose(_ tail: String) {
+        if holdsClose {
+            heldCloseTail = tail
+            return
+        }
         onVoiceClosed?()
         completionFallback?.cancel()
         completionFallback = nil

@@ -19,15 +19,4 @@ struct TokenSpendTracker {
         defer { lastTotal = max(0, total) }
         return max(0, total - lastTotal)
     }
-
-    /// Sees a total without counting it, seeding the baseline for the deltas
-    /// that follow. For a resumed session whose first reported total is the
-    /// conversation's inherited history rather than spend: the baseline is
-    /// unknown, so the observation is left uncounted instead of being charged
-    /// or reported as zero.
-    mutating func seedBaseline(total: Int) {
-        guard !seeded else { return }
-        seeded = true
-        lastTotal = max(0, total)
-    }
 }

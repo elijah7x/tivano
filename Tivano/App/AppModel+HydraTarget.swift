@@ -7,7 +7,7 @@ extension AppModel {
     /// the end of the lead's turn, where waiting would let a new turn slip in first.
     func hydraLeadWorktree(of lead: ChatThread, runtime: ThreadRuntime) -> String? {
         guard lead.worktreePath == nil, let leadCheckout = hydraCheckout(of: lead) else { return nil }
-        let checkout = HydraPaths.canonical(leadCheckout)
+        let checkout = PathIdentity.resolved(leadCheckout)
         let manager = FileManager.default
         let gitDir = URL(fileURLWithPath: checkout, isDirectory: true).appendingPathComponent(".git", isDirectory: true)
         var isDir: ObjCBool = false
@@ -21,11 +21,11 @@ extension AppModel {
             guard let text = try? String(contentsOf: record, encoding: .utf8) else { return nil }
             let path = URL(fileURLWithPath: text.trimmed).deletingLastPathComponent().path
             guard manager.fileExists(atPath: path) else { return nil }
-            let canonical = HydraPaths.canonical(path)
+            let canonical = PathIdentity.resolved(path)
             return canonical == checkout ? nil : canonical
         }).subtracting(threads.compactMap { thread in
             // Heads' own copies are linked worktrees too, never a lead's workplace.
-            thread.hydra == nil ? nil : thread.worktreePath.map(HydraPaths.canonical)
+            thread.hydra == nil ? nil : thread.worktreePath.map(PathIdentity.resolved)
         })
         guard !worktrees.isEmpty else { return nil }
 
@@ -39,20 +39,21 @@ extension AppModel {
         let turnIDs = Set(turns.map(\.id))
         let touched = turns.flatMap { $0.touchedPaths ?? [] }.map { path in
             let expanded = (path as NSString).expandingTildeInPath
-            return URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: checkout, isDirectory: true))
-                .standardizedFileURL.resolvingSymlinksInPath().path
+            let combined = expanded.hasPrefix("/")
+                ? expanded
+                : URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: checkout, isDirectory: true)).path
+            return PathIdentity.resolved(combined)
         }
         let commands = runtime.entries.compactMap { entry -> String? in
             guard let turnID = entry.turnID, turnIDs.contains(turnID),
                   case .tool(let call) = entry.item.content else { return nil }
             return call.title + "\n" + (call.detail ?? "")
         }
-        func inside(_ path: String, _ root: String) -> Bool { path == root || path.hasPrefix(root + "/") }
         // A lead that edited the main checkout itself is working there, whatever else it read.
-        guard !touched.contains(where: { path in inside(path, checkout) && !worktrees.contains { inside(path, $0) } }) else { return nil }
-        let rootParts = URL(fileURLWithPath: checkout).standardizedFileURL.pathComponents
+        guard !touched.contains(where: { path in PathIdentity.isInside(path, checkout) && !worktrees.contains { PathIdentity.isInside(path, $0) } }) else { return nil }
+        let rootParts = URL(fileURLWithPath: checkout).pathComponents
         let matches = worktrees.filter { worktree in
-            if touched.contains(where: { $0 == worktree || $0.hasPrefix(worktree + "/") }) { return true }
+            if touched.contains(where: { PathIdentity.isInside($0, worktree) }) { return true }
             let parts = URL(fileURLWithPath: worktree).pathComponents
             let shared = zip(rootParts, parts).prefix(while: { $0.0 == $0.1 }).count
             let relative = (Array(repeating: "..", count: rootParts.count - shared) + parts.dropFirst(shared)).joined(separator: "/")

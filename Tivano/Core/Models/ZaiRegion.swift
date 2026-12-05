@@ -33,8 +33,6 @@ enum ZaiRegion: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var keyPageURL: URL { URL(string: "https://\(apiKeySource)")! }
-
     nonisolated static var current: ZaiRegion {
         ZaiRegion(rawValue: (CaptureRun.defaults ?? .standard).string(forKey: defaultsKey) ?? "") ?? .global
     }

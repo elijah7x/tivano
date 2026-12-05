@@ -99,24 +99,6 @@ struct OpenAIChatTransport: WireTransport {
         return discovered
     }
 
-    func validateKey(baseURL: String, apiKey: String, compat: WireCompat) async -> Bool {
-        guard let url = try? Self.modelsURL(from: baseURL) else { return false }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let trimmedKey = apiKey.trimmed
-        if !trimmedKey.isEmpty {
-            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
-        }
-        WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
-
-        guard let (_, response) = try? await WireTransports.streamingSession.data(for: request),
-              let http = response as? HTTPURLResponse else {
-            return false
-        }
-        return (200...299).contains(http.statusCode)
-    }
-
     // MARK: - SSE Framing & Parsing
 
     /// Drains an OpenAI Chat Completions SSE byte stream off the main actor and forwards

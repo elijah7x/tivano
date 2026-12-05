@@ -1,6 +1,23 @@
 import Foundation
 
 extension ThreadRuntime {
+    /// Every merge outcome note is drawn with an id carrying this prefix, so its row is
+    /// recognized without reading words that a translation may have changed (see
+    /// `TimelineBlock.isMergeOutcome`).
+    static let hydraMergeNotePrefix = "hydra-merge-"
+
+    static func newHydraMergeNoteID() -> String { hydraMergeNotePrefix + UUID().uuidString }
+
+    /// Whether any head of this lead is still at work. A turn with heads at work is never
+    /// interrupted on the user's behalf by a new message: only the Stop button and
+    /// Escape stop it, and those are the user stopping the lead on purpose.
+    var hasWorkingHeads: Bool {
+        (app?.runningHydraHeads(of: threadID) ?? 0) > 0
+    }
+
+    /// How long the head has been quiet, in seconds; zero before it has done anything.
+    var hydraIdleSeconds: TimeInterval { hydraLastEventAt.map { Date.now.timeIntervalSince($0) } ?? 0 }
+
     func v2ConvertingEarlierHeads(_ delegations: [HydraDelegation], app: AppModel, thread: ChatThread, jobID: UUID) -> [HydraDelegation] {
         let team = app.hydraTeam(of: threadID)
         return delegations.map { delegation in
@@ -23,9 +40,9 @@ extension ThreadRuntime {
             fresh.name = nil
             fresh.files = files
             fresh.filesGiven = true
-            // The inherited paths belong to the checkout the earlier head landed in.
-            if delegation.project == nil, let target = earlier.hydra?.targetCheckout,
-               target != app.hydraCheckout(of: thread) {
+            // The inherited paths belong to the folder the earlier head's files were given in.
+            if delegation.project == nil, let target = earlier.hydra?.filesBase ?? earlier.hydra?.targetCheckout,
+               app.hydraCheckout(of: thread).map({ !HydraPaths.same(target, $0) }) ?? true {
                 fresh.project = target
             }
             fresh.task = delegation.task.trimmed.isEmpty ? "\(earlierName)'s part" : delegation.task
@@ -63,16 +80,6 @@ extension ThreadRuntime {
         }
     }
 
-    func v2OwnershipCheckout(_ delegation: HydraDelegation, app: AppModel, thread: ChatThread) -> String? {
-        guard let leadCheckout = app.hydraCheckout(of: thread) else { return nil }
-        guard let project = delegation.project, !project.trimmed.isEmpty else { return leadCheckout }
-        let expanded = (project as NSString).expandingTildeInPath
-        if let target = app.projects.first(where: { $0.name.caseInsensitiveCompare(expanded) == .orderedSame }) {
-            return target.id == thread.projectID ? leadCheckout : target.path
-        }
-        return URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: leadCheckout, isDirectory: true)).standardizedFileURL.path
-    }
-
     static let hydraLeadBuildCommands = [
         "xcodebuild", "swift build", "npm run build", "pnpm build", "yarn build",
         "cargo build", "go build", "make", "gradle", "package_local.sh", "quick_run.sh",
@@ -108,33 +115,34 @@ extension ThreadRuntime {
         return activity.built || activity.verified || activity.edits > 0
     }
 
-    static func v2OwnershipPath(_ file: String, checkout: String) -> String? {
-        let file = (file.trimmed as NSString).expandingTildeInPath
-        guard !file.isEmpty else { return nil }
-        let root = URL(fileURLWithPath: checkout, isDirectory: true).standardizedFileURL.path
-        let path = URL(fileURLWithPath: file, relativeTo: URL(fileURLWithPath: root, isDirectory: true)).standardizedFileURL.path
-        guard path == root || path.hasPrefix(root == "/" ? root : root + "/") else { return nil }
-        return path
-    }
-
     static let hydraBackgroundSettleGrace: Duration = .seconds(15)
 
+    /// Drops the settle waiting to run, its record with it: a new turn, new background tasks or
+    /// a stopped queue supersede it. Letting the session go carries it instead (`releaseSession`).
     func cancelHydraBackgroundSettle() {
         hydraBackgroundSettleTask?.cancel()
         hydraBackgroundSettleTask = nil
+        hydraLifecycle.pendingSettle = nil
     }
 
     func scheduleHydraSettleAfterBackgroundTasks(delay: Duration = ThreadRuntime.hydraBackgroundSettleGrace, ending: HydraJobEnding? = nil) {
         cancelHydraBackgroundSettle()
         guard let app, let thread = app.thread(threadID), thread.hydra == nil,
               let jobID = hydraJobID, app.openHydraJob(of: threadID)?.id == jobID else { return }
-        hydraBackgroundSettleTask = Task { @MainActor [weak self] in
+        hydraLifecycle.pendingSettle = HydraLifecycleState.PendingSettle(ending: ending)
+        // Held strongly: a runtime let go once its session stopped idle must still close its job.
+        hydraBackgroundSettleTask = Task { @MainActor [self] in
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }
-            guard !Task.isCancelled, let self, let app = self.app else { return }
+            guard !Task.isCancelled, let app = self.app else { return }
             hydraBackgroundSettleTask = nil
-            guard phase == .idle, !isReverting,
+            // Files are being restored and turns rewound: the revert runs this once it is done.
+            guard !isReverting else { return }
+            hydraLifecycle.pendingSettle = nil
+            // A runtime opened afresh for the thread meanwhile owns the job from here.
+            guard app.existingRuntime(for: threadID).map({ $0 === self }) ?? true,
+                  phase == .idle,
                   currentTurnID == nil, finishingTurnID == nil,
                   !hydraHasOutstandingWork,
                   app.runningHydraHeads(of: threadID) == 0,
@@ -144,7 +152,63 @@ extension ThreadRuntime {
         }
     }
 
-    func stampBackgroundHydraTurn(app: AppModel, thread: ChatThread, turnID: UUID) {
+    /// How long background tasks alone may hold a lead's open job once its turn is over.
+    /// Claude reports every task it starts, a dev server or a `tail -f` included, and one that
+    /// never ends held the job, its review and its merge open for good.
+    static let hydraBackgroundHoldLimit: Duration = .seconds(30 * 60)
+
+    /// Whether background tasks are all that keep this lead's job open: no report, batch or
+    /// queued delegation, no background turn on its way and no settle already scheduled.
+    var hydraHeldOnlyByBackgroundTasks: Bool {
+        !backgroundTasks.isEmpty && !hydraHasHeadWork && !opensTurnAfterFinish && hydraBackgroundSettleTask == nil
+    }
+
+    /// Whether the current job already waited out its hold: its background tasks no longer count
+    /// as outstanding work, and its later turns, the review the wrap-up starts among them, do not
+    /// hold it a second time. A new job starts a hold of its own.
+    var hydraBackgroundHoldExpired: Bool {
+        hydraBackgroundHoldExpiredJob != nil && hydraBackgroundHoldExpiredJob == hydraJobID
+    }
+
+    /// Ends the hold below: a new turn starts, the tasks are all gone, or the session is let go.
+    /// A job whose hold already ran out stays released (`hydraBackgroundHoldExpired`).
+    func cancelHydraBackgroundHold() {
+        hydraBackgroundHoldTask?.cancel()
+        hydraBackgroundHoldTask = nil
+    }
+
+    /// A lead turn ended with its job open, no head at work and nothing but background tasks
+    /// out. Past `hydraBackgroundHoldLimit` the job wraps up without them, saying which still
+    /// run, and they stop counting as its outstanding work. The hold keeps a timer of its own:
+    /// every change to the task list cancels `hydraBackgroundSettleTask`. `ending` is the one
+    /// the turn itself would have settled with.
+    func holdHydraJobForBackgroundTasks(ending: HydraJobEnding) {
+        cancelHydraBackgroundHold()
+        guard let app, let thread = app.thread(threadID), thread.hydra == nil,
+              let jobID = hydraJobID, hydraBackgroundHoldExpiredJob != jobID,
+              app.openHydraJob(of: threadID)?.id == jobID,
+              app.runningHydraHeads(of: threadID) == 0, hydraHeldOnlyByBackgroundTasks else { return }
+        hydraBackgroundHoldTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: ThreadRuntime.hydraBackgroundHoldLimit)
+            guard !Task.isCancelled, let self, let app = self.app else { return }
+            hydraBackgroundHoldTask = nil
+            guard app.existingRuntime(for: threadID) === self,
+                  phase == .idle, !isReverting,
+                  currentTurnID == nil, finishingTurnID == nil,
+                  app.runningHydraHeads(of: threadID) == 0,
+                  app.openHydraJob(of: threadID)?.id == jobID,
+                  hydraHeldOnlyByBackgroundTasks else { return }
+            hydraBackgroundHoldExpiredJob = jobID
+            appendHydraNote(String(format: Chrome.localized("This Hydra job wrapped up while background tasks are still running: %@."), backgroundTasks.joined(separator: ", ")))
+            await app.settleHydraJob(of: threadID, ending: ending)
+        }
+    }
+
+    /// Synchronous preparation for stamping a non-user lead turn into its Hydra job: clears any
+    /// waiting settle or earlier background stamp, binds an open job (or clears Hydra state when
+    /// Hydra is off), and prepares the request and budget. Returns the request to pass to
+    /// `app.beginHydraJob` when a new job must be opened, or nil otherwise.
+    func prepareBackgroundHydraStamp(app: AppModel, thread: ChatThread, turnID: UUID) -> String? {
         cancelHydraBackgroundSettle()
         hydraBackgroundStampTask?.cancel()
         hydraBackgroundStampTask = nil
@@ -156,33 +220,46 @@ extension ThreadRuntime {
             hydraClosedJobRefused = false
             hydraBudget.beginTurn(userAuthored: false)
             hydraLedgerTurn = open.heads.isEmpty ? .request : .report
-            return
+            return nil
         }
         guard app.hydraIsOn(thread) else {
             hydraJobID = nil
             hydraJobPacketRequest = nil
             hydraLedgerTurn = nil
-            return
+            return nil
         }
         let request = hydraJobPacketRequest?.request
             ?? thread.hydraJobs.last?.request
-            ?? turns.reversed().compactMap { $0.id != turnID ? userText(of: $0).trimmed.nilIfEmpty : nil }.first
+            ?? lastUserRequest(before: turnID)
             ?? ""
         hydraJobPacketRequest = HydraHandoffPacket(request: request)
         hydraClosedJobRefused = false
         hydraBudget.beginTurn(userAuthored: false)
         hydraLedgerTurn = .request
+        return request
+    }
+
+    /// Stamps a provider-opened background turn (`openBackgroundTurn`) via `hydraBackgroundStampTask`,
+    /// which `finalizeTurn` waits for and `releaseSession` cancels if the session goes away.
+    func stampBackgroundHydraTurn(app: AppModel, thread: ChatThread, turnID: UUID) {
+        guard let request = prepareBackgroundHydraStamp(app: app, thread: thread, turnID: turnID) else { return }
         hydraBackgroundStampTask = Task { @MainActor [weak self] in
-            let id = await app.beginHydraJob(for: thread.id, turnID: turnID, request: request)
+            // The turn owns its job while it runs or its finalizer waits for this stamp; a turn
+            // finalized meanwhile appends none, or the job stays open for the next request.
+            let id = await app.beginHydraJob(for: thread.id, turnID: turnID, request: request,
+                                             ownedByTurn: { self?.currentTurnID == turnID || self?.finishingTurnID == turnID })
             guard !Task.isCancelled, let self, self.currentTurnID == turnID || self.finishingTurnID == turnID else { return }
             self.hydraJobID = id
         }
     }
 
+    /// Waits for a provider-opened background turn's stamp while `finalizeTurn` runs. The task stays in
+    /// `hydraBackgroundStampTask` while it is waited for, so letting the session go still cancels
+    /// it (`releaseSession`); only that same task is cleared afterwards, never a newer turn's.
     func awaitPendingHydraBackgroundStamp() async {
         guard let task = hydraBackgroundStampTask else { return }
-        hydraBackgroundStampTask = nil
         await task.value
+        if hydraBackgroundStampTask == task { hydraBackgroundStampTask = nil }
     }
 
     /// Folds a finished v2 lead turn into its job's ledger: whether it ran a build, the

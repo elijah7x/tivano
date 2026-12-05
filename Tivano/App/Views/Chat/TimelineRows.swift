@@ -634,7 +634,7 @@ struct HelpersWorkingRow: View {
             .filter { helper in
                 guard !helper.isArchived else { return false }
                 guard let helperRuntime = model.existingRuntime(for: helper.id),
-                      helperRuntime.isRunning || helperRuntime.isHydraMerging else { return false }
+                      helperRuntime.isRunning || helperRuntime.isHydraMerging || !helperRuntime.backgroundTasks.isEmpty else { return false }
                 return helper.isHydraHead ? runtime.isHydraPanelHidden : !helper.isInPanel
             }
             .sorted { $0.createdAt > $1.createdAt }

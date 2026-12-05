@@ -51,7 +51,6 @@ struct StreamedTextTracker {
     private(set) var currentThinkingID: String?
     private(set) var messageText = ""
     private(set) var thinkingText = ""
-    private(set) var streamedText = false
 
     init(messageID: @escaping (Int) -> String, thinkingID: @escaping (Int) -> String) {
         self.messageID = messageID
@@ -63,7 +62,6 @@ struct StreamedTextTracker {
         messageCounter += 1
         currentMessageID = messageID(messageCounter)
         messageText = ""
-        streamedText = false
     }
 
     /// Unlike `startMessage`, starting a reply here keeps the text buffer.
@@ -72,7 +70,6 @@ struct StreamedTextTracker {
             messageCounter += 1
             currentMessageID = messageID(messageCounter)
         }
-        streamedText = true
         messageText += delta
         return currentMessageID ?? ""
     }
@@ -110,16 +107,6 @@ struct StreamedTextTracker {
     mutating func resetThinking() {
         currentThinkingID = nil
         thinkingText = ""
-    }
-
-    /// The turn's text flag, cleared before each turn.
-    mutating func resetForTurn() {
-        streamedText = false
-    }
-
-    mutating func resetIDs() {
-        currentMessageID = nil
-        currentThinkingID = nil
     }
 }
 

@@ -300,12 +300,36 @@ extension HydraPrompts {
         """
     }
 
-    /// Why a v2 block was refused: two entries claimed the same paths.
-    static func v2OverlapRefusal(_ overlaps: [String: [String]]) -> String {
-        let claims = overlaps.keys.sorted().map { path in
-            "- \(path): \((overlaps[path] ?? []).joined(separator: ", "))"
+    /// Why a v2 block was refused: two entries claimed overlapping paths, or an entry
+    /// overlapped a head of this job that is already running or queued.
+    static func v2OverlapRefusal(_ conflicts: [HydraFileClaims.Conflict]) -> String {
+        let claims = conflicts.map { conflict -> String in
+            let holders = conflict.holders.map { holder -> String in
+                var qualifiers: [String] = []
+                switch holder.existingState {
+                case .running:
+                    qualifiers.append("already working")
+                case .queued:
+                    qualifiers.append("already working, queued")
+                case .completed, .failed, .stopped, nil:
+                    break
+                }
+                if holder.path != conflict.path {
+                    qualifiers.append("via \(holder.path)")
+                }
+                if qualifiers.isEmpty { return holder.name }
+                return "\(holder.name) (\(qualifiers.joined(separator: ", ")))"
+            }.joined(separator: ", ")
+            return "- \(conflict.path): \(holders)"
         }.joined(separator: "\n")
-        return "[Hydra] No heads went out: more than one task claims the same path.\n\(claims)\nResend one whole block with each path owned once."
+        let hasActiveExisting = conflicts.contains { $0.hasActiveExistingHolder }
+        let opening = hasActiveExisting
+            ? "[Hydra] No heads went out: one or more claimed paths overlap another task or a head already working on this request."
+            : "[Hydra] No heads went out: more than one task claims overlapping paths."
+        let closing = hasActiveExisting
+            ? "Wait for heads already working on those paths to finish, or resend one whole block with non-overlapping paths."
+            : "Resend one whole block with non-overlapping paths so each path is owned once."
+        return "\(opening)\n\(claims)\n\(closing)"
     }
 
     /// Why a v2 block was refused: an entry missing `files`, or naming no task.

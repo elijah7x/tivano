@@ -497,14 +497,6 @@ enum ControlAgentEvent {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])) ?? Data(#"{"type":"error","code":"internal","message":"encoding"}"#.utf8)
         return ControlAgentLine(type: object["type"] as? String ?? "error", json: String(decoding: data, as: UTF8.self))
     }
-
-    /// done and error end the stream.
-    var isTerminal: Bool {
-        switch self {
-        case .done, .error: true
-        default: false
-        }
-    }
 }
 
 struct ControlFailure: Error, Codable, Hashable, Sendable, LocalizedError {

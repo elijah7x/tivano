@@ -11,15 +11,6 @@ enum TokenUsageFormatting {
         return formatter
     }()
 
-    private static let spanFormatter: DateIntervalFormatter = {
-        let formatter = DateIntervalFormatter()
-        formatter.locale = .current
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateTemplate = "MMMdyyyy"
-        return formatter
-    }()
-
     private static let monthFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = .current
@@ -60,11 +51,6 @@ enum TokenUsageFormatting {
         formatter.maximumFractionDigits = 6
         return formatter
     }()
-
-    static func span(from: String, to: String) -> String {
-        guard let first = parser.date(from: from), let last = parser.date(from: to) else { return "\(from) – \(to)" }
-        return spanFormatter.string(from: first, to: last)
-    }
 
     static func month(_ day: String) -> String {
         guard let date = parser.date(from: day) else { return day }

@@ -471,6 +471,4 @@ enum MCPCatalog {
         }
         return entries.first { normalize($0.name) == want }
     }
-
-    static let ids: [String] = entries.map(\.id)
 }

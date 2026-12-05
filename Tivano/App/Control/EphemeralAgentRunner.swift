@@ -544,7 +544,7 @@ import Foundation
             emit(.error(.bad_request, "Working directory must be an absolute path."))
             return
         }
-        let cwdURL = URL(fileURLWithPath: request.cwd).standardizedFileURL
+        let cwdURL = URL(fileURLWithPath: PathIdentity.lexical(request.cwd))
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwdURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             emit(.error(.bad_request, "Working directory does not exist or is not a directory."))
@@ -1584,16 +1584,10 @@ import Foundation
     private static func resolveFilePath(_ raw: String, cwd: URL) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "/dev/null" else { return nil }
-        let url: URL
-        if trimmed.hasPrefix("/") {
-            url = URL(fileURLWithPath: trimmed).standardizedFileURL
-        } else if trimmed.hasPrefix("~/") {
-            let expanded = (trimmed as NSString).expandingTildeInPath
-            url = URL(fileURLWithPath: expanded).standardizedFileURL
-        } else {
-            url = cwd.appendingPathComponent(trimmed).standardizedFileURL
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
+            return PathIdentity.lexical(trimmed)
         }
-        return url.path
+        return PathIdentity.lexical(cwd.appendingPathComponent(trimmed).path)
     }
 
     private static func fallbackEditPath(_ title: String, cwd: URL) -> String? {

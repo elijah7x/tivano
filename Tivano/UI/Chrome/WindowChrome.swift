@@ -391,9 +391,6 @@ final class SidebarLayout {
     /// the collapse point: the chat treats the slide as a pane reshape (no springs inside the
     /// timeline, one layout width) the way it treats a drag of the edge.
     private(set) var isSliding = false
-    /// How much the chat pane's width changes over the current slide: negative while the
-    /// sidebar opens, positive while it closes. Zero outside a slide.
-    private(set) var slideDelta: CGFloat = 0
     private(set) var slideGeneration = 0
     private(set) var slideTargetWidth: CGFloat = 0
     private static func occupiedWidth(for trayWidth: CGFloat) -> CGFloat {
@@ -442,7 +439,6 @@ final class SidebarLayout {
 
     private func beginSlide(targetWidth: CGFloat) {
         slideTargetWidth = targetWidth
-        slideDelta = remainingSlideDelta
         slideGeneration += 1
         isSliding = true
         slideTask?.cancel()
@@ -450,14 +446,12 @@ final class SidebarLayout {
             try? await Task.sleep(for: .milliseconds(Self.slideRun))
             guard !Task.isCancelled, let self else { return }
             isSliding = false
-            slideDelta = 0
         }
     }
 
     func beginDrag() {
         slideTask?.cancel()
         isSliding = false
-        slideDelta = 0
         isDragging = true
         if isVisible {
             anchorWidth = width

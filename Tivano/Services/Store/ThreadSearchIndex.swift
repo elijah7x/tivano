@@ -367,7 +367,8 @@ final class ThreadSearchIndex: Sendable {
     // MARK: - Metadata & Helpers
 
     private nonisolated func updateMetadata(from library: Library) {
-        let projectNames = Dictionary(uniqueKeysWithValues: library.projects.map { ($0.id, $0.name) })
+        // Last project wins for a duplicated ID, matching AppModel.sync.
+        let projectNames = Dictionary(library.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
         var metadataByID: [UUID: ThreadSearchMetadata] = [:]
         metadataByID.reserveCapacity(library.threads.count)
         var updatedAtByID: [UUID: Date] = [:]

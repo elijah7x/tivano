@@ -603,7 +603,7 @@ private struct StorageWorktreesSection: View {
                 var resolvedCache: [String: String] = [:]
                 func resolve(_ path: String) -> String {
                     if let cached = resolvedCache[path] { return cached }
-                    let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+                    let resolved = PathIdentity.resolved(path)
                     resolvedCache[path] = resolved
                     return resolved
                 }
@@ -616,11 +616,10 @@ private struct StorageWorktreesSection: View {
                 let projectPaths = projects.map { resolve($0.path) }
                 result = worktrees.map { worktree in
                     let path = resolve(worktree.path)
-                    let prefix = path + "/"
                     let users = threadPaths.compactMap { entry in
-                        entry.paths.contains { $0 == path || $0.hasPrefix(prefix) } ? entry.thread : nil
+                        entry.paths.contains { PathIdentity.isInside($0, path) } ? entry.thread : nil
                     }
-                    let usedByProject = projectPaths.contains { $0 == path || $0.hasPrefix(prefix) }
+                    let usedByProject = projectPaths.contains { PathIdentity.isInside($0, path) }
                     let canRemove = users.isEmpty && !usedByProject
                         && (worktree.isRegistered ? worktree.changedFiles == 0 : true)
                     return WorktreeRow(

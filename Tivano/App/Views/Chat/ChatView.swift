@@ -987,8 +987,6 @@ private struct PanelScene {
     let reserve: PanelReserve
     let docks: PanelDocks
 
-    var hasHeads: Bool { !heads.isEmpty }
-
     /// `preferredSize` stands in for the stored size while a grip is held
     /// (see `PanelResizeState.liveSize`); nil reads Settings.
     init(members: PanelMembers, runtime: ThreadRuntime, model: AppModel, paneSize: CGSize, composerAreaHeight: CGFloat, holdsHydra: Bool = false, preferredSize: CGSize? = nil) {

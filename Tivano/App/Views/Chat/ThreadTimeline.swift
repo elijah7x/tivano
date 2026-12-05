@@ -2579,16 +2579,14 @@ final class TimelineScrollTracking: ScrollActivityReporter {
     /// cannot remove the mount that replaced it.
     @ObservationIgnored private var visibleRows = VisibleMounts()
     /// The offset, the distance from the end and the travel from the top as last measured,
-    /// for a repair to read without waiting for another frame, and when the offset last moved.
+    /// for a repair to read without waiting for another frame.
     @ObservationIgnored private(set) var offset: CGFloat = 0
     @ObservationIgnored private(set) var distanceFromBottom: CGFloat = 0
     @ObservationIgnored private(set) var travel: CGFloat = 0
-    @ObservationIgnored private var lastOffsetChangeAt: CFTimeInterval = 0
     /// When the offset last moved by more than the anchor's own move (see the timeline's
     /// `readerMoved`): the reader's drag, flick or coast, never content growing under a
     /// held end. What the phase watch below waits to stop.
     @ObservationIgnored private var lastReaderMovementAt: CFTimeInterval = 0
-    var lastReaderMovement: CFTimeInterval { lastReaderMovementAt }
     /// When the phase being watched began, for the ceiling on it.
     @ObservationIgnored private var phaseStartedAt: CFTimeInterval = 0
     @ObservationIgnored private var phaseWatch: Task<Void, Never>?
@@ -2731,10 +2729,7 @@ final class TimelineScrollTracking: ScrollActivityReporter {
     }
 
     func noteGeometry(offset: CGFloat, distanceFromBottom: CGFloat, travel: CGFloat) {
-        if offset != self.offset {
-            lastOffsetChangeAt = CACurrentMediaTime()
-            self.offset = offset
-        }
+        if offset != self.offset { self.offset = offset }
         if distanceFromBottom != self.distanceFromBottom { self.distanceFromBottom = distanceFromBottom }
         if travel != self.travel { self.travel = travel }
     }
@@ -2811,7 +2806,6 @@ final class TimelineScrollTracking: ScrollActivityReporter {
         phaseWatch = nil
         guard isCoasting || isUserScrolling else { return }
         let now = CACurrentMediaTime()
-        lastOffsetChangeAt = now
         lastReaderMovementAt = now
         phaseStartedAt = now
         phaseWatch = Task { @MainActor [weak self] in

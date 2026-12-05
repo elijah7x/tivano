@@ -43,11 +43,6 @@ final class ComposerController {
         textView.window?.makeFirstResponder(textView)
     }
 
-    func mentionEnds(atModelOffset offset: Int) -> Bool {
-        guard let textView else { return false }
-        return FileMentionText.mentionEnds(atModelOffset: offset, in: textView.attributedString())
-    }
-
     func mentionScan(upToModelOffset offset: Int) -> FileMentionText.MentionScanResult {
         guard let textView else {
             return FileMentionText.MentionScanResult(endsAtCursor: false, lastMentionEnd: 0)
@@ -367,14 +362,56 @@ final class ComposerNSTextView: NSTextView {
     }
 
     private var placeholderCache: PlaceholderCache?
+    private var cachedModelText: String?
+    private weak var cachedModelTextStorage: NSTextStorage?
+    private weak var observedModelTextStorage: NSTextStorage?
+    nonisolated(unsafe) private var modelTextStorageObserver: (any NSObjectProtocol)?
     private var lastMentionAttachmentCount = 0
     private var lastMentionFontName: String?
     private var lastMentionFontSize: CGFloat = 0
     private var lastMentionAccent: NSColor?
     fileprivate var mentionsNeedRelabel = false
 
+    deinit {
+        if let observer = modelTextStorageObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
     private func invalidatePlaceholderCache() {
         placeholderCache = nil
+    }
+
+    private func invalidateModelTextCache() {
+        cachedModelText = nil
+        cachedModelTextStorage = nil
+    }
+
+    private func removeModelTextStorageObserver() {
+        if let observer = modelTextStorageObserver {
+            NotificationCenter.default.removeObserver(observer)
+            modelTextStorageObserver = nil
+        }
+        observedModelTextStorage = nil
+    }
+
+    private func observeModelTextStorageIfNeeded(_ storage: NSTextStorage) {
+        if observedModelTextStorage === storage, modelTextStorageObserver != nil {
+            return
+        }
+        removeModelTextStorageObserver()
+        invalidateModelTextCache()
+        observedModelTextStorage = storage
+        modelTextStorageObserver = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification,
+            object: storage,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.invalidateModelTextCache()
+            }
+        }
     }
 
     fileprivate var activeFont: NSFont {
@@ -382,7 +419,19 @@ final class ComposerNSTextView: NSTextView {
     }
 
     fileprivate var modelText: String {
-        FileMentionText.serialized(attributedString())
+        guard let storage = textStorage else {
+            removeModelTextStorageObserver()
+            invalidateModelTextCache()
+            return FileMentionText.serialized(attributedString())
+        }
+        observeModelTextStorageIfNeeded(storage)
+        if let cached = cachedModelText, cachedModelTextStorage === storage {
+            return cached
+        }
+        let serialized = FileMentionText.serialized(storage)
+        cachedModelText = serialized
+        cachedModelTextStorage = storage
+        return serialized
     }
 
     fileprivate var modelCursorLocation: Int {
@@ -390,9 +439,17 @@ final class ComposerNSTextView: NSTextView {
     }
 
     private static func attachmentCount(in storage: NSTextStorage) -> Int {
+        let totalLength = storage.length
+        guard totalLength > 0 else { return 0 }
         var count = 0
-        for codeUnit in storage.string.utf16 where codeUnit == 0xFFFC {
-            count += 1
+        storage.enumerateAttribute(
+            .attachment,
+            in: NSRange(location: 0, length: totalLength),
+            options: [.longestEffectiveRangeNotRequired]
+        ) { value, range, _ in
+            if value != nil {
+                count += range.length
+            }
         }
         return count
     }

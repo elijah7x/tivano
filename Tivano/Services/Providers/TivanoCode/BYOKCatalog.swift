@@ -417,22 +417,6 @@ enum BYOKCatalog {
         )
     }
 
-    nonisolated static func customOpenAIEndpoint(
-        id: String? = nil,
-        name: String? = nil,
-        baseURL: String = ""
-    ) -> BYOKEndpoint {
-        customEndpoint(wireProtocol: .openAIChat, id: id, name: name, baseURL: baseURL)
-    }
-
-    nonisolated static func customAnthropicEndpoint(
-        id: String? = nil,
-        name: String? = nil,
-        baseURL: String = ""
-    ) -> BYOKEndpoint {
-        customEndpoint(wireProtocol: .anthropicMessages, id: id, name: name, baseURL: baseURL)
-    }
-
     // MARK: - (b) Validation, Catalog Builder & Model Resolution
 
     enum EndpointValidation: Equatable, Sendable {

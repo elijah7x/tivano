@@ -276,8 +276,8 @@ struct Git: Sendable {
     }
 
     func listFiles() async -> [String] {
-        guard let text = try? await output(["ls-files", "--cached", "--others", "--exclude-standard"]) else { return [] }
-        return text.split(separator: "\n").map(String.init)
+        guard let text = try? await output(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else { return [] }
+        return text.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
     }
 
     // MARK: - Commit and publish
@@ -1090,10 +1090,13 @@ struct Git: Sendable {
         guard !paths.isEmpty else { return [:] }
         // Resolve the ref even when every path is absent: an invalid tree is not a deletion.
         let tree = try await treeHash(of: ref)
-        let rootPath = root.standardizedFileURL.path + "/"
+        // Lexical on purpose: `standardizedFileURL` drops a leading `/private` only from paths
+        // that exist, so in a repository opened as /private/tmp/… a file gone from disk
+        // would look like one outside it.
+        let rootPath = root.standardized.path + "/"
         var requested: [String: [String]] = [:]
         for path in paths {
-            let absolute = root.appendingPathComponent(path).standardizedFileURL.path
+            let absolute = root.appendingPathComponent(path).standardized.path
             guard absolute.hasPrefix(rootPath) else { throw ShellError("Invalid repository-relative path: \(path)") }
             requested[String(absolute.dropFirst(rootPath.count)), default: []].append(path)
         }

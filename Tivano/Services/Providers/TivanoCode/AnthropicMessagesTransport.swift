@@ -95,20 +95,6 @@ struct AnthropicMessagesTransport: WireTransport {
         return discovered
     }
 
-    func validateKey(baseURL: String, apiKey: String, compat: WireCompat) async -> Bool {
-        guard let url = try? Self.modelsURL(from: baseURL) else { return false }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        Self.applyAuthAndVersionHeaders(apiKey: apiKey, compat: compat, to: &request)
-
-        guard let (_, response) = try? await WireTransports.streamingSession.data(for: request),
-              let http = response as? HTTPURLResponse else {
-            return false
-        }
-        return (200...299).contains(http.statusCode)
-    }
-
     // MARK: - SSE Parsing
 
     static func drainSSE(chunks: AsyncThrowingStream<Data, Error>, into coalescer: StreamCoalescer) async throws {

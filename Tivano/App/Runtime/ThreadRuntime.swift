@@ -371,6 +371,7 @@ final class ThreadRuntime {
     private(set) var backgroundTasks: [String] = [] {
         didSet {
             if oldValue.isEmpty != backgroundTasks.isEmpty { app?.updateTaskSleepPrevention() }
+            if backgroundTasks.isEmpty { cancelHydraBackgroundHold() }
         }
     }
     private(set) var turnStartedAt: Date?
@@ -554,15 +555,18 @@ final class ThreadRuntime {
     @ObservationIgnored var hydraJobID: UUID?
     @ObservationIgnored var hydraJobPacketRequest: HydraHandoffPacket?
     @ObservationIgnored var hydraBackgroundSettleTask: Task<Void, Never>?
+    @ObservationIgnored var hydraBackgroundHoldTask: Task<Void, Never>?
+    @ObservationIgnored var hydraBackgroundHoldExpiredJob: UUID?
     @ObservationIgnored var hydraBackgroundStampTask: Task<Void, Never>?
+    @ObservationIgnored var hydraLifecycle = HydraLifecycleState()
     @ObservationIgnored var hydraClosedJobRefused = false
-    /// Whether this lead still has head work out: reports waiting, batches open,
-    /// delegations queued for a slot, background tasks running, or a background turn
-    /// waiting to open. A job is never settled while this holds.
+    /// Whether this lead still has head work out (`hydraHasHeadWork`: reports waiting, batches
+    /// open, delegations queued for a slot), background tasks running until their hold runs out,
+    /// or a background turn waiting to open. A job is never settled while this holds.
     var hydraHasOutstandingWork: Bool {
-        !hydraPendingReports.isEmpty || !hydraBatches.isEmpty || !hydraWaiting.isEmpty
-            || !backgroundTasks.isEmpty || opensTurnAfterFinish || hydraBackgroundSettleTask != nil
+        hydraHasHeadWork || (!backgroundTasks.isEmpty && !hydraBackgroundHoldExpired) || opensTurnAfterFinish || hydraBackgroundSettleTask != nil
     }
+    var hydraHasHeadWork: Bool { !hydraPendingReports.isEmpty || !hydraBatches.isEmpty || !hydraWaiting.isEmpty }
     @ObservationIgnored private var voiceHydraStamping = false
     @ObservationIgnored private var voiceHydraEvents: [ProviderEvent] = []
     @ObservationIgnored private var voiceHydraPendingText: [(id: String, text: String)] = []
@@ -633,8 +637,6 @@ final class ThreadRuntime {
     /// The stage under way, for the pill's track of dots (see `HydraMergeStage`); nil
     /// while no merge runs.
     var hydraMergeStep: HydraMergeStage?
-    /// When the merge under way began, so the timeline can show how long it has been at it.
-    var hydraMergeStartedAt: Date?
     /// The id the merge's outcome note will land under, chosen when the merge starts. The
     /// timeline draws its merging pill as the block with this id, so the note takes the
     /// pill's place under the same identity and the pill morphs into the merged report
@@ -644,13 +646,6 @@ final class ThreadRuntime {
     /// words are localized, so the pill reads this instead of its title (see
     /// `HydraMergeRow`). Live only: after a restart the track rests unlit.
     var hydraMergeSucceeded: Bool?
-
-    /// Every merge outcome note is drawn with an id carrying this prefix, so its row is
-    /// recognized without reading words that a translation may have changed (see
-    /// `TimelineBlock.isMergeOutcome`).
-    static let hydraMergeNotePrefix = "hydra-merge-"
-
-    static func newHydraMergeNoteID() -> String { hydraMergeNotePrefix + UUID().uuidString }
     /// A head's progress while it runs (its last tool, its tool count, its spend), kept
     /// here rather than on the thread record: the provider reports it many
     /// times a second, and a write to a thread re-renders everything that lists threads.
@@ -671,8 +666,6 @@ final class ThreadRuntime {
     /// reads it (the lead's working pill) is redrawn by the watchdog's label instead.
     @ObservationIgnored var hydraLastEventAt: Date?
     var hydraEditCount = 0
-    /// How long the head has been quiet, in seconds; zero before it has done anything.
-    var hydraIdleSeconds: TimeInterval { hydraLastEventAt.map { Date.now.timeIntervalSince($0) } ?? 0 }
     var providerLastOutputAt: Date? { session?.lastOutputAt }
     /// The latest warning or error the provider itself reported this turn (a failed model
     /// call it is retrying, say), for the report of a head the watchdog stops. Cleared when
@@ -832,6 +825,8 @@ final class ThreadRuntime {
     @ObservationIgnored private var saveNoticeID: String?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var historyLoad: Task<Void, Never>?
+    /// Older turns the load could neither read nor copy aside, listed in every save (see `ThreadRuntime+HistoryGuard`).
+    @ObservationIgnored var historyUnreadTurns: [ThreadTurnReference] = []
     @ObservationIgnored var promptPredictionTask: Task<Void, Never>?
     @ObservationIgnored var titleRefreshTask: Task<Void, Never>?
     var cueState = ThreadCueState()
@@ -843,10 +838,11 @@ final class ThreadRuntime {
             guard let currentTurnID, currentTurnID != oldValue else { return }
             runtimeTurnGeneration &+= 1
             runtimeOwnerTurnID = currentTurnID
-            // A new turn supersedes any suspended finalizer's runtime ownership.
+            // A new turn supersedes any suspended finalizer's runtime ownership and job hold.
             finishingTurnID = nil
             finishingGeneration = nil
             closingTurnID = nil
+            cancelHydraBackgroundHold()
         }
     }
     /// The turn being closed (see `finishTurn`): its id is taken out of `currentTurnID`
@@ -977,7 +973,7 @@ final class ThreadRuntime {
             }
             guard !Task.isCancelled else { return }
             var keptAt: URL?
-            if decoded == nil { keptAt = Storage.setAside(threadID, moving: true) }
+            if decoded == nil { keptAt = Storage.setAside(threadID, moving: true) } else { DiskWriter.shared.releaseHold(threadID) }
             let recent = decoded ?? ThreadDocument(threadID: threadID)
             if prefetched == nil { await self.install(recent, prepared: true) }
             let loaded = Set(recent.turns.map(\.id))
@@ -991,9 +987,10 @@ final class ThreadRuntime {
                     if attempt < 2 { try? await Task.sleep(for: .seconds(2)) }
                 }
                 guard !Task.isCancelled else { return }
-                // The newer turns carry on; the next save prunes the turns its head no longer
-                // lists, so the whole thread is copied aside first.
+                // The newer turns carry on; the next save prunes the turns its head no longer lists,
+                // so the whole thread is copied aside first, or the unread turns stay listed instead.
                 keptAt = Storage.setAside(threadID, moving: false)
+                if keptAt == nil { await self.keepUnreadTurns(ThreadRuntime.unreadTurnsOnDisk(threadID, remaining)) }
                 await self.completeHistoryLoad(unreadable: keptAt, partly: true)
             } else {
                 await self.completeHistoryLoad(unreadable: keptAt, partly: false)
@@ -1127,16 +1124,13 @@ final class ThreadRuntime {
     }
 
     private func completeHistoryLoad(unreadable keptAt: URL? = nil, partly: Bool = false) {
-        if keptAt != nil || partly { controlHistoryUnreadable = true }
+        if keptAt != nil || partly || historyHeld { controlHistoryUnreadable = true }
         isLoadingHistory = false
         historyLoad = nil
-        if !turns.isEmpty || hasSentPrompts || keptAt != nil {
+        if !turns.isEmpty || hasSentPrompts || keptAt != nil || historyHeld {
             app?.updateThread(threadID) { $0.hasStartedTurn = true }
         }
-        if let keptAt {
-            let message = String(format: Chrome.localized(partly
-                ? "Older parts of this chat couldn't be read. Tivano kept the files in %@."
-                : "This chat's history couldn't be read. Tivano kept the files in %@."), keptAt.path)
+        if let message = Self.historyUnreadableNotice(keptAt: keptAt, partly: partly, held: historyHeld), !historyNoticeShown(message) {
             append(TimelineItem(turnID: nil, content: .notice(Notice(level: .warning, message: message))))
             saveRevision += 1
         }
@@ -1264,20 +1258,13 @@ final class ThreadRuntime {
 
     var thread: ChatThread? { app?.thread(threadID) }
 
-    /// Whether any head of this lead is still at work. A turn with heads at work is never
-    /// interrupted on the user's behalf by a new message: only the Stop button and
-    /// Escape stop it, and those are the user stopping the lead on purpose.
-    var hasWorkingHeads: Bool {
-        (app?.runningHydraHeads(of: threadID) ?? 0) > 0
-    }
-
     /// Whether any helper of this lead — a head or a plain helper — is at work: the same
     /// question the folded-helpers line asks about the same helpers, so a lead's own row,
     /// its badge and the line under it never disagree.
     var hasWorkingHelpers: Bool {
         guard let app else { return false }
         for helper in app.children(of: threadID) {
-            if let runtime = app.existingRuntime(for: helper.id), runtime.isRunning || runtime.isHydraMerging {
+            if let runtime = app.existingRuntime(for: helper.id), runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty {
                 return true
             }
         }
@@ -1743,7 +1730,7 @@ final class ThreadRuntime {
         sendContinuation(after: turnID, text: text, userInitiated: userInitiated)
     }
 
-    private static let lostBackgroundWakeMessage = "Your previous Claude session ended while these background tasks were still running, so they were stopped: %@. Check their actual state (outputs, processes, artifacts) and rerun whatever is still needed, then continue the task and report the result."
+    static let lostBackgroundWakeMessage = "Your previous Claude session ended while these background tasks were still running, so they were stopped: %@. Check their actual state (outputs, processes, artifacts) and rerun whatever is still needed, then continue the task and report the result."
 
     /// Wakes an ordinary Claude thread after its CLI exited between turns with background
     /// tasks still running, capped so repeated crashes do not loop.
@@ -2101,11 +2088,10 @@ final class ThreadRuntime {
         }
         app.updateDockBadge()
         cancelHydraBackgroundSettle()
-        let continuesHydraJob = hydraJobID != nil
-            && app.openHydraJob(of: threadID)?.id == hydraJobID
-        if hydraHeads == nil, !hydraBrief, initialThread.hydra == nil,
-           continuesHydraJob || app.hydraIsOn(initialThread) {
-            await stampHydraUserTurn(app: app, turnID: turn.id, text: text, attachments: attachments.map(\.path))
+        await stampHydraTurn(app: app, thread: initialThread, turnID: turn.id, text: text, attachments: attachments, hydraHeads: hydraHeads, hydraBrief: hydraBrief, userAuthored: userInitiated)
+        guard currentTurnID == turn.id else {
+            if externalTurnID != nil { failExternalBeforeTurn(turn.id, error: ControlFailure(code: .conflict)) }
+            return
         }
         hydraCurrentTurnTouchedPaths = []
         clearPromptPrediction()
@@ -2117,11 +2103,7 @@ final class ThreadRuntime {
             lostBackgroundWakeCount = 0
         }
         providerLastWarning = nil
-        if hydraJobID != nil, !hydraBrief, initialThread.hydra == nil {
-            hydraLedgerTurn = hydraHeads == nil ? .request : (hydraHeads?.isEmpty == true ? .review : .report)
-        } else {
-            hydraLedgerTurn = nil
-        }
+        hydraLedgerTurn = hydraLedgerTurnKind(app: app, thread: initialThread, hydraHeads: hydraHeads, hydraBrief: hydraBrief, userInitiated: userInitiated)
         // A finished head told more from the panel is at work again: its lead's team
         // counts it, and its next report goes out as a fresh one.
         if let info = initialThread.hydra, info.kind == .tivano, info.isFinished {
@@ -3320,7 +3302,7 @@ final class ThreadRuntime {
         let directory = try app.ensureExecutionDirectory(for: thread)
 
         isReverting = true
-        defer { isReverting = false }
+        defer { isReverting = false; resumeHydraSettleAfterRevert() }
         if restoreFiles {
             guard let base = removed.first?.baseCheckpoint else {
                 throw ProviderError.failed(Chrome.localized("This turn has no file checkpoint. Choose to keep the file changes instead."))
@@ -3430,6 +3412,7 @@ final class ThreadRuntime {
         entryIndex = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         turns.removeSubrange(index...)
         cleanupRemovedTurns(removedIDs)
+        interruptPendingHydraSettleIfReverted(removedIDs, app: app)
         // A head's paths list is what the turn in flight has changed; the turn they
         // belonged to is gone.
         hydraCurrentTurnTouchedPaths = []
@@ -3586,7 +3569,7 @@ final class ThreadRuntime {
             }
             let paths = Set((Array(touched) + reported.flatMap { [$0.path] + ($0.oldPath.map { [$0] } ?? []) } + edits.map(\.path)).compactMap { path -> String? in
                 guard !path.isEmpty else { return nil }
-                let absolute = URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: root, isDirectory: true)).standardizedFileURL.path
+                let absolute = PathIdentity.lexical(URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: root, isDirectory: true)).path)
                 return TouchedPaths.relative(absolute, root: repositoryPath)
             })
             var snapshot: String?
@@ -3633,23 +3616,26 @@ final class ThreadRuntime {
     /// is ending usually says so from inside that very handler.
     private func releaseSession(stop: Bool) {
         let hadBackgroundTasks = !backgroundTasks.isEmpty
-        if stop, !backgroundTasks.isEmpty, persistenceEnabled {
-            appendNotice(.info, String(
-                format: Chrome.localized("Stopped background tasks with the session: %@."),
-                backgroundTasks.joined(separator: ", ")
-            ))
+        // Stopping the session kills its background tasks: a failure, as when it exits on its own.
+        let stoppedTasks = stop && hadBackgroundTasks && persistenceEnabled
+        if stoppedTasks {
+            appendNotice(.error, String(format: Chrome.localized("Stopped background tasks with the session: %@."), backgroundTasks.joined(separator: ", ")))
+            noteBackgroundTasksStopped(backgroundTasks)
         }
         questions.removeAll()
         backgroundTasks = []
+        if stoppedTasks { app?.publishDeferredResult(threadID, status: .failed) }
         backgroundTaskFinishedSinceTurn = false
         opensTurnAfterFinish = false
         deferredBackgroundTurnEvents.removeAll()
+        let carriedSettle = hydraLifecycle.pendingSettle
         cancelHydraBackgroundSettle()
+        cancelHydraBackgroundHold()
         hydraBackgroundStampTask?.cancel()
         hydraBackgroundStampTask = nil
-        if stop && hadBackgroundTasks && phase == .idle && currentTurnID == nil && finishingTurnID == nil {
+        if persistenceEnabled, stop && hadBackgroundTasks && phase == .idle && currentTurnID == nil && finishingTurnID == nil {
             scheduleHydraSettleAfterBackgroundTasks(delay: .zero, ending: .interrupted)
-        }
+        } else if persistenceEnabled, let carriedSettle { scheduleHydraSettleAfterBackgroundTasks(delay: .zero, ending: carriedSettle.ending) }
         sessionEpoch += 1
         sessionSignature = nil
         unsentSessionID = nil
@@ -3849,7 +3835,7 @@ final class ThreadRuntime {
         return true
     }
 
-    private func stampHydraUserTurn(app: AppModel, turnID: UUID, text: String, attachments: [String], requestPending: Bool = false) async {
+    func stampHydraUserTurn(app: AppModel, turnID: UUID, text: String, attachments: [String], requestPending: Bool = false) async {
         hydraClosedJobRefused = false
         if let job = app.openHydraJob(of: threadID), job.id == hydraJobID {
             var packet = hydraJobPacketRequest ?? HydraHandoffPacket(request: job.request)
@@ -3860,7 +3846,8 @@ final class ThreadRuntime {
             return
         }
         hydraJobPacketRequest = HydraHandoffPacket(request: text, attachments: attachments)
-        hydraJobID = await app.beginHydraJob(for: threadID, turnID: turnID, request: text)
+        let id = await app.beginHydraJob(for: threadID, turnID: turnID, request: text, ownedByTurn: { self.currentTurnID == turnID })
+        if currentTurnID == turnID { hydraJobID = id }
     }
 
     private func openBackgroundTurn() {
@@ -4074,22 +4061,24 @@ final class ThreadRuntime {
             // that error. Letting the session go here broke the start-over, which needs
             // the session it replaces still in place, and failed the turn before it.
             if isStartingSession { break }
+            noteBackgroundTasksStopped(lost)
             releaseSession(stop: false)
             approvals.removeAll()
             questions.removeAll()
+            let name = thread?.provider.displayName ?? Chrome.localized("The agent")
+            if !lost.isEmpty {
+                appendNotice(.error, String(
+                    format: Chrome.localized("%@ exited while background tasks were still running: %@. They were stopped."),
+                    name, lost.joined(separator: ", ")
+                ))
+            }
             if currentTurnID != nil {
-                let name = thread?.provider.displayName ?? Chrome.localized("The agent")
                 let turnID = currentTurnID
                 if let error, finishTurnWithCLIUpdateHint(error, turnID: turnID) { break }
                 let failure = error ?? String(format: Chrome.localized("%@ stopped unexpectedly."), name)
                 appendNotice(.error, failure)
                 Task { await finishTurn(status: .failed, turnID: turnID, error: failure) }
             } else if !lost.isEmpty {
-                let name = thread?.provider.displayName ?? Chrome.localized("The agent")
-                appendNotice(.error, String(
-                    format: Chrome.localized("%@ exited while background tasks were still running: %@. They were stopped."),
-                    name, lost.joined(separator: ", ")
-                ))
                 wakeAfterLostBackgroundTasks(lost)
             }
         case .tokenSpend(let spend):
@@ -4347,19 +4336,28 @@ final class ThreadRuntime {
             app?.turnFinished(threadID, status: status, continues: continues, turnID: turnID, userStopped: userStopped)
             return
         }
-        // The Return-while-running message jumps the queue: it goes right away
-        // and anything queued waits for it. A reply that ends in a delegation block
-        // sends the heads out instead, and their reports come back as a message of
-        // their own; the lead is free meanwhile, so the next queued prompt starts on
-        // it at once rather than waiting out the heads, and the reports follow that
-        // turn. Either way the app hears whether a next turn is on its way, so
-        // "finished" only sounds when nothing is.
+        // The finished turn's block is settled first, once, by how the provider ended the turn:
+        // ahead of a turn Claude opened meanwhile, or of a message Return sent as the turn finished,
+        // a completed reply's heads go out (a refusal waits that turn out) while any other reply's
+        // block goes. The Return-while-running message then jumps the queue: it goes right away
+        // and anything queued waits for it. A reply that ends in a delegation block sends the heads
+        // out instead, and their reports come back as a message of their own; the lead is free
+        // meanwhile, so the next queued prompt starts on it at once rather than waiting out the
+        // heads, and the reports follow that turn. Either way the app hears whether a next turn is
+        // on its way, so "finished" only sounds when nothing is.
+        let blockSettled = pendingSend != nil || opensTurnAfterFinish
+        var settledDelegation = DelegationOutcome.none
+        if blockSettled, status == .completed {
+            settledDelegation = spawnDelegatedHeads(for: turnID, ledgerTurn: finishedLedgerTurn)
+        } else if blockSettled {
+            dropDelegationBlock(for: turnID, status: status)
+        }
         var continues: Bool
         if replayBackgroundTurn() {
             continues = true
         } else if pendingSend != nil {
             continues = drainPendingSend()
-        } else if status == .completed, case let delegation = spawnDelegatedHeads(for: turnID, ledgerTurn: finishedLedgerTurn), delegation != .none {
+        } else if !blockSettled, status == .completed, case let delegation = spawnDelegatedHeads(for: turnID, ledgerTurn: finishedLedgerTurn), delegation != .none {
             continues = true
             if delegation == .headsOut { _ = drainFollowUps(after: status) }
         } else if status == .completed, flushHydraReports() {
@@ -4368,9 +4366,10 @@ final class ThreadRuntime {
             // A turn that failed or was stopped with a block in its reply: the block leaves
             // the reply and a note says no heads went out, rather than the raw block
             // sitting there as if something were coming.
-            if status != .completed { dropDelegationBlock(for: turnID, status: status) }
+            if !blockSettled, status != .completed { dropDelegationBlock(for: turnID, status: status) }
             continues = drainFollowUps(after: status)
         }
+        if settledDelegation != .none { continues = true }
         // Reports that came in while this turn ran are heard whatever became of it. Only a
         // turn the user stopped is left alone, as their queued messages are: they are in
         // charge of the chat then, and the reports go out with their next word.
@@ -4416,16 +4415,16 @@ final class ThreadRuntime {
         }
         if status == .interrupted, backgroundTasks.isEmpty { cancelHydraBackgroundSettle() }
         // The job is done: the lead has answered, every head is back and nothing is
-        // waiting. The job settles its review and merge here. A merge while any head
-        // is still at work would commit its
-        // half-done files and then never come back for the rest.
+        // waiting. The job settles its review and merge here; a merge while any head is
+        // still at work would commit its half-done files and then never come back for the
+        // rest. Background tasks alone hold it only so long (`holdHydraJobForBackgroundTasks`).
         if !continues,
            !hydraHasOutstandingWork,
            let app, let thread, thread.hydra == nil,
            hydraJobID != nil,
            app.runningHydraHeads(of: threadID) == 0 {
             Task { await app.settleHydraJob(of: threadID, ending: status == .completed ? .completed : .interrupted) }
-        }
+        } else if !continues { holdHydraJobForBackgroundTasks(ending: status == .completed ? .completed : .interrupted) }
     }
 
     /// Sends the message captured by Return while a turn ran, once the stop
@@ -4678,6 +4677,13 @@ final class ThreadRuntime {
         return spawnV2DelegatedHeads(app: app, thread: thread, launch: launch, entry: entry, message: message, stripped: stripped, delegations: delegations)
     }
 
+    /// The heads of a job still queued for a slot; their files stay claimed until they start.
+    func v2QueuedClaims(of jobID: UUID) -> [(delegation: HydraDelegation, continueHeadID: UUID?)] {
+        hydraWaiting.compactMap { item in
+            hydraBatches[item.batchID]?.job.jobID == jobID ? (item.delegation, item.continueHeadID) : nil
+        }
+    }
+
     private func spawnV2DelegatedHeads(app: AppModel, thread: ChatThread, launch: HydraLaunch, entry: TimelineEntry, message: AssistantMessage, stripped: String, delegations: [HydraDelegation]) -> DelegationOutcome {
         var message = message
         var targetNotice: String?
@@ -4767,26 +4773,10 @@ final class ThreadRuntime {
             }
             targetNotice = "Heads that change files work in \(target), the worktree you are working in, not in \(app.hydraCheckout(of: thread) ?? "your checkout"). Set \"project\" to choose another checkout."
         }
-        var owners: [String: [String]] = [:]
-        var invalidPaths: [String] = []
-        for operation in admitted {
-            let delegation = operation.delegation
-            let name = delegation.continueHead ?? delegation.name ?? delegation.task
-            let checkout = v2OwnershipCheckout(delegation, app: app, thread: thread)
-            var seen: Set<String> = []
-            for file in delegation.files {
-                guard let checkout, let path = Self.v2OwnershipPath(file, checkout: checkout) else {
-                    invalidPaths.append("\(name): \(file.trimmed.isEmpty ? "<empty path>" : file)")
-                    continue
-                }
-                if seen.insert(path).inserted { owners[path, default: []].append(name) }
-            }
+        let queued = v2QueuedClaims(of: job.id)
+        if let claimRefusal = v2ValidateAndInheritClaims(admitted: &admitted, queued: queued, team: team, job: job, app: app, thread: thread) {
+            return refuse(claimRefusal)
         }
-        guard invalidPaths.isEmpty else {
-            return refuse("No heads went out. These ownership paths are empty, outside their target checkout, or have no resolvable checkout:\n" + invalidPaths.joined(separator: "\n") + "\nTo work in a folder outside your checkout, set \"project\" to that folder's absolute path and list \"files\" relative to it.")
-        }
-        let overlaps = owners.filter { $0.value.count > 1 }
-        guard overlaps.isEmpty else { return refuse(HydraPrompts.v2OverlapRefusal(overlaps)) }
 
         if let targetNotice { hydraTargetNotice = targetNotice }
         let budgetGeneration = hydraBudget.chargeRound()
@@ -4920,8 +4910,9 @@ final class ThreadRuntime {
             appendHydraNote(String(format: Chrome.localized("No sub-agents went out\n%@ The block was dropped from the reply."), dropped), endsStreaming: false)
             return .none
         }
-        // A lead still working (a casting confirmed mid-reply, a queued head that could not
-        // start) hears it in a turn of its own once this one ends, never as a user message.
+        // A lead still working (a casting confirmed mid-reply, a queued head that could not start, a
+        // message Return sent or a background turn opening) hears it in a turn of its own later, never as a user message.
+        if pendingSend != nil || opensTurnAfterFinish { deferredRefusals.append(message); return .none }
         guard phase == .idle, !isReverting else {
             deferredRefusals.append(message)
             return .none
@@ -5086,6 +5077,7 @@ final class ThreadRuntime {
                     app.updateHydraJob(jobID, of: threadID) { job in
                         if let index = job.heads.firstIndex(where: { $0.headID == headID }) {
                             job.heads[index].continuations += 1
+                            job.heads[index].status = .running
                             if delegation.filesGiven { job.heads[index].files = delegation.files }
                         } else {
                             var record = HydraJobHeadRecord(headID: headID, name: name, files: delegation.files)
@@ -5558,10 +5550,9 @@ final class ThreadRuntime {
     /// repository the checkout's own snapshots already span) is no other checkout: its
     /// edits must stay relative to the thread's root, where the turn and the merge count them.
     private static func isOutside(_ directory: String, root: String) -> Bool {
-        let directory = URL(fileURLWithPath: directory).standardizedFileURL.resolvingSymlinksInPath().path
-        let root = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath().path
-        return directory != root && TouchedPaths.relative(directory, root: root) == nil
-            && TouchedPaths.relative(root, root: directory) == nil
+        let directory = PathIdentity.resolved(directory)
+        let root = PathIdentity.resolved(root)
+        return !PathIdentity.isInside(directory, root) && !PathIdentity.isInside(root, directory)
     }
 
     private func settleCommand(_ id: String) {
@@ -5610,7 +5601,7 @@ final class ThreadRuntime {
         guard !paths.isEmpty else { return }
         let patched = Array(paths.prefix(Self.commandPatchLimit))
         guard let patch = try? await git.diff(from: base, to: after, paths: patched) else { return }
-        let absolutePaths = paths.map { repositoryRoot.appendingPathComponent($0).standardizedFileURL.path }
+        let absolutePaths = paths.map { PathIdentity.lexical(repositoryRoot.appendingPathComponent($0).path) }
         let patchedPaths = Set(absolutePaths.prefix(patched.count))
         var byPath: [String: FileEdit] = [:]
         // A patch parser can leave Git's quoted filename escaped. Use the known paths
@@ -5622,7 +5613,7 @@ final class ThreadRuntime {
         if !counted.isEmpty {
             guard let counts = try? await git.lineCounts(from: base, to: after, paths: counted) else { return }
             for file in counts {
-                let path = repositoryRoot.appendingPathComponent(file.path).standardizedFileURL.path
+                let path = PathIdentity.lexical(repositoryRoot.appendingPathComponent(file.path).path)
                 byPath[path] = FileEdit(path: path, additions: file.additions, deletions: file.deletions)
             }
         }
@@ -5715,12 +5706,11 @@ final class ThreadRuntime {
     /// Whether another chat is running in `root` or a folder of it right now.
     private func othersRunning(in root: String) -> Bool {
         guard let app else { return false }
-        let key = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath().path
+        let key = PathIdentity.resolved(root)
         return app.threads.contains { thread in
             guard thread.id != threadID, app.existingRuntime(for: thread.id)?.isRunning == true,
                   let directory = try? app.executionDirectory(for: thread) else { return false }
-            let other = URL(fileURLWithPath: directory).standardizedFileURL.resolvingSymlinksInPath().path
-            return other == key || TouchedPaths.relative(other, root: key) != nil
+            return PathIdentity.isInside(PathIdentity.resolved(directory), key)
         }
     }
 
@@ -5839,7 +5829,7 @@ final class ThreadRuntime {
             guard let file = DiffParser.parse(section).first else { return nil }
             // Huge sections are stats only, so the thread file stays small.
             let diff = section.utf8.count <= editDiffLimit ? section : nil
-            let path = URL(fileURLWithPath: file.path, relativeTo: repositoryRoot).standardizedFileURL.path
+            let path = PathIdentity.lexical(URL(fileURLWithPath: file.path, relativeTo: repositoryRoot).path)
             return FileEdit(path: path, diff: diff, additions: file.additions, deletions: file.deletions)
         }
     }
@@ -5987,7 +5977,7 @@ final class ThreadRuntime {
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
-            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !isHydraMerging && headBudget == nil
+            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !hydraReviewClaimed && hydraBackgroundSettleTask == nil && hydraLifecycle.pendingSettle == nil && !isHydraMerging && headBudget == nil
             && commandTrees.isEmpty && foreignCommandBases.isEmpty && commandSettles.isEmpty
             && cueGenerationTask == nil
     }
@@ -5999,7 +5989,7 @@ final class ThreadRuntime {
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
-            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !isHydraMerging && headBudget == nil
+            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !hydraReviewClaimed && hydraBackgroundSettleTask == nil && hydraLifecycle.pendingSettle == nil && !isHydraMerging && headBudget == nil
             && commandTrees.isEmpty && foreignCommandBases.isEmpty && commandSettles.isEmpty
             && cueGenerationTask == nil
     }
@@ -6052,7 +6042,7 @@ final class ThreadRuntime {
         let finished = turns.filter { $0.status != .running && $0.id != currentTurnID && $0.id != finishingTurnID }
         let finishedIDs = Set(finished.map(\.id))
         var dirty: [UUID: StoredTurn] = [:]
-        head.turnIndex = finished.map { turn in
+        head.turnIndex = historyUnreadTurns + finished.map { turn -> ThreadTurnReference in
             if turnRevisions[turn.id] == nil { markTurnDirty(turn.id) }
             let revision = turnRevisions[turn.id] ?? 0
             if savedTurnRevisions[turn.id] != revision {

@@ -218,8 +218,6 @@ final class AppModel {
     var sidebarRevealThreadID: UUID?
 
     var isCommandPalettePresented = false
-    /// Whether the chat header's collapsed controls are shown; shared by every chat so a switch keeps it.
-    var isTopControlsExpanded = false
     var alert: AppAlert?
 
     /// True while any chat still has work in flight — a running turn, voice, a merge,
@@ -464,7 +462,7 @@ final class AppModel {
         if active != hasActiveTurns { hasActiveTurns = active }
         let limitWaitOnly = active && !voiceBusy && !localControl.hasPendingMutations
             && !runtimes.values.contains {
-                Self.hasActiveTasks($0) && (!$0.isWaitingForLimit || $0.hydraReviewRunning != nil)
+                Self.hasActiveTasks($0) && (!$0.isWaitingForLimit || $0.hydraReviewRunning != nil || $0.hydraReviewClaimed)
             }
         if limitWaitOnly != activeWorkIsLimitWait { activeWorkIsLimitWait = limitWaitOnly }
         taskSleepPrevention.update(
@@ -483,7 +481,7 @@ final class AppModel {
                 else if runtime.isCLIStarting { "Starting its session" }
                 else if runtime.isVoiceOrchestrator { "Voice is live" }
                 else if runtime.isHydraMerging { "Landing sub-agent work" }
-                else if runtime.hydraReviewRunning != nil { "Reviewing sub-agent work" }
+                else if runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed { "Reviewing sub-agent work" }
                 else if !runtime.backgroundTasks.isEmpty { "Running background tasks" }
                 else if runtime.isWaitingForLimit { "Waiting for its usage limit to reset" }
                 else { "Its helpers or sub-agents are still working" }
@@ -505,7 +503,7 @@ final class AppModel {
 
     private static func hasActiveTasks(_ runtime: ThreadRuntime) -> Bool {
         runtime.isRunning || runtime.isVoiceOrchestrator || runtime.isHydraMerging || runtime.isCLIStarting
-            || runtime.hydraReviewRunning != nil
+            || runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed
             || !runtime.backgroundTasks.isEmpty || runtime.isWaitingForLimit || runtime.hasWorkingHelpers
     }
 
@@ -1198,7 +1196,8 @@ final class AppModel {
     @discardableResult
     func addProject(at url: URL) -> Project {
         let path = url.standardizedFileURL.path
-        if let existing = projects.first(where: { $0.path == path }) {
+        let normalized = PathIdentity.lexical(path)
+        if let existing = projects.first(where: { PathIdentity.lexical($0.path) == normalized }) {
             unshelveForWork(existing.id)
             return project(existing.id) ?? existing
         }
@@ -2158,8 +2157,10 @@ final class AppModel {
     func askToArchiveSelectedThread() {
         guard let id = selectedThreadID, thread(id) != nil else { return }
         // Nothing in it, nothing typed for it: there is nothing to keep, so it goes the way
-        // an empty tab does, with no question. A history still being read is not "nothing".
-        if let runtime = existingRuntime(for: id), !runtime.isLoadingHistory, !runtime.isSubmitting, runtime.turns.isEmpty,
+        // an empty tab does, with no question. A history still being read is not "nothing",
+        // nor is one held because it would neither read nor move aside, nor older turns kept
+        // unread on disk: their files would go with it.
+        if let runtime = existingRuntime(for: id), !runtime.isLoadingHistory, !runtime.isSubmitting, !runtime.historyHeld, runtime.historyUnreadTurns.isEmpty, runtime.turns.isEmpty,
            runtime.continuation == nil, runtime.draft.isEmpty, runtime.followUps.isEmpty, !runtime.isRunning {
             withAnimation(Chrome.panelSlide) { delete(id) }
             return
@@ -2219,24 +2220,24 @@ final class AppModel {
         let keptWorktrees = Set(threads.compactMap { surviving -> String? in
             guard !removedIDs.contains(surviving.id),
                   let path = surviving.worktreePath, !path.isEmpty else { return nil }
-            return URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            return PathIdentity.resolved(path)
         })
+        let managed = PathIdentity.resolved(Storage.worktreesDirectory.path)
         return removed.compactMap { thread in
             guard let directory = try? executionDirectory(for: thread) else { return nil }
             let ownsCopy = thread.hydra?.hasOwnCopy == true
                 || (!thread.isHelper && thread.id == removeWorktree)
             let copy = ownsCopy ? thread.worktreePath : nil
             let safeCopy = copy.flatMap { path -> String? in
-                let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
-                let managed = Storage.worktreesDirectory.resolvingSymlinksInPath().standardizedFileURL.path + "/"
-                guard url.path.hasPrefix(managed),
+                let resolved = PathIdentity.resolved(path)
+                guard resolved != managed,
+                      PathIdentity.isInside(resolved, managed),
                       !projects.contains(where: {
-                          let path = URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().standardizedFileURL.path
-                          return path == url.path || path.hasPrefix(url.path + "/")
+                          PathIdentity.isInside(PathIdentity.resolved($0.path), resolved)
                       }),
-                      thread.hydra?.targetCheckout.map({ URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL == url }) != true,
-                      !keptWorktrees.contains(url.path),
-                      !threads.contains(where: { $0.id == thread.parentThreadID && $0.worktreePath == path }) else { return nil }
+                      thread.hydra?.targetCheckout.map({ PathIdentity.resolved($0) == resolved }) != true,
+                      !keptWorktrees.contains(resolved),
+                      !threads.contains(where: { $0.id == thread.parentThreadID && $0.worktreePath.map(PathIdentity.resolved) == resolved }) else { return nil }
                 return path
             }
             // Unfinished or unlanded work in a head's own copy is kept as a patch before
@@ -2357,7 +2358,7 @@ final class AppModel {
 
     private func isWorkingHelper(_ thread: ChatThread) -> Bool {
         guard let runtime = existingRuntime(for: thread.id) else { return false }
-        return runtime.isRunning || runtime.isHydraMerging
+        return runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty
     }
 
     private func hideFloatingSubagentPanels() {
@@ -2383,7 +2384,7 @@ final class AppModel {
         // Closing only folds the panel away: a helper still at work keeps working, shown by
         // the pill at the end of its parent's stream and in the sidebar; an idle one has
         // nothing to wait for and lets its session go.
-        if let runtime = existingRuntime(for: id), !runtime.isRunning, !runtime.isHydraMerging {
+        if let runtime = existingRuntime(for: id), !runtime.isRunning, !runtime.isHydraMerging, runtime.backgroundTasks.isEmpty {
             runtime.stopSession()
         }
         updateThread(id) { $0.isInPanel = false }
@@ -2547,13 +2548,13 @@ final class AppModel {
     }
 
     nonisolated static func canonicalWorkspacePath(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        PathIdentity.resolved(path)
     }
 
     nonisolated static func workspacePathsOverlap(_ lhs: String, _ rhs: String) -> Bool {
         let a = canonicalWorkspacePath(lhs)
         let b = canonicalWorkspacePath(rhs)
-        return a == b || TouchedPaths.relative(a, root: b) != nil || TouchedPaths.relative(b, root: a) != nil
+        return PathIdentity.isInside(a, b) || PathIdentity.isInside(b, a)
     }
 
     nonisolated static func autoWorktreeEligibility(in projectPath: String) async -> AutoWorktreeEligibility {

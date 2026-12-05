@@ -7960,9 +7960,9 @@ private final class SubagentLoopStallMonitor: @unchecked Sendable {
         previousTick = now
     }
 }
-#endif
 
 @MainActor
 private final class HeldDragStreamGate {
     var paused = false
 }
+#endif

@@ -6,7 +6,6 @@ import Synchronization
 /// lightweight calls (key validation, model catalog, plan limits) the registry needs.
 enum ZaiAPI {
     static var baseURL: URL { URL(string: "https://\(ZaiRegion.current.host)/api/coding/paas/v4")! }
-    static var chatURL: URL { baseURL.appendingPathComponent("chat/completions") }
     static var modelsURL: URL { baseURL.appendingPathComponent("models") }
     static var quotaURL: URL { URL(string: "https://\(ZaiRegion.current.host)/api/monitor/usage/quota/limit")! }
     static var resetListURL: URL { URL(string: "https://\(ZaiRegion.current.host)/api/biz/customer-package-reset/list?targetType=PERSONAL")! }

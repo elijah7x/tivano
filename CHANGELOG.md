@@ -16,7 +16,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Provider sign-in status and install guidance now match across Settings, the welcome screen, usage popovers, and the model picker: signed-out or unverified providers no longer appear ready, DeepSeek Harness shows its Sign in button, ZCode links straight to Tivano Code, and missing-CLI notices include install links.
 - Multiple-choice questions from Antigravity and other ACP agents now display their actual question prompts and option labels instead of bare `1` / `2` / `3` numbers, and fold free-form Other answers into the same question page instead of adding separate `OTHER` pages.
-- Chats with Hydra on now keep the current sub-agent job open while background commands run and carry it forward once a finished command wakes the chat, instead of closing early and refusing later sub-agents.
+- Chats with Hydra on now keep the current sub-agent job open while background commands run and carry it forward once a finished command wakes the chat, instead of closing early and refusing later sub-agents. A command that never ends on its own, such as a dev server, holds the job for at most 30 minutes; the job then wraps up and lists what is still running.
 - ZCode and DeepSeek Harness keep using your Z.ai and DeepSeek keys when those endpoints are switched off in Tivano Code, and their plan limits, resets and balance now show whenever any provider that uses the account is on.
 - The Tivano Code card in Settings › Provider management now matches the icon size and alignment of the other provider cards.
 - Archive thread… now asks on the thread's row whenever the sidebar or the open Shelved projects list shows it, scrolling the row into view first, and archives right away when the sidebar is hidden, the window is minimized, or the thread isn't listed, instead of sometimes archiving without asking while Tivano was busy.
@@ -30,6 +30,24 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Applying a Chimera role proposal now reads providers written with extra spaces or by a retired name such as `zai`, keeps a role's current model when the proposed model or provider isn't available, and still clears it when you choose Follow the lead.
 - Pi and omp now receive MCP tool results that aren't text by type (audio as "[audio]", resources with their text when available, and resource links by title) instead of "[image]", and a tool's structured result when it returns no text.
 - When the MCP proxy's saved port is taken, by another copy of Tivano for example, the MCP configs given to agents now follow the port the proxy actually moves to.
+- Closing a sub-agent's panel no longer stops background commands it is still running: the sub-agent keeps working and shows as busy in the sidebar and at the end of the chat. Commands cut short when a session stops are now reported as a failure, to the lead as well when a sub-agent finishes.
+- Sub-agents a reply asks for are no longer lost when you send another message just as that reply finishes, or when a background command wakes the chat at that moment.
+- When older parts of a chat can't be read and Tivano can't copy them aside, it now leaves their files in place instead of deleting them on the next save, and the newer messages still open next time. A chat whose history can neither be read nor moved aside stays untouched on disk with a notice that changes to it won't be saved, and archiving it asks first instead of deleting it as empty.
+- Tivano no longer crashes while indexing chats for search when the library lists two projects with the same ID, and search then shows the same project name as the sidebar.
+- Diffs of files with Windows (CRLF) line endings now display correctly, and @ file suggestions no longer show escaped versions of file names that contain quotes or backslashes.
+- Remote MCP servers whose session ends, after a restart for example, now reconnect on the next call instead of failing until you reconnect them. Quitting Tivano also stops processes that local MCP servers left running in the background.
+- Signing out of an MCP server now stays signed out, even when a token refresh finishes at the same moment.
+- A GitHub Copilot CLI that starts but never answers is now closed when the connection times out, instead of staying in the background.
+- Kimi Code chats with long session logs now catch up in steps instead of all at once, so Tivano stays responsive, and a log Kimi replaces mid-chat is picked up again.
+- When a lead's reply continues with more code blocks after a sub-agent request, that text is no longer mistaken for part of the request.
+- Projects stored under /tmp or /var now handle files an agent deletes or creates: reverting brings deleted files back instead of failing with an invalid path, turn diffs, sub-agent merges and reviews include them, and Hydra no longer refuses a sub-agent for listing a new file there.
+- A Hydra job now wraps up when its session stops or a revert runs right after its last background command ends, and stopping the first message while Tivano is still reading the project no longer leaves a job behind for your next request.
+- When Tivano continues a Hydra chat on its own, after a usage limit resets for example, sub-agents now get your request instead of Tivano's continue prompt, and a job whose command and turn finish together is reviewed only once.
+- Stopping a Hydra message while it is still starting and sending another right away no longer drops the new message's job. Reverting the message that started a job no longer reviews or merges it afterwards, a chat unloaded in the background is no longer reviewed twice, and quitting Tivano no longer starts a review.
+- Hydra no longer sends two sub-agents to overlapping files, such as a folder and a file inside it, the same file spelled with different letter case on a disk that ignores case, or a file that a sub-agent sent earlier in the same job is still working on. Continuing a failed or stopped sub-agent checks the same, and sub-agents whose files are given as full paths or inside a project subfolder now work on the right files.
+- When an agent exits in the middle of a turn, the error now names the background commands that stopped with it, and a sub-agent's report to its lead lists them too.
+- An agent that sends output much faster than Tivano can process it now stops with an error, instead of making Tivano use more and more memory. Output an agent sends just before a turn fails now shows before the error, and nothing more from an agent appears after you stop it.
+- A chat whose history couldn't be read now saves again as soon as Tivano can read it or move it aside, without a relaunch, and its warning no longer repeats each time you open it. Deleting such a chat moves its files to the Unreadable folder instead of leaving them behind, and @-mentioning it brings along the messages that do read.
 
 ### Refinements
 
@@ -45,6 +63,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Chimera leads now get a one-line delegation reminder with each message instead of an extra copy of the full policy, saving context on every turn.
 - Hydra's background merge check, which runs every 5 minutes, no longer reloads recent chats from disk that it already found clean and that haven't changed since.
 - The toolbox's Changes · Git tab now shows added and deleted lines and files in your theme's colors instead of fixed system green and red.
+- Typing stays smooth in long messages, including ones with many @ mentions and attachments.
 
 ### 简体中文
 
@@ -52,7 +71,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 设置页、欢迎页、用量弹窗与模型选择器的服务商登录状态和安装引导保持一致：未登录或待验证的服务商不再显示为就绪，DeepSeek Harness 正常显示登录按钮，ZCode 缺少密钥时可直接跳往 Tivano Code，缺少 CLI 时的提示附带安装指引与链接。
 - Antigravity 及其他 ACP 智能体发来的选择题现在会显示真实的题目与选项文字，不再只显示 `1` / `2` / `3` 编号；补充填写的自定义回答也合并到同一问题页中，不再拆成单独的 `OTHER` 页面。
-- 开启 Hydra 的对话在后台命令运行期间会保持当前多代理任务开启，待后台命令完成唤醒对话后继续衔接，不再因提前结束而拒绝后续派发子代理。
+- 开启 Hydra 的对话在后台命令运行期间会保持当前多代理任务开启，待后台命令完成唤醒对话后继续衔接，不再因提前结束而拒绝后续派发子代理。开发服务器这类不会自行结束的命令最多让任务等待 30 分钟，之后任务照常收尾，并列出仍在运行的命令。
 - 在 Tivano Code 中关闭 Z.ai 或 DeepSeek 端点后，ZCode 与 DeepSeek Harness 仍可使用对应密钥；只要有任一使用该账号的服务商开启，就会显示其套餐额度、重置与余额。
 - 「设置 › 服务商配置」中的 Tivano Code 卡片图标和标题现在与其他服务商卡片对齐一致。
 - 「归档对话…」现在只要侧边栏或已打开的「已搁置项目」列表中列出该对话，就会先滚动到对应行并在行上询问；侧边栏隐藏、窗口最小化或对话未列出时直接归档，不再在 Tivano 繁忙时偶尔不询问就归档。
@@ -66,6 +85,24 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 应用 Chimera 角色方案时，服务商名带多余空格或使用旧名称（如 `zai`）也能正确识别；方案给出的模型或服务商不可用时保留该角色当前的模型，选择「跟随主代理」时仍会清除。
 - Pi 与 omp 收到的非文本 MCP 工具结果现在按类型呈现（音频显示为「[audio]」、资源附带其文本、资源链接显示标题），不再一律显示为「[image]」；工具没有返回文本时改用其结构化结果。
 - MCP 代理保存的端口被占用时（例如另一份 Tivano 正在运行），交给智能体的 MCP 配置会跟随代理实际改用的端口。
+- 关闭子代理面板不再停止它仍在运行的后台命令：子代理会继续工作，并在侧边栏和对话末尾显示为忙碌。会话停止时被中断的后台命令现在一律按失败提示；子代理结束时，主代理也会收到告知。
+- 回复里派出的子代理，不再因你恰好在回复结束时发送新消息、或后台命令恰在此时唤醒对话而丢失。
+- 对话的较早部分无法读取、Tivano 又无法另存副本时，现在会把这些文件留在原处，不再在下次保存时删除，下次打开时较新的消息也能照常显示。历史记录既无法读取也无法移走的对话会原样保留在磁盘上，并提示之后的更改不会保存；归档这类对话时也会先询问，不再当作空对话直接删除。
+- 资料库中有两个项目使用相同 ID 时，建立对话搜索索引不再导致 Tivano 崩溃，搜索结果中的项目名也与侧边栏一致。
+- 使用 Windows（CRLF）换行的文件，其差异现在能正确显示；@ 文件建议也不再把含引号或反斜杠的文件名显示成转义形式。
+- 远程 MCP 服务器的会话失效（例如服务器重启）后，下一次调用会自动重新连接，不再在你手动重连之前一直报错；退出 Tivano 时也会一并停止本地 MCP 服务器留在后台的进程。
+- 退出 MCP 服务器的登录后会保持退出状态，即使此时恰好有令牌刷新完成。
+- GitHub Copilot CLI 启动后若一直没有响应，连接超时时会被关闭，不再残留在后台。
+- Kimi Code 对话的会话日志很长时，Tivano 改为分段读取，界面保持流畅；Kimi 在对话中途替换日志后也能继续跟上。
+- 主代理的回复在派发子代理的请求之后若还有代码块，这部分内容不再被误当作请求的一部分。
+- 项目位于 /tmp 或 /var 下时，智能体删除或新建的文件现在都能正确处理：还原可恢复被删除的文件，不再因路径无效而失败；回合差异、子代理合并与审查都会包含这些文件，Hydra 也不再因子代理列出新文件而拒绝派发。
+- 会话停止或还原恰好发生在最后一个后台命令结束之后时，Hydra 任务现在也会正常收尾；Tivano 仍在读取项目时停止第一条消息，也不会再留下一个被下次请求沿用的任务。
+- Tivano 自动继续 Hydra 对话（例如用量额度重置后）时，子代理现在收到的是你的请求，而不是 Tivano 的继续提示；后台命令与回合同时结束时，同一任务也只会审查一次。
+- Hydra 消息仍在启动时将其停止并随即发送新消息，新消息的任务不再丢失。还原发起任务的那条消息后，不会再对该任务进行审查或合并；在后台被卸载的对话不会再重复审查，退出 Tivano 时也不会再启动审查。
+- Hydra 不再把重叠的文件分给两个子代理，例如一个文件夹和其中的文件、在不区分大小写的磁盘上仅大小写不同的同一文件，或同一任务中先前派出、仍在处理该文件的子代理负责的文件。继续失败或已停止的子代理时也会做同样的检查；以完整路径或项目子文件夹给出文件的子代理，现在也会处理正确的文件。
+- 智能体在回合中途退出时，错误提示现在会列出随之停止的后台命令；子代理向主代理汇报时也会附上这些命令。
+- 智能体输出远快于 Tivano 的处理速度时，现在会以错误结束该会话，不再让 Tivano 占用的内存持续增长。回合失败前智能体刚发出的输出会先于错误显示；停止智能体后，也不会再冒出它的残余输出。
+- 历史记录无法读取的对话，一旦 Tivano 能读取或移走这些文件，就会恢复正常保存，无需重启；相关警告也不再在每次打开时重复出现。删除这类对话会把文件移到 Unreadable 文件夹，不再遗留在原处；@ 提及它时也会带上能读取的消息。
 
 ### 优化改进
 
@@ -81,6 +118,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Chimera 主代理每条消息只附带一行委派提醒，不再额外重复一份完整规则，节省每轮上下文。
 - Hydra 每 5 分钟一次的后台合并检查，不再从磁盘重新加载已确认无可合并内容且此后没有变化的近期对话。
 - 百宝箱「变更 · Git」中新增与删除的行和文件改用当前主题的配色，不再固定使用系统绿和系统红。
+- 长消息中即使有大量 @ 提及和附件，输入也保持流畅。
 
 ## [3.2.0] - 2026-12-03
 

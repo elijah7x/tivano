@@ -5,11 +5,16 @@ enum TouchedPaths {
     /// The repository-relative form of a path an agent reported, whether absolute or relative.
     nonisolated static func normalize(_ path: String, root: String) -> String {
         guard !path.isEmpty else { return "" }
-        let base = URL(fileURLWithPath: root, isDirectory: true).standardizedFileURL
-        var path = URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL.path
-        let prefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
-        if path.hasPrefix(prefix) { path = String(path.dropFirst(prefix.count)) }
-        return path
+        let base = PathIdentity.lexical(root)
+        let expanded = path.hasPrefix("~") ? (path as NSString).expandingTildeInPath : path
+        let absolute = expanded.hasPrefix("/")
+            ? expanded
+            : URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: base, isDirectory: true)).path
+        var normalized = PathIdentity.lexical(absolute)
+        guard !base.isEmpty else { return normalized }
+        let prefix = base == "/" ? "/" : base + "/"
+        if normalized.hasPrefix(prefix) { normalized = String(normalized.dropFirst(prefix.count)) }
+        return normalized
     }
 
     /// The repository-relative form of a path an agent reported, or nil when the path is
@@ -20,11 +25,14 @@ enum TouchedPaths {
         var path = path.trimmed
         guard !path.isEmpty, !path.contains("://") else { return nil }
         if path.hasPrefix("~") { path = (path as NSString).expandingTildeInPath }
-        let root = (root as NSString).standardizingPath
-        let absolute = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
-        let full = (absolute as NSString).standardizingPath
-        let prefix = root.hasSuffix("/") ? root : root + "/"
-        guard full.hasPrefix(prefix) else { return nil }
+        let root = PathIdentity.lexical(root)
+        guard !root.isEmpty else { return nil }
+        let absolute = path.hasPrefix("/")
+            ? path
+            : URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: root, isDirectory: true)).path
+        let full = PathIdentity.lexical(absolute)
+        guard full != root, PathIdentity.isInside(full, root) else { return nil }
+        let prefix = root == "/" ? "/" : root + "/"
         return String(full.dropFirst(prefix.count)).nilIfEmpty
     }
 

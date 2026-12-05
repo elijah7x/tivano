@@ -6,7 +6,6 @@ import Synchronization
 /// lightweight calls (key validation, model catalog) the registry needs.
 enum DeepSeekAPI {
     static let baseURL = URL(string: "https://api.deepseek.com")!
-    static let chatURL = URL(string: "https://api.deepseek.com/chat/completions")!
     static let modelsURL = URL(string: "https://api.deepseek.com/models")!
     static let balanceURL = URL(string: "https://api.deepseek.com/user/balance")!
 

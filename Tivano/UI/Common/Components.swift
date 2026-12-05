@@ -169,22 +169,6 @@ extension ButtonStyle where Self == ChipButtonStyle {
 }
 
 enum Workspace {
-    struct Editor: Identifiable {
-        var id: String { bundleID }
-        var name: String
-        var bundleID: String
-    }
-
-    static let editors = [
-        Editor(name: "Visual Studio Code", bundleID: "com.microsoft.VSCode"),
-        Editor(name: "Cursor", bundleID: "com.todesktop.230313mzl4w4u92"),
-        Editor(name: "Zed", bundleID: "dev.zed.Zed"),
-        Editor(name: "Xcode", bundleID: "com.apple.dt.Xcode"),
-        Editor(name: "Terminal", bundleID: "com.apple.Terminal"),
-        Editor(name: "Ghostty", bundleID: "com.mitchellh.ghostty"),
-        Editor(name: "iTerm", bundleID: "com.googlecode.iterm2"),
-    ]
-
     /// Non-secret provider routing/config variables safe to export into a temporary Terminal `.command` script.
     private static let terminalExportedEnvironmentKeys: [String] = [
         "MINIMAX_DATA_DIR",
@@ -270,25 +254,6 @@ enum Workspace {
         }
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return NSWorkspace.shared.open(script)
-    }
-
-    static func open(_ path: String, with editor: Editor) {
-        guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: editor.bundleID) else { return }
-        NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
-    }
-
-    /// Icons by bundle id. Each is a Launch Services lookup plus an icon read, and the "Open in"
-    /// menu asks for every editor's whenever the chat's chrome is rebuilt.
-    @MainActor private static var icons: [String: NSImage] = [:]
-
-    @MainActor
-    static func icon(for editor: Editor) -> NSImage? {
-        if let cached = icons[editor.bundleID] { return cached }
-        guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: editor.bundleID) else { return nil }
-        let image = NSWorkspace.shared.icon(forFile: application.path)
-        image.size = NSSize(width: 16, height: 16)
-        icons[editor.bundleID] = image
-        return image
     }
 
     static func revealInFinder(_ path: String) {
