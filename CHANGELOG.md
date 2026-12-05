@@ -14,6 +14,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
+- Deleting text across a line wrap in the composer or Quick Chat no longer makes the input box, banners, and conversation bounce between one and two lines or flash a scrollbar.
 - Provider sign-in status and install guidance now match across Settings, the welcome screen, usage popovers, and the model picker: signed-out or unverified providers no longer appear ready, DeepSeek Harness shows its Sign in button, ZCode links straight to Tivano Code, and missing-CLI notices include install links.
 - Multiple-choice questions from Antigravity and other ACP agents now display their actual question prompts and option labels instead of bare `1` / `2` / `3` numbers, and fold free-form Other answers into the same question page instead of adding separate `OTHER` pages.
 - Chats with Hydra on now keep the current sub-agent job open while background commands run and carry it forward once a finished command wakes the chat, instead of closing early and refusing later sub-agents.
@@ -50,6 +51,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 问题修复
 
+- 在主输入框或快速对话中连续退格删字跨行缩回时，输入框、上方横幅与对话内容不再上下跳动或闪出滚动条。
 - 设置页、欢迎页、用量弹窗与模型选择器的服务商登录状态和安装引导保持一致：未登录或待验证的服务商不再显示为就绪，DeepSeek Harness 正常显示登录按钮，ZCode 缺少密钥时可直接跳往 Tivano Code，缺少 CLI 时的提示附带安装指引与链接。
 - Antigravity 及其他 ACP 智能体发来的选择题现在会显示真实的题目与选项文字，不再只显示 `1` / `2` / `3` 编号；补充填写的自定义回答也合并到同一问题页中，不再拆成单独的 `OTHER` 页面。
 - 开启 Hydra 的对话在后台命令运行期间会保持当前多代理任务开启，待后台命令完成唤醒对话后继续衔接，不再因提前结束而拒绝后续派发子代理。

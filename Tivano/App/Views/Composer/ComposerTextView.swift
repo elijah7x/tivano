@@ -258,6 +258,63 @@ final class ComposerController {
     }
 }
 
+final class ComposerScrollView: NSScrollView {
+    private var isTiling = false
+
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+
+    override func tile() {
+        if isTiling {
+            super.tile()
+            return
+        }
+        isTiling = true
+        defer { isTiling = false }
+
+        let textView = documentView as? ComposerNSTextView
+        let needsVerticalScroll: Bool
+        if let textView, bounds.height > 0, textView.measuredHeight > 0 {
+            needsVerticalScroll = textView.measuredHeight > bounds.height + 0.5
+        } else {
+            needsVerticalScroll = false
+        }
+        if hasVerticalScroller != needsVerticalScroll {
+            hasVerticalScroller = needsVerticalScroll
+        }
+
+        super.tile()
+
+        if let textView, bounds.height > 0, textView.measuredHeight > 0 {
+            let size = contentSize
+            let targetHeight = max(size.height, textView.measuredHeight)
+            if abs(textView.frame.width - size.width) > 0.5 || abs(textView.frame.height - targetHeight) > 0.5 {
+                textView.setFrameSize(NSSize(width: size.width, height: targetHeight))
+            }
+        }
+        if !needsVerticalScroll && abs(contentView.bounds.origin.y) > 0.5 {
+            contentView.setBoundsOrigin(NSPoint(x: contentView.bounds.origin.x, y: 0))
+            reflectScrolledClipView(contentView)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let sizeChanged = abs(newSize.width - frame.width) > 0.5 || abs(newSize.height - frame.height) > 0.5
+        super.setFrameSize(newSize)
+        if sizeChanged && !isTiling {
+            tile()
+        }
+    }
+
+    fileprivate func syncDocumentGeometry() {
+        if !isTiling {
+            tile()
+        }
+    }
+}
+
 final class ComposerNSTextView: NSTextView {
     private struct PlaceholderCacheKey: Equatable {
         let placeholder: String
@@ -286,6 +343,10 @@ final class ComposerNSTextView: NSTextView {
             needsDisplay = true
         }
     }
+    var baseFont: NSFont = ThemeTypeface.nsFont(size: TypeScale.shared.content(14)) {
+        didSet { invalidatePlaceholderCache() }
+    }
+    var measuredHeight: CGFloat = 0
     override var font: NSFont? {
         didSet { invalidatePlaceholderCache() }
     }
@@ -378,7 +439,31 @@ final class ComposerNSTextView: NSTextView {
     }
 
     fileprivate var activeFont: NSFont {
-        font ?? ThemeTypeface.nsFont(size: TypeScale.shared.content(14))
+        baseFont
+    }
+
+    fileprivate static func colorsMatch(_ lhs: NSColor?, _ rhs: NSColor, in appearance: NSAppearance?) -> Bool {
+        guard let lhs else { return false }
+        if lhs == rhs { return true }
+        let compare = {
+            guard let a = lhs.usingColorSpace(.extendedSRGB),
+                  let b = rhs.usingColorSpace(.extendedSRGB) else {
+                return false
+            }
+            return abs(a.redComponent - b.redComponent) < 0.001
+                && abs(a.greenComponent - b.greenComponent) < 0.001
+                && abs(a.blueComponent - b.blueComponent) < 0.001
+                && abs(a.alphaComponent - b.alphaComponent) < 0.001
+        }
+        var matched = false
+        if let appearance {
+            appearance.performAsCurrentDrawingAppearance {
+                matched = compare()
+            }
+        } else {
+            matched = compare()
+        }
+        return matched
     }
 
     fileprivate var modelText: String {
@@ -419,7 +504,7 @@ final class ComposerNSTextView: NSTextView {
         let countChanged = count != lastMentionAttachmentCount
         let styleChanged = lastMentionFontName != currentFont.fontName
             || lastMentionFontSize != currentFont.pointSize
-            || lastMentionAccent != currentAccent
+            || !Self.colorsMatch(lastMentionAccent, currentAccent, in: effectiveAppearance)
         let undoOrRedo = undoManager?.isUndoing == true || undoManager?.isRedoing == true
         let needsRelabel = mentionsNeedRelabel || countChanged || styleChanged || (undoOrRedo && count > 0)
         lastMentionAttachmentCount = count
@@ -759,10 +844,10 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = ComposerScrollView()
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
 
@@ -772,7 +857,9 @@ struct ComposerTextView: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = ThemeTypeface.nsFont(size: pointSize)
+        let initialFont = ThemeTypeface.nsFont(size: pointSize)
+        textView.baseFont = initialFont
+        textView.font = initialFont
         textView.textColor = .labelColor
         textView.insertionPointColor = Chrome.accentNSColor
         textView.textContainerInset = NSSize(width: 0, height: 2)
@@ -849,15 +936,20 @@ struct ComposerTextView: NSViewRepresentable {
             }
         }
         let font = ThemeTypeface.nsFont(size: pointSize)
-        if textView.font?.fontName != font.fontName || textView.font?.pointSize != pointSize {
-            let selection = textView.selectedRanges
-            textView.font = font
-            if let storage = textView.textStorage {
-                let accent = Chrome.accentNSColor
-                FileMentionText.relabel(storage, font: font, accent: accent, resolveThreadTitle: resolveThreadTitle)
-                textView.syncMentionRelabelState(font: font, accent: accent)
+        if textView.baseFont.fontName != font.fontName || textView.baseFont.pointSize != pointSize {
+            textView.baseFont = font
+            if !textView.hasMarkedText() {
+                let selection = textView.selectedRanges
+                textView.font = font
+                if let storage = textView.textStorage {
+                    let accent = Chrome.accentNSColor
+                    FileMentionText.relabel(storage, font: font, accent: accent, resolveThreadTitle: resolveThreadTitle)
+                    textView.syncMentionRelabelState(font: font, accent: accent)
+                }
+                textView.setSelectedRanges(selection, affinity: textView.selectionAffinity, stillSelecting: false)
+            } else {
+                textView.typingAttributes[.font] = font
             }
-            textView.setSelectedRanges(selection, affinity: textView.selectionAffinity, stillSelecting: false)
             textView.needsDisplay = true
             Task { @MainActor in context.coordinator.updateHeight() }
         }
@@ -868,7 +960,7 @@ struct ComposerTextView: NSViewRepresentable {
         }
         // The caret follows the theme's accent; a theme change never rebuilds the view.
         let caret = Chrome.accentNSColor
-        if textView.insertionPointColor != caret {
+        if !ComposerNSTextView.colorsMatch(textView.insertionPointColor, caret, in: textView.effectiveAppearance) {
             textView.insertionPointColor = caret
             if let storage = textView.textStorage {
                 let activeFont = textView.activeFont
@@ -975,6 +1067,8 @@ struct ComposerTextView: NSViewRepresentable {
             }
             contentHeight = max(contentHeight, textView.placeholderHeight())
             let total = ceil(max(TypeScale.shared.content(18), contentHeight) + textView.textContainerInset.height * 2)
+            textView.measuredHeight = total
+            (textView.enclosingScrollView as? ComposerScrollView)?.syncDocumentGeometry()
             if abs(parent.height - total) > 0.5 { parent.height = total }
         }
     }
