@@ -586,6 +586,7 @@ def check_behaviour(replacements):
                 '-strict-concurrency=complete',
                 '-parse-as-library',
                 str(LOCAL_CONTROL),
+                str(ROOT / 'Tivano/Core/Support/PathIdentity.swift'),
                 str(swift),
                 '-o', str(binary),
             ],

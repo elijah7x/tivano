@@ -25,8 +25,10 @@ extension AppModel {
     }
 
     /// Starts a v2 job for a user's request, or continues its open job; records the lead,
-    /// the pair and the checkout's base. Returns the new job's id.
-    func beginHydraJob(for leadID: UUID, turnID: UUID, request: String) async -> UUID? {
+    /// the pair and the checkout's base. Returns the job's id, or nil when the lead is gone,
+    /// the caller was cancelled while the checkout was read, or `ownedByTurn` says the turn
+    /// asking no longer owns the lead by then.
+    func beginHydraJob(for leadID: UUID, turnID: UUID, request: String, ownedByTurn: (() -> Bool)? = nil) async -> UUID? {
         guard let lead = thread(leadID) else { return nil }
         if let open = openHydraJob(of: leadID) { return open.id }
         let pair = hydraPair(for: lead)
@@ -42,6 +44,14 @@ extension AppModel {
                 baseDirty = !status.trimmed.isEmpty
             }
         }
+        // The reads above wait on git. A stamp cancelled meanwhile (its session let go, a newer
+        // turn stamped instead) opens nothing, and a job another turn opened meanwhile is the one
+        // this turn continues: two open jobs would leave the older one open for good.
+        guard !Task.isCancelled else { return nil }
+        if let open = openHydraJob(of: leadID) { return open.id }
+        // A turn stopped meanwhile was finalized without this job: appended now, the job would
+        // stay open with no turn to close it, and the next request would inherit it.
+        guard ownedByTurn?() ?? true else { return nil }
         let job = HydraJobRecord(
             turnID: turnID,
             finishedAt: nil,
@@ -92,8 +102,13 @@ extension AppModel {
             return
         }
         let runtime = runtime(for: leadID)
+        // A runtime created afresh must finish reading its history before review or auto-merge
+        // inspect its turns; the job may have closed meanwhile.
+        await runtime.ensureLoaded()
+        guard openHydraJob(of: leadID)?.id == job.id else { return }
+        // A review another settle claimed (it may still be reading the checkout) is that settle's.
         guard runtime.phase == .idle, !runtime.isReverting, !runtime.hydraHasOutstandingWork,
-              runtime.hydraReviewRunning == nil else { return }
+              runtime.hydraReviewRunning == nil, !runtime.hydraReviewClaimed else { return }
         if let waiting = thread(leadID)?.hydraJobs.last(where: { $0.pendingReview != nil }),
            let text = waiting.pendingReview {
             updateHydraJob(waiting.id, of: leadID) { $0.pendingReview = nil }
@@ -199,7 +214,7 @@ extension AppModel {
         }
         // The lead may list paths the head was never sent with, including folders Tivano
         // writes itself; those never reach a head.
-        if let base = info.filesBase ?? checkout {
+        if delegation.filesGiven, let base = info.filesBase ?? checkout {
             for file in delegation.files {
                 guard Self.hydraOwnedPathIsSafe(file, base: base) else {
                     return String(format: Chrome.localized("its files list %@, which is outside %@"), file, base)
@@ -302,8 +317,41 @@ extension AppModel {
               info.status == .failed || info.status == .stopped,
               info.hasOwnCopy, head.worktreePath != nil,
               !hydraCopiesReleasing.contains(id) else { return false }
-        if let leadID = head.parentThreadID, let job = openHydraJob(of: leadID), job.id == info.jobID {
+        if let leadID = head.parentThreadID, let lead = thread(leadID), let job = openHydraJob(of: leadID), job.id == info.jobID {
             let ownedFiles = job.heads.first(where: { $0.headID == id })?.files ?? []
+            let leadRuntime = runtime(for: leadID)
+            // A failed or stopped head released its claim; verify no active or queued head
+            // owns overlapping paths before continuing.
+            let existing = leadRuntime.v2ExistingClaims(
+                job: job,
+                team: hydraTeam(of: leadID),
+                queued: leadRuntime.v2QueuedClaims(of: job.id),
+                app: self,
+                thread: lead
+            )
+            let candidate = HydraFileClaims.CandidateClaim(
+                name: info.persona.name,
+                continueHeadID: id,
+                checkout: leadRuntime.v2HeadOwnershipCheckout(head, app: self, thread: lead),
+                files: ownedFiles,
+                filesGiven: true
+            )
+            let evaluation = HydraFileClaims.evaluate(candidates: [candidate], existing: existing)
+            if let conflict = evaluation.conflicts.first {
+                let holder = conflict.holders.first(where: \.isAlreadyWorking)?.name
+                    ?? conflict.holders.first?.name
+                    ?? ""
+                leadRuntime.appendHydraNote(
+                    String(
+                        format: Chrome.localized("Could not continue %@: %@ is already working on %@."),
+                        info.persona.name,
+                        holder,
+                        conflict.path
+                    ),
+                    endsStreaming: false
+                )
+                return false
+            }
             let delegation = HydraDelegation(
                 task: info.task,
                 prompt: AutoContinue.failedTurnContinueMessage,

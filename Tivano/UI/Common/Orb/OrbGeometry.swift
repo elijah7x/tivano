@@ -94,11 +94,6 @@ enum OrbMath {
     }
 
     @inline(__always)
-    static func floor(_ x: Float) -> Float {
-        x.rounded(.down)
-    }
-
-    @inline(__always)
     static func frac(_ x: Float) -> Float {
         x - x.rounded(.down)
     }

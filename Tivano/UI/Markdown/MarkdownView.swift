@@ -1032,22 +1032,6 @@ enum RichLink {
         return (hosts, videos)
     }
 
-    /// What keys the paragraph's link work: hosts and video ids together, empty when
-    /// there is neither, so a caller's `isEmpty` test still means something.
-    @MainActor
-    static func linkAssetKey(for source: String, streaming: Bool = false) -> String {
-        let (hosts, videos) = linkAssets(for: source, streaming: streaming)
-        guard !(hosts.isEmpty && videos.isEmpty) else { return "" }
-        return hosts.joined(separator: ",") + "|" + videos.joined(separator: ",")
-    }
-
-    /// Collects unique hosts and video IDs across individual block strings so multi-paragraph
-    /// runs hit `prettyCache` per paragraph instead of re-parsing a joined string.
-    @MainActor
-    static func linkAssetKey(forEach sources: [String], streamingLast: Bool = false) -> String {
-        linkAssetDetails(forEach: sources, streamingLast: streamingLast).key
-    }
-
     @MainActor
     static func linkAssetPlan(for source: String, streaming: Bool = false) -> (key: String, needsFetch: Bool) {
         let (hosts, videos) = linkAssets(for: source, streaming: streaming)

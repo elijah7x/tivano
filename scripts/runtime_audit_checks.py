@@ -291,6 +291,7 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     func interrupt() async
     func stop()
 }
+@MainActor final class FixtureEventQueue { func cancel() {} }
 @MainActor final class ACPSession: ProviderSession {
     var onEvent: ((ProviderEvent) -> Void)?
     var configuration = SessionConfiguration()
@@ -313,6 +314,9 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     var thoughtID: String?
     var promptProducedOutput = false
     var eventTask: Task<Void, Never>?
+    let eventQueue = FixtureEventQueue()
+    var holdsClose = false
+    var heldCloseTail: String?
     var pendingPermissions: [String: String] = [:]
     var pendingQuestions: [String: String] = [:]
     var todoToolCallIDs: Set<String> = []
@@ -344,6 +348,7 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     static func dshFailure(_ error: Error) -> String { error.localizedDescription }
     static func isDshBridgeDisposed(_ error: Error) -> Bool { false }
     static var kimiLoginRequired: Error { ProviderError.notRunning }
+    func handleClose(_ tail: String) {}
     func reopen() { connection = JSONRPCConnection(); isStopping = false; isReady = true }
 '''
 swift += methods("ACPSession.swift", "    func send(", "    private func continuePromptPreparation(",

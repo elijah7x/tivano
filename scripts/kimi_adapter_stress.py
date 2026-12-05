@@ -19,7 +19,9 @@ import tempfile
 CASES = {'reply': 1, 'empty-end-turn': 1, 'thought-only': 1, 'tool-only': 1,
          'empty-after-reply': 2, 'prompt-auth': 1, 'start-auth': 0,
          'continuation-turn': 1, 'queued-during-notify': 2,
-         'background-wakeup': 1, 'interrupt-detached': 1, 'detached-failed': 1}
+         'background-wakeup': 1, 'interrupt-detached': 1, 'detached-failed': 1,
+         'wire-preexisting-large': 0, 'wire-burst': 1,
+         'wire-half-line': 1, 'wire-rotation-burst': 1}
 
 PEER = r'''
 import json, os, pathlib, sys, threading, time
@@ -45,10 +47,38 @@ def init_kimi_wire():
         }) + '\n')
     kimi_wire.touch()
 
+def encode_wire_line(record):
+    return json.dumps(record, separators=(',', ':')) + '\n'
+
 def append_wire(record):
     with wire_lock:
-        with kimi_wire.open('a') as wf:
-            wf.write(json.dumps(record) + '\n')
+        with kimi_wire.open('a', encoding='utf-8') as wf:
+            wf.write(encode_wire_line(record))
+            wf.flush()
+
+def append_wire_lines(records):
+    payload = ''.join(encode_wire_line(r) for r in records)
+    with wire_lock:
+        with kimi_wire.open('a', encoding='utf-8') as wf:
+            wf.write(payload)
+            wf.flush()
+
+def make_text_record(turn_id, text):
+    return {
+        'type': 'context.append_loop_event',
+        'agentId': 'main',
+        'event': {
+            'type': 'content.part',
+            'turnId': str(turn_id),
+            'step': 1,
+            'part': {'type': 'text', 'text': text},
+        },
+    }
+
+def make_padded_line(turn_id, prefix, suffix, target_bytes):
+    base = encode_wire_line(make_text_record(turn_id, prefix + suffix))
+    pad_len = max(0, target_bytes - len(base.encode('utf-8')))
+    return encode_wire_line(make_text_record(turn_id, prefix + ('p' * pad_len) + suffix))
 
 def send(value):
     print(json.dumps({'jsonrpc': '2.0', **value}), flush=True)
@@ -56,7 +86,8 @@ def update(body):
     send({'method': 'session/update', 'params': {'sessionId': 'fixture-session', 'update': body}})
 
 WIRE_CASES = {'continuation-turn', 'queued-during-notify', 'background-wakeup',
-              'interrupt-detached', 'detached-failed'}
+              'interrupt-detached', 'detached-failed',
+              'wire-preexisting-large', 'wire-burst', 'wire-half-line', 'wire-rotation-burst'}
 
 for line in sys.stdin:
     message = json.loads(line)
@@ -77,6 +108,18 @@ for line in sys.stdin:
         else:
             if case in WIRE_CASES:
                 init_kimi_wire()
+            if case == 'wire-preexisting-large':
+                # Populate >1 MiB of complete lines before session/new returns so a fresh
+                # tailer (skipExistingOnFirstOpen == false) encounters a large pre-existing log.
+                lines = [encode_wire_line({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})]
+                for i in range(1400):
+                    lines.append(make_padded_line(1, 'P:%d:' % i, ';', 1000))
+                lines.append(encode_wire_line({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                                               'reason': 'completed', 'continuation': 'none'}))
+                with wire_lock:
+                    with kimi_wire.open('a', encoding='utf-8') as wf:
+                        wf.write(''.join(lines))
+                        wf.flush()
             # Supervised + build asks Kimi for its `default` mode; it must be advertised.
             send({'id': ident, 'result': {'sessionId': 'fixture-session', 'modes': {
                 'currentModeId': 'default',
@@ -199,6 +242,87 @@ for line in sys.stdin:
                              'continuation': 'none'})
             threading.Thread(target=fail_notify, daemon=True).start()
             continue
+        if case == 'wire-burst':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'burst-start;'}})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'turn'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            def run_burst():
+                time.sleep(0.15)
+                records = [{'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'}]
+                for i in range(4500):
+                    records.append(make_text_record(1, 'B:%d;' % i))
+                records.append({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                                'reason': 'completed', 'continuation': 'none'})
+                append_wire_lines(records)
+            threading.Thread(target=run_burst, daemon=True).start()
+            continue
+        if case == 'wire-half-line':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'half-start;'}})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'turn'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            def run_half_line():
+                time.sleep(0.15)
+                part1 = [encode_wire_line({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'})]
+                for i in range(1040):
+                    part1.append(make_padded_line(1, 'H:%d:' % i, ';', 1000))
+                # 20 KiB line straddling the 1 MiB batch boundary, split across two writes.
+                boundary_a = make_padded_line(1, 'H:1040:HEAD:', ':TAIL;', 20000).encode('utf-8')
+                split_at = 10000
+                with wire_lock:
+                    with kimi_wire.open('ab') as wf:
+                        wf.write(''.join(part1).encode('utf-8'))
+                        wf.write(boundary_a[:split_at])
+                        wf.flush()
+                time.sleep(0.18)
+                # Finish boundary_a, then fill 1,020 KiB so a second 20 KiB line (H:2061)
+                # straddles the next 1 MiB batch boundary within a single contiguous write.
+                part2 = []
+                for i in range(1041, 2061):
+                    part2.append(make_padded_line(1, 'H:%d:' % i, ';', 1000))
+                part2.append(make_padded_line(1, 'H:2061:HEAD:', ':TAIL;', 20000))
+                for i in range(2062, 2200):
+                    part2.append(make_padded_line(1, 'H:%d:' % i, ';', 1000))
+                part2.append(encode_wire_line({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                                               'reason': 'completed', 'continuation': 'none'}))
+                with wire_lock:
+                    with kimi_wire.open('ab') as wf:
+                        wf.write(boundary_a[split_at:])
+                        wf.write(''.join(part2).encode('utf-8'))
+                        wf.flush()
+            threading.Thread(target=run_half_line, daemon=True).start()
+            continue
+        if case == 'wire-rotation-burst':
+            append_wire({'type': 'turn.prompt', 'agentId': 'main', 'turnId': 0, 'trigger': 'normal'})
+            update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'rot-start;'}})
+            append_wire({'type': 'turn.ended', 'agentId': 'main', 'turnId': 0,
+                         'reason': 'completed', 'continuation': 'turn'})
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            def run_rotation_burst():
+                time.sleep(0.15)
+                old_records = [{'type': 'turn.prompt', 'agentId': 'main', 'turnId': 1, 'trigger': 'notify'}]
+                for i in range(3200):
+                    old_records.append(make_text_record(1, 'R:old:%d;' % i))
+                new_records = []
+                for i in range(2500):
+                    new_records.append(make_text_record(1, 'R:new:%d;' % i))
+                new_records.append({'type': 'turn.ended', 'agentId': 'main', 'turnId': 1,
+                                    'reason': 'completed', 'continuation': 'none'})
+                old_payload = ''.join(encode_wire_line(r) for r in old_records)
+                new_payload = ''.join(encode_wire_line(r) for r in new_records)
+                with wire_lock:
+                    with kimi_wire.open('a', encoding='utf-8') as wf:
+                        wf.write(old_payload)
+                        wf.flush()
+                    os.rename(str(kimi_wire), str(kimi_wire) + '.1')
+                    with kimi_wire.open('w', encoding='utf-8') as wf:
+                        wf.write(new_payload)
+                        wf.flush()
+            threading.Thread(target=run_rotation_burst, daemon=True).start()
+            continue
         if case == 'reply' or (case == 'empty-after-reply' and prompts == 1):
             update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'fixture reply'}})
         elif case == 'thought-only':
@@ -230,9 +354,23 @@ struct Failure: Error { let message: String }
         var thoughts = ""
         var completedTools: [String] = []
         var bgTaskHistory: [[String]] = []
+        var wireBatches: [(lines: Int, bytes: Int)] = []
         var failed = false
         func require(_ condition: Bool, _ message: String) throws {
             if !condition { throw Failure(message: message) }
+        }
+        func requireBoundedBatches(minBatches: Int) throws {
+            try require(wireBatches.count >= minBatches,
+                        "Expected at least \(minBatches) wire batches, got \(wireBatches.count): \(wireBatches)")
+            for (index, batch) in wireBatches.enumerated() {
+                try require(batch.lines > 0 && batch.lines <= KimiWireTailer.maxBatchLines,
+                            "Batch \(index) exceeded line limit: \(batch.lines) > \(KimiWireTailer.maxBatchLines)")
+                try require(batch.bytes > 0 && batch.bytes <= KimiWireTailer.maxBatchBytes,
+                            "Batch \(index) exceeded byte limit: \(batch.bytes) > \(KimiWireTailer.maxBatchBytes)")
+            }
+        }
+        session.kimiState.onWireBatch = { lineCount, byteCount in
+            wireBatches.append((lines: lineCount, bytes: byteCount))
         }
         session.onEvent = { event in
             switch event {
@@ -249,7 +387,8 @@ struct Failure: Error { let message: String }
             // Per turn: expected status and a substring its error must contain (nil = no error).
             let turns: [(status: String, error: String?)]
             switch name {
-            case "reply", "thought-only", "tool-only", "continuation-turn":
+            case "reply", "thought-only", "tool-only", "continuation-turn",
+                 "wire-burst", "wire-half-line", "wire-rotation-burst":
                 turns = [("completed", nil)]
             case "queued-during-notify":
                 turns = [("completed", nil), ("completed", nil)]
@@ -262,7 +401,7 @@ struct Failure: Error { let message: String }
             case "empty-end-turn": turns = [("failed", "without a reply")]
             case "empty-after-reply": turns = [("completed", nil), ("failed", "without a reply")]
             case "prompt-auth": turns = [("failed", "kimi login")]
-            case "start-auth": turns = []
+            case "start-auth", "wire-preexisting-large": turns = []
             default: throw Failure(message: "Unknown case")
             }
             var startError: Error?
@@ -283,7 +422,7 @@ struct Failure: Error { let message: String }
                         try await Task.sleep(for: .milliseconds(180))
                         await session.interrupt()
                     }
-                    let deadline = Date.now.addingTimeInterval(8)
+                    let deadline = Date.now.addingTimeInterval(15)
                     while ends.count < turn, Date.now < deadline {
                         try await Task.sleep(for: .milliseconds(20))
                     }
@@ -296,7 +435,14 @@ struct Failure: Error { let message: String }
                         try require(end.error == nil, "Turn \(turn): unexpected error \(end.error ?? "")")
                     }
                 }
-                if name == "background-wakeup" {
+                if name == "wire-preexisting-large" {
+                    let deadline = Date.now.addingTimeInterval(15)
+                    while ends.count < 1, Date.now < deadline {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    try require(starts == 1 && ends.count == 1, "Expected preexisting wire turn (starts=\(starts), ends=\(ends.count))")
+                    try require(ends[0].status == "completed" && ends[0].error == nil, "Preexisting wire turn failed: \(ends[0])")
+                } else if name == "background-wakeup" {
                     let deadline = Date.now.addingTimeInterval(8)
                     while ends.count < 2, Date.now < deadline {
                         try await Task.sleep(for: .milliseconds(20))
@@ -312,15 +458,78 @@ struct Failure: Error { let message: String }
                     try require(completedTools == ["1:tool_1"], "Detached tool missing: \(completedTools)")
                     try require(bgTaskHistory == [["Build fixture target"], []], "Background tasks missing: \(bgTaskHistory)")
                 }
-                let expectedText: String = switch name {
-                case "reply", "empty-after-reply": "fixture reply"
-                case "continuation-turn": "starting build; continued reply"
-                case "queued-during-notify": "turn0; notify; queued reply"
-                case "background-wakeup": "initial; wakeup reply"
-                case "detached-failed": "partial; "
-                default: ""
+                if name == "wire-preexisting-large" {
+                    try requireBoundedBatches(minBatches: 2)
+                    try require(text.hasSuffix(";"), "Preexisting wire output missing trailing delimiter")
+                    let tokens = text.dropLast().split(separator: ";", omittingEmptySubsequences: false)
+                    try require(tokens.count == 1400, "Expected 1400 preexisting tokens, got \(tokens.count)")
+                    var seen: Set<Int> = []
+                    for (idx, token) in tokens.enumerated() {
+                        let parts = token.split(separator: ":", omittingEmptySubsequences: false)
+                        try require(parts.count == 3 && parts[0] == "P" && Int(parts[1]) == idx && !parts[2].isEmpty,
+                                    "Out-of-order or corrupt preexisting token at \(idx): \(token.prefix(40))")
+                        try require(seen.insert(idx).inserted, "Duplicate preexisting token \(idx)")
+                    }
+                } else if name == "wire-burst" {
+                    try requireBoundedBatches(minBatches: 3)
+                    try require(text.hasPrefix("burst-start;") && text.hasSuffix(";"), "Missing burst markers")
+                    let body = text.dropFirst("burst-start;".count).dropLast()
+                    let tokens = body.split(separator: ";", omittingEmptySubsequences: false)
+                    try require(tokens.count == 4500, "Expected 4500 burst tokens, got \(tokens.count)")
+                    var seen: Set<Int> = []
+                    for (idx, token) in tokens.enumerated() {
+                        try require(String(token) == "B:\(idx)", "Out-of-order or corrupt burst token at \(idx): \(token)")
+                        try require(seen.insert(idx).inserted, "Duplicate burst token \(idx)")
+                    }
+                } else if name == "wire-half-line" {
+                    try requireBoundedBatches(minBatches: 3)
+                    try require(text.hasPrefix("half-start;") && text.hasSuffix(";"), "Missing half-line markers")
+                    let body = text.dropFirst("half-start;".count).dropLast()
+                    let tokens = body.split(separator: ";", omittingEmptySubsequences: false)
+                    try require(tokens.count == 2200, "Expected 2200 half-line tokens, got \(tokens.count)")
+                    var seen: Set<Int> = []
+                    for (idx, token) in tokens.enumerated() {
+                        let parts = token.split(separator: ":", omittingEmptySubsequences: false)
+                        if idx == 1040 || idx == 2061 {
+                            try require(parts.count == 5 && parts[0] == "H" && Int(parts[1]) == idx
+                                        && parts[2] == "HEAD" && parts[4] == "TAIL" && parts[3].count > 19000,
+                                        "Boundary line \(idx) damaged or split: count=\(token.count) prefix=\(token.prefix(32))")
+                        } else {
+                            try require(parts.count == 3 && parts[0] == "H" && Int(parts[1]) == idx && !parts[2].isEmpty,
+                                        "Out-of-order or corrupt half-line token at \(idx): \(token.prefix(40))")
+                        }
+                        try require(seen.insert(idx).inserted, "Duplicate half-line token \(idx)")
+                    }
+                } else if name == "wire-rotation-burst" {
+                    try requireBoundedBatches(minBatches: 4)
+                    try require(text.hasPrefix("rot-start;") && text.hasSuffix(";"), "Missing rotation markers")
+                    let body = text.dropFirst("rot-start;".count).dropLast()
+                    let tokens = body.split(separator: ";", omittingEmptySubsequences: false)
+                    try require(tokens.count == 5700, "Expected 5700 rotation tokens, got \(tokens.count)")
+                    var seen: Set<String> = []
+                    for (idx, token) in tokens.enumerated() {
+                        let expected = idx < 3200 ? "R:old:\(idx)" : "R:new:\(idx - 3200)"
+                        let value = String(token)
+                        try require(value == expected, "Rotation order/completeness error at \(idx): got '\(value)', expected '\(expected)'")
+                        try require(seen.insert(value).inserted, "Duplicate rotation token '\(value)'")
+                    }
+                } else {
+                    for (index, batch) in wireBatches.enumerated() {
+                        try require(batch.lines > 0 && batch.lines <= KimiWireTailer.maxBatchLines,
+                                    "Batch \(index) exceeded line limit: \(batch.lines) > \(KimiWireTailer.maxBatchLines)")
+                        try require(batch.bytes > 0 && batch.bytes <= KimiWireTailer.maxBatchBytes,
+                                    "Batch \(index) exceeded byte limit: \(batch.bytes) > \(KimiWireTailer.maxBatchBytes)")
+                    }
+                    let expectedText: String = switch name {
+                    case "reply", "empty-after-reply": "fixture reply"
+                    case "continuation-turn": "starting build; continued reply"
+                    case "queued-during-notify": "turn0; notify; queued reply"
+                    case "background-wakeup": "initial; wakeup reply"
+                    case "detached-failed": "partial; "
+                    default: ""
+                    }
+                    try require(text == expectedText, "Message text '\(text)', expected '\(expectedText)'")
                 }
-                try require(text == expectedText, "Message text '\(text)', expected '\(expectedText)'")
             }
         } catch {
             failed = true

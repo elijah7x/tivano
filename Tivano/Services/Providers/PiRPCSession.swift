@@ -222,8 +222,6 @@ class PiRPCSession: ProviderSession {
         removeLaunchFiles()
     }
 
-    func stopAgent(_ id: String) async -> Bool { false }
-
     func resolveApproval(_ requestID: String, optionID: String) {
         guard let request = pendingApprovals.removeValue(forKey: requestID) else { return }
         let value: String

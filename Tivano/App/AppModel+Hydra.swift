@@ -36,7 +36,7 @@ enum HydraSharedBaselines {
 /// symlinks resolved. Shared with the merge, which groups work by the same identity.
 enum HydraPaths {
     static func canonical(_ path: String) -> String {
-        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath().path
+        PathIdentity.resolved(path)
     }
 
     static func same(_ lhs: String, _ rhs: String) -> Bool {
@@ -62,9 +62,9 @@ private enum HydraGitIdentityReader {
         let commonURL = commonRaw.hasPrefix("/")
             ? URL(fileURLWithPath: commonRaw)
             : URL(fileURLWithPath: checkout).appendingPathComponent(commonRaw)
-        let common = commonURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let common = HydraPaths.canonical(commonURL.path)
         let main = (common as NSString).lastPathComponent == ".git"
-            ? URL(fileURLWithPath: common).deletingLastPathComponent().resolvingSymlinksInPath().path
+            ? HydraPaths.canonical(URL(fileURLWithPath: common).deletingLastPathComponent().path)
             : checkout
         return Identity(checkout: checkout, common: common, mainCheckout: main)
     }
@@ -688,6 +688,11 @@ extension AppModel {
         let chosen = await hydraProject(for: identity, lead: lead, headID: id)
         guard hydraHeadCanStart(id) else { return false }
         updateHydraHead(id) { $0.isNonGitCheckout = false }
+        // Preserve the subfolder the head's file list was admitted relative to, without
+        // overriding a home-narrowed base set earlier.
+        if !HydraPaths.same(canonical, identity.checkout), thread(id)?.hydra?.filesBase == nil {
+            updateHydraHead(id) { $0.filesBase = canonical }
+        }
         applyHydraRoute(id, project: chosen, checkout: identity.checkout, lead: lead)
         return true
     }
@@ -1146,7 +1151,7 @@ extension AppModel {
                 guard case .assistant(let message) = entry.item.content else { return nil }
                 return message.text
             } ?? ""
-        let report = status == .failed ? Self.failedTurnReport(error: error, partial: spoken) : spoken
+        let baseReport = status == .failed ? Self.failedTurnReport(error: error, partial: spoken) : spoken
         // Failed with an error of its own before a tool ran or a word was said, in this turn
         // or a retried one: nothing about the brief was reached, so the provider is at fault.
         let startupFailure = status == .failed && error != nil && !Self.isTransientFailure(error ?? "")
@@ -1164,7 +1169,19 @@ extension AppModel {
         // an eligible Codex completion keeps its exact session through landing/archive.
         // Setting off, failed turns and retry paths retain the immediate-stop behavior.
         let historySession = status == .completed ? headRuntime?.retainCodexHeadSessionForHistory() : nil
-        if !head.provider.isAPIKeyBased, historySession == nil { headRuntime?.stopHeadSessionAfterProviderHistory() }
+        // Commands a stop already killed with the session are this report's too: the interrupt
+        // watchdog lets the session go before the turn is finalized, emptying the list below.
+        let stoppedWithTurn = headRuntime?.takeBackgroundTasksStopped() ?? []
+        let stoppedBackgroundTasks: [String]
+        if !head.provider.isAPIKeyBased, historySession == nil, let headRuntime {
+            stoppedBackgroundTasks = stoppedWithTurn + headRuntime.backgroundTasks.filter { !stoppedWithTurn.contains($0) }
+            headRuntime.stopHeadSessionAfterProviderHistory()
+        } else {
+            stoppedBackgroundTasks = stoppedWithTurn
+        }
+        let report = stoppedBackgroundTasks.isEmpty
+            ? baseReport
+            : baseReport + "\n\n[Tivano] Background commands this sub-agent left running were stopped when it finished: \(stoppedBackgroundTasks.joined(separator: ", ")). Their results are missing; rerun them if they matter."
         // A transient agy failure keeps the head and its batch pending while the same provider
         // conversation resumes. Only exhaustion or a refused continuation reports the failure.
         if status == .failed, head.provider == .antigravity, info.status == .running,
@@ -1678,15 +1695,15 @@ extension AppModel {
               let directory = try? executionDirectory(for: head),
               existingRuntime(for: id)?.isRunning != true,
               existingRuntime(for: id)?.isHydraMerging != true else { return }
-        let copyURL = URL(fileURLWithPath: copy).resolvingSymlinksInPath().standardizedFileURL
-        let managed = Storage.worktreesDirectory.resolvingSymlinksInPath().standardizedFileURL.path + "/"
-        guard copyURL.path.hasPrefix(managed),
+        let canonicalCopy = HydraPaths.canonical(copy)
+        let managed = HydraPaths.canonical(Storage.worktreesDirectory.path)
+        guard canonicalCopy != managed,
+              PathIdentity.isInside(canonicalCopy, managed),
               !projects.contains(where: {
-                  let path = URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().standardizedFileURL.path
-                  return path == copyURL.path || path.hasPrefix(copyURL.path + "/")
+                  PathIdentity.isInside(HydraPaths.canonical($0.path), canonicalCopy)
               }),
-              info.targetCheckout.map({ URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL == copyURL }) != true,
-              !threads.contains(where: { $0.id == head.parentThreadID && $0.worktreePath == copy }) else { return }
+              info.targetCheckout.map({ HydraPaths.canonical($0) == canonicalCopy }) != true,
+              !threads.contains(where: { $0.id == head.parentThreadID && $0.worktreePath.map(HydraPaths.canonical) == canonicalCopy }) else { return }
         guard hydraCopiesReleasing.insert(id).inserted else { return }
         defer { hydraCopiesReleasing.remove(id) }
         let runtime = existingRuntime(for: id)

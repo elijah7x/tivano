@@ -77,6 +77,7 @@ final class JSONRPCConnection {
     private var nextID = 1
     private var pending: [RPCID: CheckedContinuation<JSONValue, Error>] = [:]
     private var readTask: Task<Void, Never>?
+    private var currentFrameHold: StdioProcess.BacklogHold?
 
     init(process: StdioProcess, sendsVersion: Bool, strictResponses: Bool = false) {
         self.process = process
@@ -86,15 +87,29 @@ final class JSONRPCConnection {
 
     func start() throws {
         try process.start()
-        let messages = process.messages
+        let frames = process.messages.frames
         readTask = Task { [weak self] in
-            for await message in messages {
-                guard let self else { return }
-                if self.process.failureReason != nil { break }
-                self.handle(message)
+            for await frame in frames {
+                guard let self else {
+                    frame.release()
+                    return
+                }
+                if self.process.failureReason != nil {
+                    frame.release()
+                    break
+                }
+                self.handle(frame)
             }
             self?.didClose()
         }
+    }
+
+    /// Transfers the current notification or request frame's backlog hold to the caller.
+    /// Valid only synchronously inside `onNotification` or `onRequest`.
+    func holdCurrentFrame() -> StdioProcess.BacklogHold? {
+        let hold = currentFrameHold
+        currentFrameHold = nil
+        return hold
     }
 
     func request(_ method: String, _ params: JSONValue = .null) async throws -> JSONValue {
@@ -160,8 +175,14 @@ final class JSONRPCConnection {
         }
     }
 
-    private func handle(_ message: JSONValue) {
+    private func handle(_ frame: StdioProcess.MessageStream.Frame) {
+        var unclaimedHold: StdioProcess.BacklogHold? = frame.hold
+        defer { unclaimedHold?.release() }
+
+        let message = frame.value
         if strictResponses, !Self.isValidEnvelope(message) {
+            unclaimedHold?.release()
+            unclaimedHold = nil
             protocolFailure = AppText.localized("The agent sent an invalid JSON-RPC message.")
             process.terminate()
             didClose()
@@ -172,12 +193,24 @@ final class JSONRPCConnection {
             let params = object["params"] ?? .null
             if let rawID = object["id"], let id = RPCID(rawID) {
                 if let onRequest {
+                    currentFrameHold = unclaimedHold
+                    unclaimedHold = nil
+                    defer {
+                        currentFrameHold?.release()
+                        currentFrameHold = nil
+                    }
                     onRequest(id, method, params)
                 } else {
                     respond(to: id, errorCode: -32601, message: "Method not found")
                 }
-            } else {
-                onNotification?(method, params)
+            } else if let onNotification {
+                currentFrameHold = unclaimedHold
+                unclaimedHold = nil
+                defer {
+                    currentFrameHold?.release()
+                    currentFrameHold = nil
+                }
+                onNotification(method, params)
             }
             return
         }
@@ -261,5 +294,76 @@ final class JSONRPCConnection {
 extension RPCError {
     init(code: Int, message: String) {
         self.init(code: code, message: message, data: nil)
+    }
+}
+
+/// Runs a session's incoming protocol events on the main actor one at a time in arrival order,
+/// releasing each operation's backlog hold once it finishes or is dropped.
+@MainActor
+final class SessionEventQueue {
+    private struct Entry {
+        let operation: @MainActor () async -> Void
+        let hold: StdioProcess.BacklogHold?
+    }
+
+    private var entries: [Entry?] = []
+    private var head = 0
+    private var isCancelled = false
+    private(set) var task: Task<Void, Never>?
+
+    isolated deinit {
+        cancel()
+    }
+
+    func enqueue(
+        hold: StdioProcess.BacklogHold? = nil,
+        _ operation: @escaping @MainActor () async -> Void
+    ) {
+        guard !isCancelled else {
+            hold?.release()
+            return
+        }
+        entries.append(Entry(operation: operation, hold: hold))
+        guard task == nil else { return }
+        task = Task { [weak self] in
+            await self?.drain()
+        }
+    }
+
+    /// Waits for the currently draining queue task to finish.
+    func drainCurrent() async {
+        await task?.value
+    }
+
+    /// Permanently cancels the queue, drops queued operations, releases their holds,
+    /// and cancels any running drain task. Later enqueues release their holds at once
+    /// and never run.
+    func cancel() {
+        isCancelled = true
+        for index in head..<entries.count {
+            entries[index]?.hold?.release()
+        }
+        entries.removeAll()
+        head = 0
+        task?.cancel()
+    }
+
+    private func drain() async {
+        defer { task = nil }
+        while !isCancelled, !Task.isCancelled, head < entries.count {
+            let entry = entries[head]
+            entries[head] = nil
+            head += 1
+            if head == entries.count {
+                entries.removeAll(keepingCapacity: entries.capacity <= 256)
+                head = 0
+            } else if head >= 64, head * 2 >= entries.count {
+                entries.removeFirst(head)
+                head = 0
+            }
+            guard let entry else { continue }
+            defer { entry.hold?.release() }
+            await entry.operation()
+        }
     }
 }

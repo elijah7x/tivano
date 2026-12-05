@@ -16,7 +16,6 @@ struct PortholeStarSpec {
     let isMajor: Bool
     let duration: Double
     let delay: Double
-    let staticOpacity: Float
 }
 
 struct PortholeSmokeSpec {
@@ -26,8 +25,6 @@ struct PortholeSmokeSpec {
     let riseY: CGFloat
     let duration: Double
     let delay: Double
-    let staticOffset: CGPoint
-    let staticOpacity: Float
 }
 
 struct PortholeSunRaySpec {
@@ -47,7 +44,6 @@ struct PortholeWindStreakSpec {
     let duration: Double
     let delay: Double
     let peakOpacity: Float
-    let staticXNorm: CGFloat
 }
 
 struct PortholeWindLeafSpec {
@@ -57,8 +53,6 @@ struct PortholeWindLeafSpec {
     let lift: CGFloat
     let duration: Double
     let delay: Double
-    let staticXNorm: CGFloat
-    let staticRotation: CGFloat
 }
 
 struct PortholeDropletSpec {
@@ -69,7 +63,6 @@ struct PortholeDropletSpec {
     let radiusY: CGFloat
     let duration: Double
     let delay: Double
-    let staticSlideFraction: CGFloat
 }
 
 struct PortholeRippleSpec {
@@ -79,8 +72,6 @@ struct PortholeRippleSpec {
     let ry: CGFloat
     let duration: Double
     let delay: Double
-    let staticScale: CGFloat
-    let staticOpacity: Float
 }
 
 @MainActor
@@ -413,13 +404,13 @@ enum PortholeWeatherGeometry {
     }
 
     static let stars: [PortholeStarSpec] = [
-        PortholeStarSpec(xNorm: 0.17, y: 13.5, radius: 1.50, isMajor: false, duration: 4.8, delay: 0.3, staticOpacity: 0.72),
-        PortholeStarSpec(xNorm: 0.28, y: 23.5, radius: 1.25, isMajor: false, duration: 5.7, delay: 1.4, staticOpacity: 0.50),
-        PortholeStarSpec(xNorm: 0.44, y: 12.0, radius: 1.95, isMajor: true,  duration: 6.4, delay: 0.9, staticOpacity: 0.86),
-        PortholeStarSpec(xNorm: 0.52, y: 22.0, radius: 1.30, isMajor: false, duration: 5.2, delay: 3.1, staticOpacity: 0.54),
-        PortholeStarSpec(xNorm: 0.59, y: 13.2, radius: 1.85, isMajor: true,  duration: 6.8, delay: 1.9, staticOpacity: 0.84),
-        PortholeStarSpec(xNorm: 0.64, y: 26.0, radius: 1.20, isMajor: false, duration: 4.9, delay: 0.7, staticOpacity: 0.46),
-        PortholeStarSpec(xNorm: 0.80, y: 14.5, radius: 1.50, isMajor: false, duration: 5.5, delay: 2.6, staticOpacity: 0.68)
+        PortholeStarSpec(xNorm: 0.17, y: 13.5, radius: 1.50, isMajor: false, duration: 4.8, delay: 0.3),
+        PortholeStarSpec(xNorm: 0.28, y: 23.5, radius: 1.25, isMajor: false, duration: 5.7, delay: 1.4),
+        PortholeStarSpec(xNorm: 0.44, y: 12.0, radius: 1.95, isMajor: true,  duration: 6.4, delay: 0.9),
+        PortholeStarSpec(xNorm: 0.52, y: 22.0, radius: 1.30, isMajor: false, duration: 5.2, delay: 3.1),
+        PortholeStarSpec(xNorm: 0.59, y: 13.2, radius: 1.85, isMajor: true,  duration: 6.8, delay: 1.9),
+        PortholeStarSpec(xNorm: 0.64, y: 26.0, radius: 1.20, isMajor: false, duration: 4.9, delay: 0.7),
+        PortholeStarSpec(xNorm: 0.80, y: 14.5, radius: 1.50, isMajor: false, duration: 5.5, delay: 2.6)
     ]
 
     // MARK: - Horizon Ruler, Hatched Far Hills, Roofline, Smoke, Poles & Perched Birds
@@ -573,20 +564,17 @@ enum PortholeWeatherGeometry {
         PortholeSmokeSpec(
             path: path("M0 0 C-1.5 -2.2 1.7 -4.3 0.3 -6.6"),
             driftX: 4.2, breezeDriftX: 13.0, riseY: -13.0,
-            duration: 10.2, delay: 2.2,
-            staticOffset: CGPoint(x: 0.9, y: -2.4), staticOpacity: 0.78
+            duration: 10.2, delay: 2.2
         ),
         PortholeSmokeSpec(
             path: path("M0 0 C1.4 -2.0 -1.6 -4.0 -0.2 -6.0"),
             driftX: 5.8, breezeDriftX: 16.5, riseY: -15.0,
-            duration: 11.6, delay: 5.8,
-            staticOffset: CGPoint(x: 2.6, y: -6.8), staticOpacity: 0.50
+            duration: 11.6, delay: 5.8
         ),
         PortholeSmokeSpec(
             path: path("M0 0 C-1.2 -1.8 1.3 -3.5 0.4 -5.2"),
             driftX: 7.4, breezeDriftX: 19.5, riseY: -16.8,
-            duration: 12.8, delay: 9.6,
-            staticOffset: CGPoint(x: 4.5, y: -11.0), staticOpacity: 0.26
+            duration: 12.8, delay: 9.6
         )
     ]
 
@@ -803,12 +791,12 @@ enum PortholeWeatherGeometry {
     }
 
     static let windStreaks: [PortholeWindStreakSpec] = [
-        PortholeWindStreakSpec(path: path("M0 0 C14 -2.2 28 2.0 44 -0.6 M49 -0.8 H58"), y: 13.5, startOffsetNorm: 0.05, duration: 2.7, delay: 0.95, peakOpacity: 0.82, staticXNorm: 0.18),
-        PortholeWindStreakSpec(path: path("M0 0 C18 1.8 34 -2.4 54 -0.4"),               y: 20.0, startOffsetNorm: 0.28, duration: 3.1, delay: 0.55, peakOpacity: 0.90, staticXNorm: 0.42),
-        PortholeWindStreakSpec(path: path("M0 0 C12 -1.6 25 1.6 38 0.0 M43 0.0 H50"),    y: 26.8, startOffsetNorm: 0.52, duration: 2.5, delay: 1.15, peakOpacity: 0.76, staticXNorm: 0.26),
-        PortholeWindStreakSpec(path: path("M0 0 C20 -2.4 38 2.2 60 -0.8"),               y: 33.5, startOffsetNorm: 0.14, duration: 3.4, delay: 1.70, peakOpacity: 0.84, staticXNorm: 0.50),
-        PortholeWindStreakSpec(path: path("M0 0 C15 1.6 30 -1.8 46 -0.2 M50 -0.2 H57"),  y: 40.5, startOffsetNorm: 0.40, duration: 2.9, delay: 2.25, peakOpacity: 0.70, staticXNorm: 0.16),
-        PortholeWindStreakSpec(path: path("M0 0 C13 -1.5 26 1.5 40 -0.4"),               y: 46.2, startOffsetNorm: 0.66, duration: 3.2, delay: 0.85, peakOpacity: 0.62, staticXNorm: 0.58)
+        PortholeWindStreakSpec(path: path("M0 0 C14 -2.2 28 2.0 44 -0.6 M49 -0.8 H58"), y: 13.5, startOffsetNorm: 0.05, duration: 2.7, delay: 0.95, peakOpacity: 0.82),
+        PortholeWindStreakSpec(path: path("M0 0 C18 1.8 34 -2.4 54 -0.4"),               y: 20.0, startOffsetNorm: 0.28, duration: 3.1, delay: 0.55, peakOpacity: 0.90),
+        PortholeWindStreakSpec(path: path("M0 0 C12 -1.6 25 1.6 38 0.0 M43 0.0 H50"),    y: 26.8, startOffsetNorm: 0.52, duration: 2.5, delay: 1.15, peakOpacity: 0.76),
+        PortholeWindStreakSpec(path: path("M0 0 C20 -2.4 38 2.2 60 -0.8"),               y: 33.5, startOffsetNorm: 0.14, duration: 3.4, delay: 1.70, peakOpacity: 0.84),
+        PortholeWindStreakSpec(path: path("M0 0 C15 1.6 30 -1.8 46 -0.2 M50 -0.2 H57"),  y: 40.5, startOffsetNorm: 0.40, duration: 2.9, delay: 2.25, peakOpacity: 0.70),
+        PortholeWindStreakSpec(path: path("M0 0 C13 -1.5 26 1.5 40 -0.4"),               y: 46.2, startOffsetNorm: 0.66, duration: 3.2, delay: 0.85, peakOpacity: 0.62)
     ]
 
     static let leafBody: CGPath = {
@@ -835,8 +823,8 @@ enum PortholeWeatherGeometry {
     }()
 
     static let windLeaves: [PortholeWindLeafSpec] = [
-        PortholeWindLeafSpec(isSamara: false, scale: 3.4, startY: 22.0, lift: 7.0, duration: 4.2, delay: 1.65, staticXNorm: 0.38, staticRotation: -0.28),
-        PortholeWindLeafSpec(isSamara: true,  scale: 3.1, startY: 35.5, lift: 5.5, duration: 4.9, delay: 2.85, staticXNorm: 0.59, staticRotation: 0.22)
+        PortholeWindLeafSpec(isSamara: false, scale: 3.4, startY: 22.0, lift: 7.0, duration: 4.2, delay: 1.65),
+        PortholeWindLeafSpec(isSamara: true,  scale: 3.1, startY: 35.5, lift: 5.5, duration: 4.9, delay: 2.85)
     ]
 
     private static func windLeafControlPoints(
@@ -951,16 +939,16 @@ enum PortholeWeatherGeometry {
     }
 
     static let droplets: [PortholeDropletSpec] = [
-        PortholeDropletSpec(xNorm: 0.21, startY: 13.0, slideDistance: 29.0, radiusX: 0.92, radiusY: 1.40, duration: 4.8, delay: 1.3, staticSlideFraction: 0.28),
-        PortholeDropletSpec(xNorm: 0.43, startY: 16.0, slideDistance: 28.0, radiusX: 1.05, radiusY: 1.58, duration: 5.5, delay: 1.9, staticSlideFraction: 0.56),
-        PortholeDropletSpec(xNorm: 0.57, startY: 11.5, slideDistance: 32.0, radiusX: 0.88, radiusY: 1.32, duration: 4.4, delay: 3.1, staticSlideFraction: 0.42),
-        PortholeDropletSpec(xNorm: 0.79, startY: 17.5, slideDistance: 26.0, radiusX: 1.00, radiusY: 1.50, duration: 5.2, delay: 0.9, staticSlideFraction: 0.68)
+        PortholeDropletSpec(xNorm: 0.21, startY: 13.0, slideDistance: 29.0, radiusX: 0.92, radiusY: 1.40, duration: 4.8, delay: 1.3),
+        PortholeDropletSpec(xNorm: 0.43, startY: 16.0, slideDistance: 28.0, radiusX: 1.05, radiusY: 1.58, duration: 5.5, delay: 1.9),
+        PortholeDropletSpec(xNorm: 0.57, startY: 11.5, slideDistance: 32.0, radiusX: 0.88, radiusY: 1.32, duration: 4.4, delay: 3.1),
+        PortholeDropletSpec(xNorm: 0.79, startY: 17.5, slideDistance: 26.0, radiusX: 1.00, radiusY: 1.50, duration: 5.2, delay: 0.9)
     ]
 
     static let sillRipples: [PortholeRippleSpec] = [
-        PortholeRippleSpec(xNorm: 0.24, yOffset: 0.8, rx: 5.4, ry: 0.95, duration: 2.3, delay: 0.35, staticScale: 0.68, staticOpacity: 0.72),
-        PortholeRippleSpec(xNorm: 0.44, yOffset: 1.4, rx: 6.8, ry: 1.10, duration: 2.7, delay: 0.80, staticScale: 0.92, staticOpacity: 0.48),
-        PortholeRippleSpec(xNorm: 0.59, yOffset: 0.7, rx: 4.8, ry: 0.88, duration: 2.1, delay: 0.20, staticScale: 0.48, staticOpacity: 0.80),
-        PortholeRippleSpec(xNorm: 0.78, yOffset: 1.2, rx: 6.0, ry: 1.02, duration: 2.5, delay: 0.55, staticScale: 0.80, staticOpacity: 0.56)
+        PortholeRippleSpec(xNorm: 0.24, yOffset: 0.8, rx: 5.4, ry: 0.95, duration: 2.3, delay: 0.35),
+        PortholeRippleSpec(xNorm: 0.44, yOffset: 1.4, rx: 6.8, ry: 1.10, duration: 2.7, delay: 0.80),
+        PortholeRippleSpec(xNorm: 0.59, yOffset: 0.7, rx: 4.8, ry: 0.88, duration: 2.1, delay: 0.20),
+        PortholeRippleSpec(xNorm: 0.78, yOffset: 1.2, rx: 6.0, ry: 1.02, duration: 2.5, delay: 0.55)
     ]
 }

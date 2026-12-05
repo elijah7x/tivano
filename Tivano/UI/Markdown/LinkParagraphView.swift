@@ -816,9 +816,6 @@ final class LinkTextView: NSTextView {
     private var intrinsicInvalidationQueued = false
     private var lastLinkAccentColor: NSColor?
     private var renderedSource: NSAttributedString?
-    var cachedHeightHint: CGFloat {
-        lastMeasuredHeight > 0 ? lastMeasuredHeight : (measuredHeights.values.first ?? 20)
-    }
 
     private func updateLinkTextAttributes() {
         // Links wear the theme's accent with no underline, like the rest of

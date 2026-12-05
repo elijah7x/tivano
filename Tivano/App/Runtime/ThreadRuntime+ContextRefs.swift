@@ -50,7 +50,9 @@ extension ThreadRuntime {
                 document = live.snapshotForPersistence()
             } else {
                 document = await Task.detached(priority: .userInitiated) {
+                    // Older unread turns fail the full read; fall back to the recent window.
                     Storage.readDocument(targetID)?.document
+                        ?? Storage.readRecentDocument(targetID)?.document
                 }.value
             }
 

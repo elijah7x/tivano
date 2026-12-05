@@ -1299,6 +1299,43 @@ enum ThreadSearchChecks {
         let afterJSON = try snapshotThreadJSONFiles()
         try require(afterJSON == beforeJSON, "(e) corruption recovery modified or damaged threads/*.json files")
         print("PASS (e) incremental noteThreadSaved, remove, and SQLite corruption self-healing")
+
+        // --- (f) Duplicate project IDs in Library must not crash metadata indexing ---
+        let dupRoot = StoragePaths.root.appendingPathComponent("dup-project-test", isDirectory: true)
+        let dupDBURL = dupRoot.appendingPathComponent("search-index.sqlite")
+        let dupProjectID = UUID()
+        var firstProject = Project(name: "PrimaryProjectAlpha", path: "/tmp/dup-project-first")
+        firstProject.id = dupProjectID
+        var secondProject = Project(name: "ShadowProjectOmega", path: "/tmp/dup-project-second")
+        secondProject.id = dupProjectID
+
+        let dupThreadID = UUID()
+        var dupThread = ChatThread(projectID: dupProjectID, provider: .claude, model: "m", effort: nil, runtimeMode: .supervised)
+        dupThread.id = dupThreadID
+        dupThread.title = "Duplicate project metadata check"
+        dupThread.updatedAt = baseDate.addingTimeInterval(600)
+
+        var dupLibrary = Library()
+        dupLibrary.projects = [firstProject, secondProject]
+        dupLibrary.threads = [dupThread]
+
+        let dupIndex = try await IndexAdapter.makeIndex(databaseURL: dupDBURL)
+        dupIndex.scheduleBackfill(from: dupLibrary, delay: .zero, allowDuringCapture: true)
+        try await IndexAdapter.flush(dupIndex)
+        dupIndex.syncLibrary(dupLibrary, allowDuringCapture: true)
+        try await IndexAdapter.flush(dupIndex)
+
+        let dupSecondResult = try await IndexAdapter.search(dupIndex, query: "ShadowProjectOmega", scopeIDs: [dupThreadID])
+        try require(
+            dupSecondResult.totalCount == 1 && dupSecondResult.orderedIDs == [dupThreadID],
+            "(f) duplicate-project-ID backfill should index the last project name as in the app (got \(dupSecondResult.orderedIDs), total=\(dupSecondResult.totalCount))"
+        )
+        let dupFirstResult = try await IndexAdapter.search(dupIndex, query: "PrimaryProjectAlpha", scopeIDs: [dupThreadID])
+        try require(
+            dupFirstResult.totalCount == 0 && dupFirstResult.orderedIDs.isEmpty,
+            "(f) duplicate-project-ID backfill unexpectedly indexed the first project name; the last project must win as in the app (got \(dupFirstResult.orderedIDs), total=\(dupFirstResult.totalCount))"
+        )
+        print("PASS (f) duplicate project IDs do not crash scheduleBackfill or syncLibrary and last project wins as in the app")
     }
 }
 '''

@@ -74,11 +74,10 @@ struct DiscoveredWireModel: Sendable, Hashable {
     var contextWindow: Int?
 }
 
-/// Wire protocol adapter for streaming completions, discovering models, and validating keys.
+/// Wire protocol adapter for streaming completions and discovering models.
 protocol WireTransport: Sendable {
     func stream(_ request: WireRequest) -> AsyncThrowingStream<WireStreamEvent, Error>
     func listModels(baseURL: String, apiKey: String, compat: WireCompat) async throws -> [DiscoveredWireModel]
-    func validateKey(baseURL: String, apiKey: String, compat: WireCompat) async -> Bool
 }
 
 /// Registry and shared `URLSession` for wire transports.

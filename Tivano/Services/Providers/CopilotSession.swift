@@ -549,11 +549,12 @@ final class CopilotSession: ProviderSession {
         ISO8601.date(from: text) ?? ISO8601.dateOnly(from: text)
     }
 
-    private static func connect(
+    static func connect(
         executable: URL,
         directory: URL,
         environment: [String: String],
         attachesMCPServers: Bool = true,
+        handshakeTimeoutSeconds: Int = 45,
         configure: (JSONRPCConnection) -> Void
     ) async throws -> JSONRPCConnection {
         var arguments = ["--headless", "--stdio", "--no-auto-update", "--log-level", "error"]
@@ -574,13 +575,24 @@ final class CopilotSession: ProviderSession {
         )
         let connection = JSONRPCConnection(process: process, sendsVersion: true)
         configure(connection)
+        // Own cleanup until handshake succeeds: keep `onClose` suppressed during the
+        // handshake and clear it before `close()` on any failure so no session-ended
+        // handling fires for a connection that was never handed over.
+        let onClose = connection.onClose
+        connection.onClose = nil
         try connection.start()
-        let pong = try await deadlineRequest(connection, "ping", ["message": "tivano"])
-        guard pong["protocolVersion"]?.int != nil else {
+        do {
+            let pong = try await deadlineRequest(connection, "ping", ["message": "tivano"], seconds: handshakeTimeoutSeconds)
+            guard pong["protocolVersion"]?.int != nil else {
+                throw ProviderError.failed(AppText.localized("This `copilot` does not speak the SDK protocol. Update it with `copilot update`."))
+            }
+            connection.onClose = onClose
+            return connection
+        } catch {
+            connection.onClose = nil
             connection.close()
-            throw ProviderError.failed(AppText.localized("This `copilot` does not speak the SDK protocol. Update it with `copilot update`."))
+            throw error
         }
-        return connection
     }
 
     /// Every request gets a deadline but `session.send`, whose reply is the turn itself.

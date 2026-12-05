@@ -36,7 +36,6 @@ enum VoiceRejection: Error, Sendable, Equatable {
     case wrongProvider
     case chatgptRequired
     case busy
-    case invalidLease
     case overflow
     case deviceUnavailable
     case microphonePermissionDenied

@@ -10,7 +10,7 @@ enum CreationIcons {
     private static let symbols: [String] = [
         "sidebar.left", "plus.bubble", "magnifyingglass", "folder", "archivebox", "gear", "gearshape",
         "list.bullet", "ellipsis", "pin", "pin.fill", "arrow.left", "bubble.left.and.text.bubble.right",
-        "asset:today-ring", "asset:sidebar-folder", "asset:sidebar-shelf",
+        "asset:today-ring", "asset:sidebar-folder",
         "arrow.up", "stop.fill", "paperclip", "bolt", "bolt.fill", "sparkles", "text.quote", "xmark", "plus",
         "hand.raised", "pencil.line", "wand.and.sparkles", "checkmark.shield",
         "terminal", "plusminus", "arrow.triangle.branch", "arrow.triangle.pull", "play", "arrow.up.forward.app", "arrow.down",

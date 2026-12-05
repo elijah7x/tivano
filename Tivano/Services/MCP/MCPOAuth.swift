@@ -69,18 +69,21 @@ private struct RegisteredClient: Sendable {
     var clientSecret: String?
 }
 
-private actor OAuthRefreshGate {
-    private var flights: [String: Task<String, Error>] = [:]
+private struct RefreshKey: Hashable, Sendable {
+    var serverID: String
+    var generation: UInt64
+}
 
-    func token(for serverID: String, refresh: @Sendable @escaping () async throws -> String) async throws -> String {
-        if let flight = flights[serverID] {
-            return try await flight.value
-        }
-        let flight = Task.detached { try await refresh() }
-        flights[serverID] = flight
-        defer { flights[serverID] = nil }
-        return try await flight.value
-    }
+private struct RefreshFlight: Sendable {
+    var id: UInt64
+    var expectedStored: String
+    var task: Task<String, Error>
+}
+
+private enum AccessTokenPlan: Sendable {
+    case signedOut
+    case valid(String)
+    case refresh(Task<String, Error>)
 }
 
 private struct CallbackResult: Sendable {
@@ -136,8 +139,49 @@ private final class CallbackWait: @unchecked Sendable {
 }
 
 enum MCPOAuth {
-    private static let refreshGate = OAuthRefreshGate()
+    struct CredentialStore: Sendable {
+        var read: @Sendable (_ serverID: String, _ field: String) -> String?
+        var write: @Sendable (_ value: String, _ serverID: String, _ field: String) -> Void
+        var delete: @Sendable (_ serverID: String, _ field: String) -> Void
+
+        static let keychain = CredentialStore(
+            read: { serverID, field in MCPKeychain.value(server: serverID, field: field) },
+            write: { value, serverID, field in _ = MCPKeychain.set(value, server: serverID, field: field) },
+            delete: { serverID, field in MCPKeychain.delete(server: serverID, field: field) }
+        )
+    }
+
+    typealias TokenEndpoint = @Sendable (_ request: URLRequest) async throws -> (data: Data, statusCode: Int)
+
+    private struct SessionState: Sendable {
+        var credentialStore: CredentialStore = .keychain
+        var tokenEndpoint: TokenEndpoint?
+        var generations: [String: UInt64] = [:]
+        var refreshes: [RefreshKey: RefreshFlight] = [:]
+        var nextFlightID: UInt64 = 0
+
+        mutating func removeRefreshes(for serverID: String) {
+            for key in refreshes.keys where key.serverID == serverID {
+                refreshes.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static let state = Mutex<SessionState>(SessionState())
     private static let callbackTimeout: TimeInterval = 300
+
+    static func configureForTesting(
+        credentialStore: CredentialStore = .keychain,
+        tokenEndpoint: TokenEndpoint? = nil
+    ) {
+        state.withLock { state in
+            state.credentialStore = credentialStore
+            state.tokenEndpoint = tokenEndpoint
+            state.generations.removeAll()
+            state.refreshes.removeAll()
+            state.nextFlightID = 0
+        }
+    }
 
     // MARK: - Sign in
 
@@ -172,33 +216,74 @@ enum MCPOAuth {
     // MARK: - Tokens
 
     static func accessToken(serverID: String) async throws -> String {
-        guard let stored = MCPKeychain.value(server: serverID, field: "oauth"),
-              let json = JSONValue.parse(stored),
-              let accessToken = json["access_token"]?.string,
-              !accessToken.isEmpty
-        else {
-            throw MCPOAuthError.signedOut
+        let plan: AccessTokenPlan = state.withLock { state in
+            guard let stored = state.credentialStore.read(serverID, "oauth"),
+                  let json = JSONValue.parse(stored),
+                  let accessToken = json["access_token"]?.string,
+                  !accessToken.isEmpty
+            else {
+                return .signedOut
+            }
+            let needsRefresh: Bool = {
+                guard let expiresAt = json["expires_at"]?.double else { return false }
+                return Date().timeIntervalSince1970 >= expiresAt - 90
+            }()
+            guard needsRefresh else { return .valid(accessToken) }
+            guard let refreshToken = json["refresh_token"]?.string, !refreshToken.isEmpty else {
+                return .signedOut
+            }
+            let generation = state.generations[serverID] ?? 0
+            let key = RefreshKey(serverID: serverID, generation: generation)
+            if let existing = state.refreshes[key], existing.expectedStored == stored {
+                return .refresh(existing.task)
+            }
+            state.nextFlightID &+= 1
+            let flightID = state.nextFlightID
+            let task: Task<String, Error> = Task.detached {
+                defer {
+                    MCPOAuth.clearRefreshFlight(for: key, flightID: flightID)
+                }
+                return try await MCPOAuth.performRefresh(
+                    serverID: serverID,
+                    expectedGeneration: generation,
+                    expectedStored: stored,
+                    flightID: flightID,
+                    stored: json,
+                    refreshToken: refreshToken
+                )
+            }
+            state.refreshes[key] = RefreshFlight(id: flightID, expectedStored: stored, task: task)
+            return .refresh(task)
         }
-        let needsRefresh: Bool = {
-            guard let expiresAt = json["expires_at"]?.double else { return false }
-            return Date().timeIntervalSince1970 >= expiresAt - 90
-        }()
-        guard needsRefresh else { return accessToken }
-        guard let refreshToken = json["refresh_token"]?.string, !refreshToken.isEmpty else {
+        switch plan {
+        case .signedOut:
             throw MCPOAuthError.signedOut
-        }
-        return try await refreshGate.token(for: serverID) {
-            try await performRefresh(serverID: serverID, stored: json, refreshToken: refreshToken)
+        case .valid(let token):
+            return token
+        case .refresh(let task):
+            return try await task.value
         }
     }
 
     static func isSignedIn(serverID: String) -> Bool {
-        MCPKeychain.value(server: serverID, field: "oauth") != nil
+        state.withLock { $0.credentialStore.read(serverID, "oauth") != nil }
     }
 
     static func signOut(serverID: String) {
-        MCPKeychain.delete(server: serverID, field: "oauth")
-        MCPKeychain.delete(server: serverID, field: "oauth-client")
+        state.withLock { state in
+            state.generations[serverID] = (state.generations[serverID] ?? 0) &+ 1
+            state.removeRefreshes(for: serverID)
+            state.credentialStore.delete(serverID, "oauth")
+            state.credentialStore.delete(serverID, "oauth-client")
+        }
+    }
+
+    private static func clearRefreshFlight(for key: RefreshKey, flightID: UInt64) {
+        state.withLock { state in
+            if state.refreshes[key]?.id == flightID {
+                state.refreshes.removeValue(forKey: key)
+            }
+        }
     }
 
     // MARK: - Discovery
@@ -360,7 +445,7 @@ enum MCPOAuth {
     // MARK: - Client registration
 
     private static func clientRegistration(serverID: String, metadata: AuthServerMetadata, redirectURI: String) async throws -> RegisteredClient {
-        if let stored = MCPKeychain.value(server: serverID, field: "oauth-client"),
+        if let stored = state.withLock({ $0.credentialStore.read(serverID, "oauth-client") }),
            let json = JSONValue.parse(stored),
            let clientID = json["client_id"]?.string,
            !clientID.isEmpty,
@@ -400,7 +485,7 @@ enum MCPOAuth {
         if let storedData = try? JSONSerialization.data(withJSONObject: stored, options: [.sortedKeys]),
            let storedString = String(data: storedData, encoding: .utf8)
         {
-            MCPKeychain.set(storedString, server: serverID, field: "oauth-client")
+            state.withLock { $0.credentialStore.write(storedString, serverID, "oauth-client") }
         }
         return RegisteredClient(clientID: clientID, clientSecret: clientSecret)
     }
@@ -625,8 +710,8 @@ enum MCPOAuth {
         if let resource = metadata.resource, !resource.isEmpty {
             fields.append(("resource", resource))
         }
-        let (data, response) = try await postForm(url: metadata.tokenEndpoint, fields: fields)
-        guard (200..<300).contains(response.statusCode),
+        let (data, statusCode) = try await postForm(url: metadata.tokenEndpoint, fields: fields)
+        guard (200..<300).contains(statusCode),
               let json = JSONValue.parse(data),
               let accessToken = json["access_token"]?.string,
               !accessToken.isEmpty
@@ -645,7 +730,14 @@ enum MCPOAuth {
         )
     }
 
-    private static func performRefresh(serverID: String, stored: JSONValue, refreshToken: String) async throws -> String {
+    private static func performRefresh(
+        serverID: String,
+        expectedGeneration: UInt64,
+        expectedStored: String,
+        flightID: UInt64,
+        stored: JSONValue,
+        refreshToken: String
+    ) async throws -> String {
         guard let tokenEndpoint = stored["token_endpoint"]?.string,
               !tokenEndpoint.isEmpty,
               let clientID = stored["client_id"]?.string,
@@ -664,16 +756,15 @@ enum MCPOAuth {
         if let resource = stored["resource"]?.string, !resource.isEmpty {
             fields.append(("resource", resource))
         }
-        let (data, response) = try await postForm(url: tokenEndpoint, fields: fields)
-        guard (200..<300).contains(response.statusCode),
+        let (data, statusCode) = try await postForm(url: tokenEndpoint, fields: fields)
+        guard (200..<300).contains(statusCode),
               let json = JSONValue.parse(data),
               let accessToken = json["access_token"]?.string,
               !accessToken.isEmpty
         else {
             throw MCPOAuthError.tokenFailed(oauthErrorMessage(data: data) ?? "The sign-in expired.")
         }
-        storeSession(
-            serverID: serverID,
+        let updated = encodedSession(
             accessToken: accessToken,
             refreshToken: json["refresh_token"]?.string ?? refreshToken,
             expiresIn: json["expires_in"]?.int,
@@ -682,11 +773,28 @@ enum MCPOAuth {
             clientSecret: stored["client_secret"]?.string,
             resource: stored["resource"]?.string
         )
+        let key = RefreshKey(serverID: serverID, generation: expectedGeneration)
+        let committed = state.withLock { state -> Bool in
+            if state.refreshes[key]?.id == flightID {
+                state.refreshes.removeValue(forKey: key)
+            }
+            guard (state.generations[serverID] ?? 0) == expectedGeneration,
+                  state.credentialStore.read(serverID, "oauth") == expectedStored
+            else {
+                return false
+            }
+            if let updated {
+                state.credentialStore.write(updated, serverID, "oauth")
+            }
+            return true
+        }
+        guard committed else {
+            throw MCPOAuthError.signedOut
+        }
         return accessToken
     }
 
-    private static func storeSession(
-        serverID: String,
+    private static func encodedSession(
         accessToken: String,
         refreshToken: String?,
         expiresIn: Int?,
@@ -694,7 +802,7 @@ enum MCPOAuth {
         clientID: String,
         clientSecret: String?,
         resource: String?
-    ) {
+    ) -> String? {
         var session: [String: Any] = [
             "access_token": accessToken,
             "token_endpoint": tokenEndpoint,
@@ -714,8 +822,34 @@ enum MCPOAuth {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: session, options: [.sortedKeys]),
               let string = String(data: data, encoding: .utf8)
-        else { return }
-        MCPKeychain.set(string, server: serverID, field: "oauth")
+        else { return nil }
+        return string
+    }
+
+    private static func storeSession(
+        serverID: String,
+        accessToken: String,
+        refreshToken: String?,
+        expiresIn: Int?,
+        tokenEndpoint: String,
+        clientID: String,
+        clientSecret: String?,
+        resource: String?
+    ) {
+        guard let string = encodedSession(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            expiresIn: expiresIn,
+            tokenEndpoint: tokenEndpoint,
+            clientID: clientID,
+            clientSecret: clientSecret,
+            resource: resource
+        ) else { return }
+        state.withLock { state in
+            state.generations[serverID] = (state.generations[serverID] ?? 0) &+ 1
+            state.removeRefreshes(for: serverID)
+            state.credentialStore.write(string, serverID, "oauth")
+        }
     }
 
     // MARK: - HTTP helpers
@@ -771,7 +905,7 @@ enum MCPOAuth {
         }
     }
 
-    private static func postForm(url: String, fields: [(String, String)]) async throws -> (Data, HTTPURLResponse) {
+    private static func postForm(url: String, fields: [(String, String)]) async throws -> (data: Data, statusCode: Int) {
         guard let requestURL = URL(string: url) else {
             throw MCPOAuthError.network(AppText.localized("That address isn't valid."))
         }
@@ -780,12 +914,16 @@ enum MCPOAuth {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = Data(fields.map { "\(formEncode($0.0))=\(formEncode($0.1))" }.joined(separator: "&").utf8)
+        let endpointOverride = state.withLock { $0.tokenEndpoint }
         do {
+            if let endpointOverride {
+                return try await endpointOverride(request)
+            }
             let (data, urlResponse) = try await URLSession.shared.data(for: request)
             guard let http = urlResponse as? HTTPURLResponse else {
                 throw MCPOAuthError.network(AppText.localized("The server didn't answer properly."))
             }
-            return (data, http)
+            return (data, http.statusCode)
         } catch let error as MCPOAuthError {
             throw error
         } catch {

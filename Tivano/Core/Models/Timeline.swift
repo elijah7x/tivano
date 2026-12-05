@@ -370,6 +370,11 @@ struct ContextUsage: Codable, Hashable, Sendable {
 struct ThreadTurnReference: Codable, Equatable, Sendable {
     var id: UUID
     var revision: UInt64
+    /// True for a turn a load could neither read nor copy aside (`ThreadRuntime.keepUnreadTurns`).
+    /// It stays listed, so no save prunes its file, but a recent read skips it
+    /// (`Storage.readRecentDocument`): it neither counts toward the newest turns nor fails
+    /// their read, and loads with the older turns. Nil on every other turn, and then not written.
+    var unread: Bool? = nil
 }
 
 struct ThreadCue: Codable, Equatable, Sendable {

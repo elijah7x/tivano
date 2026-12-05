@@ -35,7 +35,7 @@ CASES = (
     "attachments-bad-json", "attachments-bad-schema", "attachments-missing-turn",
     "attachments-missing-revision", "attachments-wrong-turn-id", "attachments-unreadable", "attachments-orphan",
     "attachments-save-before", "attachments-save-during", "attachment-import", "claims", "thread-save-scale", "unborn-head", "non-repository", "apply-success",
-    "read-thread-barrier", "archive-worktree-cleanup", "keychain-migration",
+    "reference-snapshots", "read-thread-barrier", "archive-worktree-cleanup", "keychain-migration",
 )
 
 SWIFT_SUPPORT = r'''
@@ -60,8 +60,24 @@ enum Audit {
     static let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AUDIT_ROOT"]!)
     static let git = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AUDIT_GIT"]!)
     static let fault = ProcessInfo.processInfo.environment["AUDIT_FAULT"] ?? ""
+    /// The physical path: the nearest existing ancestor through realpath, then the rest.
+    /// Foundation's resolvingSymlinksInPath drops a leading /private only from paths that
+    /// exist, so a scratch file not made yet looked outside a root under /tmp.
+    static func physicalPath(_ url: URL) -> String {
+        var existing = url.standardized
+        var rest: [String] = []
+        while true {
+            if let resolved = realpath(existing.path, nil) {
+                defer { free(resolved) }
+                return ([String(cString: resolved)] + rest).joined(separator: "/")
+            }
+            guard existing.path != "/" else { return url.standardized.path }
+            rest.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+    }
     static func requireInside(_ url: URL) throws {
-        guard url.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/") else {
+        guard physicalPath(url).hasPrefix(physicalPath(root) + "/") else {
             throw ShellError("Fixture refused a path outside AUDIT_ROOT")
         }
     }
@@ -175,6 +191,11 @@ enum Storage {
     static var attachmentsDirectory: URL { root.appendingPathComponent("attachments") }
     static func threadURL(_ id: UUID) -> URL { threadsDirectory.appendingPathComponent("\(id).json") }
 /* STORE_METHODS */
+}
+// Reference snapshots live beside the library; the real path getter is rebased onto the fixture root.
+enum StoragePaths {
+    nonisolated static var root: URL { Storage.root }
+/* STORAGE_PATHS */
 }
 enum HeadFilter {
 /* HEAD_FILTER */
@@ -403,7 +424,8 @@ def build_source():
     storage = "\n".join(decl(STORE, marker) for marker in (
         "    nonisolated static func turnsURL(", "    nonisolated static func turnURL(",
         "    nonisolated static func unreadableFolder(", "    static func importAttachment(from",
-        "    static func importAttachment(data:")) + "\n" + sweep
+        "    static func importAttachment(data:",
+        "    private nonisolated static func sweepExpiredThreadReferenceSnapshots(")) + "\n" + sweep
     usage = "Tivano/Services/Store/StorageUsage.swift"
     usage_text = whole(usage)
     names_start = usage_text.index("    static let buildFolderNames:")
@@ -425,7 +447,7 @@ def build_source():
         raise ValueError("resource lock path changed; isolation adapter needs review")
     locks += "\n" + lock_url.replace(location, 'Audit.root.appendingPathComponent("support")')
     filter_method = decl("Tivano/App/AppModel+Hydra.swift", "    private static func hydraWork(in copyGit:")
-    touched = whole("Tivano/Services/Git/TouchedPaths.swift")
+    touched = whole("Tivano/Core/Support/PathIdentity.swift") + "\n" + whole("Tivano/Services/Git/TouchedPaths.swift")
     # The unused matches helper requires DiffFile; a leaf stub keeps the real file intact.
     touched += '\nstruct DiffFile { var path: String; var oldPath: String? }\n'
     replacements = {
@@ -434,6 +456,7 @@ def build_source():
         "CLAIMS": whole("Tivano/Core/Support/CheckoutClaims.swift"), "LOCKS": locks,
         "HEAD_FILTER": filter_method.replace("private static func", "static func", 1),
         "TOUCHED_PATHS": touched,
+        "STORAGE_PATHS": decl("Tivano/Core/Support/StoragePaths.swift", "    nonisolated static var threadRefsRoot: URL {"),
     }
     sources.update((APP_MODEL, APP_SETTINGS))
     result = SWIFT_SUPPORT
@@ -794,6 +817,8 @@ class Fixtures:
                         if holder.poll() is None:
                             holder.kill()
                             holder.wait()
+        elif name == "reference-snapshots":
+            self.reference_snapshots(repo)
         elif name == "claims":
             self.app(repo, "claims")
         else:
@@ -836,6 +861,51 @@ class Fixtures:
                 assert not orphan.exists(), "healthy orphan was not deleted"
 
 
+    def reference_snapshots(self, repo):
+        # The maintenance sweep deletes only week-old `ref-<uuid>.md` snapshots, keeps
+        # every other name and fresh snapshot, and re-locks owner folders it leaves behind.
+        refs = repo / "thread-refs"
+        refs.mkdir()
+
+        def snapshot(folder, age_old, name=None):
+            path = folder / (name or "ref-" + str(uuid.uuid4()) + ".md")
+            path.write_text("snapshot")
+            path.chmod(0o444)
+            if age_old:
+                os.utime(path, (1, 1))
+            return path
+
+        old_top, fresh_top = snapshot(refs, True), snapshot(refs, False)
+        foreign_top = snapshot(refs, True, "notes.md")
+        mixed, emptied, foreign_owner = (refs / str(uuid.uuid4()) for _ in range(3))
+        for folder in (mixed, emptied, foreign_owner):
+            folder.mkdir()
+        old_mixed, fresh_mixed = snapshot(mixed, True), snapshot(mixed, False)
+        old_only = snapshot(emptied, True)
+        foreign_file = snapshot(foreign_owner, True, "keep.txt")
+        other_folder = refs / "not-an-owner"
+        other_folder.mkdir()
+        other_old = snapshot(other_folder, True)
+        for folder in (mixed, emptied, foreign_owner, other_folder):
+            folder.chmod(0o555)
+        try:
+            self.app(repo, "sweep")
+            assert not old_top.exists(), "week-old top-level snapshot was not removed"
+            assert fresh_top.exists(), "fresh top-level snapshot was removed"
+            assert foreign_top.exists(), "file outside the snapshot naming was removed"
+            assert not old_mixed.exists(), "week-old owner snapshot was not removed"
+            assert fresh_mixed.exists(), "fresh owner snapshot was removed"
+            assert mixed.stat().st_mode & 0o777 == 0o555, "owner folder was left writable after cleanup"
+            assert not emptied.exists(), "owner folder emptied by cleanup was kept"
+            assert foreign_file.exists(), "non-snapshot file in an owner folder was removed"
+            assert other_old.exists(), "snapshot outside an owner-ID folder was removed"
+        finally:
+            # Leave the evidence directory removable.
+            for folder in (refs, mixed, foreign_owner, other_folder):
+                if folder.exists():
+                    folder.chmod(0o755)
+
+
 def lines(changes=None):
     changes = changes or {}
     return "".join(changes.get(i, f"line-{i}") + "\n" for i in range(24))
@@ -871,7 +941,7 @@ def main():
                str(generated), "-o", str(binary)]
     record = {"scope": "extracted production safety methods, real Git, actual DiskWriter queue; not App end-to-end",
               "adaptations": ["Git.run process transport with explicit fault injection", "lock support root and temporary Git indexes relocated to AUDIT_ROOT",
-                              "one pause hook after attachment census", "head filter access widened for fixture",
+                              "one pause hook after attachment census", "reference-snapshot root rebased onto the fixture root", "head filter access widened for fixture",
                               "fixture-only CheckoutClaims extension dates a live claim to 1970",
                               "provider/UI leaf models and library/prefetch dependencies stubbed"],
               "sources": {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in inputs},

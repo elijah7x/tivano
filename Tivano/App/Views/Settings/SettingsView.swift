@@ -365,8 +365,6 @@ private struct SettingsBackMark: Shape {
 
         let topMid = mid(n1, t1)
         let topCtrl = CGPoint(x: topMid.x - h * frontCurve * 0.4, y: topMid.y - h * frontCurve)
-        let botMid = mid(b2, n2)
-        let botCtrl = CGPoint(x: botMid.x - h * frontCurve * 0.4, y: botMid.y + h * frontCurve)
 
         var path = Path()
         path.move(to: n1)

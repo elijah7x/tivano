@@ -12,7 +12,6 @@ import Foundation
 /// - `POST /v1/responses` — OpenAI Responses streaming endpoint used by Tivano Code
 enum MetaAPI {
     static let baseURL = URL(string: "https://api.meta.ai/v1")!
-    static let chatURL = URL(string: "https://api.meta.ai/v1/chat/completions")!
     static let modelsURL = URL(string: "https://api.meta.ai/v1/models")!
 
     /// Muse Spark context window per https://dev.meta.ai/docs/models

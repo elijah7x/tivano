@@ -27,7 +27,6 @@ final class AppControlService {
         }
     }()
     private(set) var listening = false
-    private(set) var listenFailure: ControlFailure?
     private(set) var isShuttingDown = false
     @ObservationIgnored private var server: ControlSocketServer?
     @ObservationIgnored private var ledger: ControlLedger
@@ -90,11 +89,9 @@ final class AppControlService {
             try socket.start()
             server = socket
             listening = true
-            listenFailure = nil
         } catch {
             socket.stop()
             listening = false
-            listenFailure = error as? ControlFailure ?? ControlFailure(code: .unavailable)
         }
     }
 

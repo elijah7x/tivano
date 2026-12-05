@@ -82,18 +82,6 @@ final class MCPStore {
         connections[id]
     }
 
-    /// Connected and enabled servers, resolved with their field values: what providers get.
-    var enabledServers: [MCPResolvedServer] {
-        guard isConfigurationLoaded else { return [] }
-        return connections.values
-            .filter { $0.isEnabled && $0.connectedAt != nil }
-            .compactMap { connection in
-                guard let entry = entry(for: connection.catalogID) else { return nil }
-                return entry.resolve(values: storedValues(for: entry))
-            }
-            .sorted { $0.id < $1.id }
-    }
-
     /// The entry an id names: a custom first, then the catalog.
     func entry(for id: String) -> MCPCatalogEntry? {
         customs.first { $0.id == id }?.catalogEntry() ?? MCPCatalog.entry(id: id)
@@ -516,17 +504,6 @@ final class MCPStore {
         exportAll(reloadHub: false)
         await persistence.waitForIdle()
         await MCPHub.shared.reload()
-    }
-
-    /// Non-secret values from the connection, overlaid with the Keychain's secrets.
-    private func storedValues(for entry: MCPCatalogEntry) -> [String: String] {
-        var values = connections[entry.id]?.values ?? [:]
-        for field in entry.fields where field.kind == .secret {
-            if let secret = MCPKeychain.value(server: entry.id, field: field.key) {
-                values[field.key] = secret
-            }
-        }
-        return values
     }
 
     private func probeOnce(_ entry: MCPCatalogEntry, resolved: MCPResolvedServer, generation: UUID, probeID: UUID) async throws -> MCPProbeResult {

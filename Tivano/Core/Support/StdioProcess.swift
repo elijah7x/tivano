@@ -12,26 +12,84 @@ import os
 final class StdioProcess: @unchecked Sendable {
     typealias Framing = StdioFramer.Framing
 
+    /// Keeps a frame's bytes counted against this process's output backlog budget until released.
+    final class BacklogHold: Sendable {
+        let bytes: Int
+        private let releaseState: Mutex<OSAllocatedUnfairLock<Int>?>
+
+        fileprivate init(bytes: Int, ingress: OSAllocatedUnfairLock<Int>) {
+            self.bytes = bytes
+            self.releaseState = Mutex<OSAllocatedUnfairLock<Int>?>(ingress)
+        }
+
+        func release() {
+            let ingress = releaseState.withLock { current -> OSAllocatedUnfairLock<Int>? in
+                let lock = current
+                current = nil
+                return lock
+            }
+            let bytes = self.bytes
+            ingress?.withLock { $0 -= bytes }
+        }
+
+        deinit {
+            release()
+        }
+    }
+
     struct MessageStream: AsyncSequence, Sendable {
         typealias Element = JSONValue
+
+        struct Frame: Sendable {
+            let value: JSONValue
+            let bytes: Int
+            let hold: BacklogHold
+
+            func release() {
+                hold.release()
+            }
+        }
+
+        struct Frames: AsyncSequence, Sendable {
+            typealias Element = Frame
+            struct AsyncIterator: AsyncIteratorProtocol {
+                fileprivate var base: AsyncStream<Entry>.Iterator
+                mutating func next(isolation actor: isolated (any Actor)?) async -> Frame? {
+                    guard let entry = await base.next(isolation: actor) else { return nil }
+                    return Frame(value: entry.value, bytes: entry.bytes, hold: entry.hold)
+                }
+                mutating func next() async -> Frame? { await next(isolation: #isolation) }
+            }
+            fileprivate let stream: AsyncStream<Entry>
+            func makeAsyncIterator() -> AsyncIterator {
+                AsyncIterator(base: stream.makeAsyncIterator())
+            }
+        }
+
         fileprivate struct Entry: Sendable {
             let value: JSONValue
             let bytes: Int
+            let hold: BacklogHold
         }
+
         struct AsyncIterator: AsyncIteratorProtocol {
             fileprivate var base: AsyncStream<Entry>.Iterator
-            fileprivate let consumed: @Sendable (Int) -> Void
             mutating func next(isolation actor: isolated (any Actor)?) async -> JSONValue? {
                 guard let entry = await base.next(isolation: actor) else { return nil }
-                consumed(entry.bytes)
+                entry.hold.release()
                 return entry.value
             }
             mutating func next() async -> JSONValue? { await next(isolation: #isolation) }
         }
+
         fileprivate let stream: AsyncStream<Entry>
-        fileprivate let consumed: @Sendable (Int) -> Void
+
+        var frames: Frames {
+            Frames(stream: stream)
+        }
+
         func makeAsyncIterator() -> AsyncIterator {
-            AsyncIterator(base: stream.makeAsyncIterator(), consumed: consumed)
+            AsyncIterator(base: stream.makeAsyncIterator())
         }
     }
 
@@ -39,6 +97,7 @@ final class StdioProcess: @unchecked Sendable {
 
     private let framing: Framing
     private let rejectsInvalidJSON: Bool
+    private let outputBacklogLimit: Int
     private let continuation: AsyncStream<MessageStream.Entry>.Continuation
     private let process = Process()
     private let stdin = Pipe()
@@ -61,21 +120,27 @@ final class StdioProcess: @unchecked Sendable {
     }
 
     private let state: Mutex<State>
-    /// Bytes delivered but not yet read off `messages`; apart from `state` because the
-    /// stream's iterator decrements it and a `Mutex` cannot be captured by a closure.
+    /// Bytes delivered and not yet finished by the consumer (buffered in `messages` or held by a
+    /// `BacklogHold`); apart from `state` because holds release it without retaining `StdioProcess`.
     private let ingressBytes: OSAllocatedUnfairLock<Int>
 
-    init(executable: URL, arguments: [String], directory: URL, environment: [String: String], framing: Framing = .lines, rejectsInvalidJSON: Bool = false) {
+    init(
+        executable: URL,
+        arguments: [String],
+        directory: URL,
+        environment: [String: String],
+        framing: Framing = .lines,
+        rejectsInvalidJSON: Bool = false,
+        outputBacklogLimit: Int = 256 * 1024 * 1024
+    ) {
         let stream = AsyncStream.makeStream(of: MessageStream.Entry.self)
         state = Mutex(State(framer: StdioFramer(framing: framing)))
-        let ingress = OSAllocatedUnfairLock(initialState: 0)
-        ingressBytes = ingress
-        messages = MessageStream(stream: stream.stream, consumed: { bytes in
-            ingress.withLock { $0 -= bytes }
-        })
+        ingressBytes = OSAllocatedUnfairLock(initialState: 0)
+        messages = MessageStream(stream: stream.stream)
         continuation = stream.continuation
         self.framing = framing
         self.rejectsInvalidJSON = rejectsInvalidJSON
+        self.outputBacklogLimit = max(0, outputBacklogLimit)
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = directory
@@ -99,6 +164,8 @@ final class StdioProcess: @unchecked Sendable {
     var failureReason: String? { state.withLock { $0.failureReason } }
     var exitStatus: Int32? { state.withLock { $0.exitStatus } }
     var lastOutputAt: Date? { state.withLock { $0.lastOutputAt } }
+    /// Bytes currently counted against this process's output backlog budget.
+    var outputBacklogBytes: Int { ingressBytes.withLock { $0 } }
 
     func start() throws {
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -172,12 +239,6 @@ final class StdioProcess: @unchecked Sendable {
                 completion?(false)
             }
         }
-    }
-
-    /// Closes stdin, for a process that reads its input to the end before it starts.
-    func closeInput() {
-        let handle = stdin.fileHandleForWriting
-        writeQueue.async { try? handle.close() }
     }
 
     fileprivate struct ProcessIdentity: Sendable {
@@ -298,20 +359,36 @@ final class StdioProcess: @unchecked Sendable {
         private static let limit = 256
         private static var queue: DispatchQueue { Scheduler.shared.queue }
         private var members: [pid_t: ProcessIdentity] = [:]
+        private var started = false
         private var terminating = false
+        private var killTimer: DispatchSourceTimer?
         private let settled = Mutex(false)
 
         /// Whether the TERM/KILL sweep has run to its end.
         var hasSettled: Bool { settled.withLock { $0 } }
 
         func start(_ pid: pid_t) {
-            guard let root = StdioProcess.identity(pid) else { return }
+            guard let root = StdioProcess.identity(pid) else {
+                Self.queue.async { [self] in
+                    started = true
+                    if terminating, members.isEmpty {
+                        finishTermination()
+                    }
+                }
+                return
+            }
             Self.queue.async { [self] in
+                started = true
                 members[root.pid] = root
                 observe()
                 // Exit/cancellation can enqueue termination before start's work.
                 guard !terminating else {
-                    StdioProcess.signal(postorder(), SIGTERM)
+                    if hasSettled {
+                        StdioProcess.signal(postorder(), SIGKILL)
+                        members.removeAll()
+                    } else {
+                        StdioProcess.signal(postorder(), SIGTERM)
+                    }
                     return
                 }
                 Scheduler.shared.register(self)
@@ -346,19 +423,52 @@ final class StdioProcess: @unchecked Sendable {
             return result
         }
 
+        private func finishTermination() {
+            killTimer?.cancel()
+            killTimer = nil
+            members.removeAll()
+            settled.withLock { $0 = true }
+        }
+
         func terminate() {
             Self.queue.async { [self] in
                 guard !terminating else { return }
                 terminating = true
                 Scheduler.shared.unregister(ObjectIdentifier(self))
                 observe()
-                StdioProcess.signal(postorder(), SIGTERM)
-                Self.queue.asyncAfter(deadline: .now() + 3) { [self] in
-                    observe()
-                    StdioProcess.signal(postorder(), SIGKILL)
-                    members.removeAll()
-                    settled.withLock { $0 = true }
+                if started, members.isEmpty {
+                    finishTermination()
+                    return
                 }
+                StdioProcess.signal(postorder(), SIGTERM)
+                let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                let timer = DispatchSource.makeTimerSource(queue: Self.queue)
+                timer.schedule(deadline: .now() + 0.05, repeating: 0.05, leeway: .milliseconds(10))
+                timer.setEventHandler { [self] in
+                    guard !hasSettled else { return }
+                    observe()
+                    if started, members.isEmpty {
+                        finishTermination()
+                        return
+                    }
+                    if ContinuousClock.now >= deadline {
+                        StdioProcess.signal(postorder(), SIGKILL)
+                        finishTermination()
+                    }
+                }
+                killTimer = timer
+                timer.resume()
+            }
+        }
+
+        /// Synchronously SIGKILLs every live tracked process that still matches its identity.
+        func killNow() {
+            Self.queue.sync {
+                terminating = true
+                Scheduler.shared.unregister(ObjectIdentifier(self))
+                observe()
+                StdioProcess.signal(postorder(), SIGKILL)
+                finishTermination()
             }
         }
 
@@ -378,6 +488,29 @@ final class StdioProcess: @unchecked Sendable {
         let handle = stdin.fileHandleForWriting
         writeQueue.async { try? handle.close() }
         descendants.terminate()
+    }
+
+    /// Synchronously SIGKILLs the root process (or its process group) and every
+    /// tracked descendant that still matches its recorded identity.
+    func killNow() {
+        let shouldClose = state.withLock { state -> Bool in
+            let first = !state.terminating
+            state.terminating = true
+            return first
+        }
+        if shouldClose {
+            let handle = stdin.fileHandleForWriting
+            writeQueue.async { try? handle.close() }
+        }
+        let pid = process.processIdentifier
+        let rootRunning = process.isRunning && pid > 1
+        let rootIsGroupLeader = rootRunning && getpgid(pid) == pid
+        descendants.killNow()
+        if rootIsGroupLeader {
+            kill(-pid, SIGKILL)
+        } else if process.isRunning, pid > 1 {
+            kill(pid, SIGKILL)
+        }
     }
 
     func terminateAndWait(timeout: TimeInterval) async {
@@ -440,18 +573,26 @@ final class StdioProcess: @unchecked Sendable {
         }
         guard !state.withLock({ $0.outputFinished }) else { return }
         let size = line.count
+        guard let hold = reserveOutputBacklog(size) else { return }
+        if case .terminated = continuation.yield(MessageStream.Entry(value: message, bytes: size, hold: hold)) {
+            hold.release()
+        }
+    }
+
+    private func reserveOutputBacklog(_ size: Int) -> BacklogHold? {
+        let limit = outputBacklogLimit
         let accepted = ingressBytes.withLock { queued in
-            guard queued <= 256 * 1024 * 1024 - size else { return false }
+            guard queued <= limit - size else { return false }
             queued += size
             return true
         }
         guard accepted else {
-            if !state.withLock({ $0.outputFinished }) { fail(AppText.localized("The agent output backlog exceeded 256 MB.")) }
-            return
+            if !state.withLock({ $0.outputFinished }) {
+                fail(AppText.localized("The agent output backlog exceeded 256 MB."))
+            }
+            return nil
         }
-        if case .terminated = continuation.yield(MessageStream.Entry(value: message, bytes: size)) {
-            ingressBytes.withLock { $0 -= size }
-        }
+        return BacklogHold(bytes: size, ingress: ingressBytes)
     }
 
     private func finishOutput() {

@@ -34,7 +34,7 @@ extension AppModel {
             guard !thread.isArchived,
                   let parent: UUID = thread.parentThreadID,
                   let runtime = existingRuntime(for: thread.id) else { continue }
-            if runtime.isRunning || runtime.isHydraMerging { workingParents.insert(parent) }
+            if runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }
             if !runtime.approvals.isEmpty { approvalParents.insert(parent) }
             if !runtime.questions.isEmpty { questionParents.insert(parent) }
         }

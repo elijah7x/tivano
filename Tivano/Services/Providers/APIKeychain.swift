@@ -4,10 +4,6 @@ import Security
 /// One Keychain implementation for every native provider's API key. The accounts
 /// live in an edition-specific service, one item per provider.
 enum APIKeychain {
-    static let deepSeekAccount = "DeepSeek API Key"
-    static let metaAccount = "Meta API Key"
-    static let zaiAccount = "Z.ai API Key"
-
     /// The stored key for a provider, or `fallback` when nothing is stored.
     /// A capture run reads nothing, so recorded sessions keep working without
     /// touching the user's real credentials.

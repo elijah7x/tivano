@@ -159,6 +159,7 @@
 | 滚动预加载被评为“高影响” | A/B 落在噪声内，评分已下调 | 静态判断高估 | 10-24 记录 |
 | `AnchoredPopover.show()` 改用 `host.view.fittingSize` 省临时 `NSHostingView` | 单次省约 0.3 ms，已撤回 | `host.sizingOptions = []` 关闭固有尺寸桥接，`fittingSize` 返回 `0×0` 并回退到 `300×200` 截断固定弹窗 | `regression-audit-2026-11-28.md` |
 | 聊天浮动面板统一注入 `isOnGlassPanel = true` | no-go | 把面板内胶囊与按钮的毛玻璃降级为平面半透明填充，改变外观 | `regression-audit-2026-11-28.md` |
+| 启动时归档库 `library-cold.json` 与热索引并行读取解码（带文件指纹校验） | 6 轮 A/B/A 比值 0.72–1.34、均值约 1.0，已撤回 | 本机常驻负载下第二线程不能稳定重叠；串行基线 134–177 ms，本就低于 300 ms 阈值（早先 307 ms 测于编译并发期间，作废） | [composer-and-library-startup-2026-12-05.md](composer-and-library-startup-2026-12-05.md) |
 
 **Performance Mode 已按 owner 决定移除（3.0）。** 老设置在启动时迁移为 Texture 主题；不要把它当作性能手段恢复，性能改动应作用于默认外观本身。旧键只剩 `AppSettings` 的迁移读取；侧栏放大和设置图标栏阴影的遗留读取已在 11-17 清除。
 
@@ -327,6 +328,8 @@ slow 和 gui 检查在构建主机上跑（`docs/operations/build-host-ci.md`）
 | 11-28（输入法同步） | 3.0.37-dev | 文字显示、窗口、输入法 | 哨兵现场调用栈定位到 `LinkTextView.init` 的 `setEditable:` 触发输入法同步并在聊天列渲染中跑嵌套事件循环，改为延后到主队列，`host_nesting_checks` 增加延后规则 | 3.0.36 安装后重入故障 0 条但哨兵 7 次、`AttributeGraph` 环 12 条；探针确认只有关闭编辑触发同步；现场待验证 | [text-display-structure.md](text-display-structure.md) |
 | 11-28（输入法同步 II） | 3.0.38-dev | 文字显示、输入框、输入法 | 3.0.37 延后关闭编辑后，`LinkTextView.render` 在仍可编辑的视图上写入首段文字并调整选区，继续触发输入法同步；`LinkTextView` 覆写 `inputContext` 恒为 `nil`（保留延后 `isEditable = false` 与 `pendingSelectable`），`ComposerNSTextView` 仅在窗口第一响应者时返回 `super.inputContext`，`host_nesting_checks` 要求所有 `NSTextView` 子类声明 `inputContext` 并校验两处实现，新增离屏运行时检查 `input_context_sync_checks` | 3.0.37 安装后哨兵 3 次（同栈：`ProseTextLayout.placeSubviews` → `LinkTextView.render` → `setSelectedRanges` → `invalidateCharacterCoordinates` → 输入法停用嵌套循环）、15 ms 内跟随 `AttributeGraph` 环（共 5 条）、`laid out reentrantly` 0 条；离屏探针确认可编辑视图写文本/改选区/关编辑各同步 1 次，覆写 `inputContext` 为 `nil` 后写文本与改选区均 0 次（关编辑仍 1 次），输入框守卫在未聚焦写文本与改选区时 0 次、聚焦后正常输入；3.0.41 现场已验证（见 11-29 行） | [text-display-structure.md](text-display-structure.md) |
 | 11-29 | 3.0.41 现场验证 | 文字显示、窗口、输入法 | 在 owner 主机日常使用下验收嵌套宿主自报尺寸与输入上下文隔离修复，收拢渲染路径三条不变量与历史兜底清单 | owner 主机约 9 小时、99 次切换，哨兵、`Cycle detected`、`reentrantly` 均为 0，空白回复确认修复 | [render-path-invariants.md](render-path-invariants.md) |
+| 12-05 | 工作区（基于 `ec219278b`） | 输入框、启动 | 输入框按键只序列化一次（按文本存储缓存、编辑通知同步失效），附件按属性段计数；归档库并行解码试验撤回 | 每键：10k 字 10 提及 399.5 → 159.7 µs，50k 字 1982.6 → 781.5 µs，10k 纯文本 526.1 → 26.8 µs；启动并行解码 6 轮比值均值约 1.0（见第 4 节） | [composer-and-library-startup-2026-12-05.md](composer-and-library-startup-2026-12-05.md) |
+| 12-05 | 工作区（基于 `ec219278b`） | 智能体输出流 | 输出积压上限让每帧多一个计数对象和两次加锁，用 `scripts/perf/stdio_stream_bench.py` 对比改动前后吞吐 | 共 3 次：前两次负载 3–10，结果互相矛盾；安静时段 7 轮 A/B 逐轮比值中位数 1.023（小帧）/ 1.005（大帧），14 轮全部变慢，约每帧 0.2–0.3 µs，按实际输出速率远低于单核 0.1%，保留 | [output-stream-backlog-2026-12-05.md](output-stream-backlog-2026-12-05.md) |
 
 ## 10. 维护
 

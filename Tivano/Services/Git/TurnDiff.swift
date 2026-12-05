@@ -5,7 +5,7 @@ enum TurnDiff {
         let repositoryRoot = repositoryRoot ?? root
         let directory = URL(fileURLWithPath: root, isDirectory: true)
         func reportedPath(_ path: String) -> String {
-            let absolute = URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL.path
+            let absolute = PathIdentity.lexical(URL(fileURLWithPath: path, relativeTo: directory).path)
             return TouchedPaths.normalize(absolute, root: repositoryRoot)
         }
         let touched = touched.map { Set($0.map(reportedPath)) }

@@ -32,7 +32,6 @@ enum Chrome {
     static let sidebarTrayInset: CGFloat = 8
     static let sidebarTrayCornerRadius: CGFloat = 16
     static let trayCornerRadius: CGFloat = 12
-    static let trayGap: CGFloat = 8
 
     static let trafficLightDiameter: CGFloat = 14
     static let trafficLightSpacing: CGFloat = 9
@@ -82,7 +81,6 @@ enum Chrome {
     static let sectionHeaderSpacing: CGFloat = 10
     // Settings pages space by level: sections far apart, units inside a section closer,
     // and every header tight to what it titles. Popovers keep the compact values above.
-    static let pageTitleSpacing: CGFloat = 24
     static let pageSectionSpacing: CGFloat = 36
     static let pageSectionHeaderSpacing: CGFloat = 12
     static let unitSpacing: CGFloat = 20
@@ -165,10 +163,6 @@ extension View {
 
     func sidebarTray() -> some View {
         modifier(SidebarTrayModifier())
-    }
-
-    func trayPanel(cornerRadius: CGFloat = Chrome.trayCornerRadius) -> some View {
-        modifier(TrayPanelModifier(cornerRadius: cornerRadius))
     }
 
     /// The timeline's floating surfaces share a theme wash and a hairline. A tab's
@@ -466,44 +460,6 @@ private struct SidebarTrayModifier: ViewModifier {
                     .allowsHitTesting(false)
             }
             .pointerStyle(.default)
-    }
-}
-
-private struct TrayPanelModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.solidSurfaces) private var solid
-    var cornerRadius: CGFloat
-
-    private static func baseColor(isDark: Bool) -> Color {
-        isDark ? Color.black.opacity(0.22) : Color.white.opacity(0.3)
-    }
-
-    private static func tintColor(isDark: Bool) -> Color {
-        Chrome.glassTint.opacity(isDark ? 0.22 : 0.16)
-    }
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isDark = colorScheme == .dark
-        content
-            .clipShape(shape)
-            .background {
-                if let solid {
-                    shape
-                        .fill(solid.elevated)
-                        .shadow(color: SolidSurfaces.shadow, radius: 12, y: 3)
-                } else {
-                    // Keep the shadow on a static shape so streamed content never redraws its blur.
-                    shape
-                        .fill(Self.baseColor(isDark: isDark))
-                        .shadow(color: .black.opacity(isDark ? 0.3 : 0.12), radius: 12, y: 4)
-                    shape.fill(Self.tintColor(isDark: isDark))
-                }
-            }
-            .overlay {
-                shape.strokeBorder(solid?.hairline ?? Chrome.floatingGlassRim(isDark: isDark), lineWidth: solid != nil ? 1 : 0.5)
-                    .allowsHitTesting(false)
-            }
     }
 }
 

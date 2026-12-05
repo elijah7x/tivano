@@ -15,9 +15,6 @@ enum WebsiteCaptures {
     /// Where each thread's composer chip sits in the window (SwiftUI's global space, which
     /// is the hosting view's flipped coordinates), for a popover hung from the window itself.
     static var modelChipFrames: [UUID: CGRect] = [:]
-    /// Where the toolbar's Hydra mark is, in the window, for the intro scene: the intro
-    /// hangs from the mark in the app, so its capture hangs it there too.
-    static var hydraMarkFrame: CGRect?
     /// Where the toolbar's Threads button is (the hidden sidebar's list hangs from it).
     static var threadsButtonFrame: CGRect?
     /// Where each lead's docked Hydra panel sits in the window (SwiftUI's global space),
@@ -1378,9 +1375,6 @@ enum WebsiteCaptures {
 /// it, showing the fixed generated backdrop.
 @MainActor
 final class Stage {
-    static let wide = NSSize(width: 1320, height: 860)
-    static let narrow = NSSize(width: 860, height: 560)
-
     let model: AppModel
     private var backdrop: NSWindow?
     private var window: NSWindow?

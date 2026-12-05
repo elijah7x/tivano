@@ -265,7 +265,6 @@ extension AppModel {
         HydraMergeActivity.owners[owner]?[activityID]?.phase = .running
         queued.isHydraMergeQueued = false
         runtime.isHydraMerging = true
-        runtime.hydraMergeStartedAt = .now
         runtime.hydraMergeNoteID = ThreadRuntime.newHydraMergeNoteID()
         runtime.hydraMergeStage = HydraMergeStage.gathering.words
         runtime.hydraMergeStep = .gathering
@@ -273,7 +272,6 @@ extension AppModel {
             runtime.isHydraMerging = false
             runtime.hydraMergeStage = nil
             runtime.hydraMergeStep = nil
-            runtime.hydraMergeStartedAt = nil
             runtime.hydraMergeNoteID = nil
         }
         // A head's work still going into the checkout finishes first: the snapshot the

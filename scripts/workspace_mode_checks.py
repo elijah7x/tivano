@@ -443,6 +443,7 @@ def main() -> int:
             "-j", "4",
             "-module-cache-path", str(module_cache),
             str(ROOT / "Tivano/Core/Support/Shell.swift"),
+            str(ROOT / "Tivano/Core/Support/PathIdentity.swift"),
             str(ROOT / "Tivano/Services/Git/TouchedPaths.swift"),
             str(ROOT / "Tivano/Services/Git/Git.swift"),
             str(checks_swift),

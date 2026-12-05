@@ -1050,20 +1050,72 @@ enum HydraPrompts {
         return fences
     }
 
+    /// Fallback end index for an unreadable delegation block: walks `fences` in order with a
+    /// single-level nesting flag for quoted snippets. A fence whose remaining line is empty or
+    /// whitespace is bare; any other fence carries an info string (`bash`, `swift`, ...). At
+    /// depth 0, a bare fence ends the block (returning its `upperBound`) and an info-string
+    /// fence opens a quoted snippet (depth 1). At depth 1, a bare fence closes the snippet
+    /// (back to depth 0) and an info-string fence is snippet content. Returns `text.endIndex`
+    /// if nothing closes the block at depth 0.
+    private static func fallbackDelegationBlockEnd(
+        in text: String,
+        fences: [Range<String.Index>]
+    ) -> String.Index {
+        var insideQuotedSnippet = false
+        for fence in fences {
+            let lineTail = text[fence.upperBound...]
+            let lineEnd = lineTail.firstIndex { $0.isNewline } ?? lineTail.endIndex
+            let isBare = lineTail[..<lineEnd].allSatisfy { $0.isWhitespace }
+            if insideQuotedSnippet {
+                if isBare { insideQuotedSnippet = false }
+            } else if isBare {
+                return fence.upperBound
+            } else {
+                insideQuotedSnippet = true
+            }
+        }
+        return text.endIndex
+    }
+
+    /// Parses the delegation block starting at `opener`, trying each line-start fence from
+    /// the last back and finally `text.endIndex`, returning both the parsed delegations and
+    /// the exclusive end index of the matched block (the closing fence's `upperBound`, or
+    /// `text.endIndex` when no closing fence was used). Returns `nil` when no candidate body
+    /// parses, leaving `delegationBlockRange(in:)` to fall back to `fallbackDelegationBlockEnd(in:fences:)`.
+    private static func parsedDelegationBlock(
+        in text: String,
+        opener: Range<String.Index>,
+        fences: [Range<String.Index>]
+    ) -> (delegations: [HydraDelegation], end: String.Index)? {
+        let bodyStart = opener.upperBound
+        for fence in fences.reversed() {
+            if let parsed = delegations(fromBody: String(text[bodyStart..<fence.lowerBound])) {
+                return (parsed, fence.upperBound)
+            }
+        }
+        if let parsed = delegations(fromBody: String(text[bodyStart..<text.endIndex])) {
+            return (parsed, text.endIndex)
+        }
+        return nil
+    }
+
     /// Where the delegation block sits in a reply: from its opening fence up to and
-    /// including its closing fence, which is the last three backticks that open a line
-    /// after the opener, never the first. A prompt may quote a fenced snippet of its own,
-    /// and cutting at the first fence inside it lost the whole block. Without a closing
-    /// fence at all (the reply is still streaming, or the lead forgot it) the block runs
-    /// to the end of the text.
+    /// including the closing fence that yields a valid delegation parse, so prose or
+    /// fenced snippets written after the block are kept. When no parse succeeds (an
+    /// unreadable block), falls back to `fallbackDelegationBlockEnd(in:fences:)`, which
+    /// walks line-start fences after the opener with one level of info-string snippet
+    /// nesting and stops at the first bare closer at depth 0 (or `text.endIndex` when
+    /// nothing ends the block).
     static func delegationBlockRange(in text: String) -> Range<String.Index>? {
         guard let opener = delegationOpener(in: text) else { return nil }
-        let end = lineStartFences(in: text, from: opener.upperBound).last?.upperBound ?? text.endIndex
+        let fences = lineStartFences(in: text, from: opener.upperBound)
+        let end = parsedDelegationBlock(in: text, opener: opener, fences: fences)?.end
+            ?? fallbackDelegationBlockEnd(in: text, fences: fences)
         return opener.lowerBound..<end
     }
 
     /// Whether the reply has a delegation block at all, readable or not.
-    static func hasDelegationBlock(in text: String) -> Bool { delegationBlockRange(in: text) != nil }
+    static func hasDelegationBlock(in text: String) -> Bool { delegationOpener(in: text) != nil }
 
     /// The same test over a tail of a reply still streaming: a block is there once its
     /// opening fence is, so a reader that has scanned the text up to some point only
@@ -1076,20 +1128,16 @@ enum HydraPrompts {
 
     /// The delegation block at the end of a reply, if the lead wrote one. The body up to
     /// the last fence is tried first; when that does not parse, a prompt has most likely
-    /// quoted a fence of its own and the closer is somewhere else, so every earlier fence
-    /// is tried in turn, from the last back to the first, and lastly the end of the text
-    /// for a block whose closer never came. An empty array is a block that asks for no
-    /// heads (the lead did the work itself) and comes back as an empty list, not as nil.
+    /// quoted a fence of its own or the reply contains another fenced snippet after the
+    /// block, so every earlier fence is tried in turn, from the last back to the first,
+    /// and lastly the end of the text for a block whose closer never came. An empty array
+    /// is a block that asks for no heads (the lead did the work itself) and comes back as
+    /// an empty list, not as nil.
     /// While the reply streams, `streamedDelegations(in:)` reads the same block entry by entry.
     static func delegations(in text: String) -> [HydraDelegation]? {
         guard let opener = delegationOpener(in: text) else { return nil }
-        let bodyStart = opener.upperBound
-        var ends = lineStartFences(in: text, from: bodyStart).reversed().map(\.lowerBound)
-        ends.append(text.endIndex)
-        for end in ends {
-            if let parsed = delegations(fromBody: String(text[bodyStart..<end])) { return parsed }
-        }
-        return nil
+        let fences = lineStartFences(in: text, from: opener.upperBound)
+        return parsedDelegationBlock(in: text, opener: opener, fences: fences)?.delegations
     }
 
     /// The heads a block body asks for: a JSON array of entries (or one bare entry),

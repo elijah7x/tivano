@@ -20,20 +20,31 @@ extension AppModel {
         }
         let checkout = URL(fileURLWithPath: checkoutPath, isDirectory: true)
         let runtime = runtime(for: leadID)
+        // Claimed before the first wait and given back on every way out: a second settle (a
+        // background task ending, a turn finishing) that comes while this one reads the checkout,
+        // before `hydraReviewRunning` is set, finds the review taken rather than starting another.
+        guard runtime.claimHydraReview() else { return .pending }
+        defer { runtime.releaseHydraReviewClaim() }
         await runtime.ensureLoaded()
+        guard existingRuntime(for: leadID) === runtime else { return .pending }
         guard runtime.phase == .idle, !runtime.isReverting else { return .pending }
         guard runtime.hydraReviewRunning == nil else { return .pending }
         let jobHeads = hydraHeads(of: leadID, jobID: jobID)
-        if !(await Git(checkoutPath).isRepository()) {
-            var hasGitTarget = false
+        var hasGitTarget = await Git(checkoutPath).isRepository()
+        if !hasGitTarget {
             for head in jobHeads {
                 if let target = head.hydra?.targetCheckout, await Git(target).isRepository() {
                     hasGitTarget = true
                     break
                 }
             }
-            guard hasGitTarget else { return skip("not applicable: not a Git checkout") }
         }
+        // The checkout reads waited: a replaced runtime no longer owns the lead, and a job
+        // ended (stopped, Hydra turned off) or reviewed meanwhile has nothing left for this review.
+        guard existingRuntime(for: leadID) === runtime else { return .pending }
+        guard let stillOpen = openHydraJob(of: leadID), stillOpen.id == jobID, stillOpen.ending == nil,
+              stillOpen.reviewEngine == nil, stillOpen.reviewSkipped == nil else { return .skipped }
+        guard hasGitTarget else { return skip("not applicable: not a Git checkout") }
         guard let selected = hydraReviewEngine() else {
             return skip("no review model available")
         }

@@ -1045,23 +1045,6 @@ final class AppSettings {
         }
     }
 
-    func upsertBYOKEndpoint(_ endpoint: BYOKEndpoint) {
-        if case .keychain(let account) = endpoint.auth, didReadKeychain, byokKeychainInputs[account] == nil, !account.isEmpty {
-            byokKeychainInputs[account] = CaptureRun.isEnabled ? "" : (APIKeychain.read(account) ?? "")
-        }
-        var updated = byokEndpoints
-        if let index = updated.firstIndex(where: { $0.id == endpoint.id }) {
-            updated[index] = endpoint
-        } else {
-            updated.append(endpoint)
-        }
-        byokEndpoints = updated
-    }
-
-    func removeBYOKEndpoint(id: String) {
-        byokEndpoints.removeAll { $0.id == id }
-    }
-
     func rawBYOKKeychainInput(account: String) -> String {
         readKeychainIfNeeded()
         if let cached = byokKeychainInputs[account] { return cached }
@@ -1645,21 +1628,6 @@ final class AppSettings {
         let moved = reordered.remove(at: from)
         reordered.insert(moved, at: dest)
         hydraPairs = reordered
-        return true
-    }
-
-    @discardableResult
-    func moveChimeraPreset(_ id: UUID, to neighbourID: UUID, placeAfter: Bool) -> Bool {
-        guard id != neighbourID,
-              let from = chimeraPresets.firstIndex(where: { $0.id == id }),
-              let to = chimeraPresets.firstIndex(where: { $0.id == neighbourID }) else { return false }
-        var dest = to + (placeAfter ? 1 : 0)
-        if from < dest { dest -= 1 }
-        guard from != dest else { return false }
-        var reordered = chimeraPresets
-        let moved = reordered.remove(at: from)
-        reordered.insert(moved, at: dest)
-        chimeraPresets = reordered
         return true
     }
 

@@ -37,9 +37,12 @@ struct Git: Sendable {
 
 @MainActor final class AuditSession {
     var sends: [(id: String, answers: [String: [String]])] = []
+    var written: [[String: String]] = []
     private var completions: [@MainActor (Bool) -> Void] = []
-    func answerQuestion(_ id: String, answers: [String: [String]], delivered: @escaping @MainActor (Bool) -> Void) {
+    func answerQuestion(_ id: String, answers: [String: [String]], written: [String: String],
+                        delivered: @escaping @MainActor (Bool) -> Void) {
         sends.append((id, answers))
+        self.written.append(written)
         completions.append(delivered)
     }
     func complete(_ succeeded: Bool) { completions.removeFirst()(succeeded) }
@@ -349,6 +352,7 @@ struct AuditFailure: Error, CustomStringConvertible {
         let draft = runtime.questionDraft(for: request)
         draft.selections["detail"] = ["Performance", "Interaction"]
         draft.written["detail"] = "Keep this unfinished note."
+        draft.written["format"] = "   "
         draft.page = 1
         let oldSheet = QuestionSheet(request: request, runtime: runtime)
         let reopened = runtime.questionDraft(for: request)
@@ -358,6 +362,8 @@ struct AuditFailure: Error, CustomStringConvertible {
         runtime.answer(request, answers: ["detail": ["Performance"]], draft: draft)
         try check(session.sends.count == 1 && !draft.isActive && draft.written["detail"] == "Keep this unfinished note."
                   && draft.page == 1, "pending submission preserves draft and disables resubmission")
+        try check(session.written == [["detail": "Keep this unfinished note."]],
+                  "answer sends trimmed free text and drops blank fields")
         oldSheet.auditLateWrite()
         runtime.answer(request, answers: [:], draft: draft)
         try check(draft.written["detail"] == "Keep this unfinished note." && session.sends.count == 1,
