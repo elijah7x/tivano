@@ -96,13 +96,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        #if DEBUG
+        return CaptureRun.quitsWhenLastWindowCloses
+        #else
+        return false
+        #endif
+    }
+
     /// A quit while the team's work is going out waits for it: the merge is a minute or
     /// two of git and one model call, and losing it half-way leaves the work unmerged
     /// until the user's next message. Capped, so a stuck merge never holds the quit.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitPending { return .terminateLater }
         if let model, model.isLibraryLoaded, !model.isAnyHydraMergeRunning {
-            guard model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff) else { return .terminateCancel }
+            guard model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff || CaptureRun.isEnabled) || CaptureRun.isEnabled else { return .terminateCancel }
             if !MCPHub.hasLiveProcesses { return .terminateNow }
         } else if model == nil, !MCPHub.hasLiveProcesses {
             return .terminateNow
@@ -120,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     while model.isAnyHydraMergeRunning, Date.now < deadline {
                         try? await Task.sleep(for: .milliseconds(250))
                     }
-                    guard model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff) else {
+                    guard model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff || CaptureRun.isEnabled) || CaptureRun.isEnabled else {
                         quitPending = false
                         sender.reply(toApplicationShouldTerminate: false)
                         return
@@ -135,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let model, model.isLibraryLoaded { model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff) }
+        if let model, model.isLibraryLoaded { model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff || CaptureRun.isEnabled) }
         AppUpdater.shared.installStagedOnQuit()
         // The MCP servers the hub started go with the app.
         if !mcpShutdownCompleted { MCPHub.terminateAll() }

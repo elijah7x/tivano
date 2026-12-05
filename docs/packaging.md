@@ -7,9 +7,11 @@ verification builds remain build-only. Release is normally updated by the owner
 through the in-app updater, which keeps that path tested. The owner host does not
 keep a permanent `Tivano Dev.app` installed: for visual checks, run
 `scripts/quick_run.sh` (only on an explicit owner request), which builds Debug in
-`build.noindex` and launches a temporary isolated `--website-captures` instance
-(default `--blank-home`, with demo arguments forwarded) without installing or
-touching Release data or Keychain; see [product captures](operations/product-captures.md).
+`build.noindex`, verifies Developer ID signing, and launches a temporary isolated
+`--website-captures` instance with `--rehearse-sends` and `--quit-on-close`
+(default `--blank-home`, with demo arguments forwarded, and closing the window
+quits the temporary app) without installing to `/Applications` or touching Release
+data or Keychain; see [product captures](operations/product-captures.md).
 
 An explicit request to package Tivano Preview (or to show a change in it)
 authorizes quitting a running Preview app before replacing its bundle (do the
@@ -19,13 +21,15 @@ first). Release packaging requires separate authorization to quit a running
 Release app. Packaging never authorizes launching or publishing.
 
 An edition flag is required; running `scripts/package_local.sh` with no
-arguments does not default to `--both`.
+arguments does not default to `--both`. On the owner host, `--release` and
+`--preview` are the normal install targets; `--dev` and `--both` are explicit
+opt-in only when a permanent `/Applications/Tivano Dev.app` install is requested.
 
 ```bash
 scripts/package_local.sh --release  # build and install Release (/Applications/Tivano.app)
 scripts/package_local.sh --preview  # build and install local Preview (/Applications/Tivano Preview.app)
-scripts/package_local.sh --dev      # build and install Dev (/Applications/Tivano Dev.app), only when explicitly requested
-scripts/package_local.sh --both     # build and install both Release and Dev
+scripts/package_local.sh --dev      # explicit opt-in only: permanent /Applications/Tivano Dev.app install
+scripts/package_local.sh --both     # explicit opt-in only: install Release and permanent /Applications/Tivano Dev.app
 ```
 
 The script verifies all requested builds before installing any; keeps prior apps
@@ -43,7 +47,7 @@ separate stable bundle IDs and install paths:
 | --- | --- | --- | --- | --- |
 | Release (`Tivano`) | `/Applications/Tivano.app` | `dev.tivano.Tivano` | `config/release.xcconfig` | `0.0.1` |
 | Preview (`Tivano Preview`) | `/Applications/Tivano Preview.app` | `dev.tivano.Tivano.preview` | `config/preview.xcconfig` | `X.Y.Z-preview.N` |
-| Dev (`Tivano Dev`) | `/Applications/Tivano Dev.app` | `dev.tivano.Tivano.dev` | `config/dev.xcconfig` | `dev-0.0.1` |
+| Dev (`Tivano Dev`) | Not permanently installed on owner host (visual checks run from `build.noindex` via `scripts/quick_run.sh`; `/Applications/Tivano Dev.app` only on explicit `--dev`/`--both` opt-in) | `dev.tivano.Tivano.dev` | `config/dev.xcconfig` | `dev-0.0.1` |
 
 Local ZIPs are in `<artifact-root>/local-packages/<edition>/`, where `<edition>`
 is `dev`, `preview`, or `release`; filenames and ZIP contents are unchanged. DerivedData and
@@ -104,16 +108,19 @@ filenames add `dev-` as presentation metadata.
 
 ```bash
 python3 scripts/set_version.py dev patch   # or: python3 scripts/set_version.py dev <x.y.z>
-scripts/package_local.sh --dev
-# Release remains unchanged.
+# Tracks mainline incremental Debug versions; Release remains unchanged.
+# For an explicitly requested temporary visual check (without installing to /Applications):
+scripts/quick_run.sh
 ```
 
 On the `main` single mainline, `config/dev.xcconfig` tracks local incremental
-builds between public releases: when landing changes on `main`, advance Dev's
-version with `python3 scripts/set_version.py dev patch` (or an explicit
-`x.y.z`) to distinguish each build. Packaging alone does not invent a new
-version or synchronize editions; version changes are explicit and the setter
-increments that edition's internal build number.
+Debug versions between public releases: when landing changes on `main`, advance
+Dev's version with `python3 scripts/set_version.py dev patch` (or an explicit
+`x.y.z`) to distinguish each build, and use `scripts/quick_run.sh` (only when
+explicitly requested) for temporary visual checks instead of installing Dev into
+`/Applications`. Packaging alone does not invent a new version or synchronize
+editions; version changes are explicit and the setter increments that edition's
+internal build number.
 
 When shipping a stable release, `scripts/ship.sh [x.y.z]` adopts the current
 `config/dev.xcconfig` version by default (`set_version.py release catch-up-dev`)
@@ -293,7 +300,11 @@ packaging never changes it.
 
 See [independent edition libraries](shared-library.md). Release, Preview, and
 Dev each own their library and never read another edition's, so Dev or Preview
-experiments cannot modify production conversations. Project folders and provider
+experiments cannot modify production conversations. Ephemeral
+`scripts/quick_run.sh` / `--website-captures` instances go a step further: each
+run uses a fresh per-run directory for storage and preferences outside
+`/Applications`, skips Keychain, library locks, control sockets, and the updater,
+and leaves installed edition libraries untouched. Project folders and provider
 CLI configuration remain shared; keep backups before risky experiments on them.
 
 Source: [Apple CFBundleShortVersionString](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring)

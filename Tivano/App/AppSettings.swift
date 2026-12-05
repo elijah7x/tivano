@@ -725,6 +725,7 @@ final class AppSettings {
     var appLanguage: AppLanguage {
         didSet {
             defaults.set(appLanguage.rawValue, forKey: Key.appLanguage)
+            guard !CaptureRun.isIsolated else { return }
             switch appLanguage {
             case .system:
                 UserDefaults.standard.removeObject(forKey: "AppleLanguages")

@@ -226,6 +226,7 @@ extension ProductCaptures {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        WindowManager.shared.adoptPreviewWindow(window)
         if model.sidebar.isVisible { model.sidebar.toggle() }
         model.selectedThreadID = HydraID.lead
         let runtime = model.runtime(for: HydraID.lead)
@@ -275,6 +276,7 @@ extension ProductCaptures {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        WindowManager.shared.adoptPreviewWindow(window)
         dshPreviewWindow = window
         SettingsNavigation.shared.present(page: .models)
     }
@@ -293,6 +295,7 @@ extension ProductCaptures {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        WindowManager.shared.adoptPreviewWindow(window)
         settingsPreviewWindow = window
         SettingsNavigation.shared.present(page: name.flatMap(SettingsPage.init(rawValue:)) ?? .appearance)
     }

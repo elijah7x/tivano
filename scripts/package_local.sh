@@ -1,5 +1,7 @@
 #!/bin/bash
 # Local package contract: an explicit package request also updates /Applications.
+# The owner host does not keep a permanent /Applications/Tivano Dev.app installed
+# (visual checks use scripts/quick_run.sh; --dev and --both are explicit opt-in only).
 # Build-only checks use xcodebuild instead. This script never quits/launches apps,
 # syncs/deletes libraries or advances another edition's version.
 set -euo pipefail

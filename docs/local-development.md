@@ -19,10 +19,13 @@ into local `main` (updating `## [Unreleased]` for user-facing changes and
 optionally bumping the local Dev version with
 `python3 scripts/set_version.py dev patch` or `<x.y.z>`). The owner host does
 not keep a permanent `Tivano Dev.app` installed: for visual checks, use
-`scripts/quick_run.sh` (only when explicitly requested) to launch a temporary
-isolated Debug instance. Run `scripts/ship.sh [x.y.z]` only for an explicit
-public release request. This source-layout contract does not mean a physical
-directory migration has already been completed.
+`scripts/quick_run.sh` (only when explicitly requested), which builds Debug in
+`build.noindex`, verifies Developer ID signing, and launches a temporary isolated
+`--website-captures` instance with `--rehearse-sends` and `--quit-on-close`
+(auto-quitting when its last window closes, without installing to `/Applications`).
+Run `scripts/ship.sh [x.y.z]` only for an explicit public release request. This
+source-layout contract does not mean a physical directory migration has already
+been completed.
 
 Offline checkout consolidation keeps its runtime and backups outside every
 registered worktree. The background worker may use a private umask; Git child
@@ -65,20 +68,25 @@ production signature checks.
 scripts/quick_run.sh
 ```
 
-This builds Debug in `build.noindex` and launches a temporary isolated instance
-with `--website-captures` (defaulting to `--blank-home`, with demo arguments
-forwarded) for visual checks. It does not install to `/Applications` and does
-not touch Release data or Keychain. Run it only on an explicit owner request.
+This builds Debug in `build.noindex`, verifies Developer ID signing, and
+launches a temporary isolated instance with `--website-captures`,
+`--rehearse-sends`, and `--quit-on-close` (defaulting to `--blank-home`, with
+demo arguments forwarded) for visual checks. Closing its last window quits the
+temporary app automatically; it does not install to `/Applications` and does not
+touch Release data, Keychain, library locks, control sockets, or the updater.
+Run it only on an explicit owner request.
 
 Local packaging into `/Applications` uses `scripts/package_local.sh` with an
-explicit edition flag (`--release`, `--preview`, `--dev`, or `--both`) and
-installs only the requested edition(s), without launching. Release packaging
-requires explicit quit authorization if Release is running; an explicit request
-to package Preview (or show a change in it) authorizes quitting Preview first
-(in a detached job if the session runs inside it; confirm it has exited before
-replacing its bundle). A merge or public release does not authorize local
-packaging or installation. Keep stable install paths and bundle IDs; the
-editions use [independent production and test stores](shared-library.md).
+explicit edition flag: `--release` and `--preview` are the normal owner-host
+install targets, while `--dev` and `--both` are explicit opt-in only when a
+permanent `/Applications/Tivano Dev.app` install is requested. It installs only
+the requested edition(s), without launching. Release packaging requires explicit
+quit authorization if Release is running; an explicit request to package Preview
+(or show a change in it) authorizes quitting Preview first (in a detached job if
+the session runs inside it; confirm it has exited before replacing its bundle).
+A merge or public release does not authorize local packaging or installation.
+Keep stable install paths and bundle IDs; the editions use
+[independent production and test stores](shared-library.md).
 
 Keychain recognizes updated code by its designated requirement rather than
 its changing content hash. Switching from the old local identity to Developer
@@ -119,8 +127,10 @@ Only with explicit launch authorization, run
 Debug capture instance. It uses mock conversations, independent storage/defaults
 and a generated backdrop from existing theme colors. It does not read the desktop
 wallpaper or Keychain. The `--website-captures` flag is disabled in Release builds.
-Raw stills, framing sidecars and resized PNGs remain in
-`build.noindex/product-captures/`; the tool does not add application assets.
+Raw stills, framing sidecars and resized PNGs are written to a fresh
+`<artifact-root>/private-artifacts/product-captures/<run-id>/` directory (see
+[product captures](operations/product-captures.md)); the tool does not add
+application assets.
 
 ## CLI discovery
 

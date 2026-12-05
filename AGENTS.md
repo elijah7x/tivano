@@ -89,16 +89,25 @@
 ## Authorization, packaging, merging and releasing
 
 - **Relaunching (owner host):** NEVER run `scripts/quick_run.sh` or launch/relaunch Tivano without explicit
-  current-turn authorization ("finish", "merge", "done", "test it" never imply relaunch). Build-only worktree
-  verification is fine and does not install.
-- **Local packaging & quitting:** Package only on explicit owner request (`scripts/package_local.sh --release|--preview|--dev|--both`);
-  a merge or release never packages or installs. Explicit Preview packaging/showing authorizes quitting Preview
-  in one detached job (even when this session runs inside it); Release packaging never authorizes quitting or
-  launching — never overwrite a running Release bundle.
-- **Signing & edition isolation:** Every launched build (including scratch/diagnostic builds) must use Developer
-  ID Application signing with stable bundle IDs and hardened runtime — never ad hoc (`CODE_SIGN_IDENTITY=-`),
-  unsigned, or local dev signing. Release, Preview, and Dev own isolated stores and Keychain services; never
-  auto-import production data or share stores with Droppy Code (`docs/shared-library.md`).
+  current-turn authorization ("finish", "merge", "done", "test it" never imply relaunch). The owner host does
+  not keep `Tivano Dev.app` installed in `/Applications`: when the owner explicitly asks in the current turn
+  to open an app instance for UI/visual verification, run `scripts/quick_run.sh [args...]` (builds Debug into
+  `build.noindex`, verifies Developer ID signing, opens an ephemeral isolated `--website-captures` instance
+  with `--rehearse-sends --quit-on-close` without installing to `/Applications`, and quits automatically when
+  its last window closes). Build-only worktree verification is fine and does not install.
+- **Local packaging & quitting:** Package only on explicit owner request (`scripts/package_local.sh --release|--preview`
+  are the normal owner-host install targets; `--dev` and `--both` are opt-in only if the owner explicitly
+  requests a permanent `/Applications/Tivano Dev.app` install). A merge or release never packages or installs.
+  Explicit Preview packaging/showing authorizes quitting Preview in one detached job (even when this session
+  runs inside it); Release packaging never authorizes quitting or launching — never overwrite a running
+  Release bundle.
+- **Signing & edition isolation:** Every launched build (including scratch/diagnostic builds and ephemeral
+  `scripts/quick_run.sh` / `--website-captures` instances) must use Developer ID Application signing with
+  stable bundle IDs and hardened runtime — never ad hoc (`CODE_SIGN_IDENTITY=-`), unsigned, or local dev
+  signing. Release, Preview, and Dev own isolated stores and Keychain services; ephemeral `quick_run.sh` /
+  `--website-captures` instances run outside `/Applications` with per-run storage and preferences and skip
+  Keychain, library locks, control sockets, and the updater. Never auto-import production data or share
+  stores with Droppy Code (`docs/shared-library.md`).
 - **Merging, committing & remote boundaries:** Daily changes land on local `main` by default; NEVER run
   `git commit` or `git push` without explicit authorization. When landing user-facing changes, update
   `## [Unreleased]` in `CHANGELOG.md` and optionally advance the local Dev version (`python3 scripts/set_version.py

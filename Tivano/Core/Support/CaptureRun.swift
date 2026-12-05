@@ -62,6 +62,16 @@ enum CaptureRun {
         #endif
     }()
 
+    /// When launched with `--quit-on-close` (passed by `scripts/quick_run.sh`),
+    /// closing the last window terminates the app so ephemeral instances do not linger in the Dock.
+    nonisolated static let quitsWhenLastWindowCloses: Bool = {
+        #if DEBUG
+        return isEnabled && CommandLine.arguments.contains("--quit-on-close")
+        #else
+        return false
+        #endif
+    }()
+
     /// When launched with `--preview-updates` or `--settings-page-preview about`,
     /// the capture run exposes update-channel controls while keeping real updates disabled.
     nonisolated static let previewsAppUpdates: Bool = {

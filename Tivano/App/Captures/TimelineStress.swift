@@ -7408,6 +7408,7 @@ extension TimelineStress {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        WindowManager.shared.adoptPreviewWindow(window)
         subagentPillDemoWindow = window
 
         var parent = ChatThread(
@@ -7534,6 +7535,7 @@ extension TimelineStress {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        WindowManager.shared.adoptPreviewWindow(window)
         splitReplyDemoWindow = window
 
         var thread = ChatThread(projectID: project.id, provider: .claude, model: "opus", effort: "high", runtimeMode: .supervised)

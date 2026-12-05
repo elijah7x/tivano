@@ -1,20 +1,30 @@
 # Independent edition libraries
 
-Release owns production data. Dev is a separate test environment, not a viewer or
-mirror of production. Droppy Code is independent of both editions.
+Release owns production data. Preview and Dev are separate environments, not
+viewers or mirrors of production. Droppy Code is independent of all Tivano
+editions.
 
-| Storage | Release | Dev |
-| --- | --- | --- |
-| Application Support | `~/Library/Application Support/Tivano` | `~/Library/Application Support/Tivano Dev` |
-| Worktrees and patches | `~/.tivano` | `~/.tivano-dev` |
-| Keychain service | `Tivano` | `Tivano Dev` |
-| Bundle ID / preferences | `dev.tivano.Tivano` | `dev.tivano.Tivano.dev` |
+| Storage | Release (`Tivano`) | Preview (`Tivano Preview`) | Dev (`Tivano Dev`) |
+| --- | --- | --- | --- |
+| Application Support | `~/Library/Application Support/Tivano` | `~/Library/Application Support/Tivano Preview` | `~/Library/Application Support/Tivano Dev` |
+| Worktrees and patches | `~/.tivano` | `~/.tivano-preview` | `~/.tivano-dev` |
+| Keychain service | `Tivano` | `Tivano Preview` | `Tivano Dev` |
+| Bundle ID / preferences | `dev.tivano.Tivano` | `dev.tivano.Tivano.preview` | `dev.tivano.Tivano.dev` |
 
-Neither edition imports upstream or other-edition preferences or credentials.
+On the owner host, `Tivano Dev.app` is not kept permanently installed in
+`/Applications`. Temporary visual checks run via `scripts/quick_run.sh` (which
+launches an ephemeral Debug `--website-captures` instance from `build.noindex`
+with `--rehearse-sends` and `--quit-on-close`, using a fresh per-run directory
+for storage and preferences and skipping Keychain, library locks, control
+sockets, and the updater without touching any edition library or installing
+`/Applications/Tivano Dev.app`).
+
+No edition imports upstream or other-edition preferences or credentials.
 Deleting a credential affects only its own service. Existing Release keys remain
-in `Tivano`; configure Dev keys explicitly. Older credential services are not
-silently imported or deleted. Existing Dev-only Keychain items are not erased by
-separation; review them manually if they were previously used for production.
+in `Tivano`; configure Preview or Dev keys explicitly. Older credential services
+are not silently imported or deleted. Existing Dev-only Keychain items are not
+erased by separation; review them manually if they were previously used for
+production.
 
 Provider CLI logins/configuration (such as Claude/Codex), external MCP integration
 files and user project checkouts remain user/provider-owned. This separation does
