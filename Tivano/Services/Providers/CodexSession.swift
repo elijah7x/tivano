@@ -519,15 +519,6 @@ final class CodexSession: ProviderSession {
         eventQueue.cancel()
     }
 
-    func stopAgent(_ id: String) async -> Bool {
-        guard let connection, let threadID, id != threadID,
-              headThreads.contains(id), let turnID = headTurns[id] else { return false }
-        return (try? await Self.deadlineRequest(connection, "turn/interrupt", [
-            "threadId": .string(id),
-            "turnId": .string(turnID),
-        ], seconds: 10, mutating: true)) != nil
-    }
-
     /// Archive only the exact owned, idle leaf session. Archive cascades in Codex, so
     /// even a completed descendant prevents it. Never infer ownership from a title.
     /// Official contract: https://developers.openai.com/codex/app-server

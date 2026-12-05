@@ -189,8 +189,6 @@ protocol ProviderSession: AnyObject {
     func compact() async throws
     func stopAndWait(timeout: TimeInterval) async
     func stop()
-    /// Stops a head running inside the session. Returns whether the provider could.
-    func stopAgent(_ id: String) async -> Bool
 }
 
 extension ProviderSession {
@@ -211,8 +209,6 @@ extension ProviderSession {
     }
 
     func stopAndWait(timeout: TimeInterval) async { stop() }
-
-    func stopAgent(_ id: String) async -> Bool { false }
 }
 
 enum ProviderError: LocalizedError {

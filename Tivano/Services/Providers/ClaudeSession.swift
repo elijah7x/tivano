@@ -39,9 +39,8 @@ final class ClaudeSession: ProviderSession {
     private var mainStream = StreamState()
     /// Each head's stream, by the tool call that spawned it.
     private var agentStreams: [String: StreamState] = [:]
-    /// Heads by their task id, for progress and completion, and their task ids by head, for stopping.
+    /// Heads by their task id, for progress and completion.
     private var agentsByTask: [String: String] = [:]
-    private var tasksByAgent: [String: String] = [:]
     private var backgroundTasks: [(id: String, description: String)] = []
     private var activeNativeTasks: Set<String> = []
     private var turnActive = false
@@ -395,11 +394,6 @@ final class ClaudeSession: ProviderSession {
         process?.terminate()
     }
 
-    func stopAgent(_ id: String) async -> Bool {
-        guard let taskID = tasksByAgent[id] else { return false }
-        return (try? await control(["subtype": "stop_task", "task_id": .string(taskID)])) != nil
-    }
-
     // MARK: - Wire
 
     private func control(_ request: JSONValue) async throws -> JSONValue {
@@ -588,7 +582,6 @@ final class ClaudeSession: ProviderSession {
         let agentID = toolUseID ?? taskID
         activeNativeTasks.insert(taskID)
         agentsByTask[taskID] = agentID
-        tasksByAgent[agentID] = taskID
         onEvent?(.agentStarted(AgentSpawn(
             id: agentID,
             taskID: taskID,
