@@ -21,6 +21,9 @@ actor Gate {
 @MainActor final class ThreadRuntime {
     var isRunning = false, isVoiceOrchestrator = false, isHydraMerging = false, isCLIStarting = false
     var hydraReviewRunning: String?
+    var hydraReviewClaimed = false, hydraBackgroundSettleTask: Int?
+    struct Lifecycle { var pendingSettle: Int? }
+    var hydraLifecycle = Lifecycle()
     var backgroundTasks: [Int] = []
     var isWaitingForLimit = false, hasWorkingHelpers = false
     enum Phase { case idle, running }
@@ -120,11 +123,34 @@ swift += r'''
         precondition(app.hasActiveTurns && !app.activeWorkIsLimitWait)
         runtime.hydraReviewRunning = nil
         precondition(runtime.holdsOnlyPersistedState)
+        // A review claimed before its first wait is work: the runtime stays, and the wait
+        // for a usage limit is not the only thing going on.
+        runtime.hydraReviewClaimed = true
+        precondition(!runtime.holdsOnlyPersistedState)
+        app.updateTaskSleepPrevention()
+        precondition(app.hasActiveTurns && !app.activeWorkIsLimitWait)
+        runtime.hydraReviewClaimed = false
+        precondition(runtime.holdsOnlyPersistedState)
+        // A settle scheduled or carried past the session must still find its runtime.
+        runtime.hydraBackgroundSettleTask = 1
+        precondition(!runtime.holdsOnlyPersistedState)
+        runtime.hydraBackgroundSettleTask = nil
+        runtime.hydraLifecycle.pendingSettle = 1
+        precondition(!runtime.holdsOnlyPersistedState)
+        runtime.hydraLifecycle.pendingSettle = nil
+        precondition(runtime.holdsOnlyPersistedState)
         runtime.cueGenerationTask = 1
         precondition(!runtime.holdsOnlyPersistedState)
         runtime.cueGenerationTask = nil
         precondition(runtime.holdsOnlyPersistedState)
         runtime.isWaitingForLimit = false
+        app.updateTaskSleepPrevention()
+        precondition(!app.hasActiveTurns)
+        // With no limit wait to hide it, a claimed review alone keeps the app busy.
+        runtime.hydraReviewClaimed = true
+        app.updateTaskSleepPrevention()
+        precondition(app.hasActiveTurns)
+        runtime.hydraReviewClaimed = false
         app.updateTaskSleepPrevention()
         precondition(!app.hasActiveTurns)
         print("PASS: Voice checking/connecting/chained teardown and Hydra review activity barriers")

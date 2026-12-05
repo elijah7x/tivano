@@ -21,11 +21,13 @@ HYDRA_SOURCE = ROOT / "Tivano/Core/Models/Hydra.swift"
 OTHER_SWIFT_SOURCES = (
     ROOT / "Tivano/Core/Models/Hydra2.swift",
     ROOT / "Tivano/Core/Models/HydraPrompts+V2.swift",
+    ROOT / "Tivano/Core/Models/HydraFileClaims.swift",
     ROOT / "Tivano/Core/Models/HydraDelegationStream.swift",
     ROOT / "Tivano/Core/Models/Chimera.swift",
     ROOT / "Tivano/Core/Support/Coding.swift",
     ROOT / "Tivano/Core/Support/JSONValue.swift",
     ROOT / "Tivano/Core/Support/Formatting.swift",
+    ROOT / "Tivano/Core/Support/PathIdentity.swift",
 )
 HYDRA_BUTTON_SOURCE = ROOT / "Tivano/App/Views/Chat/HydraButton.swift"
 RUNTIME_SOURCE = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
@@ -353,6 +355,258 @@ func testDelegationOpenerMatching() throws {
     print("PASS delegationOpener(in:) and hasDelegationOpener(in:) match today's regex behavior")
 }
 
+func testDelegationBlockRemoval() throws {
+    let original = HydraPrompts.acceptsChimeraFence
+    defer { HydraPrompts.acceptsChimeraFence = original }
+    HydraPrompts.acceptsChimeraFence = false
+
+    // 1. Valid block followed by trailing prose and a fenced bash snippet:
+    //    withoutDelegationBlock keeps both the paragraph and the snippet, and delegations(in:) parses the same.
+    let trailingParagraph = "While that runs, you can inspect the workspace with:"
+    let trailingBash = "```bash\ngit status --short\n```"
+    let replyWithTrailing =
+        "Sending a helper to check the config.\n\n"
+        + "```hydra\n"
+        + "[{\"task\":\"Inspect config\",\"prompt\":\"Read config.json and report.\",\"files\":[]}]\n"
+        + "```\n\n"
+        + trailingParagraph + "\n\n"
+        + trailingBash + "\n"
+
+    let trailingDelegations = HydraPrompts.delegations(in: replyWithTrailing)
+    try require(
+        trailingDelegations?.count == 1
+            && trailingDelegations?[0].task == "Inspect config"
+            && trailingDelegations?[0].prompt == "Read config.json and report."
+            && trailingDelegations?[0].filesGiven == true
+            && trailingDelegations?[0].files == [],
+        "reply with trailing snippet must still parse the delegation: got \(String(describing: trailingDelegations))"
+    )
+    try require(
+        HydraPrompts.hasDelegationBlock(in: replyWithTrailing),
+        "hasDelegationBlock must be true for reply with trailing snippet"
+    )
+    let strippedTrailing = HydraPrompts.withoutDelegationBlock(replyWithTrailing)
+    try require(
+        strippedTrailing.contains("Sending a helper to check the config."),
+        "withoutDelegationBlock must keep leading prose: \(strippedTrailing.debugDescription)"
+    )
+    try require(
+        strippedTrailing.contains(trailingParagraph),
+        "withoutDelegationBlock must keep trailing paragraph after delegation block: \(strippedTrailing.debugDescription)"
+    )
+    try require(
+        strippedTrailing.contains(trailingBash),
+        "withoutDelegationBlock must keep trailing bash fenced snippet after delegation block: \(strippedTrailing.debugDescription)"
+    )
+    try require(
+        !strippedTrailing.contains("```hydra") && !strippedTrailing.contains("Inspect config"),
+        "withoutDelegationBlock must remove the delegation block itself: \(strippedTrailing.debugDescription)"
+    )
+
+    // 2a. Prompt quoting a fenced snippet (escaped newlines in JSON) still parses and is removed whole.
+    let quotedSnippetReply =
+        "Sending a helper to update the snippet.\n\n"
+        + "```hydra\n"
+        + "[{\"task\":\"Update snippet\",\"prompt\":\"Replace:\\n```swift\\nlet x = 1\\n```\\nwith let x = 2.\",\"files\":[\"a.swift\"]}]\n"
+        + "```\n"
+
+    let quotedDelegations = HydraPrompts.delegations(in: quotedSnippetReply)
+    try require(
+        quotedDelegations?.count == 1
+            && quotedDelegations?[0].task == "Update snippet"
+            && quotedDelegations?[0].prompt == "Replace:\n```swift\nlet x = 1\n```\nwith let x = 2.",
+        "prompt quoting a fenced snippet must still parse: got \(String(describing: quotedDelegations))"
+    )
+    let strippedQuoted = HydraPrompts.withoutDelegationBlock(quotedSnippetReply)
+    try require(
+        strippedQuoted == "Sending a helper to update the snippet.",
+        "block whose prompt quotes a fenced snippet must be removed whole: got \(strippedQuoted.debugDescription)"
+    )
+
+    // 2b. Prompt quoting a fenced snippet with line-start fences (U+2028 line separator, valid in JSON)
+    //     exercises multiple line-start fences inside the block; it still parses and is removed whole.
+    let lineStartQuotedReply =
+        "Sending a helper with a quoted block.\n\n"
+        + "```hydra\n"
+        + "[{\"task\":\"Quoted fences\",\"prompt\":\"Keep:\u{2028}```swift\u{2028}let a = 1\u{2028}```\",\"files\":[\"a.swift\"]}]\n"
+        + "```\n"
+
+    let lineStartQuotedDelegations = HydraPrompts.delegations(in: lineStartQuotedReply)
+    try require(
+        lineStartQuotedDelegations?.count == 1
+            && lineStartQuotedDelegations?[0].task == "Quoted fences"
+            && lineStartQuotedDelegations?[0].prompt == "Keep:\u{2028}```swift\u{2028}let a = 1\u{2028}```",
+        "prompt with line-start fences inside JSON must still parse: got \(String(describing: lineStartQuotedDelegations))"
+    )
+    let strippedLineStartQuoted = HydraPrompts.withoutDelegationBlock(lineStartQuotedReply)
+    try require(
+        strippedLineStartQuoted == "Sending a helper with a quoted block.",
+        "block with line-start fences inside prompt must be removed whole: got \(strippedLineStartQuoted.debugDescription)"
+    )
+
+    // 3. Valid block with no closing fence uses text.endIndex and is removed through the end.
+    let unclosedValidReply =
+        "Starting the helper now.\n\n"
+        + "```hydra\n"
+        + "[{\"task\":\"No closer\",\"prompt\":\"Do the work.\",\"files\":[\"a.swift\"]}]"
+
+    let unclosedDelegations = HydraPrompts.delegations(in: unclosedValidReply)
+    try require(
+        unclosedDelegations?.count == 1 && unclosedDelegations?[0].task == "No closer",
+        "unclosed valid block must still parse: got \(String(describing: unclosedDelegations))"
+    )
+    let strippedUnclosed = HydraPrompts.withoutDelegationBlock(unclosedValidReply)
+    try require(
+        strippedUnclosed == "Starting the helper now.",
+        "unclosed valid block must be removed to text.endIndex: got \(strippedUnclosed.debugDescription)"
+    )
+
+    let fence = String(repeating: "`", count: 3)
+
+    // 4. Unreadable block closed by a bare fence at depth 0 stops at its own closer,
+    //    so trailing prose ('Between fences.') and the later bash snippet survive.
+    let unreadableWithMultipleFences =
+        "Before broken block.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Broken\", not valid json\n"
+        + "\(fence)\n\n"
+        + "Between fences.\n\n"
+        + "\(fence)bash\n"
+        + "echo ignored\n"
+        + "\(fence)\n\n"
+        + "After last fence.\n"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: unreadableWithMultipleFences),
+        "hasDelegationBlock must be true for unreadable block"
+    )
+    try require(
+        HydraPrompts.delegations(in: unreadableWithMultipleFences) == nil,
+        "unreadable block must return nil from delegations(in:)"
+    )
+    let strippedUnreadable = HydraPrompts.withoutDelegationBlock(unreadableWithMultipleFences)
+    let expectedStrippedUnreadable =
+        "Before broken block.\n\n\n\n"
+        + "Between fences.\n\n"
+        + "\(fence)bash\n"
+        + "echo ignored\n"
+        + "\(fence)\n\n"
+        + "After last fence."
+    try require(
+        strippedUnreadable == expectedStrippedUnreadable,
+        "unreadable block must end at its own bare closer so trailing text and bash snippet survive: got \(strippedUnreadable.debugDescription)"
+    )
+
+    // 4a. Unreadable block whose body quotes a snippet fenced with an info string (swift)
+    //     before the block's own bare closer, followed by prose: only the block goes and
+    //     the prose survives.
+    let unreadableWithQuotedSnippet =
+        "Before broken quoted block.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Broken\", \"prompt\":\"Example:\n"
+        + "\(fence)swift\n"
+        + "let x = 1\n"
+        + "\(fence)\n"
+        + "still broken json\n"
+        + "\(fence)\n\n"
+        + "Prose after broken quoted block.\n"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: unreadableWithQuotedSnippet),
+        "hasDelegationBlock must be true for unreadable block with quoted snippet"
+    )
+    try require(
+        HydraPrompts.delegations(in: unreadableWithQuotedSnippet) == nil,
+        "unreadable block with quoted snippet must return nil from delegations(in:)"
+    )
+    let strippedUnreadableQuoted = HydraPrompts.withoutDelegationBlock(unreadableWithQuotedSnippet)
+    try require(
+        strippedUnreadableQuoted == "Before broken quoted block.\n\n\n\nProse after broken quoted block.",
+        "unreadable block quoting a swift snippet must remove the whole block and keep trailing prose: got \(strippedUnreadableQuoted.debugDescription)"
+    )
+
+    // 4b. Unreadable block that is never closed, with an info-string fenced snippet later:
+    //     removed to the end of the text (documented fallback behavior).
+    let unclosedUnreadableWithLaterSnippet =
+        "Before unclosed broken block.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Unclosed\", not valid json\n\n"
+        + "Later note.\n\n"
+        + "\(fence)bash\n"
+        + "echo hi\n"
+        + "\(fence)\n\n"
+        + "After later snippet.\n"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: unclosedUnreadableWithLaterSnippet),
+        "hasDelegationBlock must be true for unclosed unreadable block with later snippet"
+    )
+    try require(
+        HydraPrompts.delegations(in: unclosedUnreadableWithLaterSnippet) == nil,
+        "unclosed unreadable block with later snippet must return nil from delegations(in:)"
+    )
+    try require(
+        HydraPrompts.delegationBlockRange(in: unclosedUnreadableWithLaterSnippet)?.upperBound == unclosedUnreadableWithLaterSnippet.endIndex,
+        "unclosed unreadable block with later snippet must extend to text.endIndex"
+    )
+    let strippedUnclosedWithLaterSnippet = HydraPrompts.withoutDelegationBlock(unclosedUnreadableWithLaterSnippet)
+    try require(
+        strippedUnclosedWithLaterSnippet == "Before unclosed broken block.",
+        "unclosed unreadable block with later snippet must be removed to text.endIndex: got \(strippedUnclosedWithLaterSnippet.debugDescription)"
+    )
+
+    // 4c. Readable block followed by a bare-fenced snippet: parsed end is unchanged,
+    //     so the bare-fenced snippet survives.
+    let trailingBareSnippet = "\(fence)\nplain text snippet\n\(fence)"
+    let readableWithTrailingBareSnippet =
+        "Sending a helper.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Check files\",\"prompt\":\"Inspect the repo.\",\"files\":[]}]\n"
+        + "\(fence)\n\n"
+        + trailingBareSnippet + "\n"
+
+    let bareTrailingDelegations = HydraPrompts.delegations(in: readableWithTrailingBareSnippet)
+    try require(
+        bareTrailingDelegations?.count == 1
+            && bareTrailingDelegations?[0].task == "Check files"
+            && bareTrailingDelegations?[0].prompt == "Inspect the repo."
+            && bareTrailingDelegations?[0].filesGiven == true
+            && bareTrailingDelegations?[0].files == [],
+        "readable block followed by bare-fenced snippet must still parse: got \(String(describing: bareTrailingDelegations))"
+    )
+    let strippedReadableBareTrailing = HydraPrompts.withoutDelegationBlock(readableWithTrailingBareSnippet)
+    try require(
+        strippedReadableBareTrailing == "Sending a helper.\n\n\n\n\(trailingBareSnippet)",
+        "readable block followed by bare-fenced snippet must keep the bare-fenced snippet: got \(strippedReadableBareTrailing.debugDescription)"
+    )
+
+    let unreadableNoCloser =
+        "Before truncated block.\n\n"
+        + "```hydra\n"
+        + "[{\"task\":\"Truncated"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: unreadableNoCloser),
+        "hasDelegationBlock must be true for unclosed unreadable block"
+    )
+    try require(
+        HydraPrompts.delegations(in: unreadableNoCloser) == nil,
+        "unclosed unreadable block must return nil from delegations(in:)"
+    )
+    let strippedUnreadableNoCloser = HydraPrompts.withoutDelegationBlock(unreadableNoCloser)
+    try require(
+        strippedUnreadableNoCloser == "Before truncated block.",
+        "unclosed unreadable block must be removed to text.endIndex: got \(strippedUnreadableNoCloser.debugDescription)"
+    )
+
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: "Plain reply with ```bash\necho hi\n```"),
+        "hasDelegationBlock must be false when no delegation opener is present"
+    )
+
+    print("PASS delegation block removal keeps trailing text/snippets and preserves quoted-snippet and unreadable fallbacks")
+}
+
 @main
 enum HydraPromptChecks {
     static func main() {
@@ -361,6 +615,7 @@ enum HydraPromptChecks {
             try testChimeraDelegationRequests()
             try testReportNote()
             try testDelegationOpenerMatching()
+            try testDelegationBlockRemoval()
             print("OK: hydra prompt checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

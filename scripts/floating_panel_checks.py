@@ -17,6 +17,7 @@ RUNTIME = 'Tivano/App/Runtime/ThreadRuntime.swift'
 PROGRESS_BAR = 'Tivano/App/Views/Chat/HydraProgressBar.swift'
 ACTIVITY_TREE = 'Tivano/App/Views/Chat/ActivityTree.swift'
 TIMELINE_ROWS = 'Tivano/App/Views/Chat/TimelineRows.swift'
+WEATHER = 'Tivano/App/AppModel+Weather.swift'
 SOURCES = (
     TIMELINE,
     SUBAGENT_PANEL,
@@ -28,6 +29,7 @@ SOURCES = (
     PROGRESS_BAR,
     ACTIVITY_TREE,
     TIMELINE_ROWS,
+    WEATHER,
 )
 
 
@@ -206,10 +208,161 @@ def check_close_folds_without_stopping(sources):
     close = block(sources[APP_MODEL], '    func closeSubagent(_ id: UUID) {', label)
     require_absent(close, 'interrupt(', label)
     require(close, 'updateThread(id) { $0.isInPanel = false }', label)
+    stop_guard = block(close, '        if let runtime = existingRuntime(for: id),', label)
+    stop_header = stop_guard.split('{', 1)[0]
+    require(stop_header, 'runtime.backgroundTasks.isEmpty', label)
+    require(stop_guard, 'runtime.stopSession()', label)
+    working_helper = block(
+        sources[APP_MODEL],
+        '    private func isWorkingHelper(_ thread: ChatThread) -> Bool {',
+        label,
+    )
+    require(working_helper, '!runtime.backgroundTasks.isEmpty', label)
     require_absent(sources[SUBAGENT_PANEL], 'ClosePanelPopover', label)
     require(sources[TIMELINE], 'let showsHelpersWorking = HelpersWorkingRow.shows(runtime: runtime, model: model)', label)
     require(sources[TIMELINE], 'if showsHelpersWorking {\n            full.append(.helpersWorking)', label)
     require(sources[TIMELINE_ROWS], 'return helper.isHydraHead ? runtime.isHydraPanelHidden : !helper.isInPanel', label)
+
+
+def check_head_stop_reports_background_tasks(sources):
+    label = 'hydraHeadTurnFinished reports stopped background commands'
+    finished = block(
+        sources[APP_MODEL_HYDRA],
+        '    func hydraHeadTurnFinished(_ head: ChatThread, status: TurnStatus) {',
+        label,
+    )
+    stop_branch = block(
+        finished,
+        '        if !head.provider.isAPIKeyBased, historySession == nil',
+        label,
+    )
+    require(stop_branch, 'headRuntime.backgroundTasks', label)
+    require(stop_branch, 'stopHeadSessionAfterProviderHistory()', label)
+    if stop_branch.index('headRuntime.backgroundTasks') >= stop_branch.index('stopHeadSessionAfterProviderHistory()'):
+        raise ValueError(f'{label}: must capture headRuntime.backgroundTasks before stopping the head session')
+    require(finished, 'stoppedBackgroundTasks.isEmpty', label)
+    require(
+        finished,
+        r'\n\n[Tivano] Background commands this sub-agent left running were stopped when it finished:',
+        label,
+    )
+    require(finished, 'joined(separator: ", ")', label)
+    require(finished, 'Their results are missing; rerun them if they matter.', label)
+
+
+WEATHER_INSERT = 'workingParents.insert(parent)'
+WEATHER_GUARD_TERMS = frozenset({'runtime.isRunning', 'runtime.isHydraMerging', '!runtime.backgroundTasks.isEmpty'})
+
+
+def normalize_operand(text):
+    """One boolean operand without line breaks or extra spaces (also around `!` and `.`)."""
+    return re.sub(r'\s*([!.])\s*', r'\1', ' '.join(text.split()))
+
+
+def split_alternatives(expression):
+    """The operands of the top-level `||`s; a parenthesis hides the `||` it wraps."""
+    operands = []
+    depth = 0
+    start = 0
+    index = 0
+    while index < len(expression):
+        char = expression[index]
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        elif depth == 0 and expression.startswith('||', index):
+            operands.append(expression[start:index])
+            index += 2
+            start = index
+            continue
+        index += 1
+    operands.append(expression[start:])
+    return operands
+
+
+def weather_parent_guard_problem(source):
+    """Why the `if` guarding workingParents.insert(parent) is not exactly runtime.isRunning,
+    runtime.isHydraMerging and !runtime.backgroundTasks.isEmpty joined by ||, whatever its line
+    breaks; None when it is. Closing a helper's panel keeps one with background tasks out, so the
+    sidebar weather must count them too or it runs on where nothing shows it."""
+    normalized = ' '.join(source.split())
+    count = normalized.count(WEATHER_INSERT)
+    if count != 1:
+        return f'expected one {WEATHER_INSERT} statement in {WEATHER}, found {count}'
+    opening = normalized.rfind('{', 0, normalized.index(WEATHER_INSERT))
+    guards = list(re.finditer(r'\bif\b', normalized[:opening])) if opening >= 0 else []
+    if not guards:
+        return f'{WEATHER_INSERT} must be the direct body of an if'
+    condition = normalized[guards[-1].end():opening]
+    if re.search(r'[{};]', condition):
+        return f'{WEATHER_INSERT} must be the direct body of the if that guards it'
+    terms = [normalize_operand(operand) for operand in split_alternatives(condition)]
+    missing = sorted(WEATHER_GUARD_TERMS - set(terms))
+    unexpected = sorted(set(terms) - WEATHER_GUARD_TERMS)
+    if missing or unexpected:
+        parts = []
+        if missing:
+            parts.append('missing ' + ' and '.join(repr(term) for term in missing))
+        if unexpected:
+            parts.append('unexpected ' + ' and '.join(repr(term) for term in unexpected))
+        return (
+            'its if condition must join exactly ' + ', '.join(sorted(WEATHER_GUARD_TERMS)) + ' with ||: '
+            + '; '.join(parts) + f' (found {condition.strip()!r})'
+        )
+    return None
+
+
+def check_helpers_working_agree(sources):
+    """Closing a helper's panel keeps one with background tasks out (isWorkingHelper), so every
+    other place a helper's work shows must count it too: the stream pill, the lead's own badge and
+    the sidebar weather. Otherwise it runs on where nothing shows it."""
+    label = 'every helper-at-work test counts background tasks'
+    working_helper = block(sources[APP_MODEL], '    private func isWorkingHelper(_ thread: ChatThread) -> Bool {', label)
+    require(working_helper, '!runtime.backgroundTasks.isEmpty', label)
+    lead = block(sources[RUNTIME], '    var hasWorkingHelpers: Bool {', label)
+    require(lead, '!runtime.backgroundTasks.isEmpty', label)
+    hidden = block(sources[TIMELINE_ROWS], '    static func hidden(runtime: ThreadRuntime, model: AppModel) -> [ChatThread] {', label)
+    require(hidden, '!helperRuntime.backgroundTasks.isEmpty', label)
+    problem = weather_parent_guard_problem(sources[WEATHER])
+    if problem:
+        raise ValueError(f'{label}: {problem}')
+
+
+def check_helpers_working_self_test(sources):
+    """The weather guard matcher on the forms it must accept and the ones it must refuse."""
+    label = 'every helper-at-work test counts background tasks (weather guard self-test)'
+    leading = 'for thread in threadsUnobserved {\n    guard let runtime = existingRuntime(for: thread.id) else { continue }\n'
+    cases = (
+        (
+            'one-line',
+            leading + '    if runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
+            True,
+        ),
+        (
+            'three-line',
+            leading + (
+                '    if runtime.isRunning\n'
+                '        || runtime.isHydraMerging\n'
+                '        || !runtime.backgroundTasks.isEmpty {\n'
+                '        workingParents.insert(parent)\n'
+                '    }\n'
+                '}\n'
+            ),
+            True,
+        ),
+        (
+            'without the background-task term',
+            leading + '    if runtime.isRunning || runtime.isHydraMerging { workingParents.insert(parent) }\n}\n',
+            False,
+        ),
+    )
+    for name, source, accepted in cases:
+        problem = weather_parent_guard_problem(source)
+        if accepted and problem is not None:
+            raise ValueError(f'{label}: the {name} form must pass: {problem}')
+        if not accepted and problem is None:
+            raise ValueError(f'{label}: the {name} form must fail')
 
 
 CHECKS = (
@@ -226,6 +379,9 @@ CHECKS = (
     ('working_title_animation_floor', check_working_title_animation_floor),
     ('activity_shimmer_animation_floor', check_activity_shimmer_animation_floor),
     ('close_folds_without_stopping', check_close_folds_without_stopping),
+    ('head_stop_reports_background_tasks', check_head_stop_reports_background_tasks),
+    ('helpers_working_agree', check_helpers_working_agree),
+    ('helpers_working_self_test', check_helpers_working_self_test),
 )
 
 

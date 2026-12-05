@@ -1453,7 +1453,7 @@ def build_extracted_deepseek_api(source: str, masked: str) -> str:
         source,
         "https://api.deepseek.com",
         "\\(LoopbackConfig.origin)",
-        4,
+        3,
         "DeepSeekAPI.swift base/endpoint URLs",
     )
     no_comments = mask_swift_comments_and_strings(rewritten, mask_strings=False)

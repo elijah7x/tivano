@@ -17,6 +17,11 @@
    `refreshPlanLimits` loop so Z.ai plan limits are not forced twice.
 5. Verifies no Swift file under `Tivano/` still references stale
    `Provider management › Z.ai` or `Provider management › DeepSeek` paths.
+6. Compiles `CopilotSession.swift` with real `JSONRPCConnection` / `StdioProcess` /
+   `SessionSupport` and drives `scripts/fixtures/fake_copilot_silent.py` (a silent
+   `Content-Length`-framed peer that stays alive and never answers `ping`) to verify
+   `CopilotSession.connect` terminates the peer and suppresses `onClose` on both
+   handshake timeout and cancellation.
 
 No network, Keychain, real HOME or user data is touched.
 """
@@ -27,10 +32,13 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP_CONFIG = ROOT / 'Tivano/Services/MCP/MCPProviderConfig.swift'
@@ -39,6 +47,244 @@ JSON_VALUE = ROOT / 'Tivano/Core/Support/JSONValue.swift'
 COPILOT_SESSION = ROOT / 'Tivano/Services/Providers/CopilotSession.swift'
 PROVIDER_REGISTRY = ROOT / 'Tivano/Services/Providers/ProviderRegistry.swift'
 THREAD_RUNTIME = ROOT / 'Tivano/App/Runtime/ThreadRuntime.swift'
+FAKE_COPILOT_SILENT = ROOT / 'scripts/fixtures/fake_copilot_silent.py'
+
+COPILOT_HARNESS_SOURCES: tuple[str, ...] = (
+    'Tivano/Services/Providers/CopilotSession.swift',
+    'Tivano/Services/Providers/ProviderSession.swift',
+    'Tivano/Services/Providers/SessionSupport.swift',
+    'Tivano/Core/Support/JSONRPC.swift',
+    'Tivano/Core/Support/StdioProcess.swift',
+    'Tivano/Core/Support/StdioFramer.swift',
+    'Tivano/Core/Support/JSONValue.swift',
+    'Tivano/Core/Support/ISO8601.swift',
+    'Tivano/Core/Support/Text.swift',
+    'Tivano/Core/Support/Coding.swift',
+    'Tivano/Core/Models/BYOKConfig.swift',
+    'Tivano/Core/Models/Provider.swift',
+    'Tivano/Core/Models/ProviderAccount.swift',
+    'Tivano/Core/Models/DshAgentMode.swift',
+    'Tivano/Core/Models/Voice.swift',
+    'Tivano/Core/Models/Requests.swift',
+    'Tivano/Core/Models/TokenSpend.swift',
+)
+
+COPILOT_EXTRACTED_TYPES: dict[str, tuple[str, ...]] = {
+    'Tivano/Core/Models/Timeline.swift': (
+        'Attachment',
+        'ToolCall',
+        'FileEdit',
+        'TodoStep',
+        'Notice',
+        'LimitNotice',
+        'TurnStatus',
+        'ContextUsage',
+    ),
+    'Tivano/Services/Providers/ProviderRegistry.swift': ('ProviderStatus',),
+}
+
+COPILOT_SHIMS_SWIFT = r'''import Foundation
+
+struct HydraLaunch: Sendable {}
+
+enum HydraPrompts {
+    static func fallbackPolicy(_ launch: HydraLaunch) -> String { "" }
+}
+
+enum MCPStore {
+    static func waitUntilReady() async {}
+}
+
+enum MCPProviderConfig {
+    static func copilotArguments() -> [String] { ["--disable-builtin-mcps"] }
+    static func copilotProbeArguments() -> [String] { ["--disable-builtin-mcps"] }
+}
+
+enum Storage {
+    static func importAttachment(from url: URL) throws -> Attachment {
+        throw ProviderError.failed("No fixture images")
+    }
+    static func importAttachment(data: Data, name: String, fileExtension: String) throws -> Attachment {
+        throw ProviderError.failed("No fixture images")
+    }
+}
+
+enum ProviderRegistry {
+    static let copilotAuto = ModelOption(id: "", name: "Auto")
+}
+
+struct PlanLimits: Sendable, Equatable {
+    struct Window: Sendable, Equatable, Identifiable {
+        var id: String
+        var title: String
+        var percent: Double
+        var resetsAt: Date?
+        var detail: String? = nil
+    }
+
+    var planName: String?
+    var windows: [Window]
+}
+
+@MainActor
+enum PlanLimitsReader {
+    static func planName(_ raw: String?) -> String? { raw }
+}
+'''
+
+COPILOT_HARNESS_SWIFT = r'''import Darwin
+import Foundation
+
+struct CheckFailure: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+@MainActor
+final class CloseFlag {
+    var fired = false
+}
+
+@main
+struct CopilotSilentHarness {
+    @MainActor
+    static func main() async {
+        let environment = ProcessInfo.processInfo.environment
+        let caseName = environment["COPILOT_SILENT_CASE"] ?? ""
+        guard let rootPath = environment["COPILOT_SILENT_ROOT"], !rootPath.isEmpty else {
+            fputs("FAIL: COPILOT_SILENT_ROOT must be set\n", stderr)
+            exit(1)
+        }
+        guard CommandLine.arguments.count >= 2 else {
+            fputs("FAIL: missing fake peer path argument\n", stderr)
+            exit(1)
+        }
+        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let peer = URL(fileURLWithPath: CommandLine.arguments[1])
+
+        func require(_ condition: Bool, _ message: String) throws {
+            if !condition { throw CheckFailure(message: message) }
+        }
+
+        func readPeerPID() -> pid_t? {
+            let pidURL = root.appendingPathComponent("peer.pid")
+            guard let text = try? String(contentsOf: pidURL, encoding: .utf8),
+                  let raw = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  raw > 1 else {
+                return nil
+            }
+            return pid_t(raw)
+        }
+
+        func waitForSignalDrain() async {
+            let deadline = Date.now.addingTimeInterval(1.0)
+            while Date.now < deadline {
+                if let pid = readPeerPID(), kill(pid, 0) != 0, errno == ESRCH {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+
+        do {
+            switch caseName {
+            case "silent-timeout":
+                let closeFlag = CloseFlag()
+                var caughtError: Error?
+                do {
+                    let connection = try await CopilotSession.connect(
+                        executable: peer,
+                        directory: root,
+                        environment: environment,
+                        attachesMCPServers: false,
+                        handshakeTimeoutSeconds: 1
+                    ) { connection in
+                        connection.onClose = { _ in
+                            closeFlag.fired = true
+                        }
+                    }
+                    connection.close()
+                    throw CheckFailure(message: "CopilotSession.connect unexpectedly succeeded against silent peer")
+                } catch let failure as CheckFailure {
+                    throw failure
+                } catch {
+                    caughtError = error
+                }
+                guard let caughtError else {
+                    throw CheckFailure(message: "Expected timeout error from CopilotSession.connect")
+                }
+                try require(
+                    caughtError is SessionDeadlineError,
+                    "Expected SessionDeadlineError, got \(type(of: caughtError)): \(caughtError.localizedDescription)"
+                )
+                let expectedMessage = "Copilot didn't answer ping within 1 seconds"
+                try require(
+                    caughtError.localizedDescription == expectedMessage,
+                    "Expected timeout message \(expectedMessage), got \(caughtError.localizedDescription)"
+                )
+                try require(!closeFlag.fired, "connection.onClose must not fire when connect fails on timeout")
+                await waitForSignalDrain()
+
+            case "silent-cancel":
+                let closeFlag = CloseFlag()
+                let wireURL = root.appendingPathComponent("wire.jsonl")
+                let task = Task { @MainActor in
+                    try await CopilotSession.connect(
+                        executable: peer,
+                        directory: root,
+                        environment: environment,
+                        attachesMCPServers: false,
+                        handshakeTimeoutSeconds: 45
+                    ) { connection in
+                        connection.onClose = { _ in
+                            closeFlag.fired = true
+                        }
+                    }
+                }
+                var sawWire = false
+                let wireDeadline = Date.now.addingTimeInterval(5.0)
+                while Date.now < wireDeadline {
+                    if let content = try? String(contentsOf: wireURL, encoding: .utf8),
+                       !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        sawWire = true
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                try require(sawWire, "Fake silent peer never received ping before cancellation")
+                task.cancel()
+                var caughtError: Error?
+                do {
+                    let connection = try await task.value
+                    connection.close()
+                    throw CheckFailure(message: "CopilotSession.connect unexpectedly succeeded after cancellation")
+                } catch let failure as CheckFailure {
+                    throw failure
+                } catch {
+                    caughtError = error
+                }
+                guard let caughtError else {
+                    throw CheckFailure(message: "Expected cancellation error from CopilotSession.connect")
+                }
+                try require(
+                    caughtError is CancellationError,
+                    "Expected CancellationError, got \(type(of: caughtError)): \(caughtError.localizedDescription)"
+                )
+                try require(!closeFlag.fired, "connection.onClose must not fire when connect is cancelled")
+                await waitForSignalDrain()
+
+            default:
+                throw CheckFailure(message: "Unknown case \(caseName)")
+            }
+            print("PASS \(caseName)")
+            exit(0)
+        } catch {
+            fputs("FAIL [\(caseName)]: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+}
+'''
 
 ZCODE_SETTINGS_COPY = (
     'ZCode signs in with your GLM Coding Plan key. '
@@ -457,11 +703,191 @@ def run_mcp_harness() -> None:
             fail(f"claudeConfigPath() without claude.json returned {empty_user.get('claudeConfigPath')!r}, expected None")
 
 
+def build_copilot_extracted(output: Path) -> None:
+    declarations: list[str] = []
+    for rel_path, names in COPILOT_EXTRACTED_TYPES.items():
+        text = source(ROOT / rel_path)
+        for name in names:
+            match = re.search(r'^(?:struct|enum) ' + name + r'\b.*?^}', text, re.M | re.S)
+            if not match:
+                fail(f'{rel_path}: missing declaration for {name!r}')
+            declarations.append(match.group())
+    output.write_text('import Foundation\nimport ImageIO\n\n' + '\n\n'.join(declarations) + '\n', encoding='utf-8')
+
+
+def wait_peer_exited(pid: int, timeout: float = 2.0) -> bool:
+    if pid <= 1 or pid == os.getpid():
+        return False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def kill_peer_if_alive(pid_file: Path) -> None:
+    if not pid_file.is_file():
+        return
+    try:
+        pid = int(pid_file.read_text(encoding='utf-8').strip())
+    except (OSError, ValueError):
+        return
+    if pid <= 1 or pid == os.getpid():
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def run_copilot_silent_check() -> None:
+    if sys.platform != 'darwin':
+        fail('requires macOS and Xcode')
+    if not FAKE_COPILOT_SILENT.is_file():
+        fail(f'{FAKE_COPILOT_SILENT.relative_to(ROOT)} is missing')
+    source_paths = [ROOT / rel for rel in COPILOT_HARNESS_SOURCES]
+    for path in source_paths:
+        if not path.is_file():
+            fail(f'{path.relative_to(ROOT)} is missing')
+    try:
+        compiler = subprocess.check_output(['/usr/bin/xcrun', '--find', 'swiftc'], text=True, timeout=30).strip()
+        sdk = subprocess.check_output(['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True, timeout=30).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        fail(f'could not locate swiftc / macOS SDK via xcrun: {error}')
+
+    with tempfile.TemporaryDirectory(prefix='tivano-copilot-silent-checks-') as temp:
+        directory = Path(temp).resolve()
+        kit_dir = directory / 'kit'
+        cache_dir = directory / 'cache'
+        compile_home = directory / 'compile-home'
+        compile_tmp = directory / 'compile-tmp'
+        for path in (kit_dir, cache_dir, compile_home, compile_tmp):
+            path.mkdir(parents=True, exist_ok=True)
+
+        extracted_path = kit_dir / 'Extracted.swift'
+        shims_path = kit_dir / 'CopilotShims.swift'
+        harness_path = kit_dir / 'CopilotHarness.swift'
+        binary = kit_dir / 'copilot-silent-checks'
+        build_copilot_extracted(extracted_path)
+        shims_path.write_text(COPILOT_SHIMS_SWIFT, encoding='utf-8')
+        harness_path.write_text(COPILOT_HARNESS_SWIFT, encoding='utf-8')
+
+        peer_wrapper = kit_dir / 'fake-copilot-silent'
+        peer_wrapper.write_text(
+            '#!/bin/sh\nexec '
+            + shlex.quote(str(Path(sys.executable).resolve()))
+            + ' -B '
+            + shlex.quote(str(FAKE_COPILOT_SILENT))
+            + ' "$@"\n',
+            encoding='utf-8',
+        )
+        peer_wrapper.chmod(0o700)
+
+        compile_env = {
+            'PATH': '/usr/bin:/bin:/usr/sbin:/sbin',
+            'HOME': str(compile_home),
+            'TMPDIR': str(compile_tmp) + '/',
+            'CLANG_MODULE_CACHE_PATH': str(cache_dir),
+            'LANG': 'en_US.UTF-8',
+        }
+        if 'DEVELOPER_DIR' in os.environ:
+            compile_env['DEVELOPER_DIR'] = os.environ['DEVELOPER_DIR']
+        arch = platform.machine() or 'arm64'
+        compile_cmd = [
+            compiler,
+            '-swift-version', '5',
+            '-parse-as-library',
+            '-target', f'{arch}-apple-macos15.0',
+            '-sdk', sdk,
+            '-module-name', 'CopilotSilentConnectChecks',
+            '-j', '4',
+            '-module-cache-path', str(cache_dir),
+            '-o', str(binary),
+            *(str(path) for path in source_paths),
+            str(extracted_path),
+            str(shims_path),
+            str(harness_path),
+        ]
+        compiled = subprocess.run(compile_cmd, cwd=ROOT, env=compile_env, capture_output=True, text=True, timeout=180)
+        if compiled.returncode != 0:
+            detail = (compiled.stderr or compiled.stdout).strip()
+            fail(f'Copilot silent harness failed to compile (exit {compiled.returncode}):\n{detail[-4000:]}')
+
+        for case_name in ('silent-timeout', 'silent-cancel'):
+            case_dir = directory / case_name
+            case_home = case_dir / 'home'
+            case_tmp = case_dir / 'tmp'
+            case_home.mkdir(parents=True, exist_ok=True)
+            case_tmp.mkdir(parents=True, exist_ok=True)
+            pid_file = case_dir / 'peer.pid'
+            run_env = {
+                'PATH': '/usr/bin:/bin:/usr/sbin:/sbin',
+                'HOME': str(case_home),
+                'TMPDIR': str(case_tmp) + '/',
+                'COPILOT_SILENT_ROOT': str(case_dir),
+                'COPILOT_SILENT_CASE': case_name,
+                'PYTHONDONTWRITEBYTECODE': '1',
+                'LANG': 'en_US.UTF-8',
+            }
+            peer_exited = False
+            try:
+                ran = subprocess.run(
+                    [str(binary), str(peer_wrapper)],
+                    cwd=case_dir,
+                    env=run_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if ran.returncode != 0:
+                    detail = (ran.stderr or ran.stdout).strip()
+                    fail(f'Copilot silent harness ({case_name}) exited {ran.returncode}:\n{detail[-4000:]}')
+                if not pid_file.is_file():
+                    fail(f'Copilot silent harness ({case_name}): fake peer did not write {pid_file.name}')
+                try:
+                    peer_pid = int(pid_file.read_text(encoding='utf-8').strip())
+                except (OSError, ValueError) as error:
+                    fail(f'Copilot silent harness ({case_name}): invalid peer PID file: {error}')
+                if not wait_peer_exited(peer_pid, timeout=2.0):
+                    fail(f'Copilot silent harness ({case_name}): peer process (pid {peer_pid}) stayed alive after connect failure')
+                peer_exited = True
+                wire_file = case_dir / 'wire.jsonl'
+                if not wire_file.is_file():
+                    fail(f'Copilot silent harness ({case_name}): fake peer recorded no wire.jsonl')
+                wire = [
+                    json.loads(line)
+                    for line in wire_file.read_text(encoding='utf-8').splitlines()
+                    if line.strip()
+                ]
+                pings = [msg for msg in wire if msg.get('method') == 'ping']
+                if len(pings) != 1:
+                    fail(
+                        f'Copilot silent harness ({case_name}): expected 1 Content-Length ping request, '
+                        f'got {len(pings)}: {wire!r}'
+                    )
+            finally:
+                if not peer_exited:
+                    kill_peer_if_alive(pid_file)
+
+
 def check_copilot_session(failures: list[str]) -> None:
     text = source(COPILOT_SESSION)
-    connect_block = extract_block(text, 'private static func connect(', COPILOT_SESSION)
+    connect_block = extract_block(text, 'static func connect(', COPILOT_SESSION)
     if 'attachesMCPServers: Bool = true' not in connect_block:
         failures.append('CopilotSession.connect must default attachesMCPServers: Bool = true')
+    if 'handshakeTimeoutSeconds: Int = 45' not in connect_block:
+        failures.append('CopilotSession.connect must default handshakeTimeoutSeconds: Int = 45')
     if 'if attachesMCPServers {' not in connect_block:
         failures.append('CopilotSession.connect must branch on `if attachesMCPServers {`')
     else:
@@ -473,6 +899,12 @@ def check_copilot_session(failures: list[str]) -> None:
                 failures.append(f'CopilotSession.connect runs {marker!r} before `if attachesMCPServers`')
         if 'MCPProviderConfig.copilotProbeArguments()' not in connect_block:
             failures.append('CopilotSession.connect must append MCPProviderConfig.copilotProbeArguments() when attachesMCPServers is false')
+
+    catch_block = extract_block(connect_block, 'catch', COPILOT_SESSION)
+    if 'connection.onClose = nil' not in catch_block or 'connection.close()' not in catch_block:
+        failures.append('CopilotSession.connect catch block must clear connection.onClose and call connection.close()')
+    elif catch_block.index('connection.onClose = nil') > catch_block.index('connection.close()'):
+        failures.append('CopilotSession.connect catch block must clear connection.onClose before calling connection.close()')
 
     for marker in ('static func listModels(', 'static func authStatus(', 'static func readPlanLimits('):
         block = extract_block(text, marker, COPILOT_SESSION)
@@ -568,6 +1000,7 @@ def main() -> int:
     if sys.flags.optimize:
         fail('run without -O or PYTHONOPTIMIZE; assertions must remain enabled')
     run_mcp_harness()
+    run_copilot_silent_check()
     failures: list[str] = []
     check_copilot_session(failures)
     check_provider_registry(failures)
@@ -578,6 +1011,7 @@ def main() -> int:
         return 1
     print(
         'PASS: MCPProviderConfig.copilotProbeArguments isolates probes; '
+        'CopilotSession.connect cleans up silent peers on timeout/cancellation; '
         'CopilotSession and ProviderRegistry gate MCP on probes; '
         'refreshEverything excludes .tivanoCode; no stale Z.ai/DeepSeek settings paths.'
     )

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline guard for the Hydra per-request round budget, idle-stall guard, read-only heads, and protected path exemptions."""
+"""Offline guard for the Hydra per-request round budget, idle-stall guard, read-only heads, protected path exemptions, and file-claim ownership checks."""
+import os
 from pathlib import Path
 import re
 import shutil
@@ -9,8 +10,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / 'Tivano/Core/Models/Hydra.swift'
+FILE_CLAIMS = ROOT / 'Tivano/Core/Models/HydraFileClaims.swift'
+PATH_IDENTITY = ROOT / 'Tivano/Core/Support/PathIdentity.swift'
 PROMPTS_V2 = ROOT / 'Tivano/Core/Models/HydraPrompts+V2.swift'
 RUNTIME = ROOT / 'Tivano/App/Runtime/ThreadRuntime.swift'
+RUNTIME_CLAIMS = ROOT / 'Tivano/App/Runtime/ThreadRuntime+HydraClaims.swift'
 APP_HYDRA = ROOT / 'Tivano/App/AppModel+Hydra.swift'
 APP_HYDRA2 = ROOT / 'Tivano/App/AppModel+Hydra2.swift'
 APP_HYDRA_BACKUP = ROOT / 'Tivano/App/AppModel+HydraBackup.swift'
@@ -569,7 +573,373 @@ def build_swift_harness(budget_body, max_rounds, report_ext, refunds_round_fn, r
     return '\n\n'.join(parts) + '\n'
 
 
-def compile_and_run_swift(swiftc_cmd, source, label, prefix, failures):
+FILE_CLAIMS_HARNESS_TEMPLATE = r'''
+import Foundation
+
+enum HydraPrompts {
+__V2_OVERLAP_REFUSAL__
+}
+
+@main
+enum HydraFileClaimsChecks {
+    static func main() {
+        let repo = "/nonexistent-hydra-claims-repo"
+        let otherRepo = "/nonexistent-hydra-claims-repo-other"
+
+        // 1. Directory against a file inside it (both orders and trailing slash)
+        precondition(
+            HydraFileClaims.pathsOverlap("\(repo)/src", "\(repo)/src/a.swift"),
+            "directory claim must overlap a file inside it"
+        )
+        precondition(
+            HydraFileClaims.pathsOverlap("\(repo)/src/a.swift", "\(repo)/src"),
+            "file claim must overlap its ancestor directory"
+        )
+        let dirVsFile = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["src"]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/a.swift"]),
+        ])
+        precondition(dirVsFile.invalidPaths.isEmpty, "dir vs file should have no invalid paths")
+        precondition(dirVsFile.conflicts.count == 1, "directory vs child file must produce one conflict")
+        precondition(dirVsFile.conflicts[0].path == "\(repo)/src/a.swift", "conflict path must be the narrower file path")
+        precondition(dirVsFile.conflicts[0].holders.map(\.name) == ["Hank", "Ada"], "conflict must name both holders")
+        precondition(dirVsFile.conflicts[0].holders[0].path == "\(repo)/src", "ancestor holder must preserve claimed dir")
+        let dirRefusal = HydraPrompts.v2OverlapRefusal(dirVsFile.conflicts)
+        precondition(dirRefusal.contains("\(repo)/src/a.swift"), "refusal must list conflicting path")
+        precondition(dirRefusal.contains("Hank") && dirRefusal.contains("Ada"), "refusal must list both holder names")
+        precondition(dirRefusal.contains("via \(repo)/src"), "refusal must note ancestor claim path")
+        precondition(!dirRefusal.contains("already working"), "same-block conflict must not claim holders are already working")
+
+        let reversedTrailing = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["src/a.swift"]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/"]),
+        ])
+        precondition(reversedTrailing.conflicts.count == 1 && reversedTrailing.conflicts[0].path == "\(repo)/src/a.swift",
+                     "trailing-slash directory must overlap child file regardless of order")
+
+        // 2. 'src' against 'src-old' allowed (whole-component boundary)
+        precondition(
+            !HydraFileClaims.pathsOverlap("\(repo)/src", "\(repo)/src-old"),
+            "'src' must not overlap 'src-old'"
+        )
+        precondition(
+            !HydraFileClaims.pathsOverlap("\(repo)/src", "\(repo)/src-old/a.swift"),
+            "'src' must not overlap 'src-old/a.swift'"
+        )
+        let siblingPrefix = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["src"]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src-old", "src-old/a.swift"]),
+        ])
+        precondition(siblingPrefix.invalidPaths.isEmpty && siblingPrefix.conflicts.isEmpty,
+                     "'src' and 'src-old' must be allowed together")
+
+        // 3. Equal paths (including relative/dot normalization)
+        let equalPaths = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["src/a.swift"]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["./src/sub/../a.swift"]),
+        ])
+        precondition(equalPaths.invalidPaths.isEmpty, "equal normalized paths should be valid")
+        precondition(equalPaths.conflicts.count == 1 && equalPaths.conflicts[0].path == "\(repo)/src/a.swift",
+                     "equal canonical paths must conflict")
+        precondition(equalPaths.conflicts[0].holders.map(\.name) == ["Hank", "Ada"],
+                     "equal-path conflict must name both holders")
+
+        // 4. Checkout root against a file in that checkout (and allowed against another checkout)
+        precondition(HydraFileClaims.resolvePath(".", checkout: repo) == repo, "'.' must resolve to checkout root")
+        precondition(HydraFileClaims.resolvePath("./", checkout: repo) == repo, "'./' must resolve to checkout root")
+        let rootVsFile = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["."]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/a.swift"]),
+        ])
+        precondition(rootVsFile.invalidPaths.isEmpty, "checkout root claim must be valid")
+        precondition(rootVsFile.conflicts.count == 1 && rootVsFile.conflicts[0].path == "\(repo)/src/a.swift",
+                     "checkout root must overlap every file in that checkout")
+        precondition(rootVsFile.conflicts[0].holders[0].path == repo, "root holder path must be checkout root")
+
+        let rootDifferentCheckout = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["."]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: otherRepo, files: ["src/a.swift"]),
+        ])
+        precondition(rootDifferentCheckout.invalidPaths.isEmpty && rootDifferentCheckout.conflicts.isEmpty,
+                     "checkout root must not overlap files in a different checkout")
+
+        // 5. Cross-batch claim against a running head (and queued head) refused
+        let runningHankID = UUID()
+        let runningHead = HydraFileClaims.ExistingClaim(
+            headID: runningHankID,
+            name: "Hank",
+            checkout: repo,
+            files: ["src"],
+            state: .running
+        )
+        let crossBatchRunning = HydraFileClaims.evaluate(
+            candidates: [HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/a.swift"])],
+            existing: [runningHead]
+        )
+        precondition(crossBatchRunning.invalidPaths.isEmpty, "cross-batch check should have no invalid paths")
+        precondition(crossBatchRunning.conflicts.count == 1, "cross-batch claim against running head must be refused")
+        precondition(crossBatchRunning.conflicts[0].path == "\(repo)/src/a.swift", "cross-batch conflict path must match")
+        precondition(crossBatchRunning.conflicts[0].hasActiveExistingHolder, "running head must mark hasActiveExistingHolder")
+        precondition(crossBatchRunning.conflicts[0].holders.count == 2, "cross-batch conflict must list running + new holder")
+        precondition(crossBatchRunning.conflicts[0].holders[0].name == "Hank" && crossBatchRunning.conflicts[0].holders[0].isAlreadyWorking,
+                     "running head must be marked already working")
+        let runningRefusal = HydraPrompts.v2OverlapRefusal(crossBatchRunning.conflicts)
+        precondition(runningRefusal.contains("\(repo)/src/a.swift"), "running refusal must list conflicting path")
+        precondition(runningRefusal.contains("Hank") && runningRefusal.contains("Ada"), "running refusal must list holders")
+        precondition(runningRefusal.contains("already working"), "running refusal must say which holder is already working")
+
+        let queuedOtto = HydraFileClaims.ExistingClaim(
+            name: "Otto",
+            checkout: repo,
+            files: ["src/b.swift"],
+            state: .queued
+        )
+        let crossBatchQueued = HydraFileClaims.evaluate(
+            candidates: [HydraFileClaims.CandidateClaim(name: "Nova", checkout: repo, files: ["src"])],
+            existing: [queuedOtto]
+        )
+        precondition(crossBatchQueued.conflicts.count == 1 && crossBatchQueued.conflicts[0].path == "\(repo)/src/b.swift",
+                     "cross-batch claim against queued head must be refused")
+        precondition(crossBatchQueued.conflicts[0].holders[0].existingState == .queued && crossBatchQueued.conflicts[0].holders[0].isAlreadyWorking,
+                     "queued head must count as active existing holder")
+        let queuedRefusal = HydraPrompts.v2OverlapRefusal(crossBatchQueued.conflicts)
+        precondition(queuedRefusal.contains("Otto") && queuedRefusal.contains("already working"),
+                     "queued refusal must name queued holder as already working")
+
+        // 6. Finished heads (completed, failed, stopped) release their claims
+        let releasedExisting = [
+            HydraFileClaims.ExistingClaim(headID: UUID(), name: "Hank", checkout: repo, files: ["src/a.swift"], state: .completed),
+            HydraFileClaims.ExistingClaim(headID: UUID(), name: "Ada", checkout: repo, files: ["src/b.swift"], state: .failed),
+            HydraFileClaims.ExistingClaim(headID: UUID(), name: "Otto", checkout: repo, files: ["src/c.swift"], state: .stopped),
+        ]
+        let afterRelease = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Nova", checkout: repo, files: ["src/a.swift"]),
+                HydraFileClaims.CandidateClaim(name: "Remy", checkout: repo, files: ["src/b.swift"]),
+                HydraFileClaims.CandidateClaim(name: "Iris", checkout: repo, files: ["src/c.swift"]),
+            ],
+            existing: releasedExisting
+        )
+        precondition(afterRelease.invalidPaths.isEmpty && afterRelease.conflicts.isEmpty,
+                     "completed, failed, and stopped heads must release their file claims")
+
+        // 7. Continue entry inheriting its head's claim without conflicting with it
+        let finishedHankID = UUID()
+        let finishedHank = HydraFileClaims.ExistingClaim(
+            headID: finishedHankID,
+            name: "Hank",
+            checkout: repo,
+            files: ["src/a.swift"],
+            state: .completed
+        )
+        let continueInherit = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Hank", continueHeadID: finishedHankID, checkout: nil, files: [], filesGiven: false),
+                HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/b.swift"]),
+            ],
+            existing: [finishedHank]
+        )
+        precondition(continueInherit.invalidPaths.isEmpty && continueInherit.conflicts.isEmpty,
+                     "continue entry with no files must not conflict with itself or disjoint sibling")
+        precondition(continueInherit.resolvedFiles == [["src/a.swift"], ["src/b.swift"]],
+                     "continue entry with no files must inherit its head's current claim")
+
+        // Continue entry must never conflict with the head it continues even if that head is listed active
+        let continueAgainstSelfActive = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Hank", continueHeadID: runningHankID, checkout: nil, files: [], filesGiven: false),
+            ],
+            existing: [runningHead]
+        )
+        precondition(continueAgainstSelfActive.invalidPaths.isEmpty && continueAgainstSelfActive.conflicts.isEmpty,
+                     "continue entry must never conflict with the claim of the head it continues")
+        precondition(continueAgainstSelfActive.resolvedFiles == [["src"]],
+                     "continue entry must inherit the continued head's files")
+
+        // Inherited claim must still conflict with a sibling claiming an overlapping directory
+        let continueConflictsSibling = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Hank", continueHeadID: finishedHankID, checkout: nil, files: [], filesGiven: false),
+                HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src"]),
+            ],
+            existing: [finishedHank]
+        )
+        precondition(continueConflictsSibling.conflicts.count == 1 && continueConflictsSibling.conflicts[0].path == "\(repo)/src/a.swift",
+                     "continue entry's inherited claim must conflict with a sibling claiming its parent directory")
+        precondition(continueConflictsSibling.resolvedFiles[0] == ["src/a.swift"],
+                     "resolvedFiles must reflect inherited claim even on conflict")
+
+        // Inherited claim must also conflict with another still-running head
+        let otherRunning = HydraFileClaims.ExistingClaim(
+            headID: UUID(),
+            name: "Otto",
+            checkout: repo,
+            files: ["src"],
+            state: .running
+        )
+        let continueConflictsRunning = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Hank", continueHeadID: finishedHankID, checkout: nil, files: [], filesGiven: false),
+            ],
+            existing: [finishedHank, otherRunning]
+        )
+        precondition(continueConflictsRunning.conflicts.count == 1 && continueConflictsRunning.conflicts[0].hasActiveExistingHolder,
+                     "continue entry's inherited claim must conflict with another running head")
+
+        // Explicit empty files on continue (filesGiven: true) means read-only and does not inherit
+        let continueExplicitReadOnly = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Hank", continueHeadID: finishedHankID, checkout: repo, files: [], filesGiven: true),
+                HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/a.swift"]),
+            ],
+            existing: [finishedHank]
+        )
+        precondition(continueExplicitReadOnly.conflicts.isEmpty && continueExplicitReadOnly.resolvedFiles[0].isEmpty,
+                     "continue entry with explicit empty files array must stay read-only without inheriting")
+
+        // 8. Same-head self-overlap allowed; empty/escaping paths reported invalid; /tmp vs /private/tmp matches
+        let selfOverlap = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["src", "src/a.swift"]),
+        ])
+        precondition(selfOverlap.invalidPaths.isEmpty && selfOverlap.conflicts.isEmpty,
+                     "a single head listing nested paths of its own must not conflict with itself")
+
+        let invalid = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["", "../outside.swift"]),
+        ])
+        precondition(invalid.invalidPaths.count == 2, "empty and escaping paths must be reported invalid")
+
+        let symlinkCrossBatch = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Ada", checkout: "/tmp/hydra-claims-symlink-check", files: ["src"]),
+            ],
+            existing: [
+                HydraFileClaims.ExistingClaim(headID: UUID(), name: "Hank", checkout: "/private/tmp/hydra-claims-symlink-check", files: ["src/a.swift"], state: .running),
+            ]
+        )
+        precondition(symlinkCrossBatch.conflicts.count == 1,
+                     "/tmp and /private/tmp checkouts must resolve into the same canonical space")
+
+        // 9. Case-insensitive volume check: 'src/Foo.swift' vs 'src/foo.swift'
+        let tempCheckoutURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tivano-hydra-claims-case-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: tempCheckoutURL, withIntermediateDirectories: true)
+        } catch {
+            fatalError("failed to create temp checkout for case-sensitivity check: \(error)")
+        }
+        defer { try? FileManager.default.removeItem(at: tempCheckoutURL) }
+
+        let probeUpperURL = tempCheckoutURL.appendingPathComponent("CaseProbe.txt")
+        let probeLowerURL = tempCheckoutURL.appendingPathComponent("caseprobe.txt")
+        do {
+            try Data("probe\n".utf8).write(to: probeUpperURL)
+        } catch {
+            fatalError("failed to write case-sensitivity probe file: \(error)")
+        }
+        let tempVolumeIsCaseInsensitive = FileManager.default.fileExists(atPath: probeLowerURL.path)
+        try? FileManager.default.removeItem(at: probeUpperURL)
+
+        let tempCheckout = HydraFileClaims.canonicalPath(tempCheckoutURL.path)
+        let caseVariantEval = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: tempCheckout, files: ["src/Foo.swift"]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: tempCheckout, files: ["src/foo.swift"]),
+        ])
+        precondition(caseVariantEval.invalidPaths.isEmpty, "case-variant paths inside temp checkout must be valid")
+        if tempVolumeIsCaseInsensitive {
+            let upperSpelling = "\(tempCheckout)/src/Foo.swift"
+            let lowerSpelling = "\(tempCheckout)/src/foo.swift"
+            precondition(
+                caseVariantEval.conflicts.count == 1,
+                "on a case-insensitive volume, 'src/Foo.swift' and 'src/foo.swift' must conflict"
+            )
+            let conflict = caseVariantEval.conflicts[0]
+            precondition(
+                conflict.path == upperSpelling || conflict.path == lowerSpelling,
+                "case-insensitive conflict path must keep one original canonical spelling, got \(conflict.path)"
+            )
+            precondition(
+                conflict.holders.map(\.name) == ["Hank", "Ada"],
+                "case-insensitive conflict must list both holders"
+            )
+            precondition(
+                conflict.holders[0].path == upperSpelling && conflict.holders[1].path == lowerSpelling,
+                "case-insensitive conflict holders must preserve their original canonical spellings"
+            )
+
+            let caseDirVsFile = HydraFileClaims.evaluate(candidates: [
+                HydraFileClaims.CandidateClaim(name: "Hank", checkout: tempCheckout, files: ["SRC"]),
+                HydraFileClaims.CandidateClaim(name: "Ada", checkout: tempCheckout, files: ["src/foo.swift"]),
+            ])
+            precondition(
+                caseDirVsFile.conflicts.count == 1 && caseDirVsFile.conflicts[0].path == lowerSpelling,
+                "on a case-insensitive volume, 'SRC' and 'src/foo.swift' must conflict at the narrower original spelling"
+            )
+            precondition(
+                caseDirVsFile.conflicts[0].holders[0].path == "\(tempCheckout)/SRC",
+                "on a case-insensitive volume, ancestor holder must keep its original spelling"
+            )
+        } else {
+            precondition(
+                caseVariantEval.conflicts.isEmpty,
+                "on a case-sensitive volume, 'src/Foo.swift' and 'src/foo.swift' must not conflict"
+            )
+        }
+
+        let nonexistentCaseVariant = HydraFileClaims.evaluate(candidates: [
+            HydraFileClaims.CandidateClaim(name: "Hank", checkout: repo, files: ["src/Foo.swift"]),
+            HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/foo.swift"]),
+        ])
+        precondition(
+            nonexistentCaseVariant.invalidPaths.isEmpty && nonexistentCaseVariant.conflicts.isEmpty,
+            "nonexistent checkout must fall back to case-sensitive comparison"
+        )
+
+        // 10. Memoized evaluate preserves exact conflicts across repeated checkouts and paths
+        let memoizedEval = HydraFileClaims.evaluate(
+            candidates: [
+                HydraFileClaims.CandidateClaim(name: "Ada", checkout: repo, files: ["src/a.swift", "src/c.swift"]),
+                HydraFileClaims.CandidateClaim(name: "Otto", checkout: repo, files: ["./src/sub/../a.swift", "src/d.swift"]),
+                HydraFileClaims.CandidateClaim(name: "Nova", checkout: repo, files: ["src/", "other/x.swift"]),
+            ],
+            existing: [
+                HydraFileClaims.ExistingClaim(headID: UUID(), name: "Hank", checkout: repo, files: ["src/c.swift", "other"], state: .running),
+            ]
+        )
+        precondition(memoizedEval.invalidPaths.isEmpty, "memoized multi-head evaluation should have no invalid paths")
+        precondition(
+            memoizedEval.conflicts.map(\.path) == [
+                "\(repo)/other/x.swift",
+                "\(repo)/src/a.swift",
+                "\(repo)/src/c.swift",
+                "\(repo)/src/d.swift",
+            ],
+            "memoized evaluate must produce the exact sorted conflict paths, got \(memoizedEval.conflicts.map(\.path))"
+        )
+        precondition(
+            memoizedEval.conflicts[0].holders.map(\.name) == ["Hank", "Nova"]
+                && memoizedEval.conflicts[0].holders[0].isAlreadyWorking,
+            "memoized evaluate must preserve active existing holder first for other/x.swift"
+        )
+        precondition(
+            memoizedEval.conflicts[1].holders.map(\.name) == ["Ada", "Otto", "Nova"],
+            "memoized evaluate must merge all three overlapping holders on src/a.swift"
+        )
+        precondition(
+            memoizedEval.conflicts[2].holders.map(\.name) == ["Hank", "Ada", "Nova"]
+                && memoizedEval.conflicts[2].holders[0].isAlreadyWorking,
+            "memoized evaluate must preserve existing + candidate holders on src/c.swift"
+        )
+        precondition(
+            memoizedEval.conflicts[3].holders.map(\.name) == ["Otto", "Nova"],
+            "memoized evaluate must preserve directory-vs-file holders on src/d.swift"
+        )
+    }
+}
+'''
+
+
+def compile_and_run_swift(swiftc_cmd, source, label, prefix, failures, extra_sources=()):
     with tempfile.TemporaryDirectory(prefix=prefix) as temp:
         directory = Path(temp)
         swift_file = directory / 'Checks.swift'
@@ -577,7 +947,7 @@ def compile_and_run_swift(swiftc_cmd, source, label, prefix, failures):
         swift_file.write_text(source, encoding='utf-8')
         try:
             build = subprocess.run(
-                [*swiftc_cmd, '-swift-version', '6', '-parse-as-library', str(swift_file), '-o', str(binary)],
+                [*swiftc_cmd, '-swift-version', '6', '-parse-as-library', *(str(p) for p in extra_sources), str(swift_file), '-o', str(binary)],
                 capture_output=True,
                 text=True,
                 timeout=90,
@@ -589,8 +959,12 @@ def compile_and_run_swift(swiftc_cmd, source, label, prefix, failures):
             detail = (build.stderr or build.stdout).strip()
             failures.append(f'extracted {label} harness failed to compile:\n{detail}')
             return
+        tmp_dir = directory / 'tmp'
+        tmp_dir.mkdir(mode=0o700)
+        env = os.environ.copy()
+        env['TMPDIR'] = str(tmp_dir)
         try:
-            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+            run = subprocess.run([str(binary)], env=env, capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as exc:
             failures.append(f'failed to execute compiled {label} harness: {exc}')
             return
@@ -614,7 +988,20 @@ def run_path_protection_checks(swiftc_cmd, hydra_paths_enum, protection_slice, f
         .replace('__HYDRA_PATHS__', hydra_paths_enum)
         .replace('__PROTECTION_SLICE__', protection_slice)
     )
-    compile_and_run_swift(swiftc_cmd, source, 'HydraPathProtection', 'tivano-hydra-path-protection-', failures)
+    compile_and_run_swift(swiftc_cmd, source, 'HydraPathProtection', 'tivano-hydra-path-protection-', failures,
+                          extra_sources=(PATH_IDENTITY,))
+
+
+def run_file_claims_checks(swiftc_cmd, v2_overlap_refusal_fn, failures):
+    source = FILE_CLAIMS_HARNESS_TEMPLATE.replace('__V2_OVERLAP_REFUSAL__', v2_overlap_refusal_fn)
+    compile_and_run_swift(
+        swiftc_cmd,
+        source,
+        'HydraFileClaims',
+        'tivano-hydra-file-claims-',
+        failures,
+        extra_sources=(PATH_IDENTITY, FILE_CLAIMS),
+    )
 
 
 def main():
@@ -992,6 +1379,83 @@ def main():
             'worktrees exemption reference': 'worktrees',
         }, 'AppModel+HydraBackup protected paths', failures)
 
+    if 'func hydraBackupReport(' in app_hydra_backup:
+        failures.append('AppModel+HydraBackup.swift must not keep the unused hydraBackupReport() helper')
+
+    # Hydra file ownership across directories, batches, and continuations
+    file_claims_src = None
+    if not FILE_CLAIMS.is_file():
+        failures.append('missing required file: Tivano/Core/Models/HydraFileClaims.swift')
+    else:
+        file_claims_src = FILE_CLAIMS.read_text(encoding='utf-8')
+        for forbidden_import in ('import SwiftUI', 'import AppKit', 'AppModel', 'ThreadRuntime'):
+            if forbidden_import in file_claims_src:
+                failures.append(f'HydraFileClaims.swift must stay Foundation-only in Core (found {forbidden_import})')
+        claims_enum = function_body(file_claims_src, 'enum HydraFileClaims')
+        if claims_enum is None:
+            failures.append('could not extract enum HydraFileClaims from HydraFileClaims.swift')
+        else:
+            require_markers(claims_enum, {
+                'path resolution': 'static func resolvePath(',
+                'component overlap predicate': 'static func pathsOverlap(',
+                'claim evaluator': 'static func evaluate(',
+            }, 'enum HydraFileClaims', failures)
+
+    v2_overlap_refusal_fn = function_body(prompts_v2, 'static func v2OverlapRefusal(')
+    if v2_overlap_refusal_fn is None:
+        failures.append('could not extract HydraPrompts.v2OverlapRefusal(); update the extraction marker')
+    else:
+        require_markers(v2_overlap_refusal_fn, {
+            'structured conflict parameter': '[HydraFileClaims.Conflict]',
+            'already-working holder note': 'already working',
+        }, 'HydraPrompts.v2OverlapRefusal()', failures)
+
+    if spawn_v2 is not None:
+        require_markers(spawn_v2, {
+            "queued claims of this job's waiting heads": 'let queued = v2QueuedClaims(of: job.id)',
+            'delegated claims check and inheritance': 'v2ValidateAndInheritClaims(admitted: &admitted, queued: queued, team: team, job: job, app: app, thread: thread)',
+        }, 'spawnV2DelegatedHeads()', failures)
+        if 'var owners: [String: [String]] = [:]' in spawn_v2:
+            failures.append('spawnV2DelegatedHeads() must not use the old exact-path owners dictionary')
+    # Admission and continuing a failed head share one source of queued claims.
+    queued_claims_fn = function_body(runtime, 'func v2QueuedClaims(of jobID: UUID)')
+    if queued_claims_fn is None:
+        failures.append('could not extract ThreadRuntime.v2QueuedClaims(of:); update the extraction marker')
+    else:
+        require_markers(queued_claims_fn, {
+            'queued claims extraction from hydraWaiting': 'hydraWaiting.compactMap',
+            'same-job filter for queued claims': 'hydraBatches[item.batchID]?.job.jobID == jobID',
+            'delegation and continued head of each queued entry': '(item.delegation, item.continueHeadID)',
+        }, 'ThreadRuntime.v2QueuedClaims(of:)', failures)
+
+    if not RUNTIME_CLAIMS.is_file():
+        failures.append('missing required file: Tivano/App/Runtime/ThreadRuntime+HydraClaims.swift')
+    else:
+        runtime_claims = RUNTIME_CLAIMS.read_text(encoding='utf-8')
+        existing_claims_fn = function_body(runtime_claims, 'func v2ExistingClaims(')
+        if existing_claims_fn is None:
+            failures.append('could not extract v2ExistingClaims() from ThreadRuntime+HydraClaims.swift')
+        else:
+            require_markers(existing_claims_fn, {
+                'same-job head filter': 'info.jobID == job.id',
+                'head checkout resolution': 'v2HeadOwnershipCheckout(',
+                'spawned head status mapping': 'state: Self.v2HolderState(info.status)',
+                'queued claims inclusion': 'state: .queued',
+                'job head files lookup': 'filesByHeadID',
+            }, 'ThreadRuntime.v2ExistingClaims()', failures)
+
+        validate_claims_fn = function_body(runtime_claims, 'func v2ValidateAndInheritClaims(')
+        if validate_claims_fn is None:
+            failures.append('could not extract v2ValidateAndInheritClaims() from ThreadRuntime+HydraClaims.swift')
+        else:
+            require_markers(validate_claims_fn, {
+                'existing running and queued claims lookup': 'v2ExistingClaims(',
+                'core claim evaluation': 'HydraFileClaims.evaluate(',
+                'overlap refusal formatting': 'HydraPrompts.v2OverlapRefusal(evaluation.conflicts)',
+                'continue entry inheritance guard': '!admitted[index].delegation.filesGiven',
+                'continue entry inherited files write-back': 'admitted[index].delegation.files = evaluation.resolvedFiles[index]',
+            }, 'ThreadRuntime.v2ValidateAndInheritClaims()', failures)
+
     swiftc_cmd, swiftc_error = resolve_swiftc_command()
     if swiftc_cmd is None:
         failures.append(swiftc_error)
@@ -1003,12 +1467,14 @@ def main():
             )
         if hydra_paths_enum is not None and protection_slice is not None:
             run_path_protection_checks(swiftc_cmd, hydra_paths_enum, protection_slice, failures)
+        if file_claims_src is not None and v2_overlap_refusal_fn is not None:
+            run_file_claims_checks(swiftc_cmd, v2_overlap_refusal_fn, failures)
 
     if failures:
         for failure in failures:
             print(f'FAIL: {failure}', file=sys.stderr)
         return 1
-    print('OK: Hydra round budget enforces 20-round cap, 4 refunds, 3-round idle stall, zero-dispatch cancellation, read-only handling, and worktree path exemptions')
+    print('OK: Hydra round budget enforces 20-round cap, 4 refunds, 3-round idle stall, zero-dispatch cancellation, read-only handling, worktree path exemptions, and file-claim ownership')
     return 0
 
 
