@@ -1,6 +1,6 @@
 #!/usr/bin/env swift
 // Usage: swift scripts/generate_dev_icon.swift [dev] — orange DEV badge.
-//        swift scripts/generate_dev_icon.swift preview — blue PRE badge.
+//        swift scripts/generate_dev_icon.swift preview — violet PRE badge.
 import AppKit
 
 // Derived asset only: the current release AppIcon and archived artwork stay unchanged.
@@ -13,8 +13,11 @@ guard CommandLine.arguments.count <= 2 && ["dev", "preview"].contains(edition) e
 let iconName = edition == "preview" ? "AppIconPreview" : "AppIconDev"
 let badgeText = edition == "preview" ? "PRE" : "DEV"
 let badgeColor = edition == "preview"
-    ? NSColor(srgbRed: 0.16, green: 0.48, blue: 0.96, alpha: 1)
+    ? NSColor(srgbRed: 0.48, green: 0.36, blue: 0.96, alpha: 1)
     : NSColor(srgbRed: 0.97, green: 0.54, blue: 0.12, alpha: 1)
+let badgeTextColor = edition == "preview"
+    ? NSColor.white
+    : NSColor(srgbRed: 0.13, green: 0.16, blue: 0.13, alpha: 1)
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let source = root.appendingPathComponent("Tivano/Resources/Assets.xcassets/AppIcon.appiconset")
 let output = root.appendingPathComponent("Tivano/Resources/Assets.xcassets/\(iconName).appiconset")
@@ -38,12 +41,15 @@ for entry in catalog["images"] as! [[String: String]] {
     NSBezierPath(roundedRect: badge, xRadius: w * 0.035, yRadius: h * 0.035).fill()
     let text = NSAttributedString(string: badgeText, attributes: [
         .font: NSFont.systemFont(ofSize: w * 0.10, weight: .heavy),
-        .foregroundColor: NSColor(srgbRed: 0.13, green: 0.16, blue: 0.13, alpha: 1),
+        .foregroundColor: badgeTextColor,
     ])
     let size = text.size()
     text.draw(at: NSPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2))
     NSGraphicsContext.restoreGraphicsState()
     try bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent(name))
 }
-try metadata.write(to: output.appendingPathComponent("Contents.json"))
+let outputContents = output.appendingPathComponent("Contents.json")
+if (try? Data(contentsOf: outputContents)) != metadata {
+    try metadata.write(to: outputContents)
+}
 print("Generated \(iconName) with \(badgeText) badge; release icon unchanged.")

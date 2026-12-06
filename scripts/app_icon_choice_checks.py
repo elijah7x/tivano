@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline check for AppIconChoice assets, Dock icon switching (including .texture), and bundle icon writes."""
+r"""Offline check for blue Liquid Glass AppIcon sets, AppIconChoice assets, Dock icon switching, Icon\r self-heal, and synchronous launch application."""
 import json
 from pathlib import Path
 import struct
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 THEME_STYLE = ROOT / 'Tivano/UI/Theme/ThemeStyle.swift'
 APP_ICON_CHOICE = ROOT / 'Tivano/UI/Theme/AppIconChoice.swift'
 APP_ICON_MANAGER = ROOT / 'Tivano/App/AppIconManager.swift'
+APP_DELEGATE = ROOT / 'Tivano/App/AppDelegate.swift'
 APP_SETTINGS = ROOT / 'Tivano/App/AppSettings.swift'
 ASSETS_ROOT = ROOT / 'Tivano/Resources/Assets.xcassets'
 
@@ -21,6 +22,12 @@ ICON_ASSETS = (
     ('AppIconChoiceLiquidGlass', 'AppIconChoiceLiquidGlass.imageset'),
     ('AppIconChoiceTexture', 'AppIconChoiceTexture.imageset'),
     ('AppIconChoiceCreation', 'AppIconChoiceCreation.imageset'),
+)
+
+APP_ICON_SETS = (
+    ('AppIcon', 'AppIcon.appiconset'),
+    ('AppIconDev', 'AppIconDev.appiconset'),
+    ('AppIconPreview', 'AppIconPreview.appiconset'),
 )
 
 
@@ -77,6 +84,14 @@ def replace_at_least(source: str, old: str, new: str, min_count: int, label: str
     return source.replace(old, new)
 
 
+def read_png_dimensions(png_path: Path) -> tuple[int, int]:
+    header = png_path.read_bytes()[:24]
+    if len(header) < 24 or header[:8] != b'\x89PNG\r\n\x1a\n' or header[12:16] != b'IHDR':
+        fail(f'invalid PNG header in {png_path.relative_to(ROOT)}')
+    width, height = struct.unpack('>II', header[16:24])
+    return width, height
+
+
 def validate_icon_assets() -> dict[str, Path]:
     resolved_paths: dict[str, Path] = {}
     for asset_name, imageset_name in ICON_ASSETS:
@@ -105,14 +120,128 @@ def validate_icon_assets() -> dict[str, Path]:
             fail(f'missing PNG referenced by {contents_path.relative_to(ROOT)}: {png_path.relative_to(ROOT)}')
         if png_path.suffix.lower() != '.png':
             fail(f'expected PNG asset in {imageset_name}, got {png_path.name}')
-        header = png_path.read_bytes()[:24]
-        if len(header) < 24 or header[:8] != b'\x89PNG\r\n\x1a\n' or header[12:16] != b'IHDR':
-            fail(f'invalid PNG header in {png_path.relative_to(ROOT)}')
-        width, height = struct.unpack('>II', header[16:24])
+        width, height = read_png_dimensions(png_path)
         if width != 1024 or height != 1024:
             fail(f'expected 1024x1024 PNG in {png_path.relative_to(ROOT)}, got {width}x{height}')
         resolved_paths[asset_name] = png_path
     return resolved_paths
+
+
+def validate_app_icon_sets() -> dict[str, Path]:
+    resolved_masters: dict[str, Path] = {}
+    for set_name, appiconset_name in APP_ICON_SETS:
+        appiconset_dir = ASSETS_ROOT / appiconset_name
+        if not appiconset_dir.is_dir():
+            fail(f'missing appiconset directory: {appiconset_dir.relative_to(ROOT)}')
+        contents_path = appiconset_dir / 'Contents.json'
+        if not contents_path.is_file():
+            fail(f'missing Contents.json: {contents_path.relative_to(ROOT)}')
+        try:
+            contents = json.loads(contents_path.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError) as exc:
+            fail(f'invalid JSON in {contents_path.relative_to(ROOT)}: {exc}')
+        images = contents.get('images')
+        if not isinstance(images, list) or len(images) != 10:
+            got = len(images) if isinstance(images, list) else type(images).__name__
+            fail(f'expected 10 image entries in {contents_path.relative_to(ROOT)}, got {got}')
+        seen_filenames: set[str] = set()
+        master_path = None
+        for entry in images:
+            if not isinstance(entry, dict):
+                fail(f'invalid image entry in {contents_path.relative_to(ROOT)}: {entry!r}')
+            filename = entry.get('filename')
+            size_str = entry.get('size')
+            scale_str = entry.get('scale')
+            if not (isinstance(filename, str) and filename and isinstance(size_str, str) and isinstance(scale_str, str)):
+                fail(f'incomplete image entry in {contents_path.relative_to(ROOT)}: {entry!r}')
+            if filename in seen_filenames:
+                fail(f'duplicate filename {filename!r} in {contents_path.relative_to(ROOT)}')
+            seen_filenames.add(filename)
+
+            size_parts = size_str.split('x')
+            if len(size_parts) != 2 or not all(part.isdigit() and int(part) > 0 for part in size_parts):
+                fail(f'invalid size {size_str!r} in {contents_path.relative_to(ROOT)}')
+            if not (scale_str.endswith('x') and scale_str[:-1].isdigit() and int(scale_str[:-1]) > 0):
+                fail(f'invalid scale {scale_str!r} in {contents_path.relative_to(ROOT)}')
+            scale = int(scale_str[:-1])
+            expected_width = int(size_parts[0]) * scale
+            expected_height = int(size_parts[1]) * scale
+
+            png_path = appiconset_dir / filename
+            if not png_path.is_file():
+                fail(f'missing PNG referenced by {contents_path.relative_to(ROOT)}: {png_path.relative_to(ROOT)}')
+            if png_path.suffix.lower() != '.png':
+                fail(f'expected PNG asset in {appiconset_name}, got {png_path.name}')
+            width, height = read_png_dimensions(png_path)
+            if width != expected_width or height != expected_height:
+                fail(
+                    f'expected {expected_width}x{expected_height} PNG in {png_path.relative_to(ROOT)} '
+                    f'({size_str} @ {scale_str}), got {width}x{height}'
+                )
+            if filename == 'icon_512x512@2x.png':
+                if width != 1024 or height != 1024:
+                    fail(f'expected 1024x1024 master PNG in {png_path.relative_to(ROOT)}, got {width}x{height}')
+                master_path = png_path
+
+        if master_path is None:
+            fail(f'missing icon_512x512@2x.png entry in {contents_path.relative_to(ROOT)}')
+        resolved_masters[set_name] = master_path
+    return resolved_masters
+
+
+def verify_app_delegate_sync_launch(delegate_src: str) -> None:
+    launch_body = extract_braced_block(
+        delegate_src,
+        'func applicationDidFinishLaunching(_ notification: Notification) {',
+        'AppDelegate.swift applicationDidFinishLaunching',
+        include_header=False,
+    )
+
+    search_pos = 0
+    while True:
+        async_idx = launch_body.find('DispatchQueue.main.async', search_pos)
+        if async_idx < 0:
+            break
+        brace_start = launch_body.find('{', async_idx)
+        if brace_start >= 0:
+            depth = 0
+            block_end = -1
+            for pos in range(brace_start, len(launch_body)):
+                ch = launch_body[pos]
+                if ch == '{':
+                    depth += 1
+                elif ch == '}':
+                    depth -= 1
+                    if depth == 0:
+                        block_end = pos + 1
+                        break
+            if block_end < 0:
+                fail('unbalanced braces in DispatchQueue.main.async block in AppDelegate.swift')
+            async_block = launch_body[async_idx:block_end]
+            if 'AppIconManager.shared.apply(' in async_block:
+                fail('AppDelegate.swift must call AppIconManager.shared.apply( synchronously, not inside DispatchQueue.main.async')
+            search_pos = block_end
+        else:
+            search_pos = async_idx + len('DispatchQueue.main.async')
+
+    normal_launch_body = launch_body
+    if 'if CaptureRun.isEnabled {' in normal_launch_body:
+        capture_block = extract_braced_block(
+            normal_launch_body,
+            'if CaptureRun.isEnabled {',
+            'AppDelegate.swift CaptureRun.isEnabled',
+            include_header=True,
+        )
+        normal_launch_body = normal_launch_body.replace(capture_block, '', 1)
+
+    show_main_idx = normal_launch_body.find('windows.showMain()')
+    if show_main_idx < 0:
+        fail("expected 'windows.showMain()' in AppDelegate.swift applicationDidFinishLaunching")
+    apply_idx = normal_launch_body.find('AppIconManager.shared.apply(')
+    if apply_idx < 0:
+        fail("expected synchronous 'AppIconManager.shared.apply(' in AppDelegate.swift normal launch path")
+    if apply_idx >= show_main_idx:
+        fail("AppDelegate.swift must call 'AppIconManager.shared.apply(' synchronously before 'windows.showMain()'")
 
 
 SWIFT_HARNESS_TEMPLATE = '''import AppKit
@@ -381,22 +510,43 @@ private final class FakeWorkspace: @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [SetIconCall] = []
     private var nextGate: DispatchSemaphore?
+    private var nextEnteredGate: DispatchSemaphore?
     private var clobberSentinel: NSImage?
+    private var diskCustomIcon = false
 
-    func reset(clobberSentinel: NSImage) {
+    func reset(clobberSentinel: NSImage, hasDiskCustomIcon: Bool) {
         lock.lock()
         calls = []
         nextGate = nil
+        nextEnteredGate = nil
         self.clobberSentinel = clobberSentinel
+        self.diskCustomIcon = hasDiskCustomIcon
         lock.unlock()
+    }
+
+    func hasCustomBundleIcon(at bundlePath: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return bundlePath == FakeBundle.path && diskCustomIcon
     }
 
     func armGate() -> DispatchSemaphore {
         let sem = DispatchSemaphore(value: 0)
         lock.lock()
         nextGate = sem
+        nextEnteredGate = nil
         lock.unlock()
         return sem
+    }
+
+    func armBlockingGate() -> (entered: DispatchSemaphore, release: DispatchSemaphore) {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        lock.lock()
+        nextEnteredGate = entered
+        nextGate = release
+        lock.unlock()
+        return (entered, release)
     }
 
     func recordedCalls() -> [SetIconCall] {
@@ -408,11 +558,14 @@ private final class FakeWorkspace: @unchecked Sendable {
     @discardableResult
     func setIcon(_ image: NSImage?, forFile fullPath: String, options: NSWorkspace.IconCreationOptions = []) -> Bool {
         lock.lock()
+        let entered = nextEnteredGate
+        nextEnteredGate = nil
         let gate = nextGate
         nextGate = nil
         let sentinel = clobberSentinel
         lock.unlock()
 
+        entered?.signal()
         if let gate {
             _ = gate.wait(timeout: .now() + .seconds(10))
         }
@@ -420,6 +573,7 @@ private final class FakeWorkspace: @unchecked Sendable {
         let data = image?.tiffRepresentation
         lock.lock()
         calls.append(SetIconCall(path: fullPath, imageData: data))
+        diskCustomIcon = (image != nil)
         lock.unlock()
 
         fakeAppState.updateDiskCustomIcon(image, clobberRuntimeWith: image == nil ? sentinel : nil)
@@ -439,10 +593,13 @@ private struct EditionRenderedSet {
 struct AppIconChoiceChecks {
     @MainActor
     static func main() async {
-        expect(CommandLine.arguments.count == 4, "expected 3 icon PNG paths as arguments")
+        expect(CommandLine.arguments.count == 7, "expected 3 AppIconChoice PNG paths and 3 AppIcon master PNG paths as arguments")
         let liquidGlassPath = CommandLine.arguments[1]
         let texturePath = CommandLine.arguments[2]
         let creationPath = CommandLine.arguments[3]
+        let appIconPath = CommandLine.arguments[4]
+        let appIconDevPath = CommandLine.arguments[5]
+        let appIconPreviewPath = CommandLine.arguments[6]
 
         let assetEntries: [(String, String)] = [
             ("AppIconChoiceLiquidGlass", liquidGlassPath),
@@ -450,7 +607,7 @@ struct AppIconChoiceChecks {
             ("AppIconChoiceCreation", creationPath),
         ]
 
-        // 1. Verify all 3 PNG assets: 1024x1024, all 4 corners transparent, center (512,512) opaque.
+        // 1a. Verify all 3 AppIconChoice PNG assets: 1024x1024, all 4 corners transparent, center (512,512) opaque.
         for (name, path) in assetEntries {
             let rep = loadBitmap(atPath: path)
             expect(rep.pixelsWide == 1024 && rep.pixelsHigh == 1024, "\\(name): expected 1024x1024 bitmap, got \\(rep.pixelsWide)x\\(rep.pixelsHigh)")
@@ -467,6 +624,41 @@ struct AppIconChoiceChecks {
             }
             expect(center.alphaComponent >= 0.99, "\\(name): center (512, 512) must be opaque, got alpha=\\(center.alphaComponent)")
             FakeAssets.store.register(name: name, path: path)
+        }
+
+        // 1b. Verify all 3 static AppIcon 1024x1024 masters: opaque corners (alpha == 255) and predominantly blue (avgB > avgG > avgR).
+        let appIconMasters: [(String, String)] = [
+            ("AppIcon", appIconPath),
+            ("AppIconDev", appIconDevPath),
+            ("AppIconPreview", appIconPreviewPath),
+        ]
+        for (name, path) in appIconMasters {
+            let rep = loadBitmap(atPath: path)
+            expect(rep.pixelsWide == 1024 && rep.pixelsHigh == 1024, "\\(name): expected 1024x1024 master bitmap, got \\(rep.pixelsWide)x\\(rep.pixelsHigh)")
+            let masterImage = loadNSImage(atPath: path)
+            let bytes = rgbaBytes(of: masterImage, pixels: 1024)
+            for (x, y) in [(0, 0), (1023, 0), (0, 1023), (1023, 1023)] {
+                let alpha = bytes[(y * 1024 + x) * 4 + 3]
+                expect(alpha == 255, "\\(name): corner (\\(x), \\(y)) must be opaque (alpha == 255), got \\(alpha)")
+            }
+            var sumR: UInt64 = 0
+            var sumG: UInt64 = 0
+            var sumB: UInt64 = 0
+            var offset = 0
+            while offset < bytes.count {
+                sumR += UInt64(bytes[offset])
+                sumG += UInt64(bytes[offset + 1])
+                sumB += UInt64(bytes[offset + 2])
+                offset += 4
+            }
+            let pixelCount = Double(1024 * 1024)
+            let avgR = Double(sumR) / pixelCount
+            let avgG = Double(sumG) / pixelCount
+            let avgB = Double(sumB) / pixelCount
+            expect(
+                avgB > avgG && avgG > avgR,
+                "\\(name): expected predominantly blue master icon (avgB > avgG > avgR), got R=\\(avgR) G=\\(avgG) B=\\(avgB)"
+            )
         }
 
         // 2. Verify AppIconChoice resolution and asset naming.
@@ -496,39 +688,44 @@ struct AppIconChoiceChecks {
         let clobberSentinel = makeSolidImage(color: NSColor(srgbRed: 0.9, green: 0.1, blue: 0.2, alpha: 1))
         let clobberSentinelBytes = rgbaBytes(of: clobberSentinel)
 
-        // Sanity-check the StubApp stale Icon\\\\r simulation:
-        // setting applicationIconImage = nil while a stale .liquidGlass custom icon exists on disk reads back .liquidGlass.
-        fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseLiquidGlassImage)
+        // Sanity-check the StubApp stale Icon\\r simulation:
+        // setting applicationIconImage = nil while a stale .texture custom icon exists on disk reads back .texture.
+        fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseTextureImage)
         StubApp.shared.applicationIconImage = nil
         guard let fallbackRead = StubApp.shared.applicationIconImage else {
             expect(false, "StubApp fallback read must be non-nil")
             return
         }
-        expect(rgbaBytes(of: fallbackRead) == baseLiquidGlassBytes, "StubApp nil fallback must reproduce stale .liquidGlass read-back")
+        expect(rgbaBytes(of: fallbackRead) == baseTextureBytes, "StubApp nil fallback must reproduce stale .texture read-back")
 
-        // 3. Verify all 3 editions across .liquidGlass -> .texture -> .create -> .automatic(style: .texture)
-        //    plus signature-skip relaunch behavior for .texture.
+        // 3. Verify all 3 editions across .liquidGlass -> .texture -> .create -> .automatic(style: .liquidGlass)
+        //    plus cold-start fast path and on-disk Icon\\r self-heal behavior.
         var renderedByEdition: [AppEdition: EditionRenderedSet] = [:]
 
         for edition in [AppEdition.release, .dev, .preview] {
             AppInfo.edition = edition
+            let expectedLiquidGlassSignature = "\\(FakeBundle.path)|\\(edition.rawValue)|\\(ThemeStyle.liquidGlass.rawValue)|\\(AppInfo.version)|\\(AppInfo.build)|v2"
+            let expectedTextureSignature = "\\(FakeBundle.path)|\\(edition.rawValue)|\\(ThemeStyle.texture.rawValue)|\\(AppInfo.version)|\\(AppInfo.build)|v2"
+
             FakeDefaults.standard.reset()
-            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseLiquidGlassImage)
-            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel)
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseTextureImage)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: true)
 
             let manager = AppIconManager()
 
-            // Step A: switch to .liquidGlass
+            // Step A: switch to .liquidGlass while stale .texture Icon\\r is still on disk.
             let gateGlass = FakeWorkspace.shared.armGate()
             manager.apply(choice: .liquidGlass, style: .liquidGlass)
-            guard let glassDock = StubApp.shared.applicationIconImage else {
-                expect(false, "\\(edition): Dock icon missing after .liquidGlass")
+            guard let glassDockImmediate = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): Dock icon missing immediately after .liquidGlass")
                 return
             }
-            let glassBytes = rgbaBytes(of: glassDock)
-            expect(rgbaBytes(of: manager.image) == glassBytes, "\\(edition): manager.image must match Dock icon for .liquidGlass")
+            let glassBytes = rgbaBytes(of: glassDockImmediate)
+            expect(rgbaBytes(of: manager.image) == glassBytes, "\\(edition): manager.image must immediately match Dock icon for .liquidGlass")
+            expect(glassBytes != baseTextureBytes, "\\(edition): .liquidGlass must immediately leave stale .texture custom icon")
+            expect(glassBytes != nativeSentinelBytes, "\\(edition): .liquidGlass must render from AppIconChoiceLiquidGlass rather than fallback sentinel")
             expect(fakeAppState.readSetNilCount() == 0, "\\(edition): .liquidGlass must never set applicationIconImage = nil")
-            expect(fakeAppState.readDockDisplayCount() == 1, "\\(edition): .liquidGlass must call dockTile.display()")
+            expect(fakeAppState.readDockDisplayCount() == 1, "\\(edition): .liquidGlass must immediately call dockTile.display()")
             if edition == .release {
                 expect(glassBytes == baseLiquidGlassBytes, "release .liquidGlass must match base asset")
             } else {
@@ -540,25 +737,31 @@ struct AppIconChoiceChecks {
             let callsAfterGlass = FakeWorkspace.shared.recordedCalls()
             expect(callsAfterGlass.count == 1, "\\(edition): expected 1 setIcon call after .liquidGlass, got \\(callsAfterGlass.count)")
             expect(callsAfterGlass[0].path == FakeBundle.path, "\\(edition): setIcon path mismatch after .liquidGlass")
-            guard let glassWriteData = callsAfterGlass[0].imageData, !glassWriteData.isEmpty, NSImage(data: glassWriteData) != nil else {
-                expect(false, "\\(edition): .liquidGlass must pass non-empty image data to setIcon")
+            expect(callsAfterGlass[0].imageData == nil, "\\(edition): .liquidGlass must pass nil to setIcon to clear stale Icon\\\\r")
+            expect(!FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path), "\\(edition): .liquidGlass setIcon(nil) must clear diskCustomIcon")
+            guard let glassDockPostClear = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): Dock icon missing after setIcon(nil) for .liquidGlass")
                 return
             }
+            let glassPostClearBytes = rgbaBytes(of: glassDockPostClear)
+            expect(glassPostClearBytes != clobberSentinelBytes, "\\(edition): post-setIcon(nil) MainActor re-apply must recover from IconServices clobber")
+            expect(glassPostClearBytes == glassBytes, "\\(edition): post-setIcon(nil) Dock icon must match rendered .liquidGlass icon")
+            expect(fakeAppState.readDockDisplayCount() == 2, "\\(edition): post-setIcon(nil) recovery must call dockTile.display()")
 
-            // Step B: switch from .liquidGlass to .texture (while stale .liquidGlass Icon\\r is still on disk!)
+            // Step B: switch to .texture
             let gateTexture = FakeWorkspace.shared.armGate()
             manager.apply(choice: .texture, style: .liquidGlass)
-            guard let textureDockImmediate = StubApp.shared.applicationIconImage else {
-                expect(false, "\\(edition): Dock icon missing immediately after .texture")
+            guard let textureDock = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): Dock icon missing after .texture")
                 return
             }
-            let textureBytes = rgbaBytes(of: textureDockImmediate)
-            expect(rgbaBytes(of: manager.image) == textureBytes, "\\(edition): manager.image must immediately match Dock icon for .texture")
-            expect(textureBytes != glassBytes, "\\(edition): .texture must immediately leave .liquidGlass without reading back stale custom icon")
+            let textureBytes = rgbaBytes(of: textureDock)
+            expect(rgbaBytes(of: manager.image) == textureBytes, "\\(edition): manager.image must match Dock icon for .texture")
+            expect(textureBytes != glassBytes, "\\(edition): .texture must differ from .liquidGlass")
             expect(textureBytes != baseLiquidGlassBytes, "\\(edition): .texture must not equal base .liquidGlass asset")
             expect(textureBytes != nativeSentinelBytes, "\\(edition): .texture must render from AppIconChoiceTexture rather than fallback sentinel")
             expect(fakeAppState.readSetNilCount() == 0, "\\(edition): .texture must never set applicationIconImage = nil")
-            expect(fakeAppState.readDockDisplayCount() == 2, "\\(edition): .texture must immediately call dockTile.display()")
+            expect(fakeAppState.readDockDisplayCount() == 3, "\\(edition): .texture must call dockTile.display()")
             if edition == .release {
                 expect(textureBytes == baseTextureBytes, "release .texture must match base Texture asset")
             } else {
@@ -570,15 +773,11 @@ struct AppIconChoiceChecks {
             let callsAfterTexture = FakeWorkspace.shared.recordedCalls()
             expect(callsAfterTexture.count == 2, "\\(edition): expected 2 setIcon calls after .texture, got \\(callsAfterTexture.count)")
             expect(callsAfterTexture[1].path == FakeBundle.path, "\\(edition): setIcon path mismatch after .texture")
-            expect(callsAfterTexture[1].imageData == nil, "\\(edition): .texture must pass nil to setIcon to clear custom bundle icon")
-            guard let textureDockPostClear = StubApp.shared.applicationIconImage else {
-                expect(false, "\\(edition): Dock icon missing after setIcon(nil) for .texture")
+            guard let textureWriteData = callsAfterTexture[1].imageData, !textureWriteData.isEmpty, NSImage(data: textureWriteData) != nil else {
+                expect(false, "\\(edition): .texture must pass non-empty image data to setIcon")
                 return
             }
-            let texturePostClearBytes = rgbaBytes(of: textureDockPostClear)
-            expect(texturePostClearBytes != clobberSentinelBytes, "\\(edition): post-setIcon(nil) MainActor re-apply must recover from IconServices clobber")
-            expect(texturePostClearBytes == textureBytes, "\\(edition): post-setIcon(nil) Dock icon must match rendered .texture icon")
-            expect(fakeAppState.readDockDisplayCount() == 3, "\\(edition): post-setIcon(nil) recovery must call dockTile.display()")
+            expect(FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path), "\\(edition): .texture setIcon must mark diskCustomIcon present")
 
             // Step C: switch to .create
             let gateCreate = FakeWorkspace.shared.armGate()
@@ -607,75 +806,330 @@ struct AppIconChoiceChecks {
                 expect(false, "\\(edition): .create must pass non-empty image data to setIcon")
                 return
             }
-            expect(createWriteData != glassWriteData, "\\(edition): .create and .liquidGlass setIcon payloads must differ")
+            expect(createWriteData != textureWriteData, "\\(edition): .create and .texture setIcon payloads must differ")
+            expect(FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path), "\\(edition): .create setIcon must keep diskCustomIcon present")
 
-            // Step D: switch to .automatic(style: .texture) (exercises renderedCache hit path for .texture!)
-            let gateAutoTexture = FakeWorkspace.shared.armGate()
-            manager.apply(choice: .automatic, style: .texture)
-            guard let autoTextureDockImmediate = StubApp.shared.applicationIconImage else {
-                expect(false, "\\(edition): Dock icon missing immediately after .automatic(style: .texture)")
+            // Step D: switch to .automatic(style: .liquidGlass) with disk custom icon present (exercises renderedCache hit path for .liquidGlass!).
+            let gateAutoGlass = FakeWorkspace.shared.armGate()
+            manager.apply(choice: .automatic, style: .liquidGlass)
+            guard let autoGlassDockImmediate = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): Dock icon missing immediately after .automatic(style: .liquidGlass)")
                 return
             }
-            let autoTextureBytes = rgbaBytes(of: autoTextureDockImmediate)
-            expect(autoTextureBytes == textureBytes, "\\(edition): .automatic(style: .texture) must reuse rendered .texture icon")
-            expect(rgbaBytes(of: manager.image) == textureBytes, "\\(edition): manager.image must match .texture after .automatic(style: .texture)")
-            expect(autoTextureBytes != createBytes && autoTextureBytes != glassBytes, "\\(edition): .automatic(style: .texture) must not retain .create or .liquidGlass")
-            expect(fakeAppState.readSetNilCount() == 0, "\\(edition): cached .texture must never set applicationIconImage = nil")
-            expect(fakeAppState.readDockDisplayCount() == 5, "\\(edition): cached .texture must immediately call dockTile.display()")
-            gateAutoTexture.signal()
+            let autoGlassBytes = rgbaBytes(of: autoGlassDockImmediate)
+            expect(autoGlassBytes == glassBytes, "\\(edition): .automatic(style: .liquidGlass) must reuse rendered .liquidGlass icon")
+            expect(rgbaBytes(of: manager.image) == glassBytes, "\\(edition): manager.image must match .liquidGlass after .automatic(style: .liquidGlass)")
+            expect(autoGlassBytes != createBytes && autoGlassBytes != textureBytes, "\\(edition): .automatic(style: .liquidGlass) must not retain .create or .texture")
+            expect(fakeAppState.readSetNilCount() == 0, "\\(edition): cached .liquidGlass must never set applicationIconImage = nil")
+            expect(fakeAppState.readDockDisplayCount() == 5, "\\(edition): cached .liquidGlass must immediately call dockTile.display()")
+            gateAutoGlass.signal()
             await manager.pendingBundleWrite?.value
 
-            let callsAfterAutoTexture = FakeWorkspace.shared.recordedCalls()
-            expect(callsAfterAutoTexture.count == 4, "\\(edition): expected 4 setIcon calls after .automatic(style: .texture), got \\(callsAfterAutoTexture.count)")
-            expect(callsAfterAutoTexture[3].path == FakeBundle.path, "\\(edition): setIcon path mismatch after .automatic(style: .texture)")
-            expect(callsAfterAutoTexture[3].imageData == nil, "\\(edition): cached .texture must still pass nil to setIcon")
-            guard let autoTexturePostClear = StubApp.shared.applicationIconImage else {
-                expect(false, "\\(edition): Dock icon missing after cached .texture setIcon(nil)")
+            let callsAfterAutoGlass = FakeWorkspace.shared.recordedCalls()
+            expect(callsAfterAutoGlass.count == 4, "\\(edition): expected 4 setIcon calls after .automatic(style: .liquidGlass), got \\(callsAfterAutoGlass.count)")
+            expect(callsAfterAutoGlass[3].path == FakeBundle.path, "\\(edition): setIcon path mismatch after .automatic(style: .liquidGlass)")
+            expect(callsAfterAutoGlass[3].imageData == nil, "\\(edition): cached .liquidGlass must still pass nil to setIcon")
+            expect(!FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path), "\\(edition): cached .liquidGlass setIcon(nil) must clear diskCustomIcon")
+            guard let autoGlassPostClear = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): Dock icon missing after cached .liquidGlass setIcon(nil)")
                 return
             }
-            expect(rgbaBytes(of: autoTexturePostClear) == textureBytes, "\\(edition): cached .texture post-setIcon(nil) recovery must restore .texture icon")
-            expect(fakeAppState.readDockDisplayCount() == 6, "\\(edition): cached .texture post-setIcon(nil) recovery must call dockTile.display()")
+            let autoGlassPostClearBytes = rgbaBytes(of: autoGlassPostClear)
+            expect(autoGlassPostClearBytes != clobberSentinelBytes, "\\(edition): cached .liquidGlass post-setIcon(nil) recovery must beat clobber sentinel")
+            expect(autoGlassPostClearBytes == glassBytes, "\\(edition): cached .liquidGlass post-setIcon(nil) recovery must restore .liquidGlass icon")
+            expect(fakeAppState.readDockDisplayCount() == 6, "\\(edition): cached .liquidGlass post-setIcon(nil) recovery must call dockTile.display()")
+            expect(
+                FakeDefaults.standard.string(forKey: "appIcon_writtenBundleSignature") == expectedLiquidGlassSignature,
+                "\\(edition): FakeDefaults must record the '|v2' .liquidGlass bundle signature"
+            )
 
-            // Step E: when FakeDefaults already holds the current .texture signature,
-            // a fresh AppIconManager applying .texture skips duplicate setIcon while still
-            // immediately setting the Dock icon to the rendered texture icon.
-            let expectedTextureSignature = "\\(FakeBundle.path)|\\(edition.rawValue)|\\(ThemeStyle.texture.rawValue)|\\(AppInfo.version)|\\(AppInfo.build)"
+            // Step E1: clean .liquidGlass cold start (hasDiskCustomIcon: false, empty defaults)
+            // takes the fast path without calling setIcon or dockTile.display() and records the '|v2' signature.
+            FakeDefaults.standard.reset()
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: nil)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: false)
+            let cleanGlassManager = AppIconManager()
+            cleanGlassManager.apply(choice: .liquidGlass, style: .liquidGlass)
+            await cleanGlassManager.pendingBundleWrite?.value
             expect(
-                FakeDefaults.standard.string(forKey: "appIcon_writtenBundleSignature") == expectedTextureSignature,
-                "\\(edition): FakeDefaults must record the written .texture bundle signature"
-            )
-            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseLiquidGlassImage)
-            let freshManager = AppIconManager()
-            freshManager.apply(choice: .texture, style: .liquidGlass)
-            await freshManager.pendingBundleWrite?.value
-            expect(
-                freshManager.pendingBundleWrite == nil,
-                "\\(edition): matching FakeDefaults signature must skip scheduling duplicate setIcon"
+                cleanGlassManager.pendingBundleWrite == nil,
+                "\\(edition): E1 clean .liquidGlass cold start must skip scheduling setIcon"
             )
             expect(
-                FakeWorkspace.shared.recordedCalls().count == 4,
-                "\\(edition): matching FakeDefaults signature must skip duplicate setIcon call"
-            )
-            guard let relaunchTextureDock = StubApp.shared.applicationIconImage else {
-                expect(false, "\\(edition): Dock icon missing after fresh AppIconManager apply(.texture)")
-                return
-            }
-            let relaunchTextureBytes = rgbaBytes(of: relaunchTextureDock)
-            expect(
-                relaunchTextureBytes == textureBytes,
-                "\\(edition): fresh AppIconManager must still apply rendered .texture Dock icon when signature matches"
+                FakeWorkspace.shared.recordedCalls().isEmpty,
+                "\\(edition): E1 clean .liquidGlass cold start must not call setIcon"
             )
             expect(
-                rgbaBytes(of: freshManager.image) == textureBytes,
-                "\\(edition): freshManager.image must match rendered .texture icon"
+                fakeAppState.readDockDisplayCount() == 0,
+                "\\(edition): E1 clean .liquidGlass cold start must not call dockTile.display()"
             )
             expect(
                 fakeAppState.readSetNilCount() == 0,
-                "\\(edition): signature-skipped .texture must never set applicationIconImage = nil"
+                "\\(edition): E1 clean .liquidGlass cold start must never set applicationIconImage = nil"
+            )
+            expect(
+                FakeDefaults.standard.string(forKey: "appIcon_writtenBundleSignature") == expectedLiquidGlassSignature,
+                "\\(edition): E1 clean .liquidGlass cold start must record the '|v2' signature in FakeDefaults"
+            )
+
+            // Step E2: matching '|v2' .texture signature with missing Icon\\r (hasDiskCustomIcon: false)
+            // self-heals by calling setIcon(non-empty texture data) and sets Dock to .texture.
+            FakeDefaults.standard.reset()
+            FakeDefaults.standard.set(expectedTextureSignature, forKey: "appIcon_writtenBundleSignature")
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: nil)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: false)
+            let healTextureManager = AppIconManager()
+            let gateHealTexture = FakeWorkspace.shared.armGate()
+            healTextureManager.apply(choice: .texture, style: .liquidGlass)
+            guard let healTextureDock = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): E2 Dock icon missing after apply(.texture)")
+                return
+            }
+            expect(
+                rgbaBytes(of: healTextureDock) == textureBytes,
+                "\\(edition): E2 self-heal must set Dock to rendered .texture icon"
+            )
+            expect(
+                rgbaBytes(of: healTextureManager.image) == textureBytes,
+                "\\(edition): E2 manager.image must match rendered .texture icon"
+            )
+            expect(
+                fakeAppState.readSetNilCount() == 0,
+                "\\(edition): E2 self-heal .texture must never set applicationIconImage = nil"
             )
             expect(
                 fakeAppState.readDockDisplayCount() == 1,
-                "\\(edition): signature-skipped .texture must still call dockTile.display()"
+                "\\(edition): E2 self-heal .texture must call dockTile.display()"
+            )
+            expect(
+                healTextureManager.pendingBundleWrite != nil,
+                "\\(edition): E2 missing Icon\\\\r must schedule self-heal setIcon even when signature matches"
+            )
+            gateHealTexture.signal()
+            await healTextureManager.pendingBundleWrite?.value
+            let e2Calls = FakeWorkspace.shared.recordedCalls()
+            expect(e2Calls.count == 1, "\\(edition): E2 expected 1 self-heal setIcon call, got \\(e2Calls.count)")
+            expect(e2Calls[0].path == FakeBundle.path, "\\(edition): E2 setIcon path mismatch")
+            guard let e2TextureData = e2Calls[0].imageData, !e2TextureData.isEmpty, let e2Image = NSImage(data: e2TextureData) else {
+                expect(false, "\\(edition): E2 self-heal must pass non-empty texture image data to setIcon")
+                return
+            }
+            expect(
+                rgbaBytes(of: e2Image) == textureBytes,
+                "\\(edition): E2 self-heal setIcon payload must match rendered .texture icon"
+            )
+            expect(
+                FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path),
+                "\\(edition): E2 self-heal must restore diskCustomIcon"
+            )
+
+            // Step E3: matching '|v2' .texture signature with Icon\\r present (hasDiskCustomIcon: true)
+            // skips duplicate setIcon while still setting Dock to .texture and calling dockTile.display().
+            FakeDefaults.standard.reset()
+            FakeDefaults.standard.set(expectedTextureSignature, forKey: "appIcon_writtenBundleSignature")
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseTextureImage)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: true)
+            let skipTextureManager = AppIconManager()
+            skipTextureManager.apply(choice: .texture, style: .liquidGlass)
+            await skipTextureManager.pendingBundleWrite?.value
+            expect(
+                skipTextureManager.pendingBundleWrite == nil,
+                "\\(edition): E3 matching '|v2' .texture signature with Icon\\\\r present must skip scheduling duplicate setIcon"
+            )
+            expect(
+                FakeWorkspace.shared.recordedCalls().isEmpty,
+                "\\(edition): E3 matching '|v2' .texture signature with Icon\\\\r present must skip duplicate setIcon call"
+            )
+            guard let skipTextureDock = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): E3 Dock icon missing after apply(.texture)")
+                return
+            }
+            expect(
+                rgbaBytes(of: skipTextureDock) == textureBytes,
+                "\\(edition): E3 must still apply rendered .texture Dock icon when signature and Icon\\\\r match"
+            )
+            expect(
+                rgbaBytes(of: skipTextureManager.image) == textureBytes,
+                "\\(edition): E3 manager.image must match rendered .texture icon"
+            )
+            expect(
+                fakeAppState.readSetNilCount() == 0,
+                "\\(edition): E3 signature-skipped .texture must never set applicationIconImage = nil"
+            )
+            expect(
+                fakeAppState.readDockDisplayCount() == 1,
+                "\\(edition): E3 signature-skipped .texture must still call dockTile.display()"
+            )
+
+            // Step E4: matching '|v2' .liquidGlass signature with stale Icon\\r present (hasDiskCustomIcon: true)
+            // self-heals by setting Dock to .liquidGlass, calling setIcon(nil), and recovering from clobber.
+            FakeDefaults.standard.reset()
+            FakeDefaults.standard.set(expectedLiquidGlassSignature, forKey: "appIcon_writtenBundleSignature")
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseTextureImage)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: true)
+            let healGlassManager = AppIconManager()
+            let gateHealGlass = FakeWorkspace.shared.armGate()
+            healGlassManager.apply(choice: .liquidGlass, style: .liquidGlass)
+            guard let healGlassDockImmediate = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): E4 Dock icon missing immediately after apply(.liquidGlass)")
+                return
+            }
+            expect(
+                rgbaBytes(of: healGlassDockImmediate) == glassBytes,
+                "\\(edition): E4 self-heal must immediately set Dock to rendered .liquidGlass icon"
+            )
+            expect(
+                rgbaBytes(of: healGlassManager.image) == glassBytes,
+                "\\(edition): E4 manager.image must match rendered .liquidGlass icon"
+            )
+            expect(
+                fakeAppState.readSetNilCount() == 0,
+                "\\(edition): E4 self-heal .liquidGlass must never set applicationIconImage = nil"
+            )
+            expect(
+                fakeAppState.readDockDisplayCount() == 1,
+                "\\(edition): E4 self-heal .liquidGlass must immediately call dockTile.display()"
+            )
+            expect(
+                healGlassManager.pendingBundleWrite != nil,
+                "\\(edition): E4 stale Icon\\\\r must schedule setIcon(nil) even when '|v2' signature matches"
+            )
+            gateHealGlass.signal()
+            await healGlassManager.pendingBundleWrite?.value
+            let e4Calls = FakeWorkspace.shared.recordedCalls()
+            expect(e4Calls.count == 1, "\\(edition): E4 expected 1 self-heal setIcon(nil) call, got \\(e4Calls.count)")
+            expect(e4Calls[0].path == FakeBundle.path, "\\(edition): E4 setIcon path mismatch")
+            expect(e4Calls[0].imageData == nil, "\\(edition): E4 self-heal must pass nil to setIcon to clear stale Icon\\\\r")
+            expect(
+                !FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path),
+                "\\(edition): E4 self-heal setIcon(nil) must clear diskCustomIcon"
+            )
+            guard let healGlassDockPostClear = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): E4 Dock icon missing after setIcon(nil)")
+                return
+            }
+            let healGlassPostClearBytes = rgbaBytes(of: healGlassDockPostClear)
+            expect(
+                healGlassPostClearBytes != clobberSentinelBytes,
+                "\\(edition): E4 post-setIcon(nil) recovery must beat clobber sentinel"
+            )
+            expect(
+                healGlassPostClearBytes == glassBytes,
+                "\\(edition): E4 post-setIcon(nil) recovery must restore rendered .liquidGlass icon"
+            )
+            expect(
+                fakeAppState.readDockDisplayCount() == 2,
+                "\\(edition): E4 post-setIcon(nil) recovery must call dockTile.display()"
+            )
+
+            // Step F1: rapid switch clean .liquidGlass -> .texture -> .liquidGlass while .texture setIcon
+            // is still in flight must NOT take the !expectsCustomIcon early return; it must chain setIcon(nil)
+            // after the in-flight write so the bundle stays clean.
+            FakeDefaults.standard.reset()
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: nil)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: false)
+            let rapidForwardManager = AppIconManager()
+            let (enteredF1, releaseF1) = FakeWorkspace.shared.armBlockingGate()
+            rapidForwardManager.apply(choice: .texture, style: .liquidGlass)
+            expect(
+                enteredF1.wait(timeout: .now() + .seconds(5)) == .success,
+                "\\(edition): F1 in-flight .texture setIcon must start before switching back to .liquidGlass"
+            )
+            expect(
+                !FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path),
+                "\\(edition): F1 disk must still report no Icon\\\\r while .texture setIcon is blocked"
+            )
+            rapidForwardManager.apply(choice: .liquidGlass, style: .liquidGlass)
+            expect(
+                rapidForwardManager.pendingBundleWrite != nil,
+                "\\(edition): F1 switching back to .liquidGlass while a write is in flight must queue a cleanup write"
+            )
+            releaseF1.signal()
+            await rapidForwardManager.pendingBundleWrite?.value
+            let f1Calls = FakeWorkspace.shared.recordedCalls()
+            expect(f1Calls.count == 2, "\\(edition): F1 expected 2 chained setIcon calls (texture then nil), got \\(f1Calls.count)")
+            expect(f1Calls[0].imageData != nil, "\\(edition): F1 first call must be the in-flight .texture write")
+            expect(f1Calls[1].imageData == nil, "\\(edition): F1 second call must clear stale .texture Icon\\\\r with setIcon(nil)")
+            expect(
+                !FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path),
+                "\\(edition): F1 final disk state must have no custom Icon\\\\r"
+            )
+            expect(
+                FakeDefaults.standard.string(forKey: "appIcon_writtenBundleSignature") == expectedLiquidGlassSignature,
+                "\\(edition): F1 final signature must be .liquidGlass '|v2'"
+            )
+            guard let f1Dock = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): F1 Dock icon missing after rapid switch back to .liquidGlass")
+                return
+            }
+            expect(
+                rgbaBytes(of: f1Dock) == glassBytes,
+                "\\(edition): F1 final Dock icon must match rendered .liquidGlass"
+            )
+            expect(
+                rapidForwardManager.pendingBundleWrite == nil,
+                "\\(edition): F1 pendingBundleWrite must clear once the latest write completes"
+            )
+
+            // Step F2: rapid switch .texture (with matching signature + Icon\\r) -> .liquidGlass -> .texture
+            // while setIcon(nil) is still in flight must NOT take the signature-match early return;
+            // it must chain the .texture write after setIcon(nil) so the bundle keeps .texture.
+            FakeDefaults.standard.reset()
+            FakeDefaults.standard.set(expectedTextureSignature, forKey: "appIcon_writtenBundleSignature")
+            fakeAppState.reset(nativeBundleIcon: nativeSentinel, staleDiskCustomIcon: baseTextureImage)
+            FakeWorkspace.shared.reset(clobberSentinel: clobberSentinel, hasDiskCustomIcon: true)
+            let rapidReverseManager = AppIconManager()
+            let (enteredF2, releaseF2) = FakeWorkspace.shared.armBlockingGate()
+            rapidReverseManager.apply(choice: .liquidGlass, style: .liquidGlass)
+            expect(
+                enteredF2.wait(timeout: .now() + .seconds(5)) == .success,
+                "\\(edition): F2 in-flight setIcon(nil) must start before switching back to .texture"
+            )
+            expect(
+                FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path),
+                "\\(edition): F2 disk must still report Icon\\\\r present while setIcon(nil) is blocked"
+            )
+            expect(
+                FakeDefaults.standard.string(forKey: "appIcon_writtenBundleSignature") == expectedTextureSignature,
+                "\\(edition): F2 signature must still equal .texture while setIcon(nil) is blocked"
+            )
+            rapidReverseManager.apply(choice: .texture, style: .liquidGlass)
+            expect(
+                rapidReverseManager.pendingBundleWrite != nil,
+                "\\(edition): F2 switching back to .texture while setIcon(nil) is in flight must queue a .texture write"
+            )
+            releaseF2.signal()
+            await rapidReverseManager.pendingBundleWrite?.value
+            let f2Calls = FakeWorkspace.shared.recordedCalls()
+            expect(f2Calls.count == 2, "\\(edition): F2 expected 2 chained setIcon calls (nil then texture), got \\(f2Calls.count)")
+            expect(f2Calls[0].imageData == nil, "\\(edition): F2 first call must be the in-flight setIcon(nil)")
+            guard let f2TextureData = f2Calls[1].imageData, !f2TextureData.isEmpty, let f2Image = NSImage(data: f2TextureData) else {
+                expect(false, "\\(edition): F2 second call must write non-empty .texture image data")
+                return
+            }
+            expect(
+                rgbaBytes(of: f2Image) == textureBytes,
+                "\\(edition): F2 chained setIcon payload must match rendered .texture icon"
+            )
+            expect(
+                FakeWorkspace.shared.hasCustomBundleIcon(at: FakeBundle.path),
+                "\\(edition): F2 final disk state must retain .texture custom Icon\\\\r"
+            )
+            expect(
+                FakeDefaults.standard.string(forKey: "appIcon_writtenBundleSignature") == expectedTextureSignature,
+                "\\(edition): F2 final signature must be .texture '|v2'"
+            )
+            guard let f2Dock = StubApp.shared.applicationIconImage else {
+                expect(false, "\\(edition): F2 Dock icon missing after rapid switch back to .texture")
+                return
+            }
+            expect(
+                rgbaBytes(of: f2Dock) == textureBytes,
+                "\\(edition): F2 final Dock icon must match rendered .texture"
+            )
+            expect(
+                rapidReverseManager.pendingBundleWrite == nil,
+                "\\(edition): F2 pendingBundleWrite must clear once the latest write completes"
             )
 
             renderedByEdition[edition] = EditionRenderedSet(
@@ -709,21 +1163,28 @@ struct AppIconChoiceChecks {
 
 
 def main() -> None:
-    required = (THEME_STYLE, APP_ICON_CHOICE, APP_ICON_MANAGER, APP_SETTINGS)
+    required = (THEME_STYLE, APP_ICON_CHOICE, APP_ICON_MANAGER, APP_DELEGATE, APP_SETTINGS)
     for path in required:
         if not path.is_file():
             fail(f'missing source file: {path.relative_to(ROOT)}')
 
     asset_paths = validate_icon_assets()
+    app_icon_masters = validate_app_icon_sets()
 
     choice_src = APP_ICON_CHOICE.read_text(encoding='utf-8')
     manager_src = APP_ICON_MANAGER.read_text(encoding='utf-8')
+    delegate_src = APP_DELEGATE.read_text(encoding='utf-8')
     settings_src = APP_SETTINGS.read_text(encoding='utf-8')
 
     require_absent(manager_src, 'resolved != .texture', 'AppIconManager.swift')
+    require_absent(manager_src, 'resolved != .liquidGlass', 'AppIconManager.swift')
     require_contains(manager_src, 'NSApp.dockTile.display()', 'AppIconManager.swift')
-    require_contains(manager_src, 'resolved == .texture ? nil : rendered', 'AppIconManager.swift')
+    require_contains(manager_src, 'resolved == .liquidGlass ? nil : rendered', 'AppIconManager.swift')
+    require_absent(manager_src, 'resolved == .texture ? nil : rendered', 'AppIconManager.swift')
+    require_contains(manager_src, 'hasCustomBundleIcon(at:', 'AppIconManager.swift')
     require_contains(manager_src, 'NSWorkspace.shared.setIcon(', 'AppIconManager.swift')
+
+    verify_app_delegate_sync_launch(delegate_src)
 
     require_contains(settings_src, 'static let appIconChoice = "appIconChoice"', 'AppSettings.swift')
     require_contains(
@@ -769,6 +1230,19 @@ def main() -> None:
         1,
         'AppIconManager.swift installedBundlePath',
     )
+    has_custom_icon_block = extract_braced_block(
+        patched_manager,
+        'private static func hasCustomBundleIcon(at bundlePath: String) -> Bool {',
+        'AppIconManager.swift hasCustomBundleIcon',
+        include_header=True,
+    )
+    patched_manager = replace_exact(
+        patched_manager,
+        has_custom_icon_block,
+        'private static func hasCustomBundleIcon(at bundlePath: String) -> Bool {\n        FakeWorkspace.shared.hasCustomBundleIcon(at: bundlePath)\n    }',
+        1,
+        'AppIconManager.swift hasCustomBundleIcon',
+    )
     patched_manager = replace_at_least(
         patched_manager,
         'NSApp.',
@@ -794,7 +1268,7 @@ def main() -> None:
         patched_manager,
         'UserDefaults.standard',
         'FakeDefaults.standard',
-        2,
+        3,
         'AppIconManager.swift UserDefaults.standard',
     )
     patched_manager = replace_exact(
@@ -818,6 +1292,7 @@ def main() -> None:
         'NSWorkspace',
         'UserDefaults',
         'Bundle.main',
+        'FileManager',
         'homeDirectoryForCurrentUser',
         '/Applications',
     ):
@@ -864,6 +1339,9 @@ def main() -> None:
                 str(asset_paths['AppIconChoiceLiquidGlass']),
                 str(asset_paths['AppIconChoiceTexture']),
                 str(asset_paths['AppIconChoiceCreation']),
+                str(app_icon_masters['AppIcon']),
+                str(app_icon_masters['AppIconDev']),
+                str(app_icon_masters['AppIconPreview']),
             ],
             capture_output=True,
             text=True,

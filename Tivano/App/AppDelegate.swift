@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         #endif
         syncQuickChatHotKey()
         WhatsNew.recordLaunch()
+        AppIconManager.shared.apply(choice: windows.model.settings.appIconChoice, style: windows.model.settings.themeStyle)
         let updater = AppUpdater.shared
         let updated = updater.consumeRelaunchMarker()
         if updater.silentRelaunch {
@@ -57,13 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if updated {
                 UpdateInstallProgress.shared.armCelebration()
                 windows.showSettings(page: .about)
-            }
-        }
-        // Defer Dock/bundle icon rendering past the first frame.
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                let settings = WindowManager.shared.model.settings
-                AppIconManager.shared.apply(choice: settings.appIconChoice, style: settings.themeStyle)
             }
         }
         UpdateChecker.shared.startBackgroundChecks()

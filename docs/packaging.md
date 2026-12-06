@@ -200,7 +200,7 @@ Local `Tivano Preview` is a separate local edition built from the current
 the Release identity so testers update in-app): bundle ID
 `dev.tivano.Tivano.preview`, data at
 `~/Library/Application Support/Tivano Preview` and `~/.tivano-preview`, Keychain
-service `Tivano Preview`, a blue PRE icon
+service `Tivano Preview`, a violet PRE icon
 (`swift scripts/generate_dev_icon.swift preview`), and no in-app updates. It
 uses `config/preview.xcconfig` with version `X.Y.Z-preview.N` and is packaged
 with `scripts/package_local.sh --preview`; every commit landing on `preview`
