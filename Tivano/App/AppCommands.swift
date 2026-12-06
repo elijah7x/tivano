@@ -57,7 +57,7 @@ struct AppCommands: Commands {
             Button("Toggle changes") { runtime?.toggleDiff() }
                 .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleChanges))
                 .disabled(chatIsCovered || model.selectedThreadID == nil)
-            Button("Toggle activity view") {
+            Button("Toggle current focus") {
                 withAnimation(Chrome.panelSlide) { model.settings.sidebarActivityView.toggle() }
             }
             .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleActivityView))

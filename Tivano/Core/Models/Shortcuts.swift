@@ -120,6 +120,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
     case toggleSidebar
     case toggleTerminal
     case toggleChanges
+    /// Toggles Current focus, keeping the stored key for existing shortcut bindings.
     case toggleActivityView
     case showMainWindow
     case openSettings
@@ -177,7 +178,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .toggleSidebar: "Toggle sidebar"
         case .toggleTerminal: "Toggle terminal"
         case .toggleChanges: "Toggle changes"
-        case .toggleActivityView: "Activity view"
+        case .toggleActivityView: "Current focus"
         case .showMainWindow: "Show Tivano"
         case .openSettings: "Settings"
         }
@@ -200,7 +201,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .toggleSidebar: "Shows or hides the sidebar."
         case .toggleTerminal: "Shows or hides the thread's terminal."
         case .toggleChanges: "Shows or hides the changes panel."
-        case .toggleActivityView: "Lists every thread by when it was last active."
+        case .toggleActivityView: "Shows threads active in the last 24 hours, newest first."
         case .showMainWindow: "Brings the main window to the front."
         case .openSettings: "Opens this window."
         }

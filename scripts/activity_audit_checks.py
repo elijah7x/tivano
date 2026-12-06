@@ -47,6 +47,7 @@ struct Settings { var taskSleepMode = Mode.on }
     struct Local { var hasPendingMutations = false }
     var localControl = Local(), settings = Settings()
     var hasActiveTurns = false, activeWorkIsLimitWait = false
+    var activeTaskThreadIDs: Set<UUID> = []
     var taskSleepPrevention = SleepPrevention()
     func existingRuntime(for id: UUID) -> ThreadRuntime? { runtimes[id] }
 '''
@@ -90,7 +91,7 @@ swift += r'''
         app.voice = VoiceController(app: app)
         app.runtimes[id] = runtime
         app.updateTaskSleepPrevention()
-        precondition(!app.hasActiveTurns)
+        precondition(!app.hasActiveTurns && app.activeTaskThreadIDs.isEmpty)
         app.voice.phase = .checking
         precondition(app.hasActiveTurns && app.taskSleepPrevention.running && !app.activeWorkIsLimitWait)
         app.voice.phase = .starting
@@ -115,7 +116,7 @@ swift += r'''
         precondition(!app.hasActiveTurns && !app.taskSleepPrevention.running)
         runtime.isWaitingForLimit = true
         app.updateTaskSleepPrevention()
-        precondition(app.activeWorkIsLimitWait)
+        precondition(app.activeWorkIsLimitWait && app.activeTaskThreadIDs == [id])
         precondition(runtime.holdsOnlyPersistedState)
         runtime.hydraReviewRunning = "fixture"
         precondition(!runtime.holdsOnlyPersistedState)
@@ -149,10 +150,10 @@ swift += r'''
         // With no limit wait to hide it, a claimed review alone keeps the app busy.
         runtime.hydraReviewClaimed = true
         app.updateTaskSleepPrevention()
-        precondition(app.hasActiveTurns)
+        precondition(app.hasActiveTurns && app.activeTaskThreadIDs == [id])
         runtime.hydraReviewClaimed = false
         app.updateTaskSleepPrevention()
-        precondition(!app.hasActiveTurns)
+        precondition(!app.hasActiveTurns && app.activeTaskThreadIDs.isEmpty)
         print("PASS: Voice checking/connecting/chained teardown and Hydra review activity barriers")
     }
 }

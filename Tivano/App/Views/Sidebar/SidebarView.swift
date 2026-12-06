@@ -71,6 +71,7 @@ struct SidebarView: View {
     /// The built list, kept while its inputs stand (see `SidebarItemCache`): a render
     /// that changed no thread, project or setting hands back the same items.
     @State private var itemCache = SidebarItemCache()
+    @State private var focusExpiry = FocusExpiryScheduler()
     @State private var isShelfPresented = false
     /// Read only when the shelf popover opens; a plain box, so resizing the window does not
     /// re-render the sidebar for a value nothing on screen shows.
@@ -147,7 +148,7 @@ struct SidebarView: View {
                 } else {
                     let newThreadHelp: String = Chrome.localized("New thread") + ShortcutStore.hint(for: .newThread)
                     let isActivityView: Bool = model.settings.sidebarActivityView
-                    let activityHelp: String = isActivityView ? "Show all threads" : "Focus on today"
+                    let activityHelp: String = isActivityView ? "Show all threads" : "Focus on last 24 hours"
                     let activityValue: String = Chrome.localized(isActivityView ? "On" : "Off")
                     Text(verbatim: Chrome.localized("Thread list"))
                         .font(.ui(.body, weight: .semibold))
@@ -586,8 +587,8 @@ struct SidebarView: View {
         case .section(let section):
             sectionHeader(section, isFirstInList: section == .projects)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
-        case .todayHeader:
-            Text(verbatim: Chrome.localized("Today's focus"))
+        case .currentFocusHeader:
+            Text(verbatim: Chrome.localized("Current focus"))
                 .font(.ui(.callout, weight: .semibold))
                 .foregroundStyle(Chrome.secondaryText)
                 .padding(.horizontal, Chrome.rowHorizontalPadding)
@@ -802,47 +803,76 @@ struct SidebarView: View {
     /// title or a head's progress note reaches its row through the model's per-thread cell
     /// (see `SidebarThreadRow.thread`) without the list being built again.
     private func listItems(placements: [ThreadPlacement], helpers: [UUID: [ChatThread]]) -> [SidebarItem] {
-        let todayFocus = model.settings.sidebarActivityView
-        let (tasks, taskIDs): ([ChatThread], Set<UUID>) = todayFocus
+        let currentFocus = model.settings.sidebarActivityView
+        let (tasks, taskIDs): ([ChatThread], Set<UUID>) = currentFocus
             ? ([], [])
             : itemCache.tasks(for: placements) { unobservedThreads(in: .standalone) }
-        let parentsShowingHeads: Set<UUID> = todayFocus ? [] : model.parentsWithRunningHeads
+        let parentsShowingHeads: Set<UUID> = currentFocus ? [] : model.parentsWithRunningHeads
         let attention: Set<UUID>
-        if todayFocus {
+        if currentFocus {
             attention = []
         } else {
             let modelAttention = model.attentionThreadIDs
             attention = modelAttention.isEmpty ? [] : modelAttention.filter { taskIDs.contains($0) }
         }
+        let focusExpiryRevision: UInt64
+        let retainedFocusIDs: Set<UUID>
+        if currentFocus {
+            focusExpiryRevision = focusExpiry.revision
+            var retained = model.activeTaskThreadIDs
+            retained.formUnion(model.attentionThreadIDs)
+            retained.formUnion(model.parentsWithRunningHeads)
+            if let pendingDeletionID { retained.insert(pendingDeletionID) }
+            if let pendingArchiveID { retained.insert(pendingArchiveID) }
+            if let renamingID = renaming?.id { retained.insert(renamingID) }
+            if let confirmedID = (isDeletePopoverShown ? confirmedDeletion?.threadID : nil) {
+                retained.insert(confirmedID)
+            }
+            retainedFocusIDs = retained
+        } else {
+            focusExpiryRevision = 0
+            retainedFocusIDs = []
+        }
         let key = SidebarItemCache.Key(
             placements: placements,
             projects: model.projects,
             reordersProjects: projectDrag.id != nil,
-            todayFocus: todayFocus,
-            todayDay: todayFocus ? MinuteClock.shared.today : nil,
+            currentFocus: currentFocus,
+            focusExpiryRevision: focusExpiryRevision,
+            retainedFocusIDs: retainedFocusIDs,
             projectsCollapsed: model.settings.sidebarProjectsCollapsed,
             tasksCollapsed: model.settings.sidebarTasksCollapsed,
             attention: attention,
             parentsShowingHeads: parentsShowingHeads
         )
-        return itemCache.items(for: key) {
-            if key.todayFocus {
-                let now = Date.now
-                let cutoff = Calendar.current.startOfDay(for: now)
-                let threads = model.threadsUnobserved.filter {
-                    !$0.isArchived && !$0.isHelper && !$0.isInPanel && $0.updatedAt >= cutoff && $0.updatedAt <= now
-                }.sorted { $0.updatedAt > $1.updatedAt }
-                var items = [SidebarItem(id: "section-today", kind: .todayHeader)]
-                items.append(contentsOf: threads.map { thread in
+        let items = itemCache.items(for: key) {
+            if key.currentFocus {
+                let selection = CurrentFocus.select(
+                    from: model.threadsUnobserved,
+                    now: Date.now,
+                    retainedIDs: key.retainedFocusIDs
+                ) {
+                    CurrentFocus.Entry(
+                        id: $0.id,
+                        isArchived: $0.isArchived,
+                        isHelper: $0.isHelper,
+                        isInPanel: $0.isInPanel,
+                        isHydraHead: $0.isHydraHead,
+                        updatedAt: $0.updatedAt,
+                        createdAt: $0.createdAt
+                    )
+                }
+                var items = [SidebarItem(id: "section-current-focus", kind: .currentFocusHeader)]
+                items.append(contentsOf: selection.items.map { thread in
                     SidebarItem(
                         id: SidebarItem.id(for: thread),
                         kind: .thread(thread, projectName: nil, projectIcon: nil, peers: nil, hasHelpers: false)
                     )
                 })
-                if threads.isEmpty {
-                    items.append(SidebarItem(id: "empty-today", kind: .empty("Nothing active today")))
+                if selection.items.isEmpty {
+                    items.append(SidebarItem(id: "empty-current-focus", kind: .empty("Nothing active in the last 24 hours")))
                 }
-                return items
+                return (items, selection.nextExpiry)
             }
             var items = [SidebarItem(id: "section-projects", kind: .section(.projects))]
             if !key.projectsCollapsed {
@@ -865,8 +895,10 @@ struct SidebarView: View {
                     items.append(contentsOf: taskItems)
                 }
             }
-            return items
+            return (items, nil)
         }
+        focusExpiry.update(enabled: currentFocus, nextExpiry: itemCache.nextFocusExpiry)
+        return items
     }
 
     /// Also decides the row's fold chevron, so a chat whose heads are all hidden has none.
@@ -1389,8 +1421,8 @@ struct SidebarView: View {
         }
     }
 
-    /// Today focus mixes projects and tasks, so each row names where it belongs in the time's place.
-    private func todayTag(for thread: ChatThread) -> String? {
+    /// Current focus mixes projects and tasks, so each row names where it belongs in the time's place.
+    private func currentFocusTag(for thread: ChatThread) -> String? {
         guard model.settings.sidebarActivityView, !inPopover else { return nil }
         return model.project(thread.projectID)?.name ?? Chrome.localized("Task")
     }
@@ -1403,7 +1435,7 @@ struct SidebarView: View {
             snapshot: thread,
             projectName: projectName,
             projectIcon: projectIcon,
-            tag: todayTag(for: thread),
+            tag: currentFocusTag(for: thread),
             inPopover: inPopover,
             menuRequests: menuRequests,
             magnifier: magnifier,
@@ -1607,7 +1639,7 @@ private struct SidebarItem: Identifiable {
     enum Kind {
         case gap(CGFloat)
         case section(SidebarSection)
-        case todayHeader
+        case currentFocusHeader
         case empty(String)
         /// A project, with what a folded one shows: its threads and their helpers.
         case project(Project, count: Int)
@@ -2491,7 +2523,7 @@ private struct SidebarThreadRow: View, Equatable {
     /// The project's mark in the icon style: the folder or the picked emoji or symbol, in
     /// the slot in front of the title. Nil in the project-name style and the project layout.
     let projectIcon: ProjectIcon?
-    /// Where the thread belongs, in the time's place at the row's end; set in today focus only.
+    /// Where the thread belongs, in the time's place at the row's end; set in current focus only.
     var tag: String? = nil
     var inPopover = false
     /// Carries rename/delete intents out of the AppKit menu without retaining row state.
@@ -3134,8 +3166,9 @@ private final class SidebarItemCache {
         var placements: [ThreadPlacement]
         var projects: [Project]
         var reordersProjects: Bool
-        var todayFocus: Bool
-        var todayDay: Date?
+        var currentFocus: Bool
+        var focusExpiryRevision: UInt64
+        var retainedFocusIDs: Set<UUID>
         var projectsCollapsed: Bool
         var tasksCollapsed: Bool
         /// The tasks heading their section under "Needs attention".
@@ -3153,6 +3186,7 @@ private final class SidebarItemCache {
 
     private var key: Key?
     private var built: [SidebarItem] = []
+    private(set) var nextFocusExpiry: Date?
     private var helpersFor: [ThreadPlacement]?
     private var helpers: [UUID: [ChatThread]] = [:]
     private var tasksFor: [ThreadPlacement]?
@@ -3181,9 +3215,11 @@ private final class SidebarItemCache {
         return projectsExpandedRevision
     }
 
-    func items(for wanted: Key, build: () -> [SidebarItem]) -> [SidebarItem] {
+    func items(for wanted: Key, build: () -> (items: [SidebarItem], nextFocusExpiry: Date?)) -> [SidebarItem] {
         if wanted == key { return built }
-        built = build()
+        let result = build()
+        built = result.items
+        nextFocusExpiry = result.nextFocusExpiry
         key = wanted
         return built
     }
@@ -3240,7 +3276,6 @@ final class MinuteClock {
     static let shared = MinuteClock()
 
     private(set) var now = Date.now
-    private(set) var today = Calendar.current.startOfDay(for: .now)
 
     @ObservationIgnored private var tick: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -3272,10 +3307,7 @@ final class MinuteClock {
     }
 
     private func refresh() {
-        let current = Date.now
-        now = current
-        let day = Calendar.current.startOfDay(for: current)
-        if day != today { today = day }
+        now = Date.now
     }
 
     private func startLoop() {
@@ -3300,7 +3332,7 @@ final class MinuteClock {
     }
 }
 
-/// The project or task a thread belongs to, at the trailing end of its row in today focus.
+/// The project or task a thread belongs to, at the trailing end of its row in current focus.
 /// The time it was last active moves to the tooltip.
 private struct SidebarTagLabel: View {
     static let maxWidth: CGFloat = 76
@@ -3319,7 +3351,7 @@ private struct SidebarTagLabel: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0 + Chrome.rowHorizontalPadding - 6) }
             .frame(maxWidth: Self.maxWidth, alignment: .trailing)
             .padding(.trailing, Chrome.rowHorizontalPadding - 6)
-            .help(Text(verbatim: "\(text) · \(RelativeTime.short(date, now: .now))"))
+            .help(Text(verbatim: "\(text) · \(RelativeTime.short(date, now: MinuteClock.shared.now))"))
     }
 }
 

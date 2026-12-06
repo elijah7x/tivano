@@ -63,6 +63,10 @@ final class AppModel {
     /// or Chimera casting). Maintained incrementally via runtime observation so the sidebar
     /// never scans every runtime on each render.
     private(set) var attentionThreadIDs: Set<UUID> = []
+    /// Threads with active in-flight work (running turns, helpers, sub-agents, limit waits,
+    /// or live voice). Maintained in `updateTaskSleepPrevention` for Current focus so the
+    /// sidebar never scans every runtime on each render.
+    private(set) var activeTaskThreadIDs: Set<UUID> = []
     /// Parent thread IDs that currently have at least one non-archived running Hydra head.
     /// Maintained on thread mutations so the sidebar never subscribes to every head's cell.
     private(set) var parentsWithRunningHeads: Set<UUID> = []
@@ -457,6 +461,14 @@ final class AppModel {
 
     func updateTaskSleepPrevention() {
         let voiceBusy = voice?.hasPendingWork == true
+        var nextActive = Set<UUID>()
+        for (id, runtime) in runtimes where Self.hasActiveTasks(runtime) {
+            nextActive.insert(id)
+        }
+        if voiceBusy, let voiceThreadID = voice?.threadID {
+            nextActive.insert(voiceThreadID)
+        }
+        if nextActive != activeTaskThreadIDs { activeTaskThreadIDs = nextActive }
         let busy = voiceBusy || runtimes.values.contains(where: Self.hasActiveTasks)
         let active = busy || localControl.hasPendingMutations
         if active != hasActiveTurns { hasActiveTurns = active }

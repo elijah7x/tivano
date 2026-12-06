@@ -10,6 +10,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Refinements
+
+- Current focus replaces Today's focus in the sidebar, showing threads active in the last 24 hours—along with any that are still running or waiting for your reply—so late-night work stays in view past midnight.
+
+### 简体中文
+
+### 优化改进
+
+- 侧栏的「今日聚焦」改为「当前聚焦」，按过去 24 小时滚动显示活跃对话，并保留仍在运行或等待回复的任务，跨过零点后手头的工作也不会突然消失。
+
 ## [3.2.1] - 2026-12-06
 
 ### English

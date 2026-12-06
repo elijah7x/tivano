@@ -9549,41 +9549,6 @@
         }
       }
     },
-    "Activity view": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vue d’activité"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティビティ表示"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "활동 보기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动视图"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活動檢視"
-          }
-        }
-      }
-    },
     "Adaptive": {
       "extractionState": "manual",
       "localizations": {
@@ -28168,6 +28133,41 @@
         }
       }
     },
+    "Current focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus actuel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のフォーカス"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "현재 포커스"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前聚焦"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前焦點"
+          }
+        }
+      }
+    },
     "Cursor CLI is now part of Grok Build. If you used it, run `cursor-agent update --channel grok` in Terminal.": {
       "extractionState": "manual",
       "localizations": {
@@ -36888,37 +36888,37 @@
         }
       }
     },
-    "Focus on today": {
+    "Focus on last 24 hours": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Priorités du jour"
+            "value": "Se concentrer sur les dernières 24 h"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "今日に集中"
+            "value": "過去 24 時間にフォーカス"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "오늘에 집중"
+            "value": "최근 24시간에 포커스"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "聚焦今日"
+            "value": "聚焦过去 24 小时"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "聚焦今日"
+            "value": "聚焦過去 24 小時"
           }
         }
       }
@@ -45142,41 +45142,6 @@
         }
       }
     },
-    "Lists every thread by when it was last active.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liste toutes les conversations selon leur dernière activité."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最終アクティブ日時順にすべてのスレッドを一覧表示します。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "최근 활동 순으로 모든 스레드를 나열합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按最近活跃时间列出所有对话。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "依最近活動時間列出所有對話。"
-          }
-        }
-      }
-    },
     "Lit before 3.0. Tap the card to flip it.": {
       "extractionState": "manual",
       "localizations": {
@@ -53393,37 +53358,37 @@
         }
       }
     },
-    "Nothing active today": {
+    "Nothing active in the last 24 hours": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucune activité aujourd’hui"
+            "value": "Aucune activité ces dernières 24 heures"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "今日のアクティブなチャットはありません"
+            "value": "過去 24 時間にアクティブなスレッドはありません"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "오늘 활성화된 대화 없음"
+            "value": "최근 24시간 동안 활성 대화가 없습니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "今天还没有活跃的对话"
+            "value": "过去 24 小时还没有活跃的对话"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "今天尚無進行中的對話"
+            "value": "過去 24 小時還沒有活躍的對話"
           }
         }
       }
@@ -71453,6 +71418,41 @@
         }
       }
     },
+    "Shows threads active in the last 24 hours, newest first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Affiche les discussions actives ces dernières 24 heures, des plus récentes aux plus anciennes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "過去 24 時間にアクティブだったスレッドを新しい順に表示します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 24시간 동안 활성 상태인 대화를 최신순으로 표시합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按最近活跃排序，显示过去 24 小时内活跃的对话。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按最近活躍排序，顯示過去 24 小時內活躍的對話。"
+          }
+        }
+      }
+    },
     "Shows what the agent is doing": {
       "extractionState": "manual",
       "localizations": {
@@ -87803,76 +87803,6 @@
         }
       }
     },
-    "Today's focus": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Objectif du jour"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日のフォーカス"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오늘의 포커스"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日聚焦"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日焦點"
-          }
-        }
-      }
-    },
-    "Toggle activity view": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher/masquer l’activité"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティビティ表示を切り替え"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "활동 보기 전환"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示或隐藏活动视图"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示或隱藏活動檢視"
-          }
-        }
-      }
-    },
     "Toggle changes": {
       "extractionState": "manual",
       "localizations": {
@@ -87904,6 +87834,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "顯示或隱藏變更"
+          }
+        }
+      }
+    },
+    "Toggle current focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basculer le focus actuel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のフォーカスを切り替え"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "현재 포커스 전환"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换当前聚焦"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換目前焦點"
           }
         }
       }
