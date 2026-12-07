@@ -1,5 +1,11 @@
 import Foundation
 
+enum MarkdownTableAlignment: Hashable, Sendable {
+    case leading
+    case center
+    case trailing
+}
+
 /// Block-level Markdown for agent output. Inline styling is handled by `AttributedString`.
 enum MarkdownBlock: Hashable, Sendable {
     case heading(level: Int, text: String)
@@ -7,7 +13,7 @@ enum MarkdownBlock: Hashable, Sendable {
     case code(language: String?, code: String)
     case list(ordered: Bool, start: Int, items: [MarkdownListItem])
     case quote([MarkdownBlock])
-    case table(header: [String], rows: [[String]])
+    case table(header: [String], alignments: [MarkdownTableAlignment], rows: [[String]])
     case image(alt: String, source: String)
     case rule
 }
@@ -89,6 +95,63 @@ enum MarkdownParser {
             restart: restart + tail.restart,
             openFence: tail.openFence
         )
+    }
+
+    /// Converts HTML `<br>` line-break tags outside matched inline backtick code spans
+    /// into `\n`, trimming horizontal spaces and tabs immediately around each replaced tag.
+    static func normalizeTableCell(_ raw: String) -> String {
+        let slice = raw[...]
+        let utf8 = slice.utf8
+        guard utf8.contains(0x3C) else { return raw } // '<'
+        let spans = matchedBacktickSpans(in: slice)
+        var out: [UInt8] = []
+        var didReplace = false
+        var spanIndex = 0
+        var index = utf8.startIndex
+        let end = utf8.endIndex
+
+        func ensureOut(upTo limit: String.Index) {
+            if !didReplace {
+                out.reserveCapacity(utf8.count)
+                out.append(contentsOf: utf8[utf8.startIndex..<limit])
+                didReplace = true
+            }
+        }
+
+        while index < end {
+            if spanIndex < spans.count {
+                let span = spans[spanIndex]
+                if index >= span.lowerBound {
+                    if index < span.upperBound {
+                        if didReplace {
+                            out.append(contentsOf: utf8[index..<span.upperBound])
+                        }
+                        index = span.upperBound
+                        spanIndex += 1
+                        continue
+                    }
+                    spanIndex += 1
+                    continue
+                }
+            }
+            if utf8[index] == 0x3C, !isEscapedByBackslashes(at: index, in: utf8), let tagEnd = matchHTMLBreakTag(from: index, in: utf8) {
+                ensureOut(upTo: index)
+                while let last = out.last, last == 0x20 || last == 0x09 {
+                    out.removeLast()
+                }
+                out.append(0x0A) // '\n'
+                index = tagEnd
+                while index < end, utf8[index] == 0x20 || utf8[index] == 0x09 {
+                    index = utf8.index(after: index)
+                }
+                continue
+            }
+            if didReplace {
+                out.append(utf8[index])
+            }
+            index = utf8.index(after: index)
+        }
+        return didReplace ? String(decoding: out, as: UTF8.self) : raw
     }
 
     /// Splits on `\n`, dropping a `\r` before it, without a whole-text copy first.
@@ -207,10 +270,11 @@ enum MarkdownParser {
                 continue
             }
 
-            if index + 1 < lines.endIndex, trimmed.contains("|"), isTableDelimiter(lines[index + 1]) {
+            if index + 1 < lines.endIndex, trimmed.contains("|"), let parsedAlignments = tableDelimiterAlignments(lines[index + 1]) {
                 flushParagraph()
                 blockLines.append(index)
                 let header = tableCells(trimmed)
+                let alignments = normalizedTableAlignments(parsedAlignments, count: header.count)
                 var rows: [[String]] = []
                 index += 2
                 while index < lines.endIndex {
@@ -219,7 +283,7 @@ enum MarkdownParser {
                     rows.append(tableCells(candidate))
                     index += 1
                 }
-                blocks.append(.table(header: header, rows: rows))
+                blocks.append(.table(header: header, alignments: alignments, rows: rows))
                 continue
             }
 
@@ -396,17 +460,204 @@ enum MarkdownParser {
         return count >= 3
     }
 
-    private static func isTableDelimiter(_ line: String) -> Bool {
-        let trimmed = self.trimmed(line)
-        guard trimmed.contains("-") else { return false }
-        return trimmed.allSatisfy { "|:- ".contains($0) }
+    private static func tableDelimiterAlignments(_ line: String) -> [MarkdownTableAlignment]? {
+        let cells = tableCells(line)
+        guard !cells.isEmpty else { return nil }
+        var alignments: [MarkdownTableAlignment] = []
+        alignments.reserveCapacity(cells.count)
+        for cell in cells {
+            guard let alignment = tableDelimiterAlignment(cell) else { return nil }
+            alignments.append(alignment)
+        }
+        return alignments
+    }
+
+    private static func tableDelimiterAlignment(_ cell: String) -> MarkdownTableAlignment? {
+        var body = cell[...]
+        let hasLeadingColon = body.first == ":"
+        if hasLeadingColon { body = body.dropFirst() }
+        let hasTrailingColon = body.last == ":"
+        if hasTrailingColon { body = body.dropLast() }
+        guard !body.isEmpty, body.allSatisfy({ $0 == "-" }) else { return nil }
+        if hasLeadingColon && hasTrailingColon { return .center }
+        if hasTrailingColon { return .trailing }
+        return .leading
+    }
+
+    private static func normalizedTableAlignments(_ alignments: [MarkdownTableAlignment], count: Int) -> [MarkdownTableAlignment] {
+        guard count > 0 else { return [] }
+        if alignments.count == count { return alignments }
+        if alignments.count > count { return Array(alignments.prefix(count)) }
+        return alignments + Array(repeating: .leading, count: count - alignments.count)
     }
 
     private static func tableCells(_ line: String) -> [String] {
-        var content = trimmed(line)
-        if content.hasPrefix("|") { content.removeFirst() }
-        if content.hasSuffix("|") { content.removeLast() }
-        return content.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var content = trimmed(line)[...]
+        if content.utf8.first == 0x7C { // '|'
+            content = content[content.utf8.index(after: content.utf8.startIndex)...]
+        }
+        if !content.utf8.isEmpty {
+            let last = content.utf8.index(before: content.utf8.endIndex)
+            if content.utf8[last] == 0x7C, !isEscapedByBackslashes(at: last, in: content.utf8) {
+                content = content[..<last]
+            }
+        }
+        let spans = matchedBacktickSpans(in: content)
+        let utf8 = content.utf8
+        var cells: [String] = []
+        var cellStart = utf8.startIndex
+        var spanIndex = 0
+        var index = utf8.startIndex
+        let end = utf8.endIndex
+        while index < end {
+            if spanIndex < spans.count {
+                let span = spans[spanIndex]
+                if index >= span.lowerBound {
+                    if index < span.upperBound {
+                        index = span.upperBound
+                        spanIndex += 1
+                        continue
+                    }
+                    spanIndex += 1
+                    continue
+                }
+            }
+            if utf8[index] == 0x7C, !isEscapedByBackslashes(at: index, in: utf8) {
+                cells.append(unescapeTableCellPipes(content[cellStart..<index]))
+                index = utf8.index(after: index)
+                cellStart = index
+                continue
+            }
+            index = utf8.index(after: index)
+        }
+        cells.append(unescapeTableCellPipes(content[cellStart..<end]))
+        return cells
+    }
+
+    private static func unescapeTableCellPipes(_ raw: Substring) -> String {
+        let trimmedCell = raw.trimmingCharacters(in: .whitespaces)
+        guard trimmedCell.utf8.contains(0x5C), trimmedCell.utf8.contains(0x7C) else {
+            return trimmedCell
+        }
+        let utf8 = trimmedCell.utf8
+        var out: [UInt8] = []
+        out.reserveCapacity(utf8.count)
+        var index = utf8.startIndex
+        let end = utf8.endIndex
+        while index < end {
+            let byte = utf8[index]
+            if byte == 0x5C { // '\'
+                var run = 0
+                while index < end, utf8[index] == 0x5C {
+                    run += 1
+                    index = utf8.index(after: index)
+                }
+                if index < end, utf8[index] == 0x7C { // '|'
+                    let keep = (run & 1) == 1 ? (run - 1) : run
+                    for _ in 0..<keep { out.append(0x5C) }
+                    out.append(0x7C)
+                    index = utf8.index(after: index)
+                } else {
+                    for _ in 0..<run { out.append(0x5C) }
+                }
+            } else {
+                out.append(byte)
+                index = utf8.index(after: index)
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Identifies matched inline backtick code spans according to CommonMark rules:
+    /// a maximal run of `k` backticks closes at the next maximal run of exact length `k`.
+    /// Unmatched backtick runs are treated as literal text.
+    private static func matchedBacktickSpans(in text: Substring) -> [Range<String.Index>] {
+        let utf8 = text.utf8
+        guard utf8.contains(0x60) else { return [] } // '`'
+        var spans: [Range<String.Index>] = []
+        var index = utf8.startIndex
+        let end = utf8.endIndex
+        while index < end {
+            let byte = utf8[index]
+            if byte == 0x5C { // '\'
+                let next = utf8.index(after: index)
+                if next < end, utf8[next] == 0x5C || utf8[next] == 0x60 {
+                    index = utf8.index(after: next)
+                    continue
+                }
+                index = next
+                continue
+            }
+            if byte != 0x60 {
+                index = utf8.index(after: index)
+                continue
+            }
+            let openStart = index
+            var openCount = 0
+            while index < end, utf8[index] == 0x60 {
+                openCount += 1
+                index = utf8.index(after: index)
+            }
+            var scan = index
+            var closeEnd: String.Index?
+            while scan < end {
+                if utf8[scan] != 0x60 {
+                    scan = utf8.index(after: scan)
+                    continue
+                }
+                var closeCount = 0
+                while scan < end, utf8[scan] == 0x60 {
+                    closeCount += 1
+                    scan = utf8.index(after: scan)
+                }
+                if closeCount == openCount {
+                    closeEnd = scan
+                    break
+                }
+            }
+            if let closeEnd {
+                spans.append(openStart..<closeEnd)
+                index = closeEnd
+            }
+        }
+        return spans
+    }
+
+    private static func isEscapedByBackslashes(at index: String.Index, in utf8: Substring.UTF8View) -> Bool {
+        var backslashes = 0
+        var cursor = index
+        while cursor > utf8.startIndex {
+            cursor = utf8.index(before: cursor)
+            if utf8[cursor] == 0x5C {
+                backslashes += 1
+            } else {
+                break
+            }
+        }
+        return (backslashes & 1) == 1
+    }
+
+    private static func matchHTMLBreakTag(from start: String.Index, in utf8: Substring.UTF8View) -> String.Index? {
+        let end = utf8.endIndex
+        guard start < end, utf8[start] == 0x3C else { return nil } // '<'
+        let bIndex = utf8.index(after: start)
+        guard bIndex < end, utf8[bIndex] == 0x62 || utf8[bIndex] == 0x42 else { return nil } // 'b' / 'B'
+        let rIndex = utf8.index(after: bIndex)
+        guard rIndex < end, utf8[rIndex] == 0x72 || utf8[rIndex] == 0x52 else { return nil } // 'r' / 'R'
+        var cursor = utf8.index(after: rIndex)
+        while cursor < end, utf8[cursor] == 0x20 || utf8[cursor] == 0x09 {
+            cursor = utf8.index(after: cursor)
+        }
+        guard cursor < end else { return nil }
+        if utf8[cursor] == 0x3E { // '>'
+            return utf8.index(after: cursor)
+        }
+        if utf8[cursor] == 0x2F { // '/'
+            let close = utf8.index(after: cursor)
+            if close < end, utf8[close] == 0x3E { // '>'
+                return utf8.index(after: close)
+            }
+        }
+        return nil
     }
 }

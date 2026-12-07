@@ -638,8 +638,8 @@ struct MarkdownBlockView: View, Equatable {
                 }
                 .foregroundStyle(Chrome.secondaryText)
                 .environment(\.markdownDimmed, true)
-            case .table(let header, let rows):
-                TableBlock(header: header, rows: rows)
+            case .table(let header, let alignments, let rows):
+                TableBlock(header: header, alignments: alignments, rows: rows)
             case .image(let alt, let source):
                 MarkdownImageBlock(alt: alt, source: source)
             case .rule:
@@ -1933,15 +1933,17 @@ struct MarkdownImageBlock: View {
 
 struct TableBlock: View {
     let header: [String]
+    let alignments: [MarkdownTableAlignment]
     let rows: [[String]]
     private let memoryKey: MemoryKey
 
     @Environment(\.markdownPointSize) private var pointSize
     @Environment(\.markdownMemoryScope) private var memoryScope
+    @Environment(\.markdownStreaming) private var streaming
     /// The reader's own toggle; nil until they press it (see `remembersExpanded`).
     @State private var toggled: Bool?
-    /// The table card's width, rounded to whole points so sub-point jitter does not
-    /// relayout the grid. Zero until the first layout reports it or seeded from memory.
+    /// The outer prose container's width, rounded to whole points so sub-point jitter does
+    /// not relayout the table. Seeded from memory or the last observed container width.
     /// The forget generation this table's width was measured in: a table still mounted
     /// across `forgetMeasuredWidths()` must not write its older width back.
     @State private var widthGeneration: Int
@@ -1971,6 +1973,9 @@ struct TableBlock: View {
     /// Last measured width and expanded state per table, so a remounted table wraps and
     /// expands identically on its first layout.
     @MainActor private static var measuredWidths: [MemoryKey: CGFloat] = [:]
+    /// Last positive container width observed by any table in the current width generation,
+    /// used as a fallback so newly mounted or streaming tables avoid an unmeasured frame.
+    @MainActor private static var lastContainerWidth: CGFloat = 0
     private struct ScopedKey: Hashable {
         let scope: String
         let table: MemoryKey
@@ -1981,6 +1986,7 @@ struct TableBlock: View {
     @MainActor
     static func forgetMeasuredWidths() {
         measuredWidths.removeAll(keepingCapacity: true)
+        lastContainerWidth = 0
         currentWidthGeneration &+= 1
     }
     @MainActor private static var currentWidthGeneration = 0
@@ -2004,10 +2010,17 @@ struct TableBlock: View {
     #endif
 
     @MainActor
-    private static func rememberWidth(_ width: CGFloat, for key: MemoryKey) {
+    private static func rememberContainerWidth(_ width: CGFloat) {
         #if DEBUG
         installDebugForgetObserverIfNeeded()
         #endif
+        guard width > 0 else { return }
+        lastContainerWidth = width
+    }
+
+    @MainActor
+    private static func rememberWidth(_ width: CGFloat, for key: MemoryKey) {
+        rememberContainerWidth(width)
         guard width > 0 else { return }
         if measuredWidths[key] == width { return }
         if measuredWidths.count >= memoryLimit { measuredWidths.removeAll(keepingCapacity: true) }
@@ -2024,12 +2037,13 @@ struct TableBlock: View {
         }
     }
 
-    init(header: [String], rows: [[String]]) {
+    init(header: [String], alignments: [MarkdownTableAlignment] = [], rows: [[String]]) {
         self.header = header
+        self.alignments = alignments
         self.rows = rows
         let key = MemoryKey(header: header, rows: rows)
         self.memoryKey = key
-        _availableWidth = State(initialValue: Self.measuredWidths[key] ?? 0)
+        _availableWidth = State(initialValue: Self.measuredWidths[key] ?? Self.lastContainerWidth)
         _widthGeneration = State(initialValue: Self.currentWidthGeneration)
     }
 
@@ -2049,97 +2063,185 @@ struct TableBlock: View {
     @MainActor
     fileprivate static func clearCache() {
         cellCache = RecentCache<CellKey, AttributedString>(limit: 1200, costLimit: 8 * 1024 * 1024, entryCostLimit: 1024 * 1024)
+        MarkdownTableSolver.clearCache()
     }
 
     @MainActor
-    private static func cell(_ source: String, codePointSize: CGFloat) -> AttributedString {
+    private static func cell(_ source: String, codePointSize: CGFloat, streaming: Bool = false) -> AttributedString {
         MarkdownMemoryPressure.armIfNeeded()
-        let key = CellKey(source: source, codePointSize: codePointSize)
+        let normalized = MarkdownParser.normalizeTableCell(source)
+        if streaming {
+            return InlineText.scaledInlineCode(InlineText.attributed(normalized, streaming: true), pointSize: codePointSize)
+        }
+        let key = CellKey(source: normalized, codePointSize: codePointSize)
         if let hit = cellCache.value(for: key) { return hit }
-        let value = InlineText.scaledInlineCode(InlineText.attributed(source), pointSize: codePointSize)
-        cellCache.insert(value, for: key, cost: source.utf8.count * 3)
+        let value = InlineText.scaledInlineCode(InlineText.attributed(normalized), pointSize: codePointSize)
+        cellCache.insert(value, for: key, cost: normalized.utf8.count * 3)
         return value
+    }
+
+    private static func textAlignment(for alignment: MarkdownTableAlignment) -> TextAlignment {
+        switch alignment {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
     }
 
     var body: some View {
         let resolvedSize = pointSize == 0 ? TypeScale.shared.content(13) : pointSize
         let codeSize = TypeScale.shared.code(max(9, resolvedSize - CGFloat(TypeScale.shared.content - TypeScale.stockContent) - 1))
+        let resolvedAlignments: [MarkdownTableAlignment] = (0..<header.count).map { column in
+            column < alignments.count ? alignments[column] : .leading
+        }
         let showsAll = toggled ?? remembersExpanded
         let visible = showsAll ? rows : Array(rows.prefix(Self.collapsedRowLimit))
-        let head = header.map { Self.cell($0, codePointSize: codeSize) }
-        let cells = visible.map { $0.map { Self.cell($0, codePointSize: codeSize) } }
-        let columnSpacing = (resolvedSize * 1.35).rounded()
+        let headerStreaming = streaming && visible.isEmpty
+        let isSerif = TypeScale.shared.serif
+
+        var head: [AttributedString] = []
+        head.reserveCapacity(header.count)
+        var minimums = Array(repeating: CGFloat(0), count: header.count)
+        var maximums = Array(repeating: CGFloat(0), count: header.count)
+        var totals = Array(repeating: CGFloat(0), count: header.count)
+
+        for column in header.indices {
+            let raw = header[column]
+            let normalizedSource = MarkdownParser.normalizeTableCell(raw)
+            let attrCell = Self.cell(raw, codePointSize: codeSize, streaming: headerStreaming)
+            head.append(attrCell)
+            let metrics = MarkdownTableSolver.cellMetrics(
+                source: normalizedSource,
+                attributed: attrCell,
+                isHeader: true,
+                pointSize: resolvedSize,
+                codePointSize: codeSize,
+                serif: isSerif,
+                cacheable: !headerStreaming
+            )
+            minimums[column] = max(minimums[column], metrics.minWidth)
+            maximums[column] = max(maximums[column], metrics.maxWidth)
+            totals[column] += metrics.totalWidth
+        }
+
+        var cells: [[AttributedString]] = []
+        cells.reserveCapacity(visible.count)
+        for rowIndex in visible.indices {
+            let rowStreaming = streaming && rowIndex == visible.count - 1
+            let rawRow = visible[rowIndex]
+            let limit = min(rawRow.count, head.count)
+            var attrRow: [AttributedString] = []
+            attrRow.reserveCapacity(limit)
+            for column in 0..<limit {
+                let raw = rawRow[column]
+                let normalizedSource = MarkdownParser.normalizeTableCell(raw)
+                let attrCell = Self.cell(raw, codePointSize: codeSize, streaming: rowStreaming)
+                attrRow.append(attrCell)
+                let metrics = MarkdownTableSolver.cellMetrics(
+                    source: normalizedSource,
+                    attributed: attrCell,
+                    isHeader: false,
+                    pointSize: resolvedSize,
+                    codePointSize: codeSize,
+                    serif: isSerif,
+                    cacheable: !rowStreaming
+                )
+                minimums[column] = max(minimums[column], metrics.minWidth)
+                maximums[column] = max(maximums[column], metrics.maxWidth)
+                if rowStreaming && visible.count > 1 {
+                    totals[column] = max(totals[column], metrics.totalWidth)
+                } else {
+                    totals[column] += metrics.totalWidth
+                }
+            }
+            cells.append(attrRow)
+        }
+
+        let columnSpacing = (resolvedSize * 1.1).rounded()
+        let rowSpacing = (resolvedSize * 0.6).rounded()
         let horizontalPadding = (resolvedSize * 0.95).rounded()
-        // Cells wrap to fit the card; only a table whose columns would each fall below
-        // this width keeps scrolling sideways.
-        let minimumWidth = CGFloat(head.count) * (resolvedSize * 7).rounded()
-            + CGFloat(max(0, head.count - 1)) * columnSpacing
-        let gridWidth: CGFloat? = availableWidth > 0
-            ? max(availableWidth - horizontalPadding * 2, minimumWidth)
-            : nil
-        if availableWidth > 0, widthGeneration == Self.currentWidthGeneration {
+        let innerAvailable: CGFloat = availableWidth > 0 ? max(1, availableWidth - horizontalPadding * 2) : 0
+        let plan = MarkdownTableSolver.resolvePlan(
+            scopeKey: memoryScope,
+            header: header,
+            minimums: minimums,
+            maximums: maximums,
+            totals: totals,
+            rowCount: visible.count,
+            availableWidth: innerAvailable,
+            columnSpacing: columnSpacing,
+            streaming: streaming
+        )
+        if !streaming, availableWidth > 0, widthGeneration == Self.currentWidthGeneration {
             Self.rememberWidth(availableWidth, for: memoryKey)
         }
+        let cardWidth: CGFloat? = availableWidth > 0 ? min(availableWidth, plan.tableWidth + horizontalPadding * 2) : nil
+
         return VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-                // Cells go through the shared cache even while the table streams: only its
-                // last row changes between flushes, and the rest hit.
-                Grid(alignment: .leading, horizontalSpacing: columnSpacing, verticalSpacing: (resolvedSize * 0.6).rounded()) {
-                    GridRow {
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView(.horizontal) {
+                    MarkdownTableGridLayout(
+                        columnWidths: plan.columnWidths,
+                        alignments: resolvedAlignments,
+                        hasBodyRows: !cells.isEmpty,
+                        horizontalSpacing: columnSpacing,
+                        verticalSpacing: rowSpacing
+                    ) {
                         ForEach(head.indices, id: \.self) { column in
                             Text(head[column])
                                 .fontWeight(.semibold)
+                                .multilineTextAlignment(Self.textAlignment(for: resolvedAlignments[column]))
                         }
-                    }
-                    if !cells.isEmpty {
-                        Divider()
-                            .opacity(0.45)
-                            .gridCellUnsizedAxes(.horizontal)
-                    }
-                    ForEach(cells.indices, id: \.self) { row in
-                        GridRow {
+                        if !cells.isEmpty {
+                            Divider()
+                                .opacity(0.45)
+                        }
+                        ForEach(cells.indices, id: \.self) { row in
                             ForEach(head.indices, id: \.self) { column in
                                 Text(column < cells[row].count ? cells[row][column] : AttributedString(""))
                                     .foregroundStyle(.primary.opacity(0.9))
+                                    .multilineTextAlignment(Self.textAlignment(for: resolvedAlignments[column]))
                             }
                         }
                     }
+                    .font(MarkdownBlockView.proseFont(pointSize: resolvedSize))
+                    .lineSpacing((TypeScale.proseLineSpacing(resolvedSize) * 0.65).rounded())
+                    .modifier(MarkdownBlockSelection())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: plan.tableWidth, alignment: .leading)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.vertical, (resolvedSize * 0.8).rounded())
                 }
-                .font(MarkdownBlockView.proseFont(pointSize: resolvedSize))
-                .lineSpacing((TypeScale.proseLineSpacing(resolvedSize) * 0.65).rounded())
-                .modifier(MarkdownBlockSelection())
-                // The scroll view proposes no width, so give the grid the card's width:
-                // short columns keep their natural width and long ones wrap. Before the
-                // width is known (nil) the grid takes its single-line intrinsic size.
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: gridWidth, alignment: .leading)
-                .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, (resolvedSize * 0.8).rounded())
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
-                if width > 0 { Self.rememberWidth(width, for: memoryKey) }
-                if widthGeneration != Self.currentWidthGeneration { widthGeneration = Self.currentWidthGeneration }
-                if width != availableWidth { availableWidth = width }
-            }
-            // The timeline hides its own vertical indicator. That environment value also
-            // reaches nested scroll views, so opt the table's horizontal indicator back in.
-            .scrollIndicators(.visible, axes: .horizontal)
-            if !showsAll, rows.count > Self.collapsedRowLimit {
-                Button(String(format: Chrome.localized("Show all %lld rows"), rows.count)) {
-                    toggled = true
-                    if let memoryScope {
-                        Self.rememberShowsAll(true, for: ScopedKey(scope: memoryScope, table: memoryKey))
+                // The timeline hides its own vertical indicator. That environment value also
+                // reaches nested scroll views, so opt the table's horizontal indicator back in.
+                .scrollIndicators(.visible, axes: .horizontal)
+                if !showsAll, rows.count > Self.collapsedRowLimit {
+                    Button(String(format: Chrome.localized("Show all %lld rows"), rows.count)) {
+                        toggled = true
+                        if let memoryScope {
+                            Self.rememberShowsAll(true, for: ScopedKey(scope: memoryScope, table: memoryKey))
+                        }
                     }
+                    .buttonStyle(.link)
+                    .font(.chat(.caption))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .pointerStyle(.default)
                 }
-                .buttonStyle(.link)
-                .font(.chat(.caption))
-                .foregroundStyle(Chrome.secondaryText)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-                .pointerStyle(.default)
             }
+            .frame(width: cardWidth, alignment: .leading)
+            .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
         }
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+            if width > 0 {
+                Self.rememberContainerWidth(width)
+                if !streaming { Self.rememberWidth(width, for: memoryKey) }
+            }
+            if widthGeneration != Self.currentWidthGeneration { widthGeneration = Self.currentWidthGeneration }
+            if width != availableWidth { availableWidth = width }
+        }
     }
 }
 
