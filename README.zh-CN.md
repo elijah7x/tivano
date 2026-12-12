@@ -4,9 +4,11 @@
 
 [English](README.md) · **简体中文**
 
-**官网与下载：[tivano.app](https://tivano.app/)**
+**官网与下载：[tivano.app](https://tivano.app/) · [GitHub Releases](https://github.com/elijah7x/tivano/releases)**
 
 为你的编码 Agent 打造的 macOS 原生工作空间 —— 使用 Swift 与 SwiftUI 编写，适用于运行 macOS 15 Sequoia 及以上版本的 Apple silicon Mac（液态玻璃主题需 macOS 26 及以上版本）。
+
+![Tivano - 面向编码 Agent 的 macOS 原生工作空间，支持自适应子代理、独立 Git worktree 与液态玻璃](docs/assets/tivano-hero.png)
 
 ## 理念
 
@@ -27,7 +29,7 @@ Tivano 是一阵风——科莫湖上清晨的微风。图标里，它吹起一�
 在 **设置 › 子代理与组合** 中配置：
 
 - **三种模式：** 同模型子代理（当前模型拆活并派发同模型子代理）、模型搭配（保存主模型与子代理模型组合，支持跨服务商搭配），以及自适应子代理。
-- **带角色的自适应子代理：** 内置六个角色（`侦察`、`实现`、`评审`、`设计`、`调研`、`文案`），也支持编写自定义角色、提示词和指定模型；打开 **自动派发** 后，主代理选好角色即可直接派出，无需逐步确认。
+- **自适应角色：** 内置八个核心角色（`侦察`、`文案`、`调研`、`测试`、`实现`、`设计`、`评审`、`攻坚`）和按需启用的八角色 **角色库**（`安全运维`、`数据与 SQL`、`性能优化`、`跨端迁移`、`建模与图形`、`多语本地化`、`产品策划`、`方案红队`），也支持自建带提示词与指定模型的角色；可通过 **去对话分析配置** 从近期对话生成推荐的角色配模，开启 **自动派发** 后还能在多阶段任务中按互不重叠的文件分工自动派出团队。
 - **独立或共用工作目录：** 可为每个子代理分配 **独立副本**（独立 Git worktree）或与主对话 **共用** 检出目录，并可配置单对话并发上限与委派倾向（`克制`、`主动`、`激进`）。
 - **悬浮面板：** **悬浮面板排布** 支持 **单个面板**、**独立面板** 或 **关闭**（不自动弹窗，对话中保留状态指示与可点击胶囊）；**悬浮面板内容** 可切换 **进度条** 与 **实时步骤**。
 - **独立审查：** 团队收尾后可由另一模型（建议选不同服务商）独立审查改动并将意见交回主代理，结果折叠成可展开的审查卡片，再决定是否自动提交合并。
@@ -60,18 +62,27 @@ Tivano 是一阵风——科莫湖上清晨的微风。图标里，它吹起一�
 ### 日常工作流
 
 - **工作区自动分流：** **设置 › 对话 › 工作区** 默认为 **自动**——仓库空闲时直接编辑项目目录，同一仓库已有其他对话在跑时自动新建独立 Git worktree；也可固定为 **本地** 或 **新建 worktree**。
-- **Diff、检查点与终端：** 每轮改动都以隐藏 Git 检查点记录 diff 并支持回退；每个线程内嵌终端；支持提交、推送与创建 PR/MR，提交信息与线程标题可自动生成。
-- **趁手的对话控制：** 计划模式、模型与推理强度选择、输入框内联 `@` 文件标签，以及每线程四档权限模式（`需确认`、`自动接受编辑`、`自动`、`完全访问`）。
+- **百宝箱、检查点与终端：** 对话上方的悬浮 **百宝箱** 汇聚了对话生成的 **产物**、**变更 · Git**（以隐藏 Git 检查点记录每轮改动并支持回退、切换分支与 worktree，以及带自动生成提交信息的提交、推送与 PR/MR 流程），还有可在百宝箱内运行或停靠在对话底部的双模式 **终端**。
+- **趁手的对话控制：** 计划模式、模型与推理强度选择、内联 `@` 提及与统一的 `@` 上下文选择器（涵盖文件、文件夹、作为只读上下文快照的其他对话、最近下载与 `/` 技能），搭配任意消息上的 **从这里分叉**，以及每线程四档权限模式（`需确认`、`自动接受编辑`、`自动`、`完全访问`）。
+- **聚焦、脉络与搜索：** **当前聚焦**（`⌥⌘U`）汇集过去 24 小时活跃及仍在运行或等待回复的对话，后台 **会话脉络** 提炼每条对话的目标与阶段摘要，`⌘K` 支持跨活跃与已归档对话的全文搜索。
 - **额度环与实时语音：** 发送按钮旁的额度环展示计划上限、余额与可用重置；Codex 对话可选开启 **Codex 实时语音** 直接语音协作。
 - **快速对话：** 在 **设置 › 快捷键** 开启全局快捷键（默认 `⇧⌘Space`），在任意应用上方呼出快捷输入框，直接发往默认模型或子代理预设。
-- **更新内容回看：** 每次更新（含静默自动更新）后，**设置 › 版本** 会给出一次更新提示，并保留可展开的更新内容列表，汇总自上次运行以来所有版本的改动。
+- **更新内容回看：** **设置 › 版本** 提供 **稳定版**、**预览版** 与 **测试版（Beta）** 更新通道；每次更新（含静默自动更新）后都会给出一次更新提示，并保留可展开的更新内容列表，汇总自上次运行以来所有版本的改动。
+
+### 连接与扩展
+
+在 **设置 › 连接** 中配置：
+
+- **MCP 服务器：** 一次连接内置目录或自定义的本地与 HTTP MCP 服务器，即可在各 Agent 会话间共享调用。
+- **远程 MCP：** 可选开启基于 OAuth 2.1 的 **远程 MCP**（仅在本机监听、配合你自建的隧道使用），云端 Agent 经应用内本人一次批准后即可查看并驱动 Tivano 对话。
+- **本地控制与 CLI：** 按需开启 **本地控制** 用 `tivano` CLI 管理项目与对话；配套 macOS 应用也可通过 `tivano agent` 运行单轮 Agent 任务，或向当前草稿追加内容而不自动发送。
 
 ## 支持的服务商
 
-Tivano 使用你自己的订阅或 API 密钥，支持 **17 个服务商**：
+Tivano 使用你自己的订阅、API 密钥或本地模型，支持 **15 个服务商**：
 
-- **Agent CLI：** Antigravity、Claude Code、Codex、Command Code、Copilot、DeepSeek Harness、Devin、Grok Build、Kimi Code、MiniMax Code、omp、OpenCode、Pi、ZCode。
-- **内置 API 运行时（Tivano Code）：** DeepSeek、Meta、Z.ai。
+- **14 个 Agent CLI：** Antigravity、Claude Code、Codex、Command Code、Copilot、DeepSeek Harness、Devin、Grok Build、Kimi Code、MiniMax Code、omp、OpenCode、Pi、ZCode。
+- **Tivano Code：** 统一的内置 BYOK 多端点编码运行时，原生支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages，内置 **DeepSeek**、**Meta**、**Z.ai**、**Anthropic**、**OpenAI**、**OpenRouter**、**Gemini**、免密钥本地 **Ollama** 等预设，并支持添加自定义端点。
 
 ## 隐私与本地数据
 
@@ -80,8 +91,8 @@ Tivano 将对话库保存在你的 Mac 本地。**设置 › 词元用量** 通�
 ## 环境要求
 
 - 运行 **macOS 15 Sequoia 及以上版本** 的 Apple silicon Mac（液态玻璃主题与落地窗天气需 macOS 26 及以上版本）
-- 至少安装并登录一个 Agent CLI（如 `codex login`、`claude auth login`、`copilot login`、`cmd login` 或 `pi`），或配置 DeepSeek、Meta、Z.ai 的 API 密钥
-- Git；创建 PR/MR 需要对应的 CLI：`gh`（GitHub）、`glab`（GitLab）、`origin`（Cursor Origin）或 `tea`（Gitea）
+- 至少安装并登录一个 Agent CLI（如 `codex login`、`claude auth login`、`copilot login`、`cmd login` 或 `pi`），或在 Tivano Code 中配置 API 密钥或本地 Ollama 端点
+- Git；创建 PR/MR 需要对应的 CLI：`gh`（GitHub）、`glab`（GitLab）、`origin`（Cursor Origin）或 `tea`（Gitea / Forgejo）
 - 可选：[Token Taken](https://elijah.ac.cn/tt)（用于 **设置 › 词元用量**）
 
 ## 构建
