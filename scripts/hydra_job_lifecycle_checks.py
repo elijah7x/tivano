@@ -389,18 +389,6 @@ def check_thread_runtime(runtime, failures):
         if 'hydraBackgroundSettleTask != nil' not in outstanding:
             failures.append('hydraHasOutstandingWork must include hydraBackgroundSettleTask != nil')
 
-    ready_merge = function_body(runtime, 'var isReadyForHydraMerge: Bool')
-    if ready_merge is None:
-        failures.append('could not extract ThreadRuntime.isReadyForHydraMerge; update the extraction marker')
-    elif not (
-        '!hydraHasOutstandingWork' in ready_merge
-        or ('backgroundTasks.isEmpty' in ready_merge and '!opensTurnAfterFinish' in ready_merge)
-    ):
-        failures.append(
-            'isReadyForHydraMerge must guard !hydraHasOutstandingWork '
-            '(or both backgroundTasks.isEmpty and !opensTurnAfterFinish)'
-        )
-
     finalize = function_body(runtime, 'func finalizeTurn(')
     if finalize is None:
         failures.append('could not extract ThreadRuntime.finalizeTurn(); update the extraction marker')
@@ -640,25 +628,21 @@ def check_app_model_hydra2(hydra2, failures):
         failures.append('could not extract AppModel.settleHydraJob(); update the extraction marker')
         return
     review_pos = settle.find('reviewHydraJob(')
-    merge_pos = settle.find('autoMergeHydraWork(')
     if review_pos < 0:
         failures.append('could not locate reviewHydraJob( in settleHydraJob()')
         return
-    if merge_pos < 0 or merge_pos <= review_pos:
-        failures.append('could not locate autoMergeHydraWork( after reviewHydraJob( in settleHydraJob()')
+    close_pos = settle.find('$0.finishedAt = .now', review_pos)
+    if close_pos < 0:
+        failures.append('could not locate $0.finishedAt = .now after reviewHydraJob( in settleHydraJob()')
         return
 
     before_review = settle[:review_pos]
     if not any('!runtime.hydraHasOutstandingWork' in cond for cond in guard_conditions(before_review)):
         failures.append('settleHydraJob() must guard !runtime.hydraHasOutstandingWork before reviewHydraJob')
 
-    between = settle[review_pos:merge_pos]
-    if not any('!runtime.hydraHasOutstandingWork' in cond for cond in guard_conditions(between)):
-        failures.append('settleHydraJob() must guard !runtime.hydraHasOutstandingWork before autoMergeHydraWork')
-
-    after_merge = settle[merge_pos:]
-    if not any('!runtime.hydraHasOutstandingWork' in cond for cond in guard_conditions(after_merge)):
-        failures.append('settleHydraJob() must keep guarding !runtime.hydraHasOutstandingWork before closing the job')
+    between_review_and_close = settle[review_pos:close_pos]
+    if not any('!runtime.hydraHasOutstandingWork' in cond for cond in guard_conditions(between_review_and_close)):
+        failures.append('settleHydraJob() must guard !runtime.hydraHasOutstandingWork after reviewHydraJob and before closing the job')
 
 
 HOLD_NOTE = 'This Hydra job wrapped up while background tasks are still running: %@.'

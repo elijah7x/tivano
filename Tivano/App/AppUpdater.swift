@@ -48,8 +48,6 @@ final class UpdateInstallProgress {
         case verifying
         /// The verified app is copied next to the installed one.
         case staging
-        /// The verified update stays here until the team's merges finish; cancellation is safe.
-        case waitingForMerge
         /// The installer owns the update; the app is about to quit.
         case handoff
         /// After the relaunch: the sweep to 100%.
@@ -83,7 +81,7 @@ final class UpdateInstallProgress {
 
     var isInstallRunning: Bool {
         switch phase {
-        case .preparing, .downloading, .verifying, .staging, .waitingForMerge, .handoff: true
+        case .preparing, .downloading, .verifying, .staging, .handoff: true
         default: false
         }
     }
@@ -137,12 +135,6 @@ final class UpdateInstallProgress {
         stopCreep()
         phase = .handoff
         apply(UpdateProgressMilestones.handoffEnd)
-    }
-
-    func waitForMerge() {
-        guard isInstallRunning else { return }
-        stopCreep()
-        phase = .waitingForMerge
     }
 
     /// A step failed. The pill goes back to its ready face; the installer explains why.
@@ -1129,11 +1121,6 @@ final class AppUpdater {
                     try Task.checkCancellation()
                     progress.beginStaging()
                     let model = WindowManager.shared.model
-                    if model.isAnyHydraMergeRunning { progress.waitForMerge() }
-                    while model.isAnyHydraMergeRunning {
-                        try await Task.sleep(for: .milliseconds(250))
-                    }
-                    try Task.checkCancellation()
                     model.updateTaskSleepPrevention()
                     guard !model.hasActiveTurns else {
                         try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
@@ -1161,11 +1148,6 @@ final class AppUpdater {
                 }
             }
         }
-    }
-
-    func cancelInstall() {
-        guard progress.phase == .waitingForMerge else { return }
-        installTask?.cancel()
     }
 
     // MARK: - Download
@@ -1353,8 +1335,7 @@ final class AppUpdater {
             }
             self.scheduleIdleInstall()
         }
-        // Do not yield after the merge check: a new merge must not start between
-        // launching the installer and requesting termination.
+        // Do not yield before requesting termination.
         NSApp.terminate(nil)
     }
 

@@ -479,11 +479,10 @@ enum FoldReplyRepro {
         }
 
         model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        model.settings.hydraDefaultEnabled = false
         model.settings.hydraAutoOpensPanels = true
         model.settings.hydraAutoPopsHeads = false
         model.settings.hydraIsolateHeads = false
-        model.settings.hydraAutoMerge = false
         // Defense-in-depth in the isolated capture defaults: ensure neither CLI provider can spawn a real process.
         model.settings.setBinaryPath(disabledProviderBinaryPath, for: .antigravity)
         model.settings.setBinaryPath(disabledProviderBinaryPath, for: .claude)
@@ -680,11 +679,10 @@ enum FoldReplyRepro {
         let threadProvider: ProviderKind = reproProvider == .acp ? .antigravity : .claude
         let threadModel = reproProvider == .acp ? "gemini-3.8-flash" : "opus"
 
-        model.settings.hydraEnabled = isHydra
+        model.settings.hydraDefaultEnabled = isHydra
         model.settings.hydraAutoOpensPanels = true
         model.settings.hydraAutoPopsHeads = false
         model.settings.hydraIsolateHeads = false
-        model.settings.hydraAutoMerge = false
 
         var thread = ChatThread(
             projectID: project.id,
@@ -704,10 +702,8 @@ enum FoldReplyRepro {
             thread.hasCustomTitle = true
         }
         thread.branch = "main"
-        if isHydra {
-            thread.hydraEnabled = true
-            thread.chimeraEnabled = false
-        }
+        thread.hydraEnabled = isHydra
+        thread.chimeraEnabled = false
         model.insertThread(thread)
 
         // Open a real v2 Hydra job BEFORE creating `ThreadRuntime` so `ThreadRuntime.init`

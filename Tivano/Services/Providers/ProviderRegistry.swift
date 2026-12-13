@@ -471,15 +471,22 @@ final class ProviderRegistry {
 
     func executable(for provider: ProviderKind) -> URL? {
         guard !provider.isAPIKeyBased else { return nil }
-        let custom = settings.binaryPath(for: provider)
+        let saved = settings.binaryPath(for: provider)
+        let custom = (CaptureRun.isControlReplay || CaptureRun.isEnabled) ? saved : ""
         #if DEBUG
         if CaptureRun.isControlReplay {
             guard !custom.isEmpty, FileManager.default.isExecutableFile(atPath: custom) else { return nil }
             return URL(fileURLWithPath: custom)
         }
         #endif
+        let savedFallback = custom.isEmpty ? saved.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if provider == .zcode {
-            if custom.isEmpty { return Self.fallbackExecutables(for: provider).first }
+            if custom.isEmpty {
+                if let found = Self.fallbackExecutables(for: provider).first { return found }
+                guard !savedFallback.isEmpty else { return nil }
+                let entry = URL(fileURLWithPath: (savedFallback as NSString).expandingTildeInPath)
+                return ZCodeCLI.isValidEntry(entry) ? entry : nil
+            }
             let entry = URL(fileURLWithPath: custom)
             return ZCodeCLI.isValidEntry(entry) ? entry : nil
         }
@@ -498,7 +505,12 @@ final class ProviderRegistry {
         }
         if let found = LoginEnvironment.which(custom.isEmpty ? provider.executableName : custom) { return found }
         guard custom.isEmpty else { return nil }
-        return Self.fallbackExecutables(for: provider).first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        if let fallback = Self.fallbackExecutables(for: provider).first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
+            return fallback
+        }
+        guard !savedFallback.isEmpty else { return nil }
+        let expanded = (savedFallback as NSString).expandingTildeInPath
+        return FileManager.default.isExecutableFile(atPath: expanded) ? URL(fileURLWithPath: expanded) : nil
     }
 
     /// Where a provider lands when its installer keeps it off the PATH: `gh copilot`

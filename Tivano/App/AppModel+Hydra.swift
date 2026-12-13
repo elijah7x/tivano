@@ -208,10 +208,10 @@ private enum HydraWatchdog {
 }
 
 extension AppModel {
-    /// Whether a chat leads a team right now: Hydra on for the app (the master) and on
-    /// for this chat's own switch. Helpers lead no team of their own.
+    /// Whether a chat leads a team right now: per-chat Hydra or Chimera on.
+    /// Helpers lead no team of their own.
     func hydraIsOn(_ thread: ChatThread) -> Bool {
-        ((settings.hydraEnabled && thread.hydraEnabled) || chimeraIsOn(thread)) && !thread.isHelper
+        (thread.hydraEnabled || chimeraIsOn(thread)) && !thread.isHelper
     }
 
     /// Whether the provider defines the lead's Hydra policy at launch, in its system
@@ -309,18 +309,19 @@ extension AppModel {
         }
         let headsMatchLead = headsProvider == thread.provider
             && (workerModel ?? thread.model) == thread.model
+        let effectiveTier = pair.map { HydraConcurrencyTier.stricter($0.concurrencyTier, settings.hydraConcurrencyTier) }
+            ?? settings.hydraConcurrencyTier
         return HydraLaunch(
             headsProvider: headsProvider,
             headsLabel: label,
             workerModel: workerModel,
             workerEffort: workerEffort,
             workerDshMode: keepsModel && headsProvider == .dsh ? pair?.workerDshMode : nil,
-            // The lower of the pair's cap and the Hydra page's; with neither, the heads run uncapped.
-            maxHeads: [pair?.maxHeads, settings.hydraMaxHeads].compactMap { $0 }.min(),
+            concurrencyTier: effectiveTier,
+            maxHeads: settings.resolvedMaxConcurrentHeads(pairTier: pair?.concurrencyTier),
             // Head profiles are withdrawn: saved ones stay in the pair but route nothing.
             headProfiles: [],
             isolatesHeads: settings.hydraIsolateHeads,
-            autoMerges: settings.hydraAutoMerge,
             projects: ownRefs,
             headsNote: keepsModel ? pair?.headsNote?.trimmed.nilIfEmpty : nil,
             headsMatchLead: headsMatchLead,
@@ -334,16 +335,26 @@ extension AppModel {
         )
     }
 
-    /// The per-chat Hydra switch: off kills heads for that chat only, on restores them
-    /// (with the app-wide switch on). Each flip also saves the choice as the default
-    /// new threads start with.
+    /// The per-chat Hydra switch: off stops any open job for this chat; on enables
+    /// same-model sub-agents on the chat's current model without silently switching into
+    /// a saved combo pair. Syncs `settings.hydraDefaultEnabled` only while the chat has
+    /// sent no user messages yet (an empty new chat).
     func setHydra(_ on: Bool, for id: UUID) {
         guard let thread = thread(id) else { return }
+        let isEmptyNewChat: Bool = {
+            guard !thread.hasStartedTurn, thread.lastStatus == nil else { return false }
+            if let runtime = existingRuntime(for: id) {
+                return runtime.turns.isEmpty && !runtime.hasSentPrompts
+            }
+            return true
+        }()
         guard on else {
             updateThread(id) { $0.hydraEnabled = false }
-            settings.hydraDefaultEnabled = false
+            if isEmptyNewChat {
+                settings.hydraDefaultEnabled = false
+            }
             if openHydraJob(of: id) != nil {
-                Task { await endHydraJobsForHydraOff(of: id) }
+                endHydraJobsForHydraOff(of: id)
             }
             return
         }
@@ -353,24 +364,20 @@ extension AppModel {
         // that Hydra, its pair and model included, as turning Chimera off does.
         if thread.chimeraEnabled, thread.chimeraHydraSnapshot?.hydraEnabled == true {
             setChimera(false, for: id)
+            if isEmptyNewChat {
+                settings.hydraDefaultEnabled = true
+            }
             return
         }
-        let pair = settings.hydraPair(for: thread.provider, model: thread.model)
         updateThread(id) {
             $0.hydraEnabled = true
             $0.chimeraEnabled = false
             $0.chimeraHydraSnapshot = nil
-            $0.hydraPairID = pair?.id
+            $0.hydraPairID = nil
+            $0.temporaryHydraPair = nil
         }
-        settings.hydraDefaultEnabled = true
-        guard let pair else { return }
-        if let lead = pair.orchestratorModel, lead != thread.model, providers.model(lead, for: thread.provider) != nil {
-            updateThread(id) {
-                $0.model = lead
-                $0.effort = pair.orchestratorEffort ?? $0.effort
-            }
-        } else if let effort = pair.orchestratorEffort {
-            updateThread(id) { $0.effort = effort }
+        if isEmptyNewChat {
+            settings.hydraDefaultEnabled = true
         }
     }
 
@@ -420,25 +427,6 @@ extension AppModel {
     /// How many of a lead's heads are still at work, whatever their kind.
     func runningHydraHeads(of parentID: UUID) -> Int {
         hydraTeam(of: parentID).count { $0.hydra?.status == .running }
-    }
-
-    /// How many distinct files a merge could still send for this lead: the lead's
-    /// own unmerged turns and every head whose landing no merge has taken yet.
-    /// Build output, paths under no sidebar project, and heads whose work was
-    /// kept as a patch are left out. Feeds the merge-state note in front of
-    /// the lead's messages, so it never says nothing changed while heads'
-    /// files sit in the checkout.
-    func hydraUnmergedFileCount(of leadID: UUID) -> Int {
-        guard let runtime = existingRuntime(for: leadID) else { return 0 }
-        var paths = Set(runtime.hydraUnmergedTurns.filter { $0.status != .running }.flatMap { $0.touchedPaths ?? [] })
-        for head in hydraTeam(of: leadID) {
-            // Only the head's own `mergedAt` says a merge took its work; a lead turn's
-            // `hydraMerged` flag is not evidence of one, so no timestamp shortcut here.
-            guard let info = head.hydra, info.mergedAt == nil, !(info.landing?.patchPath != nil || info.landing?.error != nil) else { continue }
-            for file in info.landing?.files ?? [] { paths.insert(file.path) }
-        }
-        paths = paths.filter { path in !TouchedPaths.isBuildOutput(path) && projects.contains { TouchedPaths.relative(path, root: $0.path) != nil } }
-        return paths.count
     }
 
     /// Every head a lead has sent out, in the panel or not, in the order they went.
@@ -742,7 +730,8 @@ extension AppModel {
         // A lead with no heads left starts the roster over. The count would otherwise
         // climb for the life of the chat, and a lead that has sent out twenty-five heads
         // over a morning would name its next one "Hank 2" with one head in the panel.
-        let sequential = hydraTeam(of: parentID).isEmpty ? 0 : parent.hydraSpawnCount
+        let team = hydraTeam(of: parentID)
+        let sequential = team.isEmpty ? 0 : parent.hydraSpawnCount
         // A delegation that announced its head by name is authoritative: the spawned head
         // carries exactly the announced roster name, so "Sent Gus" never spawns Otto.
         // Two heads sharing one index would merge each other's reports, so a name a
@@ -754,7 +743,6 @@ extension AppModel {
         // the index the fallback used, and by one for a pin, so ordering and future
         // names never shift for a pin: "Gus" on a fresh team does not make the next head
         // "Ezra 2".
-        let team = hydraTeam(of: parentID)
         let taken = Set(team.compactMap { $0.hydra?.index })
         let rounds = HydraRoster.personas.count
         var pinned: Int?
@@ -967,13 +955,22 @@ extension AppModel {
         let suffix = String(head.id.uuidString.lowercased().prefix(8))
         let path = Storage.worktreesDirectory.appendingPathComponent("\(folder)-\(name)-\(suffix)").path
         do {
+            // Another chat's head may be landing in this checkout: landings hold the lease
+            // exclusively, so a copy never starts from half-applied files. Copies only read
+            // the checkout and add their own worktree, so they share the lease.
+            let lease = try await git.repositorySharedLease(wait: true)
+            defer { withExtendedLifetime(lease) {} }
             // The heads of one delegation block start within milliseconds of each other
             // and want the same checkout, so they share one capture of it (see
             // `HydraTreeCache`); only the worktree itself is made per head.
             let capture = try await HydraTreeCache.capture(of: checkout, with: git)
+            // A head's copy is short-lived: it gets no file watch of its own and its tree
+            // is captured on demand, so a hundred copies don't evict the user's checkouts.
+            WorkingTreeWatch.markEphemeral(URL(fileURLWithPath: path))
             try await git.addDetachedWorktree(at: path, commit: capture.commit)
             return (path, capture.tree)
         } catch {
+            WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: path))
             try? FileManager.default.removeItem(atPath: path)
             return nil
         }
@@ -1066,6 +1063,10 @@ extension AppModel {
                 leadRuntime.hydraAutoPanelDocks[id] = nil
                 leadRuntime.hydraAutoPanelPlaced[id] = nil
                 leadRuntime.panelStackOrder.removeAll { $0 == .auto(id) }
+            }
+            if let status = self.thread(head.id)?.hydra?.status,
+               status == .completed || status == .failed || status == .stopped {
+                self.releaseIdleRuntime(head.id)
             }
         }
         guard let parentID = head.parentThreadID, let finished = thread(id)?.hydra else { return }
@@ -1250,22 +1251,23 @@ extension AppModel {
         }
         // A head that died at the door, before a tool ran (the agent's own store locked
         // while several started at once, or its process gone before a word), is started
-        // again on its brief after a short pause rather than reported as failed: the lead
-        // never hears of a head that only stumbled on the way out. Two more goes, then it
-        // reports the failure.
+        // again on its brief after a short jittered pause rather than reported as failed:
+        // the lead never hears of a head that only stumbled on the way out. Four more goes,
+        // then it reports the failure.
         // Classified on the turn's error, never on the prose it left behind: a head that
         // did say something before it fell over is past the door, and partial output is
         // no launch failure.
         if status == .failed, Self.isLaunchFailure(error ?? ""), let headRuntime,
            headRuntime.entries.contains(where: { $0.kind == .tool }) == false,
-           hydraHeadRetries[head.id, default: 0] < 2,
+           hydraHeadRetries[head.id, default: 0] < 4,
            let brief = headRuntime.entries.first(where: { $0.kind == .user }).flatMap({ entry -> String? in
                guard case .user(let message) = entry.item.content else { return nil }
                return message.text
            }) {
             hydraHeadRetries[head.id, default: 0] += 1
             let attempt = hydraHeadRetries[head.id, default: 0]
-            let pause = Double(attempt) * 2 + Double(info.index % 4) * 0.5
+            let jitter = Double.random(in: 0.15...0.75)
+            let pause = Double(attempt) * 1.5 + Double(info.index % 6) * 0.45 + jitter
             Task {
                 try? await Task.sleep(for: .seconds(pause))
                 // Stopped from the panel, or steered on by hand, meanwhile: leave it.
@@ -1478,9 +1480,8 @@ extension AppModel {
 
     /// Waits for the lead's checkout to be a safe place to write: the lead is not in the
     /// middle of a turn that has already edited one of `paths` (a three-way merge would
-    /// leave conflict markers in a file the lead is still writing), and the team's work is
-    /// not on its way to the remote. Gives up after half an hour and lands anyway, so a
-    /// head's work is never lost to a lead that never comes to rest.
+    /// leave conflict markers in a file the lead is still writing). Gives up after half an
+    /// hour and lands anyway, so a head's work is never lost to a lead that never comes to rest.
     private func waitForSettledCheckout(_ parentID: UUID, paths: [String]) async {
         guard let leadRuntime = existingRuntime(for: parentID) else { return }
         // The runtime keeps the files the lead's current turn has touched, so the check is
@@ -1491,7 +1492,7 @@ extension AppModel {
         while Date.now < deadline {
             let busy = leadRuntime.phase != .idle && !wanted.isEmpty
                 && !wanted.isDisjoint(with: leadRuntime.hydraCurrentTurnTouchedPaths)
-            guard busy || leadRuntime.isHydraMerging else { return }
+            guard busy else { return }
             // A cancelled task's sleep throws at once, without suspending: swallowing
             // that would turn this into a tight loop on the main actor for the rest of
             // the half hour, with the whole app frozen behind it. The landing goes ahead
@@ -1693,8 +1694,7 @@ extension AppModel {
         guard !libraryWritesBlocked, let head = thread(id), head.hydra == info, head.worktreePath == copy,
               info.hasOwnCopy, info.isFinished,
               let directory = try? executionDirectory(for: head),
-              existingRuntime(for: id)?.isRunning != true,
-              existingRuntime(for: id)?.isHydraMerging != true else { return }
+              existingRuntime(for: id)?.isRunning != true else { return }
         let canonicalCopy = HydraPaths.canonical(copy)
         let managed = HydraPaths.canonical(Storage.worktreesDirectory.path)
         guard canonicalCopy != managed,
@@ -1709,7 +1709,9 @@ extension AppModel {
         let runtime = existingRuntime(for: id)
         do {
             let git = Git(directory)
-            let lease = try await git.repositoryWriteLease(wait: true)
+            // Keeping the copy's work reads only the copy, and removing it touches only its
+            // own worktree, so this shares the lease with other copies; landings exclude it.
+            let lease = try await git.repositorySharedLease(wait: true)
             defer { withExtendedLifetime(lease) {} }
             // A previous successful landing does not prove that the copy is unchanged
             // now. Preserve current work first; once it is kept, the copy's uncommitted
@@ -1721,13 +1723,14 @@ extension AppModel {
             let root = try await git.repositoryRoot()
             guard !libraryWritesBlocked, thread(id)?.hydra == info, thread(id)?.worktreePath == copy,
                   existingRuntime(for: id) === runtime,
-                  runtime?.isRunning != true, runtime?.isHydraMerging != true else { return }
+                  runtime?.isRunning != true else { return }
             runtime?.stopSession()
             try await Git(root.path).removeWorktree(at: copy, force: true)
+            WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: copy))
             // A restarted head may now own another copy, even on the same thread.
             guard !libraryWritesBlocked, thread(id)?.hydra == info, thread(id)?.worktreePath == copy,
                   existingRuntime(for: id) === runtime,
-                  runtime?.isRunning != true, runtime?.isHydraMerging != true else { return }
+                  runtime?.isRunning != true else { return }
             updateThread(id) {
                 $0.worktreePath = nil
                 $0.branch = nil
@@ -1783,7 +1786,11 @@ extension AppModel {
     // MARK: - Watchdog
 
     private var hasRunningTivanoHead: Bool {
-        threads.contains { $0.isHydraHead && $0.hydra?.kind == .tivano && $0.hydra?.status == .running }
+        parentsWithRunningHeads.contains { parentID in
+            children(of: parentID).contains {
+                !$0.isArchived && $0.isHydraHead && $0.hydra?.kind == .tivano && $0.hydra?.status == .running
+            }
+        }
     }
 
     /// Keeps an eye on the Tivano-run heads at work, every half minute. One quiet for
@@ -1810,50 +1817,52 @@ extension AppModel {
     /// One look at the heads: the label goes on and comes off, a stalled or abandoned head is stopped.
     private func watchHydraHeads() {
         var toolCounts: [UUID: Int] = [:]
-        for head in threads where head.isHydraHead && head.hydra?.kind == .tivano && head.hydra?.status == .running {
-            guard let headRuntime = existingRuntime(for: head.id), headRuntime.isRunning else { continue }
-            if !headRuntime.approvals.isEmpty || !headRuntime.questions.isEmpty {
-                headRuntime.hydraLastEventAt = .now
-                toolCounts[head.id] = headRuntime.hydraToolCalls
-                if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+        for parentID in parentsWithRunningHeads {
+            for head in children(of: parentID) where !head.isArchived && head.isHydraHead && head.hydra?.kind == .tivano && head.hydra?.status == .running {
+                guard let headRuntime = existingRuntime(for: head.id), headRuntime.isRunning else { continue }
+                if !headRuntime.approvals.isEmpty || !headRuntime.questions.isEmpty {
+                    headRuntime.hydraLastEventAt = .now
+                    toolCounts[head.id] = headRuntime.hydraToolCalls
+                    if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+                        headRuntime.hydraActivity = nil
+                        headRuntime.hydraThinkingLabel = nil
+                    }
+                    continue
+                }
+                let idle = headRuntime.hydraIdleSeconds
+                let tools = headRuntime.hydraToolCalls
+                toolCounts[head.id] = tools
+                if head.provider == .antigravity, idle >= HydraWatchdog.abandonedAfter {
+                    stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: true)
+                    continue
+                }
+                let hasRunningTool = headRuntime.entries.contains {
+                    if case .tool(let tool) = $0.item.content { return tool.status == .running }
+                    return false
+                }
+                if hasRunningTool {
+                    if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+                        headRuntime.hydraActivity = nil
+                        headRuntime.hydraThinkingLabel = nil
+                    }
+                    continue
+                }
+                if idle >= HydraWatchdog.stalledAfter, headRuntime.hydraEditCount == 0, HydraWatchdog.toolCounts[head.id] == tools {
+                    stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: false)
+                    continue
+                }
+                if idle >= HydraWatchdog.thinkingAfter {
+                    // Written only when the minute changes, so the row is not redrawn each look.
+                    let label = String(format: Chrome.localized("Thinking for %lld min…"), Int64(idle / 60))
+                    if headRuntime.hydraActivity != label { headRuntime.hydraActivity = label }
+                    // Remembered, not matched by its words: they are localized (see `hydraThinkingLabel`).
+                    headRuntime.hydraThinkingLabel = label
+                    HydraWatchdog.labelled.insert(head.id)
+                } else if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+                    // Back at work: the label comes off, and the row says "working" again.
                     headRuntime.hydraActivity = nil
                     headRuntime.hydraThinkingLabel = nil
                 }
-                continue
-            }
-            let idle = headRuntime.hydraIdleSeconds
-            let tools = headRuntime.hydraToolCalls
-            toolCounts[head.id] = tools
-            if head.provider == .antigravity, idle >= HydraWatchdog.abandonedAfter {
-                stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: true)
-                continue
-            }
-            let hasRunningTool = headRuntime.entries.contains {
-                if case .tool(let tool) = $0.item.content { return tool.status == .running }
-                return false
-            }
-            if hasRunningTool {
-                if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
-                    headRuntime.hydraActivity = nil
-                    headRuntime.hydraThinkingLabel = nil
-                }
-                continue
-            }
-            if idle >= HydraWatchdog.stalledAfter, headRuntime.hydraEditCount == 0, HydraWatchdog.toolCounts[head.id] == tools {
-                stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: false)
-                continue
-            }
-            if idle >= HydraWatchdog.thinkingAfter {
-                // Written only when the minute changes, so the row is not redrawn each look.
-                let label = String(format: Chrome.localized("Thinking for %lld min…"), Int64(idle / 60))
-                if headRuntime.hydraActivity != label { headRuntime.hydraActivity = label }
-                // Remembered, not matched by its words: they are localized (see `hydraThinkingLabel`).
-                headRuntime.hydraThinkingLabel = label
-                HydraWatchdog.labelled.insert(head.id)
-            } else if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
-                // Back at work: the label comes off, and the row says "working" again.
-                headRuntime.hydraActivity = nil
-                headRuntime.hydraThinkingLabel = nil
             }
         }
         HydraWatchdog.toolCounts = toolCounts
@@ -1899,6 +1908,11 @@ extension AppModel {
         // Awaited by bootstrap, so stale copy paths are cleared before jobs are settled or resumed.
         if !candidates.isEmpty {
             let missing = await Self.missingHydraCopies(candidates)
+            // Copies that survived a relaunch stay off the file-watch budget, as when made.
+            let missingCopies = Set(missing.map(\.copy))
+            for item in candidates where !missingCopies.contains(item.copy) {
+                WorkingTreeWatch.markEphemeral(URL(fileURLWithPath: item.copy))
+            }
             let missingIDs = missing.compactMap { item -> UUID? in
                 guard !libraryWritesBlocked, let head = thread(item.id),
                       head.hydra?.hasOwnCopy == true,

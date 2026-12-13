@@ -25,10 +25,10 @@ struct ComposerArea: View {
 
     var body: some View {
         areaContent
-            .frame(maxWidth: 820)
+            .frame(minWidth: 0, maxWidth: 820)
             .padding(.horizontal, 20)
             .padding(.bottom, 14)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity)
             .animation(Chrome.panelSlide, value: runtime.approvals.map(\.id))
     }
 

@@ -15,10 +15,16 @@ struct ComboSettingsSection: View {
     private static let slide = Animation.spring(response: 0.28, dampingFraction: 0.82)
 
     var body: some View {
-        // The cookbook opens from the section's header, at its far right: the card
-        // below keeps its width for the words.
-        ChromeSection(title: "Preset sub-agents", trailing: isFiltering ? nil : AnyView(HydraCookbookButton())) {
-            Text("Save a lead model with a sub-agent model or provider, then pick it in the model picker.")
+        ChromeSection(
+            title: "Preset sub-agents",
+            trailing: isFiltering ? nil : AnyView(
+                HStack(spacing: 8) {
+                    HydraCookbookButton()
+                    HydraAddPairButton()
+                }
+            )
+        ) {
+            Text(verbatim: Chrome.localized("Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default."))
                 .font(.ui(.subheadline))
                 .foregroundStyle(Chrome.secondaryText)
                 .padding(.horizontal, 4)
@@ -26,13 +32,12 @@ struct ComboSettingsSection: View {
             ChromeCard {
                 if pairs.isEmpty {
                     ChromeRow(title: "No combos yet", detail: "Sub-agents run on the chat's own model until a chat joins a combo.") {
-                        HydraAddPairButton()
+                        EmptyView()
                     }
                 } else {
                     // A plain stack, not a lazy one: a lazy stack rebuilds a row that
                     // changes slot and animates it in from the container's origin, and
-                    // it ignores zIndex, which the lifted row needs. The add row stays
-                    // outside, so a drag only reorders combos that already exist.
+                    // it ignores zIndex, which the lifted row needs.
                     VStack(spacing: 0) {
                         ForEach(pairs) { pair in
                             let isDragged = drag.id == pair.id
@@ -52,12 +57,6 @@ struct ComboSettingsSection: View {
                         }
                     }
                     .zIndex(drag.id == nil ? 0 : 1)
-                    if !isFiltering {
-                        ChromeRowDivider()
-                        ChromeRow(title: "Another combo", detail: "One per provider is enough.") {
-                            HydraAddPairButton()
-                        }
-                    }
                 }
             }
             .onChange(of: pairs.map(\.id)) { _, ids in
@@ -68,12 +67,6 @@ struct ComboSettingsSection: View {
                 if let dragged = drag.id, !kept.contains(dragged) {
                     drag = RowDrag()
                 }
-            }
-            if !isFiltering {
-                Text("Combos sit at the top of the model picker: a click puts the chat in one. A combo can use lead and sub-agent models from different providers. Right-click a project in the sidebar to start each of its new chats on one combo.")
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .padding(.horizontal, 4)
             }
         }
     }
@@ -246,8 +239,8 @@ private struct HydraPairRow: View {
                 ? String(format: Chrome.localized("%@'s default"), pair.headsProvider.displayName)
                 : Chrome.localized("Same as the chat"))
         let headEffort = SubagentEditor.namedEffort(pair.workerEffort) ?? Chrome.localized("Automatic")
-        let effectiveCap = [pair.maxHeads, model.settings.hydraMaxHeads].compactMap { $0 }.min()
-        let cap = effectiveCap.map { String(format: Chrome.localized("Up to %lld"), $0) } ?? Chrome.localized("No cap")
+        let effectiveTier = Self.stricterTier(pair.concurrencyTier, model.settings.hydraConcurrencyTier)
+        let cap = Self.tierLabel(effectiveTier)
         var line = String(format: Chrome.localized("Lead: %@ - %@ | Sub-agent: %@ - %@ - %@"), leadModel, leadEffort, headModel, headEffort, cap)
         // Sub-agents on a provider this Mac cannot run stay on the lead's (see
         // `AppModel.hydraHeadsProvider`); the row says so rather than promising that team.
@@ -255,6 +248,26 @@ private struct HydraPairRow: View {
             line += " · " + String(format: Chrome.localized("%@ is not set up, sub-agents stay on %@"), pair.headsProvider.displayName, pair.provider.displayName)
         }
         return line
+    }
+
+    private static func tierRank(_ tier: HydraConcurrencyTier) -> Int {
+        switch tier {
+        case .conservative: 0
+        case .relaxed: 1
+        case .unlimited: 2
+        }
+    }
+
+    private static func stricterTier(_ lhs: HydraConcurrencyTier, _ rhs: HydraConcurrencyTier) -> HydraConcurrencyTier {
+        tierRank(lhs) <= tierRank(rhs) ? lhs : rhs
+    }
+
+    private static func tierLabel(_ tier: HydraConcurrencyTier) -> String {
+        switch tier {
+        case .conservative: Chrome.localized("Conservative (1–4)")
+        case .relaxed: Chrome.localized("Relaxed (4–8)")
+        case .unlimited: Chrome.localized("Unlimited")
+        }
     }
 }
 
@@ -323,8 +336,11 @@ struct HydraPairEditor: View {
     /// caret landing there read as a prompt to rename the combo. The field is given back
     /// its focus only on a click.
     @FocusState private var isNameFocused: Bool
-    private static let maxHeadsOptions = [(Int?.none, "No cap")]
-        + HydraPair.maxHeadsRange.map { (Optional($0), String($0)) }
+    private static let concurrencyTierOptions: [(HydraConcurrencyTier, String)] = [
+        (.conservative, "Conservative (1–4)"),
+        (.relaxed, "Relaxed (4–8)"),
+        (.unlimited, "Unlimited"),
+    ]
 
     var body: some View {
         let registry: ProviderRegistry = model.providers
@@ -596,12 +612,12 @@ struct HydraPairEditor: View {
                 )
             }
         }
-        SubagentEditor.row("Sub-agents at once per chat") {
+        SubagentEditor.row("Concurrent sub-agents") {
             GlassPickerButton(
-                options: Self.maxHeadsOptions,
-                selection: Binding<Int?>(
-                    get: { pair.maxHeads },
-                    set: { (count: Int?) in update { $0.maxHeads = count } }
+                options: Self.concurrencyTierOptions,
+                selection: Binding<HydraConcurrencyTier>(
+                    get: { pair.concurrencyTier },
+                    set: { (tier: HydraConcurrencyTier) in update { $0.concurrencyTier = tier } }
                 )
             )
         }

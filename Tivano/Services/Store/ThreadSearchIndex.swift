@@ -102,9 +102,19 @@ final class ThreadSearchIndex: Sendable {
         var pendingBackfill = false
         var backfillRemaining: [UUID] = []
         var debounceGeneration: UInt64 = 0
-        var pendingLibrarySync = false
+        var pendingLibrarySync = Set<UUID>()
         var pendingDirtyThreads = Set<UUID>()
         var pendingRemovals = Set<UUID>()
+        // Don't drain failures again until the next save.
+        var retryThreads = Set<UUID>()
+        var retryRemovals = Set<UUID>()
+
+        mutating func resumeRetries() {
+            pendingDirtyThreads.formUnion(retryThreads)
+            pendingRemovals.formUnion(retryRemovals)
+            retryThreads.removeAll()
+            retryRemovals.removeAll()
+        }
     }
 
     private struct ConnectionBox: @unchecked Sendable {
@@ -185,7 +195,7 @@ final class ThreadSearchIndex: Sendable {
     // MARK: - Public API
 
     nonisolated func scheduleBackfill(from library: Library, delay: Duration = .seconds(3), allowDuringCapture: Bool = false) {
-        updateMetadata(from: library)
+        writeQueue.async { [self] in updateMetadata(from: library) }
         guard !CaptureRun.isEnabled || allowDuringCapture else { return }
 
         let generation = pendingWork.withLock { work -> UInt64 in
@@ -207,18 +217,21 @@ final class ThreadSearchIndex: Sendable {
         }
     }
 
-    nonisolated func syncLibrary(_ library: Library, allowDuringCapture: Bool = false) {
-        updateMetadata(from: library)
-        guard !CaptureRun.isEnabled || allowDuringCapture else { return }
-
-        let generation = pendingWork.withLock { work -> UInt64 in
-            work.pendingLibrarySync = true
-            work.debounceGeneration &+= 1
-            return work.debounceGeneration
-        }
-
-        writeQueue.asyncAfter(deadline: .now() + .milliseconds(Self.debounceMilliseconds)) { [self] in
-            runDebouncedWorkOnWriteQueue(generation: generation)
+    nonisolated func syncLibrary(_ library: Library, changedIDs: Set<UUID>? = nil, allowDuringCapture: Bool = false) {
+        writeQueue.async { [self] in
+            let previous: Set<UUID> = changedIDs == nil ? sharedState.withLock { $0.knownLibraryIDs } : []
+            updateMetadata(from: library)
+            guard !CaptureRun.isEnabled || allowDuringCapture else { return }
+            let candidates = changedIDs ?? sharedState.withLock { previous.union($0.knownLibraryIDs) }
+            let generation = pendingWork.withLock { work -> UInt64 in
+                work.resumeRetries()
+                work.pendingLibrarySync.formUnion(candidates)
+                work.debounceGeneration &+= 1
+                return work.debounceGeneration
+            }
+            writeQueue.asyncAfter(deadline: .now() + .milliseconds(Self.debounceMilliseconds)) { [self] in
+                runDebouncedWorkOnWriteQueue(generation: generation)
+            }
         }
     }
 
@@ -230,6 +243,7 @@ final class ThreadSearchIndex: Sendable {
         }
 
         let generation = pendingWork.withLock { work -> UInt64 in
+            work.resumeRetries()
             work.pendingRemovals.remove(threadID)
             work.pendingDirtyThreads.insert(threadID)
             work.debounceGeneration &+= 1
@@ -238,6 +252,19 @@ final class ThreadSearchIndex: Sendable {
 
         writeQueue.asyncAfter(deadline: .now() + .milliseconds(Self.debounceMilliseconds)) { [self] in
             runDebouncedWorkOnWriteQueue(generation: generation)
+        }
+    }
+
+    nonisolated func retryPendingLibraryWork() {
+        guard !CaptureRun.isEnabled else { return }
+        writeQueue.async { [self] in
+            let generation = pendingWork.withLock { work -> UInt64? in
+                guard !work.retryThreads.isEmpty || !work.retryRemovals.isEmpty else { return nil }
+                work.resumeRetries()
+                work.debounceGeneration &+= 1
+                return work.debounceGeneration
+            }
+            if let generation { runDebouncedWorkOnWriteQueue(generation: generation) }
         }
     }
 
@@ -256,6 +283,7 @@ final class ThreadSearchIndex: Sendable {
 
         pendingWork.withLock { work in
             for id in removedSet {
+                work.retryThreads.remove(id)
                 work.pendingDirtyThreads.remove(id)
                 work.pendingRemovals.insert(id)
             }
@@ -265,6 +293,15 @@ final class ThreadSearchIndex: Sendable {
         }
 
         writeQueue.async { [self] in
+            // A metadata refresh queued before remove may have finished after the
+            // synchronous invalidation above. Respect queue order as well.
+            sharedState.withLock { state in
+                for id in removedSet {
+                    state.metadataByID.removeValue(forKey: id)
+                    state.updatedAtByID.removeValue(forKey: id)
+                    state.knownLibraryIDs.remove(id)
+                }
+            }
             let ids = pendingWork.withLock { work -> [UUID] in
                 let drained = Array(work.pendingRemovals)
                 work.pendingRemovals.removeAll(keepingCapacity: true)
@@ -440,12 +477,16 @@ final class ThreadSearchIndex: Sendable {
     }
 
     private nonisolated func prepareBackfillOnWriteQueue(generation: UInt64, paced: Bool) {
-        guard let db = ensureWriteConnectionOnWriteQueue() else { return }
+        let all = sharedState.withLock { $0.knownLibraryIDs }
+        guard let db = ensureWriteConnectionOnWriteQueue() else {
+            deferIndexWork(all)
+            return
+        }
         let existing: [UUID: ExistingDocRow]
         do {
             existing = try loadExistingRowsOnWriteQueue(db: db)
         } catch {
-            handleWriteCorruptionOnWriteQueue(requeueBackfill: true)
+            deferIndexWork(all, error: error)
             return
         }
 
@@ -540,14 +581,14 @@ final class ThreadSearchIndex: Sendable {
     }
 
     private nonisolated func runDebouncedWorkOnWriteQueue(generation: UInt64) {
-        let drained = pendingWork.withLock { work -> (removals: [UUID], dirty: [UUID], syncLibrary: Bool)? in
+        let drained = pendingWork.withLock { work -> (removals: [UUID], dirty: [UUID], syncLibrary: Set<UUID>)? in
             guard work.debounceGeneration == generation else { return nil }
             let removals = Array(work.pendingRemovals)
             work.pendingRemovals.removeAll(keepingCapacity: true)
             let dirty = Array(work.pendingDirtyThreads)
             work.pendingDirtyThreads.removeAll(keepingCapacity: true)
             let syncLibrary = work.pendingLibrarySync
-            work.pendingLibrarySync = false
+            work.pendingLibrarySync.removeAll()
             return (removals, dirty, syncLibrary)
         }
         guard let drained else { return }
@@ -562,7 +603,7 @@ final class ThreadSearchIndex: Sendable {
                 hasBackfillRemaining: Bool,
                 removals: [UUID],
                 dirty: [UUID],
-                syncLibrary: Bool
+                syncLibrary: Set<UUID>
             ) in
                 work.backfillGeneration &+= 1
                 work.debounceGeneration &+= 1
@@ -574,7 +615,7 @@ final class ThreadSearchIndex: Sendable {
                 let dirty = Array(work.pendingDirtyThreads)
                 work.pendingDirtyThreads.removeAll(keepingCapacity: true)
                 let syncLibrary = work.pendingLibrarySync
-                work.pendingLibrarySync = false
+                work.pendingLibrarySync.removeAll()
                 return (work.backfillGeneration, runBackfill, hasRemaining, removals, dirty, syncLibrary)
             }
 
@@ -582,7 +623,7 @@ final class ThreadSearchIndex: Sendable {
                 || drained.hasBackfillRemaining
                 || !drained.removals.isEmpty
                 || !drained.dirty.isEmpty
-                || drained.syncLibrary
+                || !drained.syncLibrary.isEmpty
             guard hadWork else { return }
 
             if !drained.removals.isEmpty {
@@ -593,13 +634,13 @@ final class ThreadSearchIndex: Sendable {
             } else if drained.hasBackfillRemaining {
                 processBackfillBatchesOnWriteQueue(generation: drained.generation, paced: false)
             }
-            if !drained.dirty.isEmpty || drained.syncLibrary {
+            if !drained.dirty.isEmpty || !drained.syncLibrary.isEmpty {
                 applyIncrementalWorkOnWriteQueue(removals: [], dirty: drained.dirty, syncLibrary: drained.syncLibrary)
             }
         }
     }
 
-    private nonisolated func applyIncrementalWorkOnWriteQueue(removals: [UUID], dirty: [UUID], syncLibrary: Bool) {
+    private nonisolated func applyIncrementalWorkOnWriteQueue(removals: [UUID], dirty: [UUID], syncLibrary: Set<UUID>) {
         if !removals.isEmpty {
             removeThreadsOnWriteQueue(removals)
         }
@@ -616,52 +657,25 @@ final class ThreadSearchIndex: Sendable {
             }
         }
 
-        if syncLibrary {
-            guard let db = ensureWriteConnectionOnWriteQueue() else { return }
-            let existing: [UUID: ExistingDocRow]
-            do {
-                existing = try loadExistingRowsOnWriteQueue(db: db)
-            } catch {
-                handleWriteCorruptionOnWriteQueue(requeueBackfill: true)
+        if !syncLibrary.isEmpty {
+            guard ensureWriteConnectionOnWriteQueue() != nil else {
+                deferIndexWork(syncLibrary)
                 return
             }
-
             let snapshot = sharedState.withLock { state in
-                (
-                    metadataByID: state.metadataByID,
-                    updatedAtByID: state.updatedAtByID,
-                    knownLibraryIDs: state.knownLibraryIDs,
-                    hasKnownLibrary: state.hasKnownLibrary
-                )
+                (updatedAtByID: state.updatedAtByID, knownLibraryIDs: state.knownLibraryIDs,
+                 indexed: state.docIDToUUID)
             }
+            // An orphan can disappear later than the library edit that removed
+            // it. Keep checking just those rows until their head file goes away.
+            let stale = snapshot.indexed.values.filter { id in
+                !snapshot.knownLibraryIDs.contains(id) &&
+                    !FileManager.default.fileExists(atPath: threadsDirectory.appendingPathComponent("\(id.uuidString).json").path)
+            }
+            if !stale.isEmpty { removeThreadsOnWriteQueue(stale) }
 
-            var staleToDelete: [UUID] = []
-            if snapshot.hasKnownLibrary {
-                for threadID in existing.keys where !snapshot.knownLibraryIDs.contains(threadID) {
-                    let headURL = threadsDirectory.appendingPathComponent("\(threadID.uuidString).json")
-                    if !FileManager.default.fileExists(atPath: headURL.path) {
-                        staleToDelete.append(threadID)
-                    }
-                }
-            }
-            if !staleToDelete.isEmpty {
-                removeThreadsOnWriteQueue(staleToDelete)
-            }
-
-            let dirtySet = Set(dirty)
-            var changed: [UUID] = []
-            for threadID in snapshot.knownLibraryIDs where !dirtySet.contains(threadID) {
-                let stat = headFileStat(for: threadID)
-                let targetMetaHash = Self.metaHash(for: snapshot.metadataByID[threadID])
-                if let current = existing[threadID],
-                   current.headMtime == stat.mtime,
-                   current.headSize == stat.size,
-                   current.metaHash == targetMetaHash {
-                    continue
-                }
-                changed.append(threadID)
-            }
-
+            // indexBatch checks the head stat and metadata hash once per candidate.
+            var changed = Array(syncLibrary.intersection(snapshot.knownLibraryIDs).subtracting(dirty))
             changed.sort { lhs, rhs in
                 let lhsDate = snapshot.updatedAtByID[lhs] ?? .distantPast
                 let rhsDate = snapshot.updatedAtByID[rhs] ?? .distantPast
@@ -681,18 +695,31 @@ final class ThreadSearchIndex: Sendable {
         }
     }
 
-    private nonisolated func indexBatchOnWriteQueue(_ threadIDs: [UUID], forceReindex: Bool, retryOnCorrupt: Bool = true) {
-        guard !threadIDs.isEmpty else { return }
-        guard let db = ensureWriteConnectionOnWriteQueue() else { return }
 
+    private nonisolated func deferIndexWork(_ ids: Set<UUID>, removals: Bool = false, error: Error? = nil) {
+        pendingWork.withLock { work in
+            if removals {
+                work.retryRemovals.formUnion(ids.subtracting(work.pendingDirtyThreads))
+            } else {
+                work.retryThreads.formUnion(ids.subtracting(work.pendingRemovals))
+            }
+        }
+        if let failure = error as? SQLiteError, case .corrupt = failure {
+            handleWriteCorruptionOnWriteQueue()
+        }
+    }
+
+    private nonisolated func indexBatchOnWriteQueue(_ threadIDs: [UUID], forceReindex: Bool) {
+        guard !threadIDs.isEmpty else { return }
+        guard let db = ensureWriteConnectionOnWriteQueue() else {
+            deferIndexWork(Set(threadIDs))
+            return
+        }
         let existing: [UUID: ExistingDocRow]
         do {
-            existing = try loadExistingRowsOnWriteQueue(db: db)
+            existing = try loadExistingRowsOnWriteQueue(db: db, matching: threadIDs)
         } catch {
-            if retryOnCorrupt {
-                handleWriteCorruptionOnWriteQueue(requeueBackfill: false)
-                indexBatchOnWriteQueue(threadIDs, forceReindex: forceReindex, retryOnCorrupt: false)
-            }
+            deferIndexWork(Set(threadIDs), error: error)
             return
         }
 
@@ -850,22 +877,17 @@ final class ThreadSearchIndex: Sendable {
                 state.invalidateSnippets(for: invalidatedThreadIDs)
             }
             bumpRevisionAndNotify()
-        } catch let error as SQLiteError {
-            if case .corrupt = error, retryOnCorrupt {
-                handleWriteCorruptionOnWriteQueue(requeueBackfill: false)
-                indexBatchOnWriteQueue(threadIDs, forceReindex: forceReindex, retryOnCorrupt: false)
-            }
-        } catch {}
+        } catch {
+            deferIndexWork(Set(threadIDs), error: error)
+        }
     }
 
-    private nonisolated func removeThreadsOnWriteQueue(_ threadIDs: [UUID], retryOnCorrupt: Bool = true) {
+    private nonisolated func removeThreadsOnWriteQueue(_ threadIDs: [UUID]) {
         guard !threadIDs.isEmpty else { return }
-        let hasOpenWriter = writeConnection.withLock { $0.db != nil }
-        if !hasOpenWriter && !FileManager.default.fileExists(atPath: databaseURL.path) {
+        guard let db = ensureWriteConnectionOnWriteQueue() else {
+            deferIndexWork(Set(threadIDs), removals: true)
             return
         }
-        guard let db = ensureWriteConnectionOnWriteQueue() else { return }
-
         var removedDocIDs: [Int64] = []
         do {
             try executeSQL(db, "BEGIN IMMEDIATE;")
@@ -918,11 +940,9 @@ final class ThreadSearchIndex: Sendable {
             if !removedDocIDs.isEmpty {
                 bumpRevisionAndNotify()
             }
-        } catch let error as SQLiteError {
-            if case .corrupt = error, retryOnCorrupt {
-                handleWriteCorruptionOnWriteQueue(requeueBackfill: true)
-            }
-        } catch {}
+        } catch {
+            deferIndexWork(Set(threadIDs), removals: true, error: error)
+        }
     }
 
     // MARK: - Content Extraction & Noise Reduction
@@ -1421,8 +1441,8 @@ final class ThreadSearchIndex: Sendable {
         let openRC = sqlite3_open_v2(databaseURL.path, &opened, flags, nil)
         guard openRC == SQLITE_OK, let db = opened else {
             if let opened { sqlite3_close_v2(opened) }
-            if allowRebuild {
-                rebuildDatabaseFilesOnWriteQueue()
+            if allowRebuild && Self.isCorruptionCode(openRC) {
+                handleWriteCorruptionOnWriteQueue()
                 return ensureWriteConnectionOnWriteQueue(allowRebuild: false)
             }
             return nil
@@ -1443,23 +1463,23 @@ final class ThreadSearchIndex: Sendable {
             case .incompatible:
                 sqlite3_close_v2(db)
                 if allowRebuild {
-                    rebuildDatabaseFilesOnWriteQueue()
+                    handleWriteCorruptionOnWriteQueue()
                     return ensureWriteConnectionOnWriteQueue(allowRebuild: false)
                 }
                 return nil
             }
 
+            try hydrateDocMapIfNeeded(db: db)
             let epoch = sharedState.withLock { $0.databaseEpoch }
             writeConnection.withLock { box in
                 box.db = db
                 box.epoch = epoch
             }
-            try hydrateDocMapIfNeeded(db: db)
             return db
         } catch {
             sqlite3_close_v2(db)
-            if allowRebuild {
-                rebuildDatabaseFilesOnWriteQueue()
+            if allowRebuild, let failure = error as? SQLiteError, case .corrupt = failure {
+                handleWriteCorruptionOnWriteQueue()
                 return ensureWriteConnectionOnWriteQueue(allowRebuild: false)
             }
             return nil
@@ -1596,10 +1616,9 @@ final class ThreadSearchIndex: Sendable {
         }
     }
 
-    private nonisolated func handleWriteCorruptionOnWriteQueue(requeueBackfill: Bool) {
+    private nonisolated func handleWriteCorruptionOnWriteQueue() {
         rebuildDatabaseFilesOnWriteQueue()
-        _ = ensureWriteConnectionOnWriteQueue(allowRebuild: false)
-        if requeueBackfill, sharedState.withLock({ $0.hasKnownLibrary }) {
+        if sharedState.withLock({ $0.hasKnownLibrary }) {
             let generation = pendingWork.withLock { work -> UInt64 in
                 work.backfillGeneration &+= 1
                 work.pendingBackfill = true
@@ -1615,7 +1634,7 @@ final class ThreadSearchIndex: Sendable {
     private nonisolated func scheduleRecoveryFromReadCorruption() {
         closeReadConnectionOnReadQueue()
         writeQueue.async { [self] in
-            handleWriteCorruptionOnWriteQueue(requeueBackfill: true)
+            handleWriteCorruptionOnWriteQueue()
         }
     }
 
@@ -1740,9 +1759,20 @@ final class ThreadSearchIndex: Sendable {
         }
     }
 
-    private nonisolated func loadExistingRowsOnWriteQueue(db: OpaquePointer) throws -> [UUID: ExistingDocRow] {
-        let stmt = try prepare(db, "SELECT doc_id, thread_id, head_mtime, head_size, meta_hash FROM thread_docs;")
+    private nonisolated func loadExistingRowsOnWriteQueue(db: OpaquePointer, matching ids: [UUID]? = nil) throws -> [UUID: ExistingDocRow] {
+        var sql = "SELECT doc_id, thread_id, head_mtime, head_size, meta_hash FROM thread_docs"
+        if let ids {
+            guard !ids.isEmpty else { return [:] }
+            sql += " WHERE thread_id IN (" + Array(repeating: "?", count: ids.count).joined(separator: ",") + ")"
+        }
+        let stmt = try prepare(db, sql)
         defer { sqlite3_finalize(stmt) }
+        if let ids {
+            for (offset, id) in ids.enumerated() {
+                let rc = Self.bindText(stmt, index: Int32(offset + 1), value: id.uuidString)
+                guard rc == SQLITE_OK else { throw classifyError(rc) }
+            }
+        }
         var rows: [UUID: ExistingDocRow] = [:]
         var docMap: [Int64: UUID] = [:]
 
@@ -1764,12 +1794,15 @@ final class ThreadSearchIndex: Sendable {
             }
         }
 
-        sharedState.withLock { state in
-            state.docIDToUUID = docMap
-            state.docMapLoaded = true
+        if ids == nil {
+            sharedState.withLock { state in
+                state.docIDToUUID = docMap
+                state.docMapLoaded = true
+            }
         }
         return rows
     }
+
 
     private nonisolated func lookupThreadIDOnReadQueue(db: OpaquePointer, docID: Int64) -> UUID? {
         guard let stmt = try? prepare(db, "SELECT thread_id FROM thread_docs WHERE doc_id = ?1;") else {
@@ -1817,7 +1850,6 @@ final class ThreadSearchIndex: Sendable {
         return primary == SQLITE_CORRUPT
             || primary == SQLITE_NOTADB
             || primary == SQLITE_FORMAT
-            || primary == SQLITE_SCHEMA
     }
 
     private nonisolated static func bindText(_ stmt: OpaquePointer?, index: Int32, value: String) -> Int32 {

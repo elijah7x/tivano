@@ -17,17 +17,28 @@ extension HydraPrompts {
     }
 
     /// The standing policy for a v2 lead (system prompt, or per-message preamble). Kept
-    /// short on purpose: rules that only matter in some turns (merge status, refusals,
-    /// reports) arrive with those turns instead of standing here.
+    /// short on purpose: rules that only matter in some turns (refusals, reports) arrive
+    /// with those turns instead of standing here.
     static func v2Policy(_ launch: HydraLaunch) -> String {
         if launch.isChimera { return ChimeraPrompts.policy(launch) }
-        let team = launch.maxHeads.map { "up to \($0) helper agents" } ?? "helper agents"
+        let team: String
+        if let cap = launch.maxHeads, cap != launch.concurrencyTier.maxConcurrentHeads {
+            team = "up to \(cap) helper agents"
+        } else {
+            switch launch.concurrencyTier {
+            case .conservative:
+                team = "up to 4 helper agents (1–4 at once; decide the smallest count the task needs)"
+            case .relaxed:
+                team = "up to 8 helper agents (decide the count yourself: fewer for small tasks, 4–8 in parallel when work splits cleanly)"
+            case .unlimited:
+                team = "helper agents (decide the parallel count yourself from how many genuinely independent parts the task has, with no fixed cap)"
+            }
+        }
         var heads = ""
         if !launch.headsMatchLead, let label = launch.headsLabel ?? launch.workerModel { heads += " Heads run on \(label)." }
         if let note = launch.headsNote?.trimmed, !note.isEmpty { heads += " They are good at: \(note)." }
         let others = launch.projects.dropFirst().map(\.name)
         let projects = others.isEmpty ? "" : " Other sidebar projects also accept their name in `\"project\"`: \(others.joined(separator: ", "))."
-        let merge = launch.autoMerges ? " For Git checkouts, Tivano commits and merges the team's work after you finish: never run or delegate commits, branches or merge requests, and claim a merge only when a [Hydra] note confirms it." : ""
         return """
         [Hydra 2] You lead \(team) ("heads"). Before your first tool call on every user message, follow-ups such as "continue" included, decide which parts of the work go to heads. \(v2TiltRule(launch.tilt))\(heads) You keep judgement, cross-file design and integration, and revise the plan as reports arrive. An audit, review or sweep the user asks for is reading work heads can do: they read and report, you judge what they found.
 
@@ -43,7 +54,7 @@ extension HydraPrompts {
 
         Give each head every file its change needs, including callers, models and shared types. If one task produces an API another consumes, send the consumer after the producer lands, or give it the exact interface; do not batch dependent tasks without it. When a head must restore earlier content, name the base commit.
 
-        Heads never build, run tests or verify; you run the narrowest required build or test yourself after they report. Read the files their reports flag first.\(merge)
+        Heads never build, run tests or verify; you run the narrowest required build or test yourself after they report. Read the files their reports flag first.
         """
     }
 

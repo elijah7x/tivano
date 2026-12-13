@@ -5,8 +5,8 @@
 ## 目标与边界
 
 - 取舍顺序：质量 > 成本 > 时间。先保证结果更好，再尽量保住组合带来的成本优势；为这两者多花的时间可以接受。
-- Hydra 2 替换派发决策、交接、回报、返工和审查流程，并改变完成 head 的副本保留时机；副本创建、增量落地、合并和 watchdog 的底层算法继续复用。
-- Hydra 不受 Alpha 总开关约束，没有版本切换或各环节独立开关。Settings › Hydra 的标题旁显示低调的 `2.0` 标签，侧栏仍称 Hydra；页面提供 `Delegation tilt`（`Restrained` / `Proactive` / `Aggressive`），合并开关为 `Commit and merge automatically when done`（完成后自动提交并合并）。head profile 编辑入口保留在 Settings，规则可见、可编辑。
+- Hydra 2 替换派发决策、交接、回报、返工和审查流程，并改变完成 head 的副本保留时机；副本创建、增量落地和 watchdog 的底层算法继续复用。
+- Hydra 不受 Alpha 总开关约束，也没有全局总开关或版本切换，用户在单个对话的模型选择器中按需开关同模型、预设搭配或自适应角色。Settings › 主模型和子代理（`Lead Model & Sub-agents`）提供 `Delegation tilt`（`Restrained` / `Proactive` / `Aggressive`）与三档并发规模（`Conservative (1–4)` / `Relaxed (4–8)` / `Unlimited`），自动提交并合并功能已移除。head profile 编辑入口保留在 Settings，规则可见、可编辑。
 - job 账本不再写入 `mode`；评估时缺少该字段按 v2 解读，v1 从未写入 job 账本。早期 v2 记录缺少的其他字段表示未知，不把未知改写为零或 false。
 - 决策模型（TypeSafe Jev）的影子测试已于 2026-11-14 移除，详见 [hydra-decisions.md](hydra-decisions.md)。
 
@@ -37,11 +37,11 @@ lead 在每条用户消息开始、首次工具调用之前明确决定哪些部
 - 用户要求的审计、评审或扫描属于可派发的阅读工作：heads 阅读并回报，lead 判断发现，不以“最终检查”为由把整项审计留给 lead。heads 仍不构建、不运行测试、不做验证；回报后的必要构建或测试由 lead 执行。
 - 三种倾向都适用于同模型和搭档组合。共享 heads 的 provider + model 与 lead 相同时称为同模型，effort 单独记录；profile 可覆盖单个 head 的实际配置，评估另看实际 heads。
 - `HydraPair.headsNote` 可由组合编辑器或 Cookbook 配方提供；非空时写入 lead 策略，同模型与搭档组合都生效。
-- 自动合并开启时始终给出自动合并规则，有合并状态时再附 `[Hydra]` 状态说明；多项目时直接给出完整路由与逐 checkout 合并规则。
+- 并发规模分为三档：保守（`conservative`，1–4）、宽松（`relaxed`，4–8）与不限（`unlimited`），由主模型按档位指引决定同时派出的子代理数量；全局设置与组合各自指定档位时取更严格的一档，不限档不设固定并发上限。多项目时直接给出完整路由规则，改动均由子代理增量落地回对应工作目录，由主模型统一审查、验证并自行决定 Git 提交与合并。
 - 每个请求最多 20 轮派发，整批计一次；`continue` 返工与新派发共用预算。若某一批最终派出 0 个子代理，直接撤销本次计次，不消耗退轮额度。一轮里所有子代理都失败或被停止且没有落地改动时，这一轮退还，每个请求最多退还 4 次。若连续 3 轮未产生文件改动且期间主代理无构建或编辑进展，提前收口不再派发（连续 2 轮无改动时会提前预警）；剩余轮次不多于 2 轮时也会在回报中提前提示准备收尾。用户亲自发出的消息（包括任务未结束时的追加）重新计数（含连续无改动计数）；自动续接、后台唤醒、报告与拒绝回合不重置。
 - v2 只读子代理（`"files": []`）直接共享对应 checkout 工作，不创建独立副本，回报时也不按“已在 checkout 落地修改”提示。
 
-未指定 `project` 时，head 默认在 lead 的 checkout 工作并落地；只有 lead 线程位于主 checkout、未绑定 worktree，且 lead 在当前请求中恰好引用该仓库的一个 linked worktree 时，修改文件的 heads 才自动跟随到那个 worktree。只读 heads 不变，显式 `project` 始终优先。要指定其他工作目录，用绝对路径填写 `project`，`files` 相对该目录填写；非 Git 文件夹也接受，会注册为侧栏项目，目录不存在但父目录存在时可创建，系统目录则拒绝。非 Git 目录直接原地修改，没有副本、审查或撤销，审查记录为 `not applicable: not a Git checkout`，也没有需要合并的内容。远程 SSH 主机不支持作为工作目录，远程写入由 lead 自己执行，heads 只能阅读或准备。
+未指定 `project` 时，head 默认在 lead 的 checkout 工作并落地；只有 lead 线程位于主 checkout、未绑定 worktree，且 lead 在当前请求中恰好引用该仓库的一个 linked worktree 时，修改文件的 heads 才自动跟随到那个 worktree。只读 heads 不变，显式 `project` 始终优先。要指定其他工作目录，用绝对路径填写 `project`，`files` 相对该目录填写；非 Git 文件夹也接受，会注册为侧栏项目，目录不存在但父目录存在时可创建，系统目录则拒绝。非 Git 目录直接原地修改，没有副本、审查或撤销，审查记录为 `not applicable: not a Git checkout`。远程 SSH 主机不支持作为工作目录，远程写入由 lead 自己执行，heads 只能阅读或准备。
 
 ## 3. 交接包
 
@@ -63,14 +63,14 @@ lead 在每条用户消息开始、首次工具调用之前明确决定哪些部
 
 - 派发条目可写 `"continue": "<head 名>"`，指向当前 lead、当前 job 中已结束（完成、失败或停止）的 head；使用原线程和仍保留的副本，不新起 head。目标不存在、仍运行、不属本 job 或副本已释放时明确拒绝。
 - head 属于未结束的 v2 job 时，只能通过 lead 的 `continue` 指挥。它自己的输入框提示 `Ask the lead to send this head back`（通过主智能体让它返工）；job 结束后恢复直接发消息的原有行为。
-- 完成 head 的副本保留到 job settle；自动合并开启时等合并调用返回后再定稿、释放，关闭时等最终回复与审查处理结束。落地继续使用增量 `baseTree`；会话恢复失败时走通用新会话路径并给出警告。
+- 完成 head 的副本保留到 job settle（等最终回复与审查处理结束）后再定稿、释放。落地继续使用增量 `baseTree`；会话恢复失败时走通用新会话路径并给出警告。
 
 ## 6. 异家只读检查
 
 `reviewSkipped` 使用稳定的英文原因：`no changes`、`independent review is off`、`no review model available`、`not applicable: no checkout` 表示未执行审查的条件，不算审查失败。非正常完成且尚无审查结果的 job 记录 `not run: <ending>`，其中 ending 使用原始值。实际失败记录为 `review failed: ...`（如 `git tree`、`git diff`）或 `review failed (<reviewer>): ...`，保留所选审查者及超时、退出码、启动失败或空输出的原因。
 
 - v2 的固定环节，审查顺序来自设置（第一选择/第二选择，默认先 Codex 后 Claude；设置文案建议选择与 lead 不同的厂商）。Codex 使用默认或所选模型与 read-only sandbox；Claude 仅启用只读的 Read/Grep/Glob 工具，并可读取 diff 中的其他 checkout；不可用、失败或 15 分钟超时记录原因，继续后续收尾。
-- lead 工作回合结束后，对 job 的改动尝试审查，自动合并开启时先审后合；关闭自动合并也审查。无改动记录为不适用，不算审查失败。
+- lead 工作回合结束后，对 job 的改动尝试审查；无改动记录为不适用，不算审查失败。
 - job 为每个 checkout 保存 `baseTrees`，按各 checkout 自己的 base tree、只对本 job 触及的路径生成 diff。范围包含 lead、共享 checkout 的 heads 以及其他 checkout 的 heads；不能用 lead 的根目录与 base 代替全部项目，也不能把无关路径带入审查。
 - 输入为用户请求、非空三栏和带 checkout 标识的 diff，总 diff 预算 80,000 字符，截断须注明；审查者可读取 diff 中各 checkout 的文件以确认上下文，并被告知看不到 lead 的对话回复、构建与检查、部署或 Git 外文件，且 diff 可能包含已合并的提交；审查不落地、不进入团队面板批次。base 缺失或 diff 收集失败须说明覆盖限制，不宣称审过完整代码。
 - 只报告会导致错误行为的问题，每条包含文件位置和失败情形；lead 须明确采纳修改或驳回说明。账本记录 findings 与匹配到的 accepted 数：findings 按以 `Finding N` 开头的行计数（容忍列表符号或加粗），无此类行计为零；accepted 汇总审查回合中每条助手消息的采纳结果，每个 finding 编号以最后一次 accepted / rejected 表态为准、只计一次且不超过 findings 数；非审查发起的回合不计入。不把无法匹配的文本算作明确驳回，也不以零 findings 保证正确。
@@ -78,7 +78,7 @@ lead 在每条用户消息开始、首次工具调用之前明确决定哪些部
 
 ## 7. 评分账本
 
-lead 线程追加 `hydraJobs: [HydraJobRecord]`，运行中持续更新；延后合并的结果按所属 job ID 回写，不能默认写入最后一个 job：
+lead 线程追加 `hydraJobs: [HydraJobRecord]`，运行中持续更新：
 
 - 独立 job ID、原始请求、lead `turnID`（不是用户消息 ID）、开始与结束时间；`ending` 为 `completed` / `interrupted` / `hydraOff` / `recovered`，区分正常完成、中断、关闭 Hydra 和恢复收尾。
 - lead provider / model / effort，pair ID，共享 heads provider / model / effort / `headsNote`，job 的 tilt 快照。
@@ -86,13 +86,12 @@ lead 线程追加 `hydraJobs: [HydraJobRecord]`，运行中持续更新；延后
 - 每个 head 的 ID、名字、实际 provider / model / effort、brief 字符数、负责路径、状态、执行秒数（不含排队和落地）、落地文件与冲突数、三栏、格式遵守和 continuation 次数。
 - `leadBuilt` 记录任一 lead turn 观察到的构建命令；`leadEditsAfterReports` 累计 report / review turns 的完成编辑调用。两者均为启发式，不能证明所有构建或修改。
 - 审查 engine、findings、accepted、skip reason 和待交付 `pendingReview`。缺字段是未知，不能以 engine 存在证明意见已交付处理。
-- 所属 job 的最终 merge 结果；`merged` / `failed` 是远端合并结果，`nothing` 是本次无需新合并。缺结果可能是未开启、未执行、延后或尚未完成，不算成功。
 
 `scripts/hydra_eval.py compare` 只读账本与 baseline CSV，生成运营指标：主表比较 v1 有头任务和 v2 至少派发一个 head 的任务，按任务类型分层；终态指标排除进行中及待交付审查。v2 无头任务另表展示，并报告委派率，不编造 v1 无头对照。实际 heads 的同模型分组与共享 pair 快照分开，effort、pair、tilt 均保留。审查分已交付、待交付、跳过、失败及未知；不把不同边界的时长和编辑数作为同一指标比较。
 
 `replay-candidates` 只生成待 owner 审批的 v1 候选清单，不执行 Git 或重跑。v1 需人工恢复原始日期与 base；v2 clean base commit 可作起点，dirty / 未知基线仍须保存并恢复相应 tree / patch 及环境，不能默认当前 HEAD。自动同题 replay 尚未实现。
 
-评估按质量 > 成本 > 时间：同题、同 base 的人工盲评质量先行；provider 实测 token / 额度 / 成本须带单位和覆盖率，未知不估价；时间最后，分清 lead 答复、审查与合并阶段。现有失败率、冲突、编辑数和耗时只表示运营健康，不能替代质量与成本结果。
+评估按质量 > 成本 > 时间：同题、同 base 的人工盲评质量先行；provider 实测 token / 额度 / 成本须带单位和覆盖率，未知不估价；时间最后，分清 lead 答复与审查阶段。现有失败率、冲突、编辑数和耗时只表示运营健康，不能替代质量与成本结果。
 
 ## 当前状态与评估边界
 
@@ -102,6 +101,6 @@ v1 基线存在存活 head、时间归属及不同请求的偏差。要比较整
 
 ## 不做的事
 
-- 不重写副本创建、增量落地、合并和 watchdog 的底层算法；v2 的保留与释放时机遵循 job 生命周期。
-- 不让 heads 互相验证，不用审查意见自动否决合并；lead 负责判断和处理，待交付意见必须等待。
+- 不重写副本创建、增量落地和 watchdog 的底层算法；v2 的保留与释放时机遵循 job 生命周期。
+- 不让 heads 互相验证；lead 负责判断和处理审查意见，待交付意见必须等待。
 - 不自动迁移或改写 v1 历史，不把运营代理指标称为质量或成本证明。

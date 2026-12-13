@@ -27,7 +27,7 @@ private struct ShortcutSectionHeader<Accessory: View>: View {
                 SidebarSymbol(symbol)
             }
             Text(verbatim: Chrome.localized(title))
-                .font(.ui(.body, weight: .semibold))
+                .font(.ui(.title3, weight: .semibold))
                 .foregroundStyle(Chrome.secondaryText)
                 .lineLimit(1)
             Spacer(minLength: 8)

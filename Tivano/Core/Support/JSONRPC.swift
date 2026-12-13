@@ -85,20 +85,49 @@ final class JSONRPCConnection {
         self.strictResponses = strictResponses
     }
 
+    private nonisolated static let maxBatchFrames = 256
+    private nonisolated static let maxBatchDuration: Duration = .milliseconds(4)
+
     func start() throws {
         try process.start()
         let frames = process.messages.frames
         readTask = Task { [weak self] in
-            for await frame in frames {
-                guard let self else {
-                    frame.release()
+            var iterator = frames.makeAsyncIterator()
+            var sliceStart = ContinuousClock.now
+            var sliceCount = 0
+            while let batch = await iterator.nextBatch(maxCount: Self.maxBatchFrames) {
+                if batch.didSuspend {
+                    sliceStart = ContinuousClock.now
+                    sliceCount = 0
+                }
+                for index in batch.frames.indices {
+                    let frame = batch.frames[index]
+                    guard let self else {
+                        for remaining in batch.frames[index...] { remaining.release() }
+                        return
+                    }
+                    if self.isClosed || self.process.failureReason != nil {
+                        for remaining in batch.frames[index...] { remaining.release() }
+                        self.didClose()
+                        return
+                    }
+                    self.handle(frame)
+                    sliceCount += 1
+                    if index + 1 < batch.frames.count, !self.isClosed, self.process.failureReason == nil, ContinuousClock.now - sliceStart >= Self.maxBatchDuration {
+                        await Task.yield()
+                        sliceStart = ContinuousClock.now
+                        sliceCount = 0
+                    }
+                }
+                if let self, self.isClosed || self.process.failureReason != nil {
+                    self.didClose()
                     return
                 }
-                if self.process.failureReason != nil {
-                    frame.release()
-                    break
+                if batch.hasMore || sliceCount >= Self.maxBatchFrames || ContinuousClock.now - sliceStart >= Self.maxBatchDuration {
+                    await Task.yield()
+                    sliceStart = ContinuousClock.now
+                    sliceCount = 0
                 }
-                self.handle(frame)
             }
             self?.didClose()
         }

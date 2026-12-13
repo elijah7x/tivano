@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import Darwin
+import ObjectiveC
 
 struct GitStatus: Equatable, Sendable {
     var branch: String?
@@ -31,11 +32,26 @@ enum GitError: LocalizedError, Sendable {
 }
 
 enum GitLane: Hashable, Sendable {
-    case read, checkpoint, long
+    case read, checkpoint, worktree, long
 
-    fileprivate static func inferred(command: String, environment: [String: String]) -> Self {
+    /// Concurrency capacity for local worktree operations: `min(6, max(3, activeProcessorCount / 2))`.
+    static func worktreeCapacity(activeProcessorCount: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
+        min(6, max(3, activeProcessorCount / 2))
+    }
+
+    static func capacity(for lane: GitLane, activeProcessorCount: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
+        switch lane {
+        case .read: 12
+        case .checkpoint: 3
+        case .worktree: worktreeCapacity(activeProcessorCount: activeProcessorCount)
+        case .long: 2
+        }
+    }
+
+    static func inferred(command: String, environment: [String: String] = [:]) -> Self {
         switch command {
-        case "fetch", "push", "pull", "clone", "worktree": .long
+        case "fetch", "push", "pull", "clone": .long
+        case "worktree": .worktree
         case "write-tree", "commit-tree", "update-ref", "read-tree", "hash-object": .checkpoint
         case "add", "update-index", "rm": environment["GIT_INDEX_FILE"] != nil ? .checkpoint : .read
         default: .read
@@ -43,14 +59,23 @@ enum GitLane: Hashable, Sendable {
     }
 }
 
-private actor GitAdmission {
+actor GitAdmission {
     static let shared = GitAdmission()
-    private var available: [GitLane: Int] = [.read: 12, .checkpoint: 3, .long: 2]
+    private var available: [GitLane: Int]
     private struct Waiter {
         let id: UUID
         let continuation: CheckedContinuation<Void, Error>
     }
     private var queues: [GitLane: [Waiter]] = [:]
+
+    init(activeProcessorCount: Int = ProcessInfo.processInfo.activeProcessorCount) {
+        available = [
+            .read: GitLane.capacity(for: .read, activeProcessorCount: activeProcessorCount),
+            .checkpoint: GitLane.capacity(for: .checkpoint, activeProcessorCount: activeProcessorCount),
+            .worktree: GitLane.capacity(for: .worktree, activeProcessorCount: activeProcessorCount),
+            .long: GitLane.capacity(for: .long, activeProcessorCount: activeProcessorCount),
+        ]
+    }
 
     func perform<T: Sendable>(lane: GitLane, operation: @Sendable () async throws -> T) async throws -> T {
         try await acquire(lane)
@@ -95,6 +120,442 @@ private actor GitAdmission {
     }
 }
 
+/// Per-repository reader-writer barrier for `git worktree` subcommands.
+///
+/// Independent worktree operations (`add`, `remove`, `list`, `lock`, `unlock`) share the
+/// barrier and run concurrently up to the `.worktree` lane capacity. Exclusive repository-wide
+/// subcommands (`prune`, `repair`, `move`) take exclusive access for that repository so `prune`
+/// never races an in-flight `add` or `remove`, while other repositories proceed unblocked.
+actor WorktreeBarrier {
+    static let shared = WorktreeBarrier()
+
+    private struct Waiter {
+        let id: UUID
+        let exclusive: Bool
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    private struct RepoState {
+        var activeShared = 0
+        var activeExclusive = false
+        var waiters: [Waiter] = []
+    }
+
+    private var repos: [String: RepoState] = [:]
+
+    func perform<T: Sendable>(
+        repository: String,
+        exclusive: Bool,
+        operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        try await acquire(repository: repository, exclusive: exclusive)
+        defer { release(repository: repository, exclusive: exclusive) }
+        try Task.checkCancellation()
+        return try await operation()
+    }
+
+    private func acquire(repository: String, exclusive: Bool) async throws {
+        try Task.checkCancellation()
+        var state = repos[repository] ?? RepoState()
+        if exclusive {
+            if !state.activeExclusive && state.activeShared == 0 && state.waiters.isEmpty {
+                state.activeExclusive = true
+                repos[repository] = state
+                return
+            }
+        } else {
+            if !state.activeExclusive && state.waiters.isEmpty {
+                state.activeShared += 1
+                repos[repository] = state
+                return
+            }
+        }
+        let id = UUID()
+        let cancelled = Mutex(false)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if cancelled.withLock({ $0 }) {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    var current = repos[repository] ?? RepoState()
+                    current.waiters.append(Waiter(id: id, exclusive: exclusive, continuation: continuation))
+                    repos[repository] = current
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+            Task { await self.cancel(id, repository: repository) }
+        }
+    }
+
+    private func cancel(_ id: UUID, repository: String) {
+        guard var state = repos[repository],
+              let index = state.waiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = state.waiters.remove(at: index)
+        repos[repository] = state
+        waiter.continuation.resume(throwing: CancellationError())
+        drain(repository: repository)
+    }
+
+    private func release(repository: String, exclusive: Bool) {
+        guard var state = repos[repository] else { return }
+        if exclusive {
+            state.activeExclusive = false
+        } else {
+            state.activeShared = max(0, state.activeShared - 1)
+        }
+        repos[repository] = state
+        drain(repository: repository)
+    }
+
+    private func drain(repository: String) {
+        guard var state = repos[repository] else { return }
+        var ready: [CheckedContinuation<Void, Error>] = []
+        while let next = state.waiters.first {
+            if next.exclusive {
+                guard !state.activeExclusive && state.activeShared == 0 else { break }
+                state.waiters.removeFirst()
+                state.activeExclusive = true
+                ready.append(next.continuation)
+                break
+            } else {
+                guard !state.activeExclusive else { break }
+                state.waiters.removeFirst()
+                state.activeShared += 1
+                ready.append(next.continuation)
+            }
+        }
+        if !state.activeExclusive && state.activeShared == 0 && state.waiters.isEmpty {
+            repos.removeValue(forKey: repository)
+        } else {
+            repos[repository] = state
+        }
+        for continuation in ready {
+            continuation.resume()
+        }
+    }
+}
+
+/// In-process, per-repository FIFO reader-writer gate with writer preference.
+///
+/// Keyed by the lock file's resolved path so a repository and all of its linked worktrees
+/// share one gate. Once an exclusive request is queued, newly arriving shared requests in
+/// this process queue behind it until existing shared holders finish and the writer runs,
+/// preventing reader streams from starving landings. Cross-process and cross-edition
+/// exclusion remains enforced by OS `flock` (`LOCK_SH` / `LOCK_EX`) on the same lock file.
+final class RepositoryLeaseGate: Sendable {
+    static let shared = RepositoryLeaseGate()
+
+    final class Token: Sendable {
+        private let gate: RepositoryLeaseGate
+        private let key: String
+        private let exclusive: Bool
+        private let released = Mutex(false)
+
+        fileprivate init(gate: RepositoryLeaseGate, key: String, exclusive: Bool) {
+            self.gate = gate
+            self.key = key
+            self.exclusive = exclusive
+        }
+
+        func release() {
+            let shouldRelease = released.withLock { already -> Bool in
+                if already { return false }
+                already = true
+                return true
+            }
+            if shouldRelease {
+                gate.release(key: key, exclusive: exclusive)
+            }
+        }
+
+        deinit {
+            release()
+        }
+    }
+
+    private final class AssociationKeyBox: Sendable {}
+    private static let associationKeyBox = AssociationKeyBox()
+    private static var associationKey: UnsafeRawPointer {
+        UnsafeRawPointer(Unmanaged.passUnretained(associationKeyBox).toOpaque())
+    }
+
+    /// Binds `token` to `lease` so releasing `lease` unlocks `flock` in `SharedLibraryLease.deinit`
+    /// first and then synchronously releases this gate slot when associated objects tear down.
+    static func attach(_ token: Token, to lease: Any) {
+        objc_setAssociatedObject(lease, associationKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    /// Resolves symlinks on the nearest existing ancestor so the key is identical before and
+    /// after the lock file is created on disk (e.g., `/var/...` vs `/private/var/...`).
+    static func key(for url: URL) -> String {
+        var current = url.standardized
+        var trailing: [String] = []
+        while true {
+            if let resolved = realpath(current.path, nil) {
+                defer { free(resolved) }
+                var result = URL(fileURLWithPath: String(cString: resolved))
+                for component in trailing.reversed() {
+                    result.appendPathComponent(component)
+                }
+                return result.standardized.path
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { return url.standardized.path }
+            trailing.append(current.lastPathComponent)
+            current = parent
+        }
+    }
+
+    private struct Waiter {
+        let id: UUID
+        let exclusive: Bool
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    private struct Entry {
+        var activeShared = 0
+        var activeExclusive = false
+        var waiters: [Waiter] = []
+    }
+
+    private enum StopReason: Sendable {
+        case cancelled
+        case timedOut
+
+        var error: Error {
+            switch self {
+            case .cancelled: CancellationError()
+            case .timedOut: POSIXError(.EWOULDBLOCK)
+            }
+        }
+    }
+
+    private final class StopBox: Sendable {
+        let reason = Mutex<StopReason?>(nil)
+    }
+
+    private let state = Mutex<[String: Entry]>([:])
+
+    private static func canAcquireImmediately(entry: Entry, exclusive: Bool) -> Bool {
+        if exclusive {
+            return !entry.activeExclusive && entry.activeShared == 0 && entry.waiters.isEmpty
+        }
+        return !entry.activeExclusive && entry.waiters.isEmpty
+    }
+
+    private static func drain(_ entry: inout Entry) -> [CheckedContinuation<Void, Error>] {
+        var ready: [CheckedContinuation<Void, Error>] = []
+        while let next = entry.waiters.first {
+            if next.exclusive {
+                guard !entry.activeExclusive && entry.activeShared == 0 else { break }
+                entry.waiters.removeFirst()
+                entry.activeExclusive = true
+                ready.append(next.continuation)
+                break
+            } else {
+                guard !entry.activeExclusive else { break }
+                entry.waiters.removeFirst()
+                entry.activeShared += 1
+                ready.append(next.continuation)
+            }
+        }
+        return ready
+    }
+
+    func acquire(
+        url: URL,
+        exclusive: Bool,
+        wait: Bool,
+        deadline: ContinuousClock.Instant? = nil
+    ) async throws -> Token {
+        try Task.checkCancellation()
+        let key = Self.key(for: url)
+        let acquiredImmediately = state.withLock { entries -> Bool in
+            var entry = entries[key] ?? Entry()
+            guard Self.canAcquireImmediately(entry: entry, exclusive: exclusive) else { return false }
+            if exclusive {
+                entry.activeExclusive = true
+            } else {
+                entry.activeShared += 1
+            }
+            entries[key] = entry
+            return true
+        }
+        if acquiredImmediately {
+            return Token(gate: self, key: key, exclusive: exclusive)
+        }
+        guard wait else { throw POSIXError(.EWOULDBLOCK) }
+        if let deadline, ContinuousClock.now >= deadline {
+            throw POSIXError(.EWOULDBLOCK)
+        }
+
+        let id = UUID()
+        let stopBox = StopBox()
+        var timeoutTask: Task<Void, Never>?
+        if let deadline {
+            let remaining = max(.zero, deadline - ContinuousClock.now)
+            timeoutTask = Task { [weak self] in
+                do { try await Task.sleep(for: remaining) }
+                catch { return }
+                stopBox.reason.withLock { if $0 == nil { $0 = .timedOut } }
+                self?.abort(id: id, key: key, error: POSIXError(.EWOULDBLOCK))
+            }
+        }
+        defer { timeoutTask?.cancel() }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                enum Outcome {
+                    case acquired
+                    case aborted(StopReason)
+                    case queued
+                }
+                let outcome: Outcome = state.withLock { entries in
+                    if let reason = stopBox.reason.withLock({ $0 }) { return .aborted(reason) }
+                    var entry = entries[key] ?? Entry()
+                    if Self.canAcquireImmediately(entry: entry, exclusive: exclusive) {
+                        if exclusive {
+                            entry.activeExclusive = true
+                        } else {
+                            entry.activeShared += 1
+                        }
+                        entries[key] = entry
+                        return .acquired
+                    }
+                    entry.waiters.append(Waiter(id: id, exclusive: exclusive, continuation: continuation))
+                    entries[key] = entry
+                    return .queued
+                }
+                switch outcome {
+                case .acquired:
+                    continuation.resume()
+                case .aborted(let reason):
+                    continuation.resume(throwing: reason.error)
+                case .queued:
+                    break
+                }
+            }
+        } onCancel: {
+            stopBox.reason.withLock { $0 = .cancelled }
+            self.abort(id: id, key: key, error: CancellationError())
+        }
+
+        let token = Token(gate: self, key: key, exclusive: exclusive)
+        do {
+            try Task.checkCancellation()
+        } catch {
+            token.release()
+            throw error
+        }
+        return token
+    }
+
+    private func abort(id: UUID, key: String, error: Error) {
+        let (aborted, ready): (CheckedContinuation<Void, Error>?, [CheckedContinuation<Void, Error>]) = state.withLock { entries in
+            guard var entry = entries[key],
+                  let index = entry.waiters.firstIndex(where: { $0.id == id }) else {
+                return (nil, [])
+            }
+            let waiter = entry.waiters.remove(at: index)
+            let ready = Self.drain(&entry)
+            if !entry.activeExclusive && entry.activeShared == 0 && entry.waiters.isEmpty {
+                entries.removeValue(forKey: key)
+            } else {
+                entries[key] = entry
+            }
+            return (waiter.continuation, ready)
+        }
+        aborted?.resume(throwing: error)
+        for continuation in ready {
+            continuation.resume()
+        }
+    }
+
+    fileprivate func release(key: String, exclusive: Bool) {
+        let ready: [CheckedContinuation<Void, Error>] = state.withLock { entries in
+            guard var entry = entries[key] else { return [] }
+            if exclusive {
+                entry.activeExclusive = false
+            } else {
+                entry.activeShared = max(0, entry.activeShared - 1)
+            }
+            let ready = Self.drain(&entry)
+            if !entry.activeExclusive && entry.activeShared == 0 && entry.waiters.isEmpty {
+                entries.removeValue(forKey: key)
+            } else {
+                entries[key] = entry
+            }
+            return ready
+        }
+        for continuation in ready {
+            continuation.resume()
+        }
+    }
+
+    func hasWaitingExclusive(for url: URL) -> Bool {
+        let key = Self.key(for: url)
+        return state.withLock { entries in
+            entries[key]?.waiters.contains(where: \.exclusive) ?? false
+        }
+    }
+
+    func activeCounts(for url: URL) -> (shared: Int, exclusive: Bool, waiters: Int) {
+        let key = Self.key(for: url)
+        return state.withLock { entries in
+            guard let entry = entries[key] else { return (0, false, 0) }
+            return (entry.activeShared, entry.activeExclusive, entry.waiters.count)
+        }
+    }
+}
+
+/// OS-owned advisory repository lease supporting shared (`LOCK_SH`) and exclusive (`LOCK_EX`)
+/// modes over the same lock file inode as `SharedLibraryLease`. Never unlink lock files:
+/// that would create a second inode and break mutual exclusion across callers and editions.
+final class RepositoryLease: Sendable {
+    enum Mode: Sendable {
+        case shared
+        case exclusive
+
+        fileprivate var flockOperation: Int32 {
+            switch self {
+            case .shared: LOCK_SH | LOCK_NB
+            case .exclusive: LOCK_EX | LOCK_NB
+            }
+        }
+    }
+
+    let mode: Mode
+    private let descriptor: Int32
+    private let gateToken: RepositoryLeaseGate.Token?
+
+    convenience init(at url: URL, mode: Mode) throws {
+        try self.init(at: url, mode: mode, gateToken: nil)
+    }
+
+    fileprivate init(at url: URL, mode: Mode, gateToken: RepositoryLeaseGate.Token?) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let operation = mode.flockOperation
+        while flock(fd, operation) != 0 {
+            let code = errno
+            if code == EINTR { continue }
+            close(fd)
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        self.mode = mode
+        self.descriptor = fd
+        self.gateToken = gateToken
+    }
+
+    deinit {
+        flock(descriptor, LOCK_UN)
+        close(descriptor)
+        gateToken?.release()
+    }
+}
+
 /// A thin wrapper around the git command line. Every call runs off the main actor.
 struct Git: Sendable {
     let directory: URL
@@ -103,7 +564,7 @@ struct Git: Sendable {
         directory = URL(fileURLWithPath: path)
     }
 
-    /// The same lease for landing and merging, including linked worktrees and editions.
+    /// The same exclusive lease for landing and merging, including linked worktrees and editions.
     /// Callers hold it over their whole operation; helpers must not acquire it again.
     @concurrent
     func repositoryWriteLease(wait: Bool = false) async throws -> SharedLibraryLease {
@@ -111,16 +572,118 @@ struct Git: Sendable {
         guard !common.isEmpty else { throw ShellError(AppText.localized("Git did not return its common directory.")) }
         let url = SharedResourceLock.url(resource: URL(fileURLWithPath: common).resolvingSymlinksInPath().path)
         let deadline = ContinuousClock.now.advanced(by: .seconds(30 * 60))
-        while true {
-            try Task.checkCancellation()
-            do { return try SharedLibraryLease(at: url) }
-            catch let error as POSIXError where wait && error.code == .EWOULDBLOCK && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(150))
+        let gateToken = try await RepositoryLeaseGate.shared.acquire(url: url, exclusive: true, wait: wait, deadline: deadline)
+        var backoffMilliseconds = 10
+        do {
+            while true {
+                try Task.checkCancellation()
+                do {
+                    let lease = try SharedLibraryLease(at: url)
+                    RepositoryLeaseGate.attach(gateToken, to: lease)
+                    return lease
+                } catch let error as POSIXError where wait && error.code == .EWOULDBLOCK && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(backoffMilliseconds))
+                    backoffMilliseconds = min(backoffMilliseconds * 2, 150)
+                }
             }
+        } catch {
+            gateToken.release()
+            throw error
+        }
+    }
+
+    /// Shared repository lease (`LOCK_SH`) for operations that only read the shared checkout or
+    /// create/remove independent worktrees. Multiple shared leases overlap freely while still
+    /// excluding, and waiting on, exclusive write leases (`repositoryWriteLease`).
+    @concurrent
+    func repositorySharedLease(wait: Bool = false) async throws -> RepositoryLease {
+        try await repositoryLease(mode: .shared, wait: wait)
+    }
+
+    /// Acquires a repository lease in `mode` (`.shared` via `LOCK_SH` or `.exclusive` via `LOCK_EX`)
+    /// on the same lock file as `repositoryWriteLease`, gated in-process by FIFO writer-preferring
+    /// `RepositoryLeaseGate` and backed by adaptive 10→150 ms backoff for cross-process contention.
+    @concurrent
+    func repositoryLease(mode: RepositoryLease.Mode, wait: Bool = false) async throws -> RepositoryLease {
+        let common = try await output(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trimmed
+        guard !common.isEmpty else { throw ShellError(AppText.localized("Git did not return its common directory.")) }
+        let url = SharedResourceLock.url(resource: URL(fileURLWithPath: common).resolvingSymlinksInPath().path)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30 * 60))
+        let gateToken = try await RepositoryLeaseGate.shared.acquire(url: url, exclusive: mode == .exclusive, wait: wait, deadline: deadline)
+        var backoffMilliseconds = 10
+        do {
+            while true {
+                try Task.checkCancellation()
+                do {
+                    return try RepositoryLease(at: url, mode: mode, gateToken: gateToken)
+                } catch let error as POSIXError where wait && error.code == .EWOULDBLOCK && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(backoffMilliseconds))
+                    backoffMilliseconds = min(backoffMilliseconds * 2, 150)
+                }
+            }
+        } catch {
+            gateToken.release()
+            throw error
         }
     }
 
     private static var executable: URL { LoginEnvironment.git }
+
+    private static let optionsWithValues: Set<String> = [
+        "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+    ]
+
+    /// Parses the git subcommand and, when it is `worktree`, its nested subcommand (`add`, `remove`, `prune`, …).
+    static func parsedCommand(in arguments: [String]) -> (command: String, worktreeSubcommand: String?) {
+        var index = 0
+        while index < arguments.count {
+            let arg = arguments[index]
+            if optionsWithValues.contains(arg) {
+                index += 2
+                continue
+            }
+            if arg.hasPrefix("-") {
+                index += 1
+                continue
+            }
+            if arg == "worktree" {
+                var sub = index + 1
+                while sub < arguments.count {
+                    let next = arguments[sub]
+                    if !next.hasPrefix("-") { return (arg, next) }
+                    sub += 1
+                }
+                return (arg, nil)
+            }
+            return (arg, nil)
+        }
+        return ("", nil)
+    }
+
+    static func isExclusiveWorktreeSubcommand(_ subcommand: String?) -> Bool {
+        switch subcommand {
+        case "prune", "repair", "move": true
+        default: false
+        }
+    }
+
+    private func worktreeRepositoryKey(environment extra: [String: String]) async -> String {
+        let dotGit = directory.appendingPathComponent(".git").path
+        var isDirectory: ObjCBool = false
+        let hasOverride = extra["GIT_DIR"] != nil || extra["GIT_COMMON_DIR"] != nil
+            || LoginEnvironment.current["GIT_DIR"] != nil || LoginEnvironment.current["GIT_COMMON_DIR"] != nil
+        if !hasOverride, FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDirectory), isDirectory.boolValue {
+            return URL(fileURLWithPath: dotGit).resolvingSymlinksInPath().path
+        }
+        if let result = try? await run(["rev-parse", "--path-format=absolute", "--git-common-dir"], environment: extra),
+           result.succeeded {
+            let common = result.trimmedOutput
+            if !common.isEmpty {
+                return URL(fileURLWithPath: common).resolvingSymlinksInPath().path
+            }
+        }
+        return directory.resolvingSymlinksInPath().path
+    }
 
     @discardableResult
     func run(
@@ -134,31 +697,41 @@ struct Git: Sendable {
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         environment.merge(extra) { _, new in new }
-        let command = arguments.first(where: { !$0.hasPrefix("-") }) ?? ""
+        let parsed = Self.parsedCommand(in: arguments)
+        let command = parsed.command
         let assignedLane = lane ?? GitLane.inferred(command: command, environment: extra)
         // Merges read status and diffs too, so the bound only stops a read that has hung.
-        let deadline = timeout ?? (command == "status" ? 60 : command == "diff" ? (arguments.contains("--binary") ? 300 : 90) : assignedLane == .long ? 300 : 120)
+        let deadline = timeout ?? (command == "status" ? 60 : command == "diff" ? (arguments.contains("--binary") ? 300 : 90) : (assignedLane == .long || assignedLane == .worktree) ? 300 : 120)
         let resolvedEnvironment = environment
-        return try await GitAdmission.shared.perform(lane: assignedLane) {
-            try await withThrowingTaskGroup(of: ShellResult.self) { group in
-                group.addTask {
-                    try await Shell.run(
-                        Self.executable,
-                        ["-c", "core.quotepath=false", "-c", "color.ui=false"] + arguments,
-                        in: directory,
-                        environment: resolvedEnvironment,
-                        input: input,
-                        timeout: deadline + 5
-                    )
+        let directory = self.directory
+        let execute: @Sendable () async throws -> ShellResult = {
+            try await GitAdmission.shared.perform(lane: assignedLane) {
+                try await withThrowingTaskGroup(of: ShellResult.self) { group in
+                    group.addTask {
+                        try await Shell.run(
+                            Self.executable,
+                            ["-c", "core.quotepath=false", "-c", "color.ui=false"] + arguments,
+                            in: directory,
+                            environment: resolvedEnvironment,
+                            input: input,
+                            timeout: deadline + 5
+                        )
+                    }
+                    group.addTask {
+                        try await Task.sleep(for: .seconds(deadline))
+                        throw GitError.timedOut(command: "git " + arguments.joined(separator: " "))
+                    }
+                    defer { group.cancelAll() }
+                    return try await group.next()!
                 }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(deadline))
-                    throw GitError.timedOut(command: "git " + arguments.joined(separator: " "))
-                }
-                defer { group.cancelAll() }
-                return try await group.next()!
             }
         }
+        if command == "worktree" {
+            let repoKey = await worktreeRepositoryKey(environment: extra)
+            let exclusive = Self.isExclusiveWorktreeSubcommand(parsed.worktreeSubcommand)
+            return try await WorktreeBarrier.shared.perform(repository: repoKey, exclusive: exclusive, operation: execute)
+        }
+        return try await execute()
     }
 
     func output(_ arguments: [String]) async throws -> String {

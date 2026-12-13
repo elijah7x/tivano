@@ -71,15 +71,14 @@ extension AppModel {
             reviewFindings: nil,
             reviewAccepted: nil,
             reviewSkipped: nil,
-            baseTrees: baseTrees,
-            merge: nil
+            baseTrees: baseTrees
         )
         updateThread(leadID) { $0.hydraJobs.append(job) }
         return job.id
     }
 
     /// The end of a v2 lead turn with the whole team back and nothing waiting: review
-    /// once, then merge (with auto-merge on) and close the job.
+    /// once, then close the job and release retained copies.
     func settleHydraJob(of leadID: UUID, ending: HydraJobEnding = .completed) async {
         guard let job = openHydraJob(of: leadID) else { return }
         let ending = ending == .completed ? (job.ending ?? ending) : ending
@@ -102,8 +101,8 @@ extension AppModel {
             return
         }
         let runtime = runtime(for: leadID)
-        // A runtime created afresh must finish reading its history before review or auto-merge
-        // inspect its turns; the job may have closed meanwhile.
+        // A runtime created afresh must finish reading its history before review inspects
+        // its turns; the job may have closed meanwhile.
         await runtime.ensureLoaded()
         guard openHydraJob(of: leadID)?.id == job.id else { return }
         // A review another settle claimed (it may still be reading the checkout) is that settle's.
@@ -121,18 +120,10 @@ extension AppModel {
             case .skipped: break
             }
         }
+        // The review awaited: a follow-up may have sent heads out meanwhile, and their work
+        // belongs to this job, which stays open until they are back.
         guard let current = openHydraJob(of: leadID), current.id == job.id, current.ending == nil,
-              runtime.phase == .idle, !runtime.isReverting, !runtime.hydraHasOutstandingWork else { return }
-        if settings.hydraAutoMerge, let lead = thread(leadID), hydraIsOn(lead), current.merge == nil {
-            await autoMergeHydraWork(of: leadID, jobID: job.id)
-            // Only a scheduled retry keeps the job open: a merge that returned early without a
-            // result (nothing to merge, merging off for the lead) must not strand it.
-            guard !hasHydraMergePending(of: leadID, jobID: job.id) else { return }
-        }
-        // The review and merge awaited: a follow-up may have sent heads out meanwhile, and
-        // their work belongs to this job, which stays open until they are back.
-        guard openHydraJob(of: leadID)?.id == job.id, runtime.phase == .idle,
-              !runtime.hydraHasOutstandingWork,
+              runtime.phase == .idle, !runtime.isReverting, !runtime.hydraHasOutstandingWork,
               hydraHeads(of: leadID, jobID: job.id, status: .running).isEmpty else { return }
         cancelTransientHydraRetries(of: leadID, jobID: job.id)
         updateHydraJob(job.id, of: leadID) {
@@ -262,9 +253,11 @@ extension AppModel {
                 // Stopped or sent elsewhere while the copy was being made: drop the unused copy.
                 guard let current = thread(headID)?.hydra, current.status == .running,
                       current.batchID == batchID, headRuntime.phase == .idle else {
-                    if let copy, let lease = try? await Git(checkout).repositoryWriteLease(wait: true) {
+                    if let copy, let lease = try? await Git(checkout).repositorySharedLease(wait: true) {
                         defer { withExtendedLifetime(lease) {} }
-                        try? await Git(checkout).removeWorktree(at: copy.path, force: true)
+                        if (try? await Git(checkout).removeWorktree(at: copy.path, force: true)) != nil {
+                            WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: copy.path))
+                        }
                     }
                     return
                 }

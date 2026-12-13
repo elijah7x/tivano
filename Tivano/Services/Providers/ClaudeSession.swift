@@ -168,7 +168,8 @@ final class ClaudeSession: ProviderSession {
             executable: executable,
             arguments: arguments,
             directory: configuration.workingDirectory,
-            environment: environment
+            environment: environment,
+            coalescing: .claudeStreamJSON
         )
         self.process = process
         try process.start()

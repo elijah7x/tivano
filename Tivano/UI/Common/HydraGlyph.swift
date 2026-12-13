@@ -73,9 +73,10 @@ struct HydraBreathRing: View {
     let color: CGColor
     let lineWidth: CGFloat
     @Environment(\.chatColumnVisibility) private var columnVisibility
+    @Environment(\.sidebarVisibility) private var sidebarVisibility
 
     var body: some View {
-        Representable(color: color, lineWidth: lineWidth, animated: columnVisibility.isShown)
+        Representable(color: color, lineWidth: lineWidth, animated: columnVisibility.isShown && sidebarVisibility.isShown)
     }
 
     private struct Representable: NSViewRepresentable {

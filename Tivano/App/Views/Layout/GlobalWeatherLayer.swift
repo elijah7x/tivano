@@ -11,6 +11,8 @@ struct GlobalWeatherLayer: View {
     @State private var isPresent = false
     @State private var environmentAllowsMotion = false
     @State private var playback: Task<Void, Never>?
+    @State private var weatherInterestID = UUID()
+    @State private var weatherReady = false
 
     private var canAnimate: Bool {
         isPresent
@@ -29,8 +31,24 @@ struct GlobalWeatherLayer: View {
         #endif
     }
 
+    private func currentSnapshot(wantsWeather: Bool) -> HeroWeatherSnapshot {
+        guard wantsWeather else { return .idle }
+        if let forced = GlobalWeatherCenter.forcedPreviewSnapshot {
+            return forced
+        }
+        return weatherReady ? GlobalWeatherCenter.shared.snapshot : .idle
+    }
+
+    private func syncWeatherInterest(active: Bool) {
+        GlobalWeatherCenter.shared.setInterest(id: weatherInterestID, active: active, model: model)
+        if weatherReady != active {
+            weatherReady = active
+        }
+    }
+
     var body: some View {
-        let snapshot = (canAnimate || holdsSteady) ? model.globalWeatherSnapshot : .idle
+        let wantsWeather = canAnimate || holdsSteady
+        let snapshot = currentSnapshot(wantsWeather: wantsWeather)
         let weather = snapshot.weather
         let hasRunningWork = snapshot.hasRunningWork
         Group {
@@ -52,13 +70,20 @@ struct GlobalWeatherLayer: View {
             }
             .onAppear {
                 isPresent = true
-                if holdsSteady {
-                    syncSteady(for: model.globalWeather)
+                if canAnimate || holdsSteady {
+                    syncWeatherInterest(active: true)
                 }
+                if holdsSteady {
+                    syncSteady(for: GlobalWeatherCenter.shared.displaySnapshot.weather)
+                }
+            }
+            .onChange(of: wantsWeather, initial: true) { _, active in
+                syncWeatherInterest(active: active)
             }
             .onChange(of: holdsSteady) { _, steady in
                 if steady {
-                    syncSteady(for: model.globalWeather)
+                    syncWeatherInterest(active: true)
+                    syncSteady(for: GlobalWeatherCenter.shared.displaySnapshot.weather)
                 } else {
                     stop()
                 }
@@ -123,13 +148,15 @@ struct GlobalWeatherLayer: View {
             }
             .onChange(of: canAnimate) { _, allowed in
                 if holdsSteady {
-                    syncSteady(for: model.globalWeather)
+                    syncWeatherInterest(active: true)
+                    syncSteady(for: GlobalWeatherCenter.shared.displaySnapshot.weather)
                 } else if !allowed {
                     stop()
                 }
             }
             .onDisappear {
                 isPresent = false
+                syncWeatherInterest(active: false)
                 stop()
             }
             .allowsHitTesting(false)

@@ -22,7 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .conversation: "Conversation"
         case .providers: "Provider management"
         case .models: "Model selection"
-        case .hydra: "Sub-agents & Combos"
+        case .hydra: "Lead Model & Sub-agents"
         case .connections: "Connections"
         case .shortcuts: "Shortcuts"
         case .archive: "Storage"
@@ -75,20 +75,20 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "apparence", "langue", "langues", "thème", "style", "verre liquide", "texture", "création", "empattements", "transparence", "opacité", "sombre", "clair", "couleur d'accentuation", "vert avocat", "matcha", "émeraude", "glacier", "bleu mer", "bleu ciel", "lavande", "rose", "framboise", "corail", "miel", "fond d'écran", "douceur", "fenêtre météo", "taille du texte", "police",
         ]
         case .conversation: [
-            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "reasoning", "thinking", "working line", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
-            "对话", "通用", "位置", "权限", "工作区", "最近下载", "思考", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "语音", "麦克风", "通话",
-            "對話", "一般", "位置", "權限", "工作區", "最近下載", "思考", "提示音", "預測", "睡眠", "標題", "刪除", "封存", "暫存", "語音", "麥克風", "通話",
-            "一般", "会話", "場所", "権限", "ワークスペース", "最近のダウンロード", "思考", "チャイム", "予測", "スリープ", "タイトル", "削除", "一時退避", "音声", "マイク", "通話",
-            "대화", "일반", "위치", "권한", "작업 공간", "최근 다운로드", "추론", "알림음", "예측", "잠자기", "제목", "삭제", "보관", "보류", "음성", "마이크", "통화",
-            "général", "conversation", "emplacement", "autorisations", "permissions", "espace de travail", "téléchargements récents", "raisonnement", "son", "prédictions", "veille", "titres", "supprimer", "mettre de côté", "voix", "micro", "microphone", "appel",
+            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
+            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "语音", "麦克风", "通话",
+            "對話", "一般", "位置", "權限", "工作區", "最近下載", "提示音", "預測", "睡眠", "標題", "刪除", "封存", "暫存", "語音", "麥克風", "通話",
+            "一般", "会話", "場所", "権限", "ワークスペース", "最近のダウンロード", "チャイム", "予測", "スリープ", "タイトル", "削除", "一時退避", "音声", "マイク", "通話",
+            "대화", "일반", "위치", "권한", "작업 공간", "최근 다운로드", "알림음", "예측", "잠자기", "제목", "삭제", "보관", "보류", "음성", "마이크", "통화",
+            "général", "conversation", "emplacement", "autorisations", "permissions", "espace de travail", "téléchargements récents", "son", "prédictions", "veille", "titres", "supprimer", "mettre de côté", "voix", "micro", "microphone", "appel",
         ]
         case .providers: [
-            "providers", "provider", "setup", "management", "tivano code", "byok", "endpoint", "endpoints", "anthropic", "openai", "openrouter", "ollama", "custom", "kimi", "pi", "codex", "claude", "claude code", "cursor", "opencode", "opencode zen", "opencode go", "zen", "grok", "grok build", "deepseek", "deepseek harness", "dsh", "meta", "muse", "spark", "zai", "z.ai", "zcode", "glm", "coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini", "copilot", "github", "command code", "commandcode", "cmd", "minimax", "mcode", "binary", "path", "sign in", "login", "api key", "usage", "limits", "limit", "plan", "quota", "credits", "balance",
+            "providers", "provider", "setup", "management", "tivano code", "byok", "endpoint", "endpoints", "anthropic", "openai", "openrouter", "ollama", "custom", "kimi", "pi", "codex", "claude", "claude code", "cursor", "opencode", "opencode zen", "opencode go", "zen", "grok", "grok build", "deepseek", "deepseek harness", "dsh", "meta", "muse", "spark", "zai", "z.ai", "zcode", "glm", "coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini", "copilot", "github", "command code", "commandcode", "cmd", "minimax", "mcode", "sign in", "login", "api key", "usage", "limits", "limit", "plan", "quota", "credits", "balance",
             "服务商", "管理", "端点", "自定义",
-            "供應商", "提供者", "管理", "登入", "金鑰", "用量", "額度", "配額", "餘額", "路徑",
-            "プロバイダー", "管理", "サインイン", "ログイン", "api キー", "使用量", "上限", "クォータ", "残高", "パス",
-            "제공자", "공급자", "관리", "로그인", "api 키", "사용량", "한도", "할당량", "잔액", "경로",
-            "fournisseur", "fournisseurs", "gestion", "connexion", "clé api", "utilisation", "limites", "quota", "crédits", "solde", "chemin",
+            "供應商", "提供者", "管理", "登入", "金鑰", "用量", "額度", "配額", "餘額",
+            "プロバイダー", "管理", "サインイン", "ログイン", "api キー", "使用量", "上限", "クォータ", "残高",
+            "제공자", "공급자", "관리", "로그인", "api 키", "사용량", "한도", "할당량", "잔액",
+            "fournisseur", "fournisseurs", "gestion", "connexion", "clé api", "utilisation", "limites", "quota", "crédits", "solde",
         ]
         case .models: [
             "model", "models", "effort", "reasoning", "fast", "slider", "picker", "group", "outdated", "text generation", "background model", "commit", "commit message", "instructions", "cue", "cues", "thread cue", "thread cues",
@@ -99,12 +99,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "modèle", "modèles", "modèle en arrière-plan", "génération de texte", "commit", "groupe", "effort", "raisonnement", "rapide", "repère", "repères", "repères de conversation",
         ]
         case .hydra: [
-            "hydra", "chimera", "heads", "subagents", "sub-agents", "subagent", "agents", "team", "orchestrator", "worker", "casting", "presets", "roles", "parallel", "delegate", "delegation", "review", "queue", "combo", "combos", "pair", "pairs", "same-model", "preset", "adaptive", "strengths", "suggested",
-            "组合", "同模型", "预设子代理", "自适应", "启发式", "模型特长", "推荐组合", "主代理", "子代理", "子智能体", "选角", "预设", "角色", "委派", "审查",
-            "組合", "同模型", "預設子代理", "自適應", "模型專長", "推薦組合", "主代理", "子代理", "指派", "預設", "角色", "委派", "審查", "佇列",
-            "コンボ", "同一モデル", "プリセット", "アダプティブ", "得意分野", "おすすめコンボ", "リード", "サブエージェント", "チーム", "割り当て", "役割", "委譲", "レビュー", "キュー",
-            "콤보", "동일 모델", "프리셋", "적응형", "모델 강점", "추천 콤보", "리드", "하위 에이전트", "서브에이전트", "팀", "배정", "역할", "위임", "검토", "대기열",
-            "combinaisons", "combos", "même modèle", "préréglage", "adaptatif", "points forts", "équipe", "agent principal", "sous-agent", "sous-agents", "déléguer", "rôles", "revue", "file",
+            "hydra", "chimera", "heads", "lead", "lead model", "lead model & sub-agents", "subagents", "sub-agents", "subagent", "agents", "team", "orchestrator", "worker", "casting", "presets", "roles", "parallel", "delegate", "delegation", "review", "queue", "combo", "combos", "pair", "pairs", "same-model", "preset", "adaptive", "strengths", "suggested",
+            "主模型", "主模型和子代理", "组合", "同模型", "预设子代理", "自适应", "启发式", "模型特长", "推荐组合", "主代理", "子代理", "子智能体", "选角", "预设", "角色", "委派", "审查",
+            "主模型", "主模型與子代理", "組合", "同模型", "預設子代理", "自適應", "模型專長", "推薦組合", "主代理", "子代理", "指派", "預設", "角色", "委派", "審查", "佇列",
+            "リードモデル", "コンボ", "同一モデル", "プリセット", "アダプティブ", "得意分野", "おすすめコンボ", "リード", "サブエージェント", "チーム", "割り当て", "役割", "委譲", "レビュー", "キュー",
+            "리드 모델", "콤보", "동일 모델", "프리셋", "적응형", "모델 강점", "추천 콤보", "리드", "하위 에이전트", "서브에이전트", "팀", "배정", "역할", "위임", "검토", "대기열",
+            "modèle principal", "combinaisons", "combos", "même modèle", "préréglage", "adaptatif", "points forts", "équipe", "agent principal", "sous-agent", "sous-agents", "déléguer", "rôles", "revue", "file",
         ]
         case .connections: [
             "connections", "mcp", "model context protocol", "servers", "tools", "connect", "integrations", "local control", "control", "cli", "remote mcp", "remote", "code hosts", "git", "pull request", "github", "gitlab", "gitea", "cursor origin", "origin", "repository", "repositories", "repo", "account", "playwright", "notion", "linear", "slack", "figma", "supabase", "stripe", "resend", "email", "context7", "sentry", "postgres", "browser", "netlify", "deploy", "hosting",
@@ -1249,11 +1249,6 @@ private struct ProvidersSettingsPage: View {
             guard !Task.isCancelled else { return }
             await model.providers.checkCLIUpdates(freshness: ProviderRegistry.cliCheckFreshnessOnOpen)
         }
-        .onChange(of: settings.checksCLIUpdates) { _, _ in
-            for provider in ProviderKind.allCases {
-                model.providers.cliMonitoringChanged(provider)
-            }
-        }
     }
 
     @ViewBuilder
@@ -1404,7 +1399,6 @@ private struct ProviderSettingsSection: View {
     var alignsCardTop = false
     var onOpenTivanoCode: (() -> Void)? = nil
 
-    @State private var binaryPath = ""
     @State private var apiKey = ""
     @State private var showsAPIKey = false
     @State private var keyCheck: Task<Void, Never>?
@@ -1432,7 +1426,7 @@ private struct ProviderSettingsSection: View {
                 || CreditsReader.exposesCredits(provider, endpoints: settings.byokEndpoints))
             && status.isInstalled && status.auth != .signedOut
         let showsSignIn: Bool = !status.isChecking && status.isInstalled && !status.isSignedIn && provider.supportsSignIn
-        let updateState: ProviderUpdateViewState? = makeUpdateState(settings: settings, registry: registry, status: status)
+        let updateState: ProviderUpdateViewState? = makeUpdateState(registry: registry, status: status)
         let watchedAPIKeyInput: String? = provider.acceptsAPIKey ? settings.apiKeyInput(for: provider) : nil
         VStack(alignment: .leading, spacing: Chrome.pageSectionHeaderSpacing) {
             Group {
@@ -1453,7 +1447,7 @@ private struct ProviderSettingsSection: View {
                         apiKeySection
                     }
                     if updateState != nil {
-                        cliManagementRows(settings: settings, registry: registry, status: status, showsSignIn: showsSignIn)
+                        cliManagementRows(registry: registry, status: status, showsSignIn: showsSignIn)
                     }
                     if ProviderAccounts.supportedProviders.contains(provider), status.isInstalled {
                         ChromeRowDivider()
@@ -1465,7 +1459,6 @@ private struct ProviderSettingsSection: View {
         }
         .onDisappear { signInTask?.cancel() }
         .onAppear {
-            binaryPath = settings.binaryPath(for: provider)
             if provider.acceptsAPIKey { apiKey = settings.apiKeyInput(for: provider) }
         }
         .onChange(of: showsUsage, initial: true) { (_: Bool, shows: Bool) in
@@ -1476,10 +1469,6 @@ private struct ProviderSettingsSection: View {
             registry.refreshPlanLimits(provider)
             registry.refreshCredits(provider)
         }
-        .onChange(of: binaryPath) { (_: String, value: String) in
-            guard value != settings.binaryPath(for: provider) else { return }
-            settings.setBinaryPath(value, for: provider)
-        }
         .onChange(of: settings.isEnabled(provider)) { (_: Bool, enabled: Bool) in
             registry.cliMonitoringChanged(provider)
             if provider == .dsh, enabled {
@@ -1488,9 +1477,6 @@ private struct ProviderSettingsSection: View {
                     await registry.loadCatalog(provider)
                 }
             }
-        }
-        .onChange(of: settings.binaryPath(for: provider)) { (_: String, _: String) in
-            registry.cliMonitoringChanged(provider)
         }
         .onChange(of: apiKey) { (_: String, value: String) in
             handleAPIKeyEdit(value, settings: settings, registry: registry)
@@ -1502,17 +1488,17 @@ private struct ProviderSettingsSection: View {
     }
 
     private func makeUpdateState(
-        settings: AppSettings,
         registry: ProviderRegistry,
         status: ProviderStatus
     ) -> ProviderUpdateViewState? {
         guard !provider.isAPIKeyBased else { return nil }
         let update = registry.cliUpdates[provider]
+        let monitoringEnabled = registry.monitorsCLIUpdates(provider)
         let phase: ProviderUpdateViewState.Phase
         switch update?.phase {
         case .checking: phase = .checking
         case .current: phase = .current
-        case nil: phase = settings.monitorsUpdates(provider) ? .checking : .current
+        case nil: phase = monitoringEnabled ? .checking : .current
         case .available: phase = .available
         case .waiting: phase = .waiting
         case .updating: phase = .updating
@@ -1527,8 +1513,7 @@ private struct ProviderSettingsSection: View {
             command: update?.channel?.command ?? terminalUpdateCommand,
             error: update?.error,
             updateFailed: update?.updateFailed ?? false,
-            monitoringEnabled: registry.monitorsCLIUpdates(provider),
-            customBinaryPath: !settings.binaryPath(for: provider).isEmpty,
+            monitoringEnabled: monitoringEnabled,
             channelKnown: update?.channel != nil,
             terminalUpdateCommand: terminalUpdateCommand
         )
@@ -1629,20 +1614,10 @@ private struct ProviderSettingsSection: View {
 
     @ViewBuilder
     private func cliManagementRows(
-        settings: AppSettings,
         registry: ProviderRegistry,
         status: ProviderStatus,
         showsSignIn: Bool
     ) -> some View {
-        if settings.showsProviderBinaryPaths {
-            ChromeRowDivider()
-            ChromeRow(title: "Binary path", detail: status.executable?.path) {
-                TextField("", text: $binaryPath, prompt: Text(provider.executableName))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.ui(size: 12, design: .monospaced))
-                    .frame(width: 200)
-            }
-        }
         if !status.isChecking && !status.isInstalled {
             ChromeRowDivider()
             ChromeRow(title: "Install", detail: installDetail) {

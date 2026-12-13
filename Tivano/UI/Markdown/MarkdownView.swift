@@ -676,8 +676,9 @@ struct MarkdownBlockView: View, Equatable {
     /// Redrawn once per (asset, size), then kept; tinted like the name.
     @MainActor
     static func mentionGlyph(_ persona: HydraPersona, size: CGFloat) -> Image {
+        MarkdownMemoryPressure.armIfNeeded()
         let key = persona.asset + "@\(size)"
-        if let cached = glyphCache[key] { return cached }
+        if let cached = glyphCache.value(for: key) { return cached }
         // Drawn on demand rather than into fixed pixels, so it stays crisp on any display.
         let source = NSImage(named: persona.asset)
         let out = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
@@ -686,11 +687,17 @@ struct MarkdownBlockView: View, Equatable {
         }
         out.isTemplate = true
         let image = Image(nsImage: out).renderingMode(.template)
-        glyphCache[key] = image
+        glyphCache.insert(image, for: key, cost: glyphCost(size: size))
         return image
     }
 
-    @MainActor private static var glyphCache: [String: Image] = [:]
+    private static func glyphCost(size: CGFloat) -> Int {
+        guard size.isFinite, size > 0 else { return 256 }
+        let side = min(Int(ceil(size)), 1024)
+        return max(256, side * side * 16)
+    }
+
+    @MainActor private static var glyphCache = RecentCache<String, Image>(limit: 256, costLimit: 4 * 1024 * 1024, entryCostLimit: 256 * 1024)
 
     private struct MentionTargetKey: Hashable {
         let text: String
@@ -710,6 +717,7 @@ struct MarkdownBlockView: View, Equatable {
 
     @MainActor
     fileprivate static func clearCaches() {
+        glyphCache = RecentCache<String, Image>(limit: 256, costLimit: 4 * 1024 * 1024, entryCostLimit: 256 * 1024)
         mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512)
         mentionSegmentsCache = RecentCache<MentionSegmentsKey, [VeiledText.Segment]?>(limit: 512)
     }
@@ -1909,6 +1917,7 @@ struct CodeBlock: View {
                 .pointerStyle(.default)
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
         .onHover { [weak hoverBox] in hoverBox?.isHovering = $0 }
     }
@@ -1923,7 +1932,7 @@ struct MarkdownImageBlock: View {
     var body: some View {
         if let path = PreviewImages.localImagePath(source) {
             AttachmentStrip(attachments: [PreviewImages.attachment(for: path)], medium: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 2)
         } else {
             InlineText(alt.isEmpty ? source : alt, hasLinks: false)
@@ -2230,10 +2239,10 @@ struct TableBlock: View {
                     .pointerStyle(.default)
                 }
             }
-            .frame(width: cardWidth, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: cardWidth, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
             if width > 0 {
                 Self.rememberContainerWidth(width)

@@ -84,19 +84,74 @@ final class WorkingTreeWatch: Sendable {
 
     /// Watches by directory, oldest first. Bounded by the directories a session works in;
     /// past the bound the oldest is torn down on its own queue, after any callback in flight.
-    private static let watches = Mutex<[(directory: String, watch: WorkingTreeWatch)]>([])
-    private static let limit = 32
+    private static let watches = Mutex<[(directory: String, key: String, watch: WorkingTreeWatch)]>([])
+    static let limit = 32
     /// Up to 2 transient cookie timeouts allow recreating a fresh watch on a later snapshot;
     /// at 3 timeouts the directory is treated as permanently unwatchable so broken volumes
     /// never retry forever.
     private static let maxTimeoutsBeforeDisable = 3
     private static let timeoutCounts = Mutex<[String: Int]>([:])
+    /// Short-lived roots (such as Hydra head copies) that never open an FSEvents stream,
+    /// consume no LRU slot, and compute their working tree on demand via `Git.captureTree()`.
+    private static let ephemeralRoots = Mutex<Set<String>>([])
+
+    private static func normalizedRoot(_ path: String) -> String {
+        PathIdentity.resolved(path)
+    }
+
+    private static func isEphemeralKey(_ key: String) -> Bool {
+        guard !key.isEmpty else { return false }
+        return ephemeralRoots.withLock { roots in
+            if roots.contains(key) { return true }
+            return roots.contains { PathIdentity.isInside(key, $0) }
+        }
+    }
+
+    /// Marks `root` (and subdirectories beneath it) as ephemeral so `shared(for:gitDirectory:)`
+    /// returns nil without starting an FSEvents stream or taking an LRU slot. Any existing
+    /// watch under `root` is evicted and torn down immediately.
+    static func markEphemeral(_ root: URL) {
+        let key = normalizedRoot(root.path)
+        guard !key.isEmpty else { return }
+        ephemeralRoots.withLock { _ = $0.insert(key) }
+        let evicted: [WorkingTreeWatch] = watches.withLock { watches in
+            var removed: [WorkingTreeWatch] = []
+            watches.removeAll { entry in
+                if PathIdentity.isInside(entry.key, key) {
+                    removed.append(entry.watch)
+                    return true
+                }
+                return false
+            }
+            return removed
+        }
+        for watch in evicted { watch.tearDown() }
+    }
+
+    /// Removes the ephemeral mark for `root` once its temporary worktree is removed or promoted.
+    static func unmarkEphemeral(_ root: URL) {
+        let key = normalizedRoot(root.path)
+        guard !key.isEmpty else { return }
+        _ = ephemeralRoots.withLock { $0.remove(key) }
+    }
+
+    static func isEphemeral(_ root: URL) -> Bool {
+        isEphemeralKey(normalizedRoot(root.path))
+    }
+
+    /// Number of active cached watches (for diagnostics and offline checks).
+    static var activeWatchCount: Int {
+        watches.withLock { $0.count }
+    }
 
     /// The watch for a directory on a local volume, with its git directory (a worktree's
-    /// lies outside it) for the cookies; nil where FSEvents cannot vouch for the files, so
-    /// every snapshot is taken fresh.
+    /// lies outside it) for the cookies; nil where FSEvents cannot vouch for the files, or
+    /// where the directory is marked ephemeral, so every snapshot is taken fresh on demand.
     static func shared(for directory: String, gitDirectory: String) -> WorkingTreeWatch? {
-        if let existing = watches.withLock({ $0.first { $0.directory == directory }?.watch }) { return existing }
+        let key = normalizedRoot(directory)
+        let matchKey = key.isEmpty ? directory : key
+        guard !isEphemeralKey(key) else { return nil }
+        if let existing = watches.withLock({ $0.first { $0.key == matchKey }?.watch }) { return existing }
         guard timeoutCounts.withLock({ ($0[directory] ?? 0) < maxTimeoutsBeforeDisable }) else { return nil }
         guard (try? URL(fileURLWithPath: directory).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == true else {
             return nil
@@ -109,9 +164,10 @@ final class WorkingTreeWatch: Sendable {
         // Whoever reached the register first keeps it; the stream built here is then the one
         // to take down, never the registered one. Tearing that one down instead stopped its
         // stream and deleted the scratch index a capture may be writing through.
-        let (shared, dropped): (WorkingTreeWatch, WorkingTreeWatch?) = watches.withLock { watches in
-            if let existing = watches.first(where: { $0.directory == directory })?.watch { return (existing, watch) }
-            watches.append((directory, watch))
+        let (shared, dropped): (WorkingTreeWatch?, WorkingTreeWatch?) = watches.withLock { watches in
+            if isEphemeralKey(key) { return (nil, watch) }
+            if let existing = watches.first(where: { $0.key == matchKey })?.watch { return (existing, watch) }
+            watches.append((directory, matchKey, watch))
             return (watch, watches.count > limit ? watches.removeFirst().watch : nil)
         }
         if let dropped, dropped !== shared { dropped.tearDown() }

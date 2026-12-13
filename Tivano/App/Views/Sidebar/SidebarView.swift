@@ -9,6 +9,7 @@ struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(WindowLiveResize.self) private var liveResize: WindowLiveResize?
+    @Environment(\.sidebarVisibility) private var sidebarVisibility
     /// Shown from the chat's Threads button while the sidebar is hidden: the same list in a
     /// popover, without the window buttons' clearance or the window-dragging background, and
     /// picking a thread closes it.
@@ -300,6 +301,7 @@ struct SidebarView: View {
                     .padding(.bottom, 12)
             }
         }
+        .environment(\.sidebarVisibility, inPopover ? .alwaysShown : sidebarVisibility)
         .animation(Chrome.panelSlide, value: model.settings.showsPortholeNow)
         .frame(maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self, of: { (proxy: GeometryProxy) -> CGFloat in proxy.size.height }) { (height: CGFloat) in sidebarHeight.value = height }
@@ -1006,6 +1008,7 @@ struct SidebarView: View {
             } threadRow: { thread in
                 threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: false, isNested: true)
             }
+            .environment(\.sidebarVisibility, inPopover ? .alwaysShown : sidebarVisibility)
         }
     }
 
@@ -2376,7 +2379,7 @@ private struct HelperStubRow: View {
         let running = helpers.count { helper in
             if helper.isHydraHead, helper.hydra?.status == .running { return true }
             let runtime = model.existingRuntime(for: helper.id)
-            return runtime?.isRunning == true || runtime?.isHydraMerging == true || !(runtime?.backgroundTasks.isEmpty ?? true)
+            return runtime?.isRunning == true || !(runtime?.backgroundTasks.isEmpty ?? true)
         }
         // A team of heads is called that; merges alone stay "helpers".
         let isHeads = helpers.allSatisfy(\.isHydraHead)
@@ -2547,8 +2550,6 @@ private struct SidebarThreadRow: View, Equatable {
         let isSelected = model.isSelected(thread.id)
         let isDetailed = projectName != nil
         let isThreadCuesEnabled = model.settings.isThreadCuesEnabled
-        // Read here, in the body, so the row follows the merge as it moves from stage to stage.
-        let mergeStage = Self.mergeStage(of: model.existingRuntime(for: thread.id))
         let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
         SidebarThreadInteraction(
             threadID: thread.id,
@@ -2577,8 +2578,7 @@ private struct SidebarThreadRow: View, Equatable {
                 projectName: projectName,
                 projectIcon: projectIcon,
                 isSelected: isSelected,
-                trailingClearance: 0,
-                mergeStage: mergeStage
+                trailingClearance: 0
             ) {
                 ThreadBadge(thread: thread)
             }
@@ -2627,12 +2627,6 @@ private struct SidebarThreadRow: View, Equatable {
     /// Built when the ellipsis shows or the context menu opens, never on a plain render.
     private func makeActions() -> [RowAction] {
         ThreadActions.make(model: model, thread: thread, onRename: onRename, onDelete: onDelete)
-    }
-
-    /// What the team's merge is doing, with an ellipsis, while it runs; nil otherwise.
-    static func mergeStage(of runtime: ThreadRuntime?) -> String? {
-        guard let runtime, runtime.isHydraMerging else { return nil }
-        return MergeStageText.localized(runtime.hydraMergeStage ?? "Merging") + "\u{2026}"
     }
 
     // MARK: Archiving
@@ -2809,8 +2803,6 @@ private struct ThreadRowFace<Badge: View>: View {
     let isSelected: Bool
     /// The room left at the trailing end for the row's status, time or buttons.
     let trailingClearance: CGFloat
-    /// What the team's merge is doing, shown in the project line's place while it runs.
-    var mergeStage: String? = nil
     /// The badge at the front of an open row in the project layout.
     @ViewBuilder let badge: Badge
 
@@ -2839,7 +2831,7 @@ private struct ThreadRowFace<Badge: View>: View {
                     HStack(spacing: 4) {
                         Image(systemName: thread.worktreePath == nil ? "folder" : "arrow.triangle.branch")
                             .font(.ui(.footnote))
-                        Text(verbatim: mergeStage ?? projectName)
+                        Text(verbatim: projectName)
                             .font(.ui(.callout))
                             .lineLimit(1)
                     }
@@ -2864,9 +2856,8 @@ private struct ThreadBadge: View {
 
     var body: some View {
         let runtime = model.existingRuntime(for: thread.id)
-        let mergeStage = SidebarThreadRow.mergeStage(of: runtime)
         let backgroundCount = runtime?.backgroundTasks.count ?? 0
-        let runningHelp = mergeStage ?? (runtime?.isRunning != true && backgroundCount > 0 ? (backgroundCount == 1 ? Chrome.localized("Waiting on a background task") : String(format: Chrome.localized("Waiting on %lld background tasks"), backgroundCount)) : nil)
+        let runningHelp = runtime?.isRunning != true && backgroundCount > 0 ? (backgroundCount == 1 ? Chrome.localized("Waiting on a background task") : String(format: Chrome.localized("Waiting on %lld background tasks"), backgroundCount)) : nil
         ThreadStatusMark(status: threadActivityStatus(thread, runtime: runtime), runningHelp: runningHelp)
     }
 }
@@ -3040,7 +3031,7 @@ func threadActivityStatus(_ thread: ChatThread, runtime: ThreadRuntime?) -> Thre
         hasUnread: thread.hasUnread,
         needsApproval: !(runtime?.approvals.isEmpty ?? true),
         needsAnswer: runtime?.needsUserAnswer == true,
-        isWorking: runtime?.isRunning == true || runtime?.isHydraMerging == true || runtime?.hasWorkingHelpers == true || !(runtime?.backgroundTasks.isEmpty ?? true) || runtime?.isWaitingForLimit == true
+        isWorking: runtime?.isRunning == true || runtime?.hasWorkingHelpers == true || !(runtime?.backgroundTasks.isEmpty ?? true) || runtime?.isWaitingForLimit == true
     )
 }
 

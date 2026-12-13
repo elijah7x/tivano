@@ -93,12 +93,423 @@ extension String {
 }
 
 @MainActor
+private final class TableLayoutProbe {
+    var availableWidth: CGFloat = 0
+    var stateAvailableWidth: CGFloat = 0
+    var cardWidth: CGFloat = 0
+}
+
+private struct SimulatedTableBlock: View {
+    let header: [String]
+    let rows: [[String]]
+    let alignments: [MarkdownTableAlignment]
+    let minimums: [CGFloat]
+    let maximums: [CGFloat]
+    let totals: [CGFloat]
+    let columnSpacing: CGFloat
+    let horizontalPadding: CGFloat
+    let probe: TableLayoutProbe
+
+    @State private var availableWidth: CGFloat
+
+    init(
+        header: [String],
+        rows: [[String]],
+        alignments: [MarkdownTableAlignment],
+        minimums: [CGFloat],
+        maximums: [CGFloat],
+        totals: [CGFloat],
+        columnSpacing: CGFloat = 16,
+        horizontalPadding: CGFloat = 14,
+        initialContainerWidth: CGFloat = 0,
+        probe: TableLayoutProbe
+    ) {
+        self.header = header
+        self.rows = rows
+        self.alignments = alignments
+        self.minimums = minimums
+        self.maximums = maximums
+        self.totals = totals
+        self.columnSpacing = columnSpacing
+        self.horizontalPadding = horizontalPadding
+        self.probe = probe
+        _availableWidth = State(initialValue: initialContainerWidth)
+    }
+
+    var body: some View {
+        let innerAvailable: CGFloat = availableWidth > 0 ? max(1, availableWidth - horizontalPadding * 2) : 0
+        let plan = MarkdownTableSolver.solveColumns(
+            minimums: minimums,
+            maximums: maximums,
+            totals: totals,
+            availableWidth: innerAvailable,
+            columnSpacing: columnSpacing
+        )
+        let cardWidth: CGFloat? = availableWidth > 0 ? min(availableWidth, plan.tableWidth + horizontalPadding * 2) : nil
+
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView(.horizontal) {
+                    MarkdownTableGridLayout(
+                        columnWidths: plan.columnWidths,
+                        alignments: alignments,
+                        hasBodyRows: !rows.isEmpty,
+                        horizontalSpacing: columnSpacing,
+                        verticalSpacing: 9
+                    ) {
+                        ForEach(header.indices, id: \.self) { column in
+                            Text(header[column])
+                                .fontWeight(.semibold)
+                        }
+                        if !rows.isEmpty {
+                            Divider()
+                                .opacity(0.45)
+                        }
+                        ForEach(rows.indices, id: \.self) { row in
+                            ForEach(header.indices, id: \.self) { column in
+                                Text(column < rows[row].count ? rows[row][column] : "")
+                            }
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: plan.tableWidth, alignment: .leading)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.vertical, 12)
+                }
+            }
+            .frame(minWidth: 0, maxWidth: cardWidth, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+                probe.cardWidth = width
+            }
+            .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onChange(of: availableWidth, initial: true) { _, newValue in
+            probe.stateAvailableWidth = newValue
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+            probe.availableWidth = width
+            if width != availableWidth {
+                availableWidth = width
+            }
+        }
+    }
+}
+
+private struct SimulatedTimelineColumnContainer<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                content
+            }
+            .frame(minWidth: 0, maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, 20)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .top)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+@MainActor
+private final class PaneLayoutProbe {
+    var paneSize: CGSize = .zero
+    var chromeFrame: CGRect = .zero
+    var sidebarButtonFrame: CGRect = .zero
+}
+
+private struct SimulatedChatPaneView: View {
+    let hostWidth: CGFloat
+    let hostHeight: CGFloat
+    let sidebarVisible: Bool
+    let probe: PaneLayoutProbe
+
+    private let trailingReserve: CGFloat = 412
+    private let chromeHorizontalPadding: CGFloat = 14
+    private let collapsedTrafficLightClearance: CGFloat = 84
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Color.clear
+                            .frame(width: 860, height: 120)
+                    }
+                    .frame(minWidth: 0, maxWidth: 820, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 500, alignment: .top)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.trailing, trailingReserve)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 0) {
+                        RoundedRectangle(cornerRadius: 12)
+                            .frame(height: 56)
+                    }
+                    .frame(minWidth: 0, maxWidth: 820)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 14)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .padding(.trailing, trailingReserve)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    HStack(alignment: .center, spacing: 10) {
+                        if !sidebarVisible {
+                            Color.clear
+                                .frame(width: 28, height: 28)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("paneHost")) } action: {
+                                    probe.sidebarButtonFrame = $0
+                                }
+                        }
+                        HStack(alignment: .center, spacing: 8) {
+                            Text("Thread title")
+                                .lineLimit(1)
+                        }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 8) {
+                            Color.clear.frame(width: 28, height: 28)
+                            Color.clear.frame(width: 28, height: 28)
+                        }
+                        .fixedSize()
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, sidebarVisible ? 0 : collapsedTrafficLightClearance - chromeHorizontalPadding)
+                    .padding(.horizontal, chromeHorizontalPadding)
+                    .padding(.top, 12)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("paneHost")) } action: {
+                        probe.chromeFrame = $0
+                    }
+                }
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                    probe.paneSize = size
+                }
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: hostWidth, height: hostHeight, alignment: .topLeading)
+        .coordinateSpace(name: "paneHost")
+    }
+}
+
+@MainActor
 @main
 struct MarkdownTableChecks {
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
         if !condition() {
             fputs("FAIL: \(message)\n", stderr)
             exit(1)
+        }
+    }
+
+    private static func settleHost(_ host: NSView, passes: Int = 6, until ready: (() -> Bool)? = nil) {
+        var stablePasses = 0
+        let maxPasses = max(passes, 12)
+        for pass in 0..<maxPasses {
+            host.needsLayout = true
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.015))
+            host.layoutSubtreeIfNeeded()
+            if let ready {
+                if ready() {
+                    stablePasses += 1
+                    if stablePasses >= 2 { break }
+                } else {
+                    stablePasses = 0
+                }
+            } else if pass + 1 >= passes {
+                break
+            }
+        }
+    }
+
+    private static func runOffscreenLayoutChecks() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        // (g) Offscreen NSHostingView TableBlock shrink, narrow fit, and cold-mount convergence.
+        let wideHeader = ["Column A", "Column B", "Column C", "Column D"]
+        let wideRows = [["alpha-content", "beta-content", "gamma-content", "delta-content"]]
+        let wideAlignments: [MarkdownTableAlignment] = [.leading, .leading, .leading, .leading]
+        let wideMinimums: [CGFloat] = [180, 180, 180, 180]
+        let wideMaximums: [CGFloat] = [260, 260, 260, 260]
+        let wideTotals: [CGFloat] = [260, 260, 260, 260]
+
+        do {
+            let probe = TableLayoutProbe()
+            let host = NSHostingView(
+                rootView: SimulatedTimelineColumnContainer {
+                    SimulatedTableBlock(
+                        header: wideHeader,
+                        rows: wideRows,
+                        alignments: wideAlignments,
+                        minimums: wideMinimums,
+                        maximums: wideMaximums,
+                        totals: wideTotals,
+                        probe: probe
+                    )
+                }
+            )
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 860, height: 420)
+            settleHost(host) {
+                probe.availableWidth == 820 && probe.stateAvailableWidth == 820 && probe.cardWidth == 820
+            }
+            expect(
+                probe.availableWidth == 820 && probe.stateAvailableWidth == 820 && probe.cardWidth == 820,
+                "wide TableBlock in 860pt container must start at 820pt (available=\(probe.availableWidth), state=\(probe.stateAvailableWidth), card=\(probe.cardWidth))"
+            )
+
+            host.frame = NSRect(x: 0, y: 0, width: 510, height: 420)
+            settleHost(host) {
+                probe.availableWidth == 470 && probe.stateAvailableWidth == 470 && probe.cardWidth == 470
+            }
+            expect(
+                probe.availableWidth == 470,
+                "wide TableBlock shrunk to 510pt container must report availableWidth == 470, got \(probe.availableWidth)"
+            )
+            expect(
+                probe.stateAvailableWidth == 470,
+                "wide TableBlock shrunk to 510pt container must converge @State availableWidth to 470, got \(probe.stateAvailableWidth)"
+            )
+            expect(
+                probe.cardWidth == 470,
+                "wide TableBlock shrunk to 510pt container must converge cardWidth to 470, got \(probe.cardWidth)"
+            )
+        }
+
+        do {
+            let probe = TableLayoutProbe()
+            let narrowHeader = ["Key", "Value"]
+            let narrowRows = [["ok", "12ms"]]
+            let narrowAlignments: [MarkdownTableAlignment] = [.leading, .trailing]
+            // 98 + 16 + 98 = 212pt table width + 2 * 14pt horizontal padding = 240pt natural card width.
+            let narrowWidths: [CGFloat] = [98, 98]
+            let host = NSHostingView(
+                rootView: SimulatedTimelineColumnContainer {
+                    SimulatedTableBlock(
+                        header: narrowHeader,
+                        rows: narrowRows,
+                        alignments: narrowAlignments,
+                        minimums: narrowWidths,
+                        maximums: narrowWidths,
+                        totals: narrowWidths,
+                        probe: probe
+                    )
+                }
+            )
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 860, height: 420)
+            settleHost(host) {
+                probe.availableWidth == 820 && probe.stateAvailableWidth == 820 && probe.cardWidth == 240
+            }
+            expect(
+                probe.availableWidth == 820 && probe.cardWidth == 240,
+                "narrow 240pt TableBlock in 860pt container must hug 240pt (available=\(probe.availableWidth), card=\(probe.cardWidth))"
+            )
+
+            host.frame = NSRect(x: 0, y: 0, width: 220, height: 420)
+            settleHost(host) {
+                probe.availableWidth == 180 && probe.stateAvailableWidth == 180 && probe.cardWidth == 180
+            }
+            expect(
+                probe.availableWidth == 180 && probe.stateAvailableWidth == 180 && probe.cardWidth == 180,
+                "narrow 240pt TableBlock in 220pt container must converge to 180pt (available=\(probe.availableWidth), state=\(probe.stateAvailableWidth), card=\(probe.cardWidth))"
+            )
+        }
+
+        do {
+            let probe = TableLayoutProbe()
+            let host = NSHostingView(
+                rootView: SimulatedTimelineColumnContainer {
+                    SimulatedTableBlock(
+                        header: wideHeader,
+                        rows: wideRows,
+                        alignments: wideAlignments,
+                        minimums: wideMinimums,
+                        maximums: wideMaximums,
+                        totals: wideTotals,
+                        initialContainerWidth: 820,
+                        probe: probe
+                    )
+                }
+            )
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 510, height: 420)
+            settleHost(host) {
+                probe.availableWidth == 470 && probe.stateAvailableWidth == 470 && probe.cardWidth == 470
+            }
+            expect(
+                probe.availableWidth == 470 && probe.stateAvailableWidth == 470 && probe.cardWidth == 470,
+                "cold-mounted TableBlock seeded with lastContainerWidth=820 in 510pt container must converge to 470pt (available=\(probe.availableWidth), state=\(probe.stateAvailableWidth), card=\(probe.cardWidth))"
+            )
+        }
+
+        // (h) Offscreen NSHostingView ChatView pane horizontal containment.
+        do {
+            let probe = PaneLayoutProbe()
+            let host = NSHostingView(
+                rootView: SimulatedChatPaneView(
+                    hostWidth: 922,
+                    hostHeight: 700,
+                    sidebarVisible: true,
+                    probe: probe
+                )
+            )
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 922, height: 700)
+            settleHost(host) {
+                probe.paneSize.width == 922 && probe.chromeFrame.minX == 0 && probe.chromeFrame.width == 922
+            }
+            expect(
+                probe.paneSize.width == 922,
+                "expanded 922pt pane must keep paneSize.width == 922, got \(probe.paneSize.width)"
+            )
+            expect(
+                probe.chromeFrame.minX == 0 && probe.chromeFrame.width == 922,
+                "expanded 922pt pane top chrome bar must have minX == 0 and width == 922, got \(probe.chromeFrame)"
+            )
+        }
+
+        do {
+            let probe = PaneLayoutProbe()
+            let host = NSHostingView(
+                rootView: SimulatedChatPaneView(
+                    hostWidth: 1218,
+                    hostHeight: 700,
+                    sidebarVisible: false,
+                    probe: probe
+                )
+            )
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 1218, height: 700)
+            settleHost(host) {
+                probe.paneSize.width == 1218
+                    && probe.chromeFrame.minX == 0
+                    && probe.chromeFrame.width == 1218
+                    && probe.sidebarButtonFrame.minX == 84
+            }
+            expect(
+                probe.paneSize.width == 1218,
+                "collapsed 1218pt window must keep paneSize.width == 1218, got \(probe.paneSize.width)"
+            )
+            expect(
+                probe.chromeFrame.minX == 0 && probe.chromeFrame.width == 1218,
+                "collapsed 1218pt window top chrome bar must have minX == 0 and width == 1218, got \(probe.chromeFrame)"
+            )
+            expect(
+                probe.sidebarButtonFrame.minX == 84 && probe.sidebarButtonFrame.minX > 74,
+                "collapsed 1218pt window sidebar toggle button must sit at minX == 84 (> 74pt traffic lights right edge), got \(probe.sidebarButtonFrame.minX)"
+            )
         }
     }
 
@@ -434,6 +845,8 @@ struct MarkdownTableChecks {
             settledPlan.overflows == exactSolved.overflows,
             "post-stream overflows (\(settledPlan.overflows)) must match exact solveColumns (\(exactSolved.overflows))"
         )
+
+        runOffscreenLayoutChecks()
     }
 }
 '''
@@ -470,6 +883,21 @@ def main() -> None:
     require_contains(masked_table_block, 'MarkdownTableGridLayout', 'MarkdownView.swift (TableBlock)')
     require_contains(masked_table_block, 'MarkdownTableSolver.resolvePlan', 'MarkdownView.swift (TableBlock)')
     require_not_contains(masked_table_block, 'Grid(alignment: .leading', 'MarkdownView.swift (TableBlock)')
+    require_contains(
+        masked_table_block,
+        '.frame(minWidth: 0, maxWidth: cardWidth, alignment: .leading)',
+        'MarkdownView.swift (TableBlock)',
+    )
+    require_contains(
+        masked_table_block,
+        '.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)',
+        'MarkdownView.swift (TableBlock)',
+    )
+    require_not_contains(
+        masked_table_block,
+        '.frame(width: cardWidth',
+        'MarkdownView.swift (TableBlock)',
+    )
 
     markdown_parser_src = MARKDOWN_PARSER.read_text(encoding='utf-8')
     table_labels = extract_table_case_labels(markdown_parser_src)
@@ -499,6 +927,8 @@ def main() -> None:
             '-target', f'{machine}-apple-macosx26.0',
             '-sdk', sdk,
             '-module-cache-path', str(module_cache),
+            '-framework', 'AppKit',
+            '-framework', 'SwiftUI',
             str(RECENT_CACHE),
             str(TYPE_SCALE),
             str(MARKDOWN_PARSER),
@@ -517,7 +947,8 @@ def main() -> None:
     print(
         'PASS: markdown_table_checks '
         '(TableBlock markers, density allocation, shrink-to-fit, 8-column overflow, '
-        'unbroken code cap, parser alignment/pipe/<br>, streaming anti-jitter)'
+        'unbroken code cap, parser alignment/pipe/<br>, streaming anti-jitter, '
+        'offscreen TableBlock shrink/cold-mount, offscreen ChatView pane containment)'
     )
 
 

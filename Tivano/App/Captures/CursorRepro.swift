@@ -41,9 +41,8 @@ enum CursorRepro {
     private static weak var settingsWheelField: NSTextField?
     private static var settingsWheelPointScreen: NSPoint = .zero
     private static var settingsWheelActive = false
-    private static var settingsWheelSavedCodexEnabled = true
+    private static var settingsWheelSavedProviders: [ProviderKind: Bool] = [:]
     private static var settingsWheelSavedUsage = false
-    private static var settingsWheelSavedBinaryPaths = true
 
     private struct Point: Codable, Sendable {
         let x: Double
@@ -325,7 +324,10 @@ enum CursorRepro {
         report.sidebarRows = otherThreads.map(\.id.uuidString)
         report.projectHeaders = [projectA.id.uuidString, projectB.id.uuidString]
         model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        model.settings.hydraDefaultEnabled = false
+        for thread in model.threads where thread.hydraEnabled {
+            model.updateThread(thread.id) { $0.hydraEnabled = false }
+        }
         model.settings.sidebarActivityView = false
         model.updateProject(projectA.id) { (project: inout Project) in project.isExpanded = true }
         model.updateProject(projectB.id) { (project: inout Project) in project.isExpanded = true }
@@ -1658,14 +1660,23 @@ enum CursorRepro {
     }
 
     private static func resolveSettingsWheelReady(window: NSWindow, model: AppModel) async throws -> SettingsWheelReady {
-        settingsWheelSavedCodexEnabled = model.settings.isEnabled(.codex)
+        // Without binary-path fields, Command Code is the provider card with an always-visible
+        // editable API key NSTextField. Temporarily disable Codex and Claude so Command Code sits
+        // inside the initial scroll viewport below Antigravity, while keeping enough providers
+        // enabled below it for ample scroll travel; restore all changed providers on close.
+        let disableForWheel: [ProviderKind] = [.codex, .claude]
+        let enableForWheel: [ProviderKind] = [.antigravity, .commandcode, .copilot, .devin, .grok, .opencode, .pi]
+        settingsWheelSavedProviders = [:]
+        for provider in disableForWheel + enableForWheel {
+            settingsWheelSavedProviders[provider] = model.settings.isEnabled(provider)
+        }
         settingsWheelSavedUsage = model.settings.showsProviderUsage
-        settingsWheelSavedBinaryPaths = model.settings.showsProviderBinaryPaths
         model.settings.showsProviderUsage = false
-        model.settings.checksCLIUpdates = false
-        model.settings.showsProviderBinaryPaths = true
-        if settingsWheelSavedCodexEnabled {
-            model.settings.setEnabled(false, for: .codex)
+        for provider in disableForWheel where model.settings.isEnabled(provider) {
+            model.settings.setEnabled(false, for: provider)
+        }
+        for provider in enableForWheel where !model.settings.isEnabled(provider) {
+            model.settings.setEnabled(true, for: provider)
         }
 
         WindowManager.shared.showSettings(page: .providers)
@@ -1815,14 +1826,12 @@ enum CursorRepro {
         settingsWheelActive = false
         settingsWheelScroll = nil
         settingsWheelField = nil
-        if model.settings.isEnabled(.codex) != settingsWheelSavedCodexEnabled {
-            model.settings.setEnabled(settingsWheelSavedCodexEnabled, for: .codex)
+        for (provider, wasEnabled) in settingsWheelSavedProviders where model.settings.isEnabled(provider) != wasEnabled {
+            model.settings.setEnabled(wasEnabled, for: provider)
         }
+        settingsWheelSavedProviders = [:]
         if model.settings.showsProviderUsage != settingsWheelSavedUsage {
             model.settings.showsProviderUsage = settingsWheelSavedUsage
-        }
-        if model.settings.showsProviderBinaryPaths != settingsWheelSavedBinaryPaths {
-            model.settings.showsProviderBinaryPaths = settingsWheelSavedBinaryPaths
         }
         await dismissSettingsToChat(window: window)
         SettingsNavigation.shared.page = .appearance
