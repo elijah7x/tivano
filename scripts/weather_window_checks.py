@@ -88,7 +88,6 @@ struct AppModel {{
     }}
     struct SyntheticRuntime {{
         var isRunning = false
-        var isHydraMerging = false
         var approvals: [String] = []
         var questions: [String] = []
         var hasChimeraCasting = false

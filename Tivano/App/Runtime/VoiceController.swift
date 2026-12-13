@@ -19,6 +19,8 @@ import SystemConfiguration
 @Observable
 final class VoiceController {
     private static let log = Logger(subsystem: "dev.tivano.Tivano", category: "voice")
+    /// Posted when a realtime voice call begins so any settings preview audio stops immediately.
+    static let willStartNotification = Notification.Name("dev.tivano.Tivano.voiceWillStart")
 
     private(set) var phase: VoicePhase = .closed {
         didSet { if phase != oldValue { app?.updateTaskSleepPrevention() } }
@@ -159,6 +161,7 @@ final class VoiceController {
         }
         cancel()
         guard let app, app.settings.isVoiceEnabled else { return }
+        NotificationCenter.default.post(name: Self.willStartNotification, object: self)
         // The call sounds as it is placed, well before the microphone opens.
         VoiceSound.play(start: true, enabled: app.settings.chimeWhenFinished)
         cued = true
@@ -230,6 +233,12 @@ final class VoiceController {
         app.selectedThreadID = threadID
     }
 
+    /// Keeps the cached voice list in sync when Settings refreshes the account catalog.
+    func syncVoices(_ updated: [String]) {
+        guard !updated.isEmpty, voices != updated else { return }
+        voices = updated
+    }
+
     // MARK: - The call
 
     private func run(epoch: Int, voice: String?, in target: UUID?) async throws {
@@ -289,13 +298,26 @@ final class VoiceController {
         let account = try await session.voiceRequest("account/read", ["refreshToken": false], seconds: 15)
         try requireCurrent(epoch)
         guard account["account"]?["type"]?.string == "chatgpt" else { throw VoiceRejection.chatgptRequired }
-        let listed = try? await session.voiceRequest("thread/realtime/listVoices", .object([:]), seconds: 15)
+        let accountVoiceRaw = try? await session.voiceRequest("account/voiceSettings/read", .object([:]), seconds: 10)
         try requireCurrent(epoch)
-        // A missing list only drops the style choice; a Codex without realtime voice fails the start below.
-        let catalog = listed?["voices"]?["v1"]?.array?.compactMap(\.string) ?? []
-        if !catalog.isEmpty { voices = catalog }
-        let voice = voice.flatMap { catalog.contains($0) ? $0 : nil }
-        try requireCurrent(epoch)
+        let startVoice: String?
+        if let accountVoice = accountVoiceRaw.flatMap(CodexVoiceSettings.parseAccountVoiceSettings),
+           !accountVoice.voices.isEmpty || accountVoice.selected != nil {
+            if !accountVoice.voices.isEmpty { voices = accountVoice.voices.map(\.id) }
+            if let selected = accountVoice.selected, app.settings.codexVoice != selected {
+                app.settings.codexVoice = selected
+            }
+            // Account-synced Codex builds apply the remote ChatGPT voice directly.
+            startVoice = nil
+        } else {
+            let listed = try? await session.voiceRequest("thread/realtime/listVoices", .object([:]), seconds: 15)
+            try requireCurrent(epoch)
+            // A missing list only drops the style choice; a Codex without realtime voice fails the start below.
+            let catalog = listed?["voices"]?["v1"]?.array?.compactMap(\.string) ?? []
+            if !catalog.isEmpty { voices = catalog }
+            startVoice = voice.flatMap { catalog.contains($0) ? $0 : nil }
+            try requireCurrent(epoch)
+        }
 
         let host = try await CodexVoiceHost.open(helper: helper)
         guard epoch == self.epoch else {
@@ -320,7 +342,7 @@ final class VoiceController {
             "realtimeStartInstructions": .string(instructions),
             "initialItems": [["role": "developer", "text": .string(instructions)]],
         ]
-        if let voice { params["voice"] = .string(voice) }
+        if let startVoice { params["voice"] = .string(startVoice) }
         serverLive = true
         do {
             _ = try await session.voiceRequest("thread/realtime/start", .object(params), seconds: 30)

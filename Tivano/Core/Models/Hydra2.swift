@@ -9,7 +9,7 @@ struct HydraJobStamp: Hashable, Sendable {
 }
 
 /// How a v2 job ends: the lead answered, or its last turn failed, was stopped, or
-/// Hydra was switched off under it. Only a completed job is merged.
+/// Hydra was switched off under it.
 enum HydraJobEnding: String, Codable, Sendable {
     case completed
     case interrupted
@@ -117,6 +117,7 @@ struct HydraReviewChoice: Codable, Equatable, Sendable {
 /// One v2 job: a user request in a lead chat and everything Hydra did for it. Appended
 /// to `ChatThread.hydraJobs` when the request starts, closed when the job settles.
 struct HydraJobRecord: Codable, Hashable, Identifiable, Sendable {
+    /// Retained solely for decoding historical stored threads (`ChatThread.hydraJobs`).
     enum MergeOutcome: String, Codable, Sendable {
         case merged
         case failed
@@ -163,6 +164,7 @@ struct HydraJobRecord: Codable, Hashable, Identifiable, Sendable {
     var baseTrees: [String: String]?
     /// How the job ended; nil while open, and on records from before this existed.
     var ending: HydraJobEnding?
+    /// Historical auto-merge outcome decoded from older stored threads; always nil for new jobs.
     var merge: MergeOutcome?
 
     var isOpen: Bool { finishedAt == nil }
@@ -237,6 +239,5 @@ extension HydraJobRecord {
         pendingReview = container.value(.pendingReview, default: nil)
         baseTrees = container.value(.baseTrees, default: nil)
         ending = container.value(.ending, default: nil)
-        merge = container.value(.merge, default: nil)
     }
 }

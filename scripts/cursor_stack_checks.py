@@ -177,6 +177,14 @@ def main():
             failures.append(f'{chrome_rel}: declaration NoWindowDragView not found')
         elif 'addCursorRect' not in strip_line_comments(span):
             failures.append(f'{chrome_rel}: NoWindowDragView missing addCursorRect')
+        reveal_span = declaration_span(chrome_text, 'ChromeReveal')
+        if reveal_span is None:
+            failures.append(f'{chrome_rel}: declaration ChromeReveal not found')
+        else:
+            reveal_code = strip_line_comments(reveal_span)
+            for marker in ('.allowsHitTesting(isExpanded)', '.task(id: isExpanded)'):
+                if marker not in reveal_code:
+                    failures.append(f'{chrome_rel}: ChromeReveal missing {marker}')
 
     link_hover_rel = 'Tivano/UI/Markdown/LinkHover.swift'
     link_hover_text = read_rel(link_hover_rel)
@@ -196,6 +204,9 @@ def main():
         code = strip_line_comments(span or '')
         if 'override func mouseExited' not in code or 'NSCursor.arrow.set()' not in code:
             failures.append(f'{composer_rel}: ComposerNSTextView must restore the arrow when the pointer leaves it')
+        for marker in ('LinkTextView', 'isEditable', 'isSelectable'):
+            if marker not in code:
+                failures.append(f'{composer_rel}: ComposerNSTextView missing {marker}')
 
     reclaimer_rel = 'Tivano/App/Window/CursorReclaimer.swift'
     reclaimer_text = read_rel(reclaimer_rel)
@@ -212,6 +223,17 @@ def main():
             '.keyDown',
             '.scrollWheel',
             'pointerWindow = event.window',
+            '.leftMouseDown',
+            '.leftMouseDragged',
+            '.mouseEntered',
+            '.mouseExited',
+            '.cursorUpdate',
+            'acceptsInteraction',
+            'alphaValue',
+            'hasFrozenText',
+            'sawClaimedText',
+            'isOverClaimedText',
+            'CursorClaims.activeTextView',
         ):
             if marker not in reclaimer_code:
                 failures.append(f'{reclaimer_rel}: missing {marker}')
@@ -229,15 +251,21 @@ def main():
 
     if link_hover_text is None:
         failures.append(f'{link_hover_rel}: missing (cannot check CursorClaims.claimText())')
-    elif 'CursorClaims.claimText()' not in strip_line_comments(link_hover_text):
-        failures.append(f'{link_hover_rel}: missing CursorClaims.claimText()')
+    else:
+        link_hover_code = strip_line_comments(link_hover_text)
+        for marker in ('CursorClaims.claimText()', 'timelineHitTestingFrozen', 'setActiveTextView', 'releaseActiveTextView'):
+            if marker not in link_hover_code:
+                failures.append(f'{link_hover_rel}: missing {marker}')
 
     claims_rel = 'Tivano/UI/Common/CursorClaims.swift'
     claims_text = read_rel(claims_rel)
     if claims_text is None:
         failures.append(f'{claims_rel}: missing (cannot check CursorClaims)')
-    elif 'textClaimedInLatestEvent' not in strip_line_comments(claims_text):
-        failures.append(f'{claims_rel}: missing textClaimedInLatestEvent')
+    else:
+        claims_code = strip_line_comments(claims_text)
+        for marker in ('textClaimedInLatestEvent', 'activeTextView', 'releaseActiveTextView'):
+            if marker not in claims_code:
+                failures.append(f'{claims_rel}: missing {marker}')
 
     app_delegate_rel = 'Tivano/App/AppDelegate.swift'
     app_delegate_text = read_rel(app_delegate_rel)

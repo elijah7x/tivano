@@ -807,6 +807,52 @@ final class CodexSession: ProviderSession {
         return outcome
     }
 
+    /// Reads the account's Codex realtime voice settings and preview URLs.
+    static func readVoiceSettings(
+        executable: URL,
+        environment: [String: String],
+        spokenLanguage: String?
+    ) async throws -> CodexVoiceSettings? {
+        let connection = try await connect(
+            executable: executable,
+            directory: FileManager.default.temporaryDirectory,
+            environment: environment,
+            oneShot: true,
+            configure: { _ in }
+        )
+        defer { connection.close() }
+        let params: JSONValue = if let language = spokenLanguage?.trimmed.nilIfEmpty {
+            ["spokenLanguage": .string(language)]
+        } else {
+            .object([:])
+        }
+        let result = try await Self.deadlineRequest(connection, "account/voiceSettings/read", params, seconds: 20)
+        return CodexVoiceSettings.parseAccountVoiceSettings(result)
+    }
+
+    /// Saves the selected realtime voice preference to the signed-in Codex account.
+    static func writeVoiceSetting(
+        executable: URL,
+        environment: [String: String],
+        voice: String
+    ) async throws {
+        let connection = try await connect(
+            executable: executable,
+            directory: FileManager.default.temporaryDirectory,
+            environment: environment,
+            oneShot: true,
+            configure: { _ in }
+        )
+        defer { connection.close() }
+        _ = try await Self.deadlineRequest(
+            connection,
+            "account/voiceSettings/write",
+            ["voice": .string(voice)],
+            seconds: 20,
+            mutating: true
+        )
+    }
+
     /// The tier Codex offers for faster responses on a model, if any.
     private static func fastTier(in tiers: [JSONValue]) -> String? {
         tiers.lazy.compactMap { tier -> String? in

@@ -14,6 +14,7 @@ struct LinkHoverModifier: ViewModifier {
     let personas: [HydraPersona]
     let targets: [String: HydraMentionTarget]
 
+    @Environment(\.timelineHitTestingFrozen) private var hitTestingFrozen
     @State private var overText = false
 
     @MainActor private static var personaCache = RecentCache<[HydraPersona], [String: HydraPersona]>(limit: 32)
@@ -38,6 +39,10 @@ struct LinkHoverModifier: ViewModifier {
                 case .ended:
                     endHover()
                 case .active(let point):
+                    guard !hitTestingFrozen else {
+                        endHover()
+                        return
+                    }
                     guard let view = linkView.value as? LinkTextView else {
                         endHover()
                         return
@@ -48,8 +53,13 @@ struct LinkHoverModifier: ViewModifier {
                     let nextOverText = !overLink && view.isOverText(at: point) && view.headMention(at: point) == nil
                     if nextOverText != overText { overText = nextOverText }
                     // This I-beam is ours, so `CursorReclaimer` leaves it up even when the pointer
-                    // came straight from an AppKit field in the same event.
-                    if nextOverText { CursorClaims.claimText() }
+                    // came straight from an AppKit field in the same event or clicks in place.
+                    if nextOverText {
+                        CursorClaims.setActiveTextView(view)
+                        CursorClaims.claimText()
+                    } else {
+                        CursorClaims.releaseActiveTextView(view)
+                    }
                     if !targets.isEmpty,
                        let (name, url, rect) = view.headMentionRect(at: point),
                        let target = targets[name], target.url == url,
@@ -67,6 +77,9 @@ struct LinkHoverModifier: ViewModifier {
             .onDisappear {
                 endHover()
             }
+            .onChange(of: hitTestingFrozen) { _, frozen in
+                if frozen { endHover() }
+            }
             // Declarative, not NSCursor.push/pop: links get the pointing hand, rendered text glyphs
             // get the horizontal I-beam, and everything else (gaps, trailing whitespace, or ended
             // hover) gets `.default` explicitly so a stale I-beam cannot leak underneath.
@@ -74,6 +87,7 @@ struct LinkHoverModifier: ViewModifier {
     }
 
     private func endHover() {
+        CursorClaims.releaseActiveTextView(linkView.value)
         showsHand = false
         overText = false
         hoveredHeadID = nil

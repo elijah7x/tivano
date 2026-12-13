@@ -219,7 +219,7 @@ struct HydraButton: View {
 
     private func help(isOn: Bool, running: Int, hasHeads: Bool) -> String {
         guard isOn else {
-            return Chrome.localized(model.settings.hydraEnabled ? "Sub-agents are off for this chat" : "Sub-agents are off in Settings")
+            return Chrome.localized("Sub-agents are off for this chat")
         }
         var parts = [Chrome.localized("Sub-agents are on")]
         if model.chimeraIsOn(thread) {
@@ -249,23 +249,14 @@ private struct HydraSwitchPopover: View {
 
     var body: some View {
         PopoverMenu {
-            if !model.settings.hydraEnabled {
-                PopoverSectionHeader("Sub-agents are off in Settings")
-                PopoverItem("Turn sub-agents on") {
-                    model.settings.hydraEnabled = true
-                    model.setHydra(true, for: thread.id)
-                    isHydraSwitchShown = false
-                }
-            } else {
-                PopoverSectionHeader(isOn ? "Sub-agents are on for this chat" : "Sub-agents are off for this chat")
-                PopoverItem("Turn sub-agents on for this chat", isChecked: isOn) {
-                    model.setHydra(true, for: thread.id)
-                    isHydraSwitchShown = false
-                }
-                PopoverItem("Turn sub-agents off for this chat", isChecked: !isOn) {
-                    model.setHydra(false, for: thread.id)
-                    isHydraSwitchShown = false
-                }
+            PopoverSectionHeader(isOn ? "Sub-agents are on for this chat" : "Sub-agents are off for this chat")
+            PopoverItem("Turn sub-agents on for this chat", isChecked: isOn) {
+                model.setHydra(true, for: thread.id)
+                isHydraSwitchShown = false
+            }
+            PopoverItem("Turn sub-agents off for this chat", isChecked: !isOn) {
+                model.setHydra(false, for: thread.id)
+                isHydraSwitchShown = false
             }
         }
     }

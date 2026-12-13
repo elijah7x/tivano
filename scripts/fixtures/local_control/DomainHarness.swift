@@ -93,7 +93,6 @@ enum ProviderError: LocalizedError { case failed(String), notRunning, notInstall
 @MainActor final class Settings {
     enum Key {
         static let externalControlEnabled = "externalControlEnabled"
-        static let alphaChimeraEnabled = "alphaChimeraEnabled", hydraEnabled = "hydraEnabled"
         static let themeStyle = "themeStyle", weatherWindow = "weatherWindow", textGeneration = "textGeneration"
         static let cliInstallationTarget = "cliInstallationTarget"
     }
@@ -106,7 +105,6 @@ enum ProviderError: LocalizedError { case failed(String), notRunning, notInstall
     /* SETTINGS_PRODUCTION */
     init() {
         externalControlEnabled = false; themeStyle = .liquidGlass
-        alphaChimeraEnabled = false; hydraEnabled = true
         weatherWindowEnabled = true; textGeneration = .automatic
         cliInstallationTarget = nil
     }
@@ -229,7 +227,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
     let app: AppModel?
     var thread: ChatThread? { app?.thread(threadID) }
     var phase = RuntimePhase.idle
-    var isReverting = false, isVoiceOrchestrator = false, isHydraMerging = false, hydraStartupPending = false
+    var isReverting = false, isVoiceOrchestrator = false, hydraStartupPending = false
     var hasWorkingHelpers = false, isWaitingForLimit = false, hydraFlushScheduled = false, isStartingSession = false
     var backgroundTasks: [String] = [], followUps: [Int] = [], hydraPendingReports: [Int] = [], turns: [Int] = []
     var approvals: [String] = [], questions: [String] = []
@@ -275,16 +273,16 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         app.selectedThreadID = UUID()
         let selected = app.selectedThreadID
         var request = ControlCreate(ticket: ControlTicket(instance: app.localControl.instance), projectID: nil,
-                                    workspace: .local, provider: "codex", hydra: true)
-        app.settings.hydraEnabled = false
-        try rejects(.unsupported, "Hydra creation requires the app-wide switch", detail: "hydra_disabled") {
-            _ = try app.createExternalThread(request, provider: .codex)
-        }
-        try check(app.threads.isEmpty && app.committed == nil, "disabled Hydra creation neither persists nor publishes a thread")
-        app.settings.hydraEnabled = true
+                                    workspace: .local, provider: "codex", hydra: false)
+        let disabledPerChat = try app.createExternalThread(request, provider: .codex)
+        try check(!disabledPerChat.hydraEnabled && disabledPerChat.hydraPairID == nil && disabledPerChat.runtimeMode == .supervised
+                  && app.committed?.threads.contains(where: { $0.id == disabledPerChat.id && !$0.hydraEnabled }) == true,
+                  "per-chat --hydra off creates a supervised thread with sub-agents disabled")
+        request.hydra = true
         let unpaired = try app.createExternalThread(request, provider: .codex)
-        try check(unpaired.hydraEnabled && unpaired.hydraPairID == nil && unpaired.runtimeMode == .supervised,
-                  "explicit Hydra creation works without a configured pair and stays supervised")
+        try check(unpaired.hydraEnabled && unpaired.hydraPairID == nil && unpaired.runtimeMode == .supervised
+                  && app.committed?.threads.contains(where: { $0.id == unpaired.id && $0.hydraEnabled }) == true,
+                  "per-chat --hydra on works directly without a global switch or configured pair and stays supervised")
         let pair = HydraPair(provider: .codex, orchestratorModel: "synthetic-model", orchestratorEffort: "high")
         app.settings.hydraPairs = [pair]
         let lead = try app.createExternalThread(request, provider: .codex)
@@ -312,6 +310,9 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         let metadata = try app.localControl.query(ControlThreadQuery(), app)
         try check(metadata.items.first(where: { $0.id == lead.id })?.hydra == true,
                   "thread metadata advertises Hydra on the lead")
+        try check(metadata.items.first(where: { $0.id == ordinary.id })?.hydra == false
+                  && metadata.items.first(where: { $0.id == disabledPerChat.id })?.hydra == false,
+                  "thread metadata reports Hydra off for threads created with --hydra off")
 
         var head = lead
         head.id = UUID(); head.parentThreadID = lead.id; head.hydra = HydraHeadInfo()

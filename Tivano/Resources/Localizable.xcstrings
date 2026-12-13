@@ -1388,6 +1388,28 @@
         }
       }
     },
+    "%@ is not installed. Install it from %@ and sign in with `%@`.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 未安装。请前往 %@ 安装，然后运行 `%@` 登录。"
+          }
+        }
+      }
+    },
+    "%@ is not installed. Install it with `%@` or from %@, then sign in with `%@`.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 未安装。请运行 `%@` 或前往 %@ 安装，然后运行 `%@` 登录。"
+          }
+        }
+      }
+    },
     "%@ is not set up, sub-agents stay on %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2852,6 +2874,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "在你的 PATH 中找不到 %@。"
+          }
+        }
+      }
+    },
+    "%@ was not found on your PATH. Install it from the link on the right, then click Check providers again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 PATH 中找到 %@。请通过右侧链接安装，然后点击右上角的「重新检查服务商」。"
+          }
+        }
+      }
+    },
+    "%@ was not found on your PATH. Run `%@` in Terminal or install it from the link on the right, then click Check providers again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 PATH 中找到 %@。请在终端中运行 `%@` 或通过右侧链接安装，然后点击右上角的「重新检查服务商」。"
           }
         }
       }
@@ -5201,6 +5245,17 @@
         }
       }
     },
+    "%d turns": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 轮"
+          }
+        }
+      }
+    },
     "%d%% of the context window used": {
       "extractionState": "manual",
       "localizations": {
@@ -6131,6 +6186,17 @@
         }
       }
     },
+    "%lld roles": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个角色"
+          }
+        }
+      }
+    },
     "%lld tools · %@": {
       "extractionState": "manual",
       "localizations": {
@@ -6706,6 +6772,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "（受阻：%@）"
+          }
+        }
+      }
+    },
+    "+ More": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+ 更多"
           }
         }
       }
@@ -7351,6 +7428,17 @@
         }
       }
     },
+    "1 lead + 1 executor": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一主一辅"
+          }
+        }
+      }
+    },
     "1 model": {
       "extractionState": "manual",
       "localizations": {
@@ -7743,6 +7831,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 個工具"
+          }
+        }
+      }
+    },
+    "1 turn": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 轮"
           }
         }
       }
@@ -8195,6 +8294,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "仍有對話（含已封存對話）正在使用它。刪除該對話時可選擇一併刪除其 worktree。"
+          }
+        }
+      }
+    },
+    "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Lead Model & Sub-agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型搭配指定由哪个主模型统筹、哪个模型或服务商运行子代理，例如 Opus 带领 Sonnet，或 Claude 带领 Gemini 子代理。不选搭配时，子代理沿用当前对话模型并以常规推理强度运行。模型搭配可在模型选择器以及「设置 › 主模型和子代理」中管理。"
           }
         }
       }
@@ -9022,6 +9132,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "API 金鑰（選填）"
+          }
+        }
+      }
+    },
+    "API key could not be verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法验证 API 密钥"
           }
         }
       }
@@ -10107,6 +10228,17 @@
         }
       }
     },
+    "Add files, chats, or skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加文件、对话或技能"
+          }
+        }
+      }
+    },
     "Add header": {
       "extractionState": "manual",
       "localizations": {
@@ -10543,6 +10675,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "加入模型選擇器"
+          }
+        }
+      }
+    },
+    "Add your GLM Coding Plan key to the Z.ai endpoint in Tivano Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 Tivano Code 的 Z.ai 端点中添加 GLM Coding Plan 密钥。"
           }
         }
       }
@@ -11499,6 +11642,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部發行說明"
+          }
+        }
+      }
+    },
+    "All sub-agents read and edit the chat's folder directly with zero copy overhead-best for non-Git folders, huge repositories, or tasks where edits must be visible right away. For parallel code changes in Git projects, Own copy is recommended.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有子代理直接读写当前对话的目录，零副本开销，适合非 Git 文件夹、超大仓库或需要改动立刻可见的任务。在 Git 项目中并行修改代码时，推荐使用「独立副本」。"
           }
         }
       }
@@ -14229,6 +14383,17 @@
         }
       }
     },
+    "Ask %@ to build, fix or explain. @ for files & chats, / for skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 %@ 构建、修复或解释。输入 @ 引用文件与对话，输入 / 调用技能"
+          }
+        }
+      }
+    },
     "Ask %@ to build, fix or explain. @ for files, / for commands": {
       "extractionState": "manual",
       "localizations": {
@@ -14645,6 +14810,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "指派模型"
+          }
+        }
+      }
+    },
+    "Assigns specialized models—often mixing multiple providers—to roles like exploration, coding, and review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按探路、实现、审查等工种分别指派擅长模型，常跨多个服务商混搭以发挥各自长处。"
           }
         }
       }
@@ -16207,6 +16383,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "最佳推理與程式能力 · 1M 上下文"
+          }
+        }
+      }
+    },
+    "Beta": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试版（Beta）"
           }
         }
       }
@@ -18371,6 +18558,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "變更…"
+          }
+        }
+      }
+    },
+    "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通道按稳定版、预览版、测试版（Beta）递进。预览版用于验证即将进入正式版的改动；测试版（Beta）发布更快、最不稳定，其中的实验性功能可能在一段时间内不会合入正式版，也可能先递进到预览版再进入正式版。无论选择哪个通道，只要稳定版更新都会继续升级到更新的稳定版。"
           }
         }
       }
@@ -21465,6 +21663,17 @@
         }
       }
     },
+    "Clear slot": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空槽位"
+          }
+        }
+      }
+    },
     "Click Sign in on the right.": {
       "extractionState": "manual",
       "localizations": {
@@ -21496,6 +21705,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "按一下右側的「登入」按鈕。"
+          }
+        }
+      }
+    },
+    "Click a column header to set up to 3 common models, click a dot to switch, or save a dedicated model for any role on the right. Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点列头选配 3 个常用槽位，点圆点快速切换，也可在右侧为单个角色保留自选模型；点角色名可编辑提示词。"
+          }
+        }
+      }
+    },
+    "Click a column header to set your 3 common models, click a dot to assign, or pick another model on the right. Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点列头选配 3 个常用模型，点圆点快速指派，更多模型可在右侧按角色单独选择；点角色名可编辑提示词。"
+          }
+        }
+      }
+    },
+    "Click a dot to assign": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点圆点换模型"
+          }
+        }
+      }
+    },
+    "Click a dot to assign common models; extra models show on the right. Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点圆点快速切换常用模型，更多模型直接在右侧显示；点角色名可编辑提示词。"
           }
         }
       }
@@ -21942,6 +22195,17 @@
         }
       }
     },
+    "Codex CLI is not installed (Tivano uses the Codex CLI, separate from the Codex app). Install it with `%@` or from %@, then sign in with `codex login`.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI 未安装（Tivano 使用的是 Codex CLI，独立于 Codex 应用）。请运行 `%@` 或前往 %@ 安装，然后运行 `codex login` 登录。"
+          }
+        }
+      }
+    },
     "Codex CLI not found.": {
       "extractionState": "manual",
       "localizations": {
@@ -21973,6 +22237,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "找不到 Codex CLI。"
+          }
+        }
+      }
+    },
+    "Codex CLI was not found on your PATH. Tivano uses the Codex CLI (separate from the Codex app) - run `%@` in Terminal or click Get Codex, then click Check providers again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 PATH 中找到 Codex CLI。Tivano 使用的是 Codex CLI（独立于 Codex 应用），请在终端中运行 `%@` 或点击「获取 Codex」，然后点击右上角的「重新检查服务商」。"
           }
         }
       }
@@ -23305,6 +23580,17 @@
         }
       }
     },
+    "Column model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常用列模型"
+          }
+        }
+      }
+    },
     "Combobulating": {
       "extractionState": "manual",
       "localizations": {
@@ -24320,6 +24606,17 @@
         }
       }
     },
+    "Concurrent sub-agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "并发子代理规模"
+          }
+        }
+      }
+    },
     "Configuration file": {
       "extractionState": "manual",
       "localizations": {
@@ -25034,6 +25331,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "連線方式"
+          }
+        }
+      }
+    },
+    "Conservative": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保守"
+          }
+        }
+      }
+    },
+    "Conservative (1–4)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保守（1–4）"
           }
         }
       }
@@ -26692,6 +27011,17 @@
         }
       }
     },
+    "Could not download the voice preview. Check your network and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法下载语音试听，请检查网络后重试。"
+          }
+        }
+      }
+    },
     "Could not inspect the sub-agents' work.": {
       "extractionState": "manual",
       "localizations": {
@@ -26723,6 +27053,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法檢查子代理的工作成果。"
+          }
+        }
+      }
+    },
+    "Could not load Codex voice settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 Codex 语音设置。"
           }
         }
       }
@@ -26898,6 +27239,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法開啟任務工作目錄"
+          }
+        }
+      }
+    },
+    "Could not play the voice preview.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法播放语音试听。"
           }
         }
       }
@@ -27083,6 +27435,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法儲存資料庫"
+          }
+        }
+      }
+    },
+    "Could not save your voice choice because Codex is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 当前不可用，无法保存所选音色。"
+          }
+        }
+      }
+    },
+    "Could not save your voice choice to your ChatGPT account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将所选音色保存到你的 ChatGPT 账号。"
           }
         }
       }
@@ -27796,6 +28170,17 @@
         }
       }
     },
+    "Create role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建角色"
+          }
+        }
+      }
+    },
     "Created a new Git worktree and started its setup scripts in Terminal. Send again once setup finishes.": {
       "extractionState": "manual",
       "localizations": {
@@ -28164,6 +28549,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "目前焦點"
+          }
+        }
+      }
+    },
+    "Current project": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前项目"
+          }
+        }
+      }
+    },
+    "Currently running %@. Tivano won't downgrade and will switch once a newer %@ release arrives.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前运行 %@，不会自动降级；等有更新的%@发布后会自动切回。"
           }
         }
       }
@@ -29737,6 +30144,17 @@
         }
       }
     },
+    "DeepSeek Harness is not installed. Install it from %@, then refresh in Settings › Provider management.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek Harness 未安装。请前往 %@ 安装，然后在「设置 › 服务商配置」中刷新。"
+          }
+        }
+      }
+    },
     "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": {
       "extractionState": "manual",
       "localizations": {
@@ -29908,6 +30326,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "DeepSeek Harness 登入已取消。"
+          }
+        }
+      }
+    },
+    "DeepSeek Harness was not found on your PATH. Install the DeepSeek Harness app or CLI, then click Check providers again at the top right.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 PATH 中找到 DeepSeek Harness。请安装 DeepSeek Harness 应用或 CLI，然后点击右上角的「重新检查服务商」。"
           }
         }
       }
@@ -32244,6 +32673,28 @@
         }
       }
     },
+    "Disabled roles": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用角色"
+          }
+        }
+      }
+    },
+    "Disabled roles stay in the role library with their prompt and model preserved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用后从路由台隐藏，仍可在角色库中一键重新启用并保留原有提示词和模型。"
+          }
+        }
+      }
+    },
     "Disconnect": {
       "extractionState": "manual",
       "localizations": {
@@ -33570,6 +34021,17 @@
         }
       }
     },
+    "Early builds of upcoming releases, plus newer Stable releases when available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提前体验即将发布的新版本；当稳定版更新时也会继续升级到稳定版。"
+          }
+        }
+      }
+    },
     "Earned %@": {
       "extractionState": "manual",
       "localizations": {
@@ -33636,6 +34098,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "於 3.0 前獲得。自 3.0 起信物不再點亮。"
+          }
+        }
+      }
+    },
+    "Ease of setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开箱省心"
           }
         }
       }
@@ -34701,6 +35174,17 @@
         }
       }
     },
+    "Enable role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用角色"
+          }
+        }
+      }
+    },
     "Enable this imported login in account settings before using it. Accounts awaiting cleanup must be removed.": {
       "extractionState": "manual",
       "localizations": {
@@ -34767,6 +35251,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "掛斷"
+          }
+        }
+      }
+    },
+    "End the active voice call to preview voices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先结束当前语音通话再试听音色。"
           }
         }
       }
@@ -34940,6 +35435,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請輸入 HTTPS 位址；留空則僅限這部 Mac 存取。"
+          }
+        }
+      }
+    },
+    "Enter both a role name and a prompt to create the role.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写角色名称和提示词后即可创建。"
           }
         }
       }
@@ -35585,6 +36091,17 @@
         }
       }
     },
+    "Explore": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "探路"
+          }
+        }
+      }
+    },
     "Extra High": {
       "extractionState": "manual",
       "localizations": {
@@ -36016,6 +36533,17 @@
         }
       }
     },
+    "Fastest, least stable builds with experimental features that may not reach the next Stable release. Also receives newer Preview and Stable releases.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布节奏最快、最不稳定，包含的实验性功能可能不会出现在下一个稳定版中；有更新的预览版或稳定版时也会跟随升级。"
+          }
+        }
+      }
+    },
     "Features": {
       "extractionState": "manual",
       "localizations": {
@@ -36279,6 +36807,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "檔案"
+          }
+        }
+      }
+    },
+    "Files & attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件与附件"
           }
         }
       }
@@ -39159,6 +39698,17 @@
         }
       }
     },
+    "Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build (`%@` or %@) and sign in with `grok login`.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grok Build 未安装。Cursor CLI 现已并入 Grok Build：可运行 `cursor-agent update --channel grok` 切换，或安装 Grok Build（`%@` 或前往 %@）后运行 `grok login` 登录。"
+          }
+        }
+      }
+    },
     "Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build and sign in with `grok login`.": {
       "extractionState": "manual",
       "localizations": {
@@ -39330,6 +39880,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "群組名稱"
+          }
+        }
+      }
+    },
+    "Guides the lead to run 1–4 sub-agents at once, keeping token usage and system load low. If a combo sets a stricter tier, the stricter one applies.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由主模型在 1–4 个范围内自主决定并发子代理数量，兼顾节省 token 额度与轻量负载。若当前模型搭配设置了更严格的档位，则取较严格的一档。"
+          }
+        }
+      }
+    },
+    "Guides the lead to run 4–8 sub-agents at once for broader parallel work without overwhelming your Mac. If a combo sets a stricter tier, the stricter one applies.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由主模型按任务规模自主决定数量（小任务少派，复杂任务可并行 4–8 个），兼顾并行效率与流畅度。若当前模型搭配设置了更严格的档位，则取较严格的一档。"
           }
         }
       }
@@ -40662,6 +41234,17 @@
         }
       }
     },
+    "How the three sub-agent modes differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三种子代理模式有什么区别？"
+          }
+        }
+      }
+    },
     "Hydra is on. This chat leads the work, delegating independent pieces to a team of heads instead of doing everything itself.": {
       "extractionState": "manual",
       "localizations": {
@@ -40844,6 +41427,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "图片"
+          }
+        }
+      }
+    },
+    "Implement": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实现"
           }
         }
       }
@@ -41736,6 +42330,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "安裝 CLI"
+          }
+        }
+      }
+    },
+    "Install Codex in Provider management to sync and preview voices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在服务商配置中安装 Codex 以同步和试听音色。"
           }
         }
       }
@@ -44420,6 +45025,39 @@
         }
       }
     },
+    "Lead Model & Sub-agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型和子代理"
+          }
+        }
+      }
+    },
+    "Lead model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型"
+          }
+        }
+      }
+    },
+    "Lead quota savings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省主模型额度"
+          }
+        }
+      }
+    },
     "Lead: %@ - %@ | Head: %@ - %@ - %@": {
       "extractionState": "manual",
       "localizations": {
@@ -44696,6 +45334,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "讓主代理模型將獨立工作分派給多個子代理平行完成。"
+          }
+        }
+      }
+    },
+    "Lets the lead decide how many sub-agents to run at once with no fixed cap. If a combo sets a stricter tier, the stricter one applies.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不设并发上限，完全由主模型按任务的独立模块数自主决定派出多少个子代理。若当前模型搭配设置了更严格的档位，则取较严格的一档。"
           }
         }
       }
@@ -45429,6 +46078,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在載入 token 用量…"
+          }
+        }
+      }
+    },
+    "Loading voice preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载语音试听"
+          }
+        }
+      }
+    },
+    "Loading…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载中…"
           }
         }
       }
@@ -47901,6 +48572,17 @@
         }
       }
     },
+    "MiniMax Code is not installed. Install the official mcode CLI from %@, then refresh in Settings › Provider management.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code 未安装。请前往 %@ 安装官方 mcode CLI，然后在「设置 › 服务商配置」中刷新。"
+          }
+        }
+      }
+    },
     "MiniMax Code is not installed. Install the official mcode CLI, then refresh Providers. Authentication is configured separately in MiniMax Code.": {
       "extractionState": "manual",
       "localizations": {
@@ -48304,6 +48986,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型 ID"
+          }
+        }
+      }
+    },
+    "Model combos": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型搭配"
           }
         }
       }
@@ -48798,6 +49491,17 @@
         }
       }
     },
+    "Move %lld roles in this column too": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这一列的 %lld 个角色一起换"
+          }
+        }
+      }
+    },
     "Move down": {
       "extractionState": "manual",
       "localizations": {
@@ -48956,6 +49660,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "上移"
+          }
+        }
+      }
+    },
+    "Multi-model strengths": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发挥各家所长"
           }
         }
       }
@@ -49783,6 +50498,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "新對話會優先使用專案所設定的模型搭配；否則會繼承目前對話的模型與推理設定，或使用你已儲存的預設值。"
+          }
+        }
+      }
+    },
+    "New custom role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建自定义角色"
           }
         }
       }
@@ -50997,6 +51723,17 @@
         }
       }
     },
+    "No files, chats, or skills available": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无可用的文件、对话或技能"
+          }
+        }
+      }
+    },
     "No group": {
       "extractionState": "manual",
       "localizations": {
@@ -51113,6 +51850,17 @@
         }
       }
     },
+    "No matching files": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的文件"
+          }
+        }
+      }
+    },
     "No matching icons": {
       "extractionState": "manual",
       "localizations": {
@@ -51144,6 +51892,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有符合的圖示"
+          }
+        }
+      }
+    },
+    "No matching items": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的内容"
           }
         }
       }
@@ -51544,6 +52303,17 @@
         }
       }
     },
+    "No other chats yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无其他对话"
+          }
+        }
+      }
+    },
     "No outputs yet": {
       "extractionState": "manual",
       "localizations": {
@@ -51621,6 +52391,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚無模型搭配"
+          }
+        }
+      }
+    },
+    "No preview audio is available for this voice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前音色暂无试听音频。"
           }
         }
       }
@@ -52122,6 +52903,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有已擱置的專案"
+          }
+        }
+      }
+    },
+    "No skills available": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无可用技能"
           }
         }
       }
@@ -52763,6 +53555,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "不顯示天氣。"
+          }
+        }
+      }
+    },
+    "No workspace files or recent downloads": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无工作区文件或最近下载"
           }
         }
       }
@@ -53953,6 +54756,17 @@
         }
       }
     },
+    "Official releases only. Recommended for everyday use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅接收正式发布的稳定版本，推荐日常使用。"
+          }
+        }
+      }
+    },
     "Old diagnostic reports": {
       "extractionState": "manual",
       "localizations": {
@@ -54194,6 +55008,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "主代理與子代理都完成後，由你選擇的模型審查團隊變更，並將結果傳送給主代理；開啟自動合併時會在合併前進行。"
+          }
+        }
+      }
+    },
+    "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型与子代理完成后，由你选择的模型审查团队改动，并将发现的问题发给主模型。"
           }
         }
       }
@@ -55080,6 +55905,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "開源 · 支援 1M 上下文的長程程式設計與知識工作"
+          }
+        }
+      }
+    },
+    "Open Tivano Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Tivano Code"
           }
         }
       }
@@ -56399,6 +57235,17 @@
         }
       }
     },
+    "Opus writes the briefs, and Flash sub-agents run them in parallel.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opus 负责拆解与编写指令，Flash 子代理并行执行。"
+          }
+        }
+      }
+    },
     "Opus writes the briefs, and up to six Flash sub-agents run them in parallel.": {
       "extractionState": "manual",
       "localizations": {
@@ -56690,6 +57537,17 @@
         }
       }
     },
+    "Other projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他项目"
+          }
+        }
+      }
+    },
     "Other providers": {
       "extractionState": "manual",
       "localizations": {
@@ -56771,6 +57629,17 @@
         }
       }
     },
+    "Other…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他…"
+          }
+        }
+      }
+    },
     "Out of time": {
       "extractionState": "manual",
       "localizations": {
@@ -56837,6 +57706,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "輸出"
+          }
+        }
+      }
+    },
+    "Output consistency": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风格一致"
           }
         }
       }
@@ -56957,6 +57837,17 @@
         }
       }
     },
+    "Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把主模型与子代理模型（可跨服务商）保存为搭配，在模型选择器顶部一键选用，也可右键侧栏项目设为默认。"
+          }
+        }
+      }
+    },
     "Pair presets": {
       "extractionState": "manual",
       "localizations": {
@@ -57023,6 +57914,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型搭配"
+          }
+        }
+      }
+    },
+    "Pairs two different models—often across providers—so the lead plans and verifies while a second model handles execution.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型和子代理通常搭配两个不同模型（也可跨服务商）：主模型负责规划与验收，另一模型统一负责执行。"
           }
         }
       }
@@ -57794,6 +58696,17 @@
         }
       }
     },
+    "Pin to column": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钉选到常用列"
+          }
+        }
+      }
+    },
     "Pinned": {
       "extractionState": "manual",
       "localizations": {
@@ -58105,6 +59018,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "先擬定計畫，再開始建置。"
+          }
+        }
+      }
+    },
+    "Play sample": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试听"
           }
         }
       }
@@ -58785,6 +59709,17 @@
         }
       }
     },
+    "Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览版"
+          }
+        }
+      }
+    },
     "Preview unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -58816,6 +59751,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法預覽"
+          }
+        }
+      }
+    },
+    "Preview voice": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试听音色"
           }
         }
       }
@@ -60006,6 +60952,28 @@
         }
       }
     },
+    "Queued %d sub-agent tasks (up to %d run in parallel per Settings › Lead Model & Sub-agents; queued tasks start automatically as running ones finish).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已排队 %1$d 个子代理任务（按「设置 › 主模型和子代理」最多同时运行 %2$d 个；运行中的任务完成后会自动开始）。"
+          }
+        }
+      }
+    },
+    "Queued 1 sub-agent task (up to %d run in parallel per Settings › Lead Model & Sub-agents; it starts automatically as a running one finishes).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已排队 1 个子代理任务（按「设置 › 主模型和子代理」最多同时运行 %d 个；运行中的任务完成后会自动开始）。"
+          }
+        }
+      }
+    },
     "Quick chat": {
       "extractionState": "manual",
       "localizations": {
@@ -60072,6 +61040,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請結束所有 Tivano 與 Droppy Code 應用程式，然後從 Tivano 原始碼檢出目錄執行 scripts/separate_data.py，以分離舊的共享資料庫。進行任何變更前，都會先備份你的資料。"
+          }
+        }
+      }
+    },
+    "Quota control": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度调配"
           }
         }
       }
@@ -60317,6 +61296,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "樹莓紅"
+          }
+        }
+      }
+    },
+    "Re-enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新启用"
           }
         }
       }
@@ -61277,6 +62267,28 @@
         }
       }
     },
+    "Recent chats": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近对话"
+          }
+        }
+      }
+    },
+    "Recent download": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近下载"
+          }
+        }
+      }
+    },
     "Recent downloads": {
       "extractionState": "manual",
       "localizations": {
@@ -61343,6 +62355,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "推薦"
+          }
+        }
+      }
+    },
+    "Recommended for Git projects. Each file-editing sub-agent works in an isolated copy and merges changes back when reporting, preventing mid-flight conflicts. Choose Shared for non-Git folders, huge repositories where copies are slow, or tasks that need edits visible immediately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推荐用于 Git 项目。修改文件的子代理各自在独立副本中工作，汇报时再合并回当前目录，避免并行中途互相干扰。非 Git 文件夹、复制较慢的超大仓库，或需要改动立刻可见的任务，可选「共用」。"
           }
         }
       }
@@ -61746,6 +62769,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "驳回"
+          }
+        }
+      }
+    },
+    "Relaxed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宽松"
+          }
+        }
+      }
+    },
+    "Relaxed (4–8)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宽松（4–8）"
           }
         }
       }
@@ -64974,6 +66019,17 @@
         }
       }
     },
+    "Role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色"
+          }
+        }
+      }
+    },
     "Role library": {
       "extractionState": "manual",
       "localizations": {
@@ -64992,6 +66048,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "角色库（%lld 个可添加）"
+          }
+        }
+      }
+    },
+    "Role precision": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分工精度"
           }
         }
       }
@@ -65938,6 +67005,17 @@
         }
       }
     },
+    "Same model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同模型"
+          }
+        }
+      }
+    },
     "Same-model": {
       "extractionState": "manual",
       "localizations": {
@@ -66494,6 +67572,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜尋失敗。"
+          }
+        }
+      }
+    },
+    "Search files, chats, or skills…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索文件、对话或技能…"
           }
         }
       }
@@ -68616,6 +69705,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "在「設定 › 供應商管理」中設定供應商後，其模型對應的模型搭配就會顯示在這裡。"
+          }
+        }
+      }
+    },
+    "Set up combos in Settings › Lead Model & Sub-agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「设置 › 主模型和子代理」中配置模型搭配。"
           }
         }
       }
@@ -71788,6 +72888,28 @@
         }
       }
     },
+    "Sign in to Codex with ChatGPT to sync and preview voices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用 ChatGPT 登录 Codex 以同步和试听音色。"
+          }
+        }
+      }
+    },
+    "Sign in to Codex with ChatGPT to sync voice changes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用 ChatGPT 登录 Codex 以同步音色更改。"
+          }
+        }
+      }
+    },
     "Sign in to Codex with ChatGPT to use voice.": {
       "extractionState": "manual",
       "localizations": {
@@ -72392,6 +73514,17 @@
         }
       }
     },
+    "Signed in as %@ · no Copilot access": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已登录为 %@ · 无 Copilot 权限"
+          }
+        }
+      }
+    },
     "Signed in to %@": {
       "extractionState": "manual",
       "localizations": {
@@ -72655,6 +73788,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "技能 · %@"
+          }
+        }
+      }
+    },
+    "Skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "技能"
           }
         }
       }
@@ -73160,6 +74304,17 @@
         }
       }
     },
+    "Stable": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稳定版"
+          }
+        }
+      }
+    },
     "Stage": {
       "extractionState": "manual",
       "localizations": {
@@ -73248,6 +74403,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "独立会话"
+          }
+        }
+      }
+    },
+    "Standalone chats": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目外独立对话"
           }
         }
       }
@@ -74331,6 +75497,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止本輪"
+          }
+        }
+      }
+    },
+    "Stop voice preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止试听"
           }
         }
       }
@@ -76875,6 +78052,17 @@
         }
       }
     },
+    "Syncs with your ChatGPT account for your next voice call.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与你的 ChatGPT 账号同步，在下次语音通话时生效。"
+          }
+        }
+      }
+    },
     "System Accent": {
       "extractionState": "manual",
       "localizations": {
@@ -76941,6 +78129,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟隨系統"
+          }
+        }
+      }
+    },
+    "Tab": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab"
+          }
+        }
+      }
+    },
+    "Talk with Codex from the waveform button in any Codex chat, and let it work directly in the thread. Requires ChatGPT sign-in; turning this off ends an active call.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击任意 Codex 对话输入框旁的波形按钮，即可直接开口交流并让它在对话中完成工作。需使用 ChatGPT 登录；关闭后会结束当前通话。"
           }
         }
       }
@@ -80440,6 +81650,17 @@
         }
       }
     },
+    "The lead and sub-agents share the same model in parallel with zero setup, lowering sub-agent reasoning by one step by default to save quota.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型和子代理使用同一个模型并行处理任务，无需额外配置，默认降一档推理以节省额度。"
+          }
+        }
+      }
+    },
     "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge.": {
       "extractionState": "manual",
       "localizations": {
@@ -80471,6 +81692,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "主代理會檢查結果、修正問題並回覆你，所有變更將一次合併。"
+          }
+        }
+      }
+    },
+    "The lead checks their work, fixes what needs fixing and answers you. Their changes land back in this chat's working folder for the lead to review and verify.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型会核查结果、修补需要完善之处并回复你。子代理的改动会合并回当前对话的工作目录，由主模型统筹校验。"
+          }
+        }
+      }
+    },
+    "The lead decides how many sub-agents to run from the task's independent parts, with no fixed cap.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型根据任务可并行的独立模块数自主决定子代理数量，不设固定上限。"
           }
         }
       }
@@ -80685,6 +81928,17 @@
         }
       }
     },
+    "The lead keeps parallel sub-agents small (1–4) and picks only what the task needs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型会将并发子代理控制在 1–4 个以内，只按任务需要派出最少数量。"
+          }
+        }
+      }
+    },
     "The lead splits the work into roles and matches each to a model across providers.": {
       "extractionState": "manual",
       "localizations": {
@@ -80762,6 +82016,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "主代理把任务拆成不同工种，按下方角色班底各自绑定的模型并行执行。"
+          }
+        }
+      }
+    },
+    "The lead uses fewer sub-agents for small tasks and runs 4–8 in parallel when work splits cleanly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型自主决定并发数量：小任务少派，可清晰拆分的任务并行派出 4–8 个子代理。"
           }
         }
       }
@@ -89840,6 +91105,17 @@
         }
       }
     },
+    "Unlimited": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不限"
+          }
+        }
+      }
+    },
     "Unlink": {
       "extractionState": "manual",
       "localizations": {
@@ -90621,6 +91897,17 @@
         }
       }
     },
+    "Update channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新通道"
+          }
+        }
+      }
+    },
     "Update failed": {
       "extractionState": "manual",
       "localizations": {
@@ -91048,6 +92335,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在更新…"
+          }
+        }
+      }
+    },
+    "Upfront setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前期配置"
           }
         }
       }
@@ -91654,6 +92952,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "對話「%@」使用中"
+          }
+        }
+      }
+    },
+    "Used by this chat only, not saved to Settings › Lead Model & Sub-agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅用于当前对话，不会保存到「设置 › 主模型和子代理」。"
           }
         }
       }
@@ -92691,6 +94000,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "語音球動畫"
+          }
+        }
+      }
+    },
+    "Voice preview is not available in this Codex version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Codex 版本不支持语音试听。"
           }
         }
       }
@@ -94170,6 +95490,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "多個子代理同時執行時，第 2 個起的子代理會自動開啟各自的浮動面板：視窗夠寬時分列對話兩側，較窄時則於單側堆疊顯示。"
+          }
+        }
+      }
+    },
+    "When off, only the column header changes and existing roles keep their current model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭时只更换列头，原有角色保持当前模型并移至右侧其他模型列。"
           }
         }
       }
@@ -97417,6 +98748,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "ZCode 未傳回請求的工作階段。"
+          }
+        }
+      }
+    },
+    "ZCode is not installed. Install the ZCode app from %@, then refresh in Settings › Provider management.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZCode 未安装。请前往 %@ 安装 ZCode 应用，然后在「设置 › 服务商配置」中刷新。"
           }
         }
       }
@@ -103437,479 +104779,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "한국어"
-          }
-        }
-      }
-    },
-    "%d turns" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d 轮"
-          }
-        }
-      }
-    },
-    "1 turn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 轮"
-          }
-        }
-      }
-    },
-    "Add files, chats, or skills" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加文件、对话或技能"
-          }
-        }
-      }
-    },
-    "Ask %@ to build, fix or explain. @ for files & chats, / for skills" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "让 %@ 构建、修复或解释。输入 @ 引用文件与对话，输入 / 调用技能"
-          }
-        }
-      }
-    },
-    "Current project" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前项目"
-          }
-        }
-      }
-    },
-    "Files & attachments" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件与附件"
-          }
-        }
-      }
-    },
-    "No files, chats, or skills available" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂无可用的文件、对话或技能"
-          }
-        }
-      }
-    },
-    "No matching files" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有匹配的文件"
-          }
-        }
-      }
-    },
-    "No matching items" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有匹配的内容"
-          }
-        }
-      }
-    },
-    "No other chats yet" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂无其他对话"
-          }
-        }
-      }
-    },
-    "No skills available" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂无可用技能"
-          }
-        }
-      }
-    },
-    "No workspace files or recent downloads" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂无工作区文件或最近下载"
-          }
-        }
-      }
-    },
-    "Other projects" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他项目"
-          }
-        }
-      }
-    },
-    "Recent chats" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近对话"
-          }
-        }
-      }
-    },
-    "Recent download" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近下载"
-          }
-        }
-      }
-    },
-    "Search files, chats, or skills…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索文件、对话或技能…"
-          }
-        }
-      }
-    },
-    "Skills" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "技能"
-          }
-        }
-      }
-    },
-    "Standalone chats" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "项目外独立对话"
-          }
-        }
-      }
-    },
-    "Tab" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tab"
-          }
-        }
-      }
-    },
-    "Beta" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测试版（Beta）"
-          }
-        }
-      }
-    },
-    "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通道按稳定版、预览版、测试版（Beta）递进。预览版用于验证即将进入正式版的改动；测试版（Beta）发布更快、最不稳定，其中的实验性功能可能在一段时间内不会合入正式版，也可能先递进到预览版再进入正式版。无论选择哪个通道，只要稳定版更新都会继续升级到更新的稳定版。"
-          }
-        }
-      }
-    },
-    "Currently running %@. Tivano won't downgrade and will switch once a newer %@ release arrives." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前运行 %@，不会自动降级；等有更新的%@发布后会自动切回。"
-          }
-        }
-      }
-    },
-    "Early builds of upcoming releases, plus newer Stable releases when available." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "提前体验即将发布的新版本；当稳定版更新时也会继续升级到稳定版。"
-          }
-        }
-      }
-    },
-    "Fastest, least stable builds with experimental features that may not reach the next Stable release. Also receives newer Preview and Stable releases." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发布节奏最快、最不稳定，包含的实验性功能可能不会出现在下一个稳定版中；有更新的预览版或稳定版时也会跟随升级。"
-          }
-        }
-      }
-    },
-    "Official releases only. Recommended for everyday use." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仅接收正式发布的稳定版本，推荐日常使用。"
-          }
-        }
-      }
-    },
-    "Preview" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "预览版"
-          }
-        }
-      }
-    },
-    "Stable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "稳定版"
-          }
-        }
-      }
-    },
-    "Update channel" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新通道"
-          }
-        }
-      }
-    },
-    "%@ is not installed. Install it from %@ and sign in with `%@`." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 未安装。请前往 %@ 安装，然后运行 `%@` 登录。"
-          }
-        }
-      }
-    },
-    "%@ is not installed. Install it with `%@` or from %@, then sign in with `%@`." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 未安装。请运行 `%@` 或前往 %@ 安装，然后运行 `%@` 登录。"
-          }
-        }
-      }
-    },
-    "%@ was not found on your PATH. Install it from the link on the right, then click Check providers again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未在 PATH 中找到 %@。请通过右侧链接安装，然后点击右上角的「重新检查服务商」。"
-          }
-        }
-      }
-    },
-    "%@ was not found on your PATH. Run `%@` in Terminal or install it from the link on the right, then click Check providers again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未在 PATH 中找到 %@。请在终端中运行 `%@` 或通过右侧链接安装，然后点击右上角的「重新检查服务商」。"
-          }
-        }
-      }
-    },
-    "API key could not be verified" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法验证 API 密钥"
-          }
-        }
-      }
-    },
-    "Add your GLM Coding Plan key to the Z.ai endpoint in Tivano Code." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在 Tivano Code 的 Z.ai 端点中添加 GLM Coding Plan 密钥。"
-          }
-        }
-      }
-    },
-    "Codex CLI is not installed (Tivano uses the Codex CLI, separate from the Codex app). Install it with `%@` or from %@, then sign in with `codex login`." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Codex CLI 未安装（Tivano 使用的是 Codex CLI，独立于 Codex 应用）。请运行 `%@` 或前往 %@ 安装，然后运行 `codex login` 登录。"
-          }
-        }
-      }
-    },
-    "Codex CLI was not found on your PATH. Tivano uses the Codex CLI (separate from the Codex app) - run `%@` in Terminal or click Get Codex, then click Check providers again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未在 PATH 中找到 Codex CLI。Tivano 使用的是 Codex CLI（独立于 Codex 应用），请在终端中运行 `%@` 或点击「获取 Codex」，然后点击右上角的「重新检查服务商」。"
-          }
-        }
-      }
-    },
-    "DeepSeek Harness is not installed. Install it from %@, then refresh in Settings › Provider management." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DeepSeek Harness 未安装。请前往 %@ 安装，然后在「设置 › 服务商配置」中刷新。"
-          }
-        }
-      }
-    },
-    "DeepSeek Harness was not found on your PATH. Install the DeepSeek Harness app or CLI, then click Check providers again at the top right." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未在 PATH 中找到 DeepSeek Harness。请安装 DeepSeek Harness 应用或 CLI，然后点击右上角的「重新检查服务商」。"
-          }
-        }
-      }
-    },
-    "Grok Build is not installed. Cursor CLI is now part of Grok Build: run `cursor-agent update --channel grok` to switch, or install Grok Build (`%@` or %@) and sign in with `grok login`." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grok Build 未安装。Cursor CLI 现已并入 Grok Build：可运行 `cursor-agent update --channel grok` 切换，或安装 Grok Build（`%@` 或前往 %@）后运行 `grok login` 登录。"
-          }
-        }
-      }
-    },
-    "MiniMax Code is not installed. Install the official mcode CLI from %@, then refresh in Settings › Provider management." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MiniMax Code 未安装。请前往 %@ 安装官方 mcode CLI，然后在「设置 › 服务商配置」中刷新。"
-          }
-        }
-      }
-    },
-    "Open Tivano Code" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开 Tivano Code"
-          }
-        }
-      }
-    },
-    "Signed in as %@ · no Copilot access" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已登录为 %@ · 无 Copilot 权限"
-          }
-        }
-      }
-    },
-    "ZCode is not installed. Install the ZCode app from %@, then refresh in Settings › Provider management." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ZCode 未安装。请前往 %@ 安装 ZCode 应用，然后在「设置 › 服务商配置」中刷新。"
           }
         }
       }

@@ -118,7 +118,7 @@ extension ThreadRuntime {
         guard let thread = app.thread(threadID),
               !thread.isHelper, !thread.isHydraHead, !thread.isArchived else { return nil }
         guard phase == .idle, !isReverting, !isLoadingHistory else { return nil }
-        guard hydraReviewRunning == nil, !isHydraMerging, !hasWorkingHelpers,
+        guard hydraReviewRunning == nil, !hasWorkingHelpers,
               backgroundTasks.isEmpty, !isWaitingForLimit else { return nil }
         guard app.openHydraJob(of: threadID) == nil else { return nil }
 

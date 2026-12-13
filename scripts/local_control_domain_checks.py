@@ -137,7 +137,7 @@ def main():
         "THREAD_CACHE_PRODUCTION": next(line.strip().replace("@ObservationIgnored ", "") for line in (ROOT / service).read_text().splitlines() if "private var cachedThreadIDs:" in line),
         "SETTINGS_PRODUCTION": "\n".join(declaration(settings, marker) for marker in [
             "    var externalControlEnabled:", "    var isExternalControlEnabled:",
-            "    var alphaChimeraEnabled:", "    var isChimeraEnabled:", "    var hydraEnabled:", "    func hydraPair(for",
+            "    func hydraPair(for",
             "    var cliInstallationTarget:", "    var themeStyle:", "    var weatherWindowMode:",
             "    var weatherWindowEnabled:", "    var showsWeatherNow:", "    var showsPortholeNow:",
             "    static func resolveWeatherWindowMode(", "    var textGeneration:"]),

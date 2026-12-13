@@ -91,7 +91,6 @@ enum WebsiteCaptures {
         defaults.set("system", forKey: "appTheme")
         defaults.set("dark", forKey: "appearanceMode")
         defaults.set(false, forKey: "chimeWhenFinished")
-        defaults.set(true, forKey: "showReasoning")
         defaults.set(true, forKey: "sidebarActivityView")
         defaults.set("supervised", forKey: "defaultRuntimeMode")
         defaults.set("claude", forKey: "defaultProvider")
@@ -108,16 +107,11 @@ enum WebsiteCaptures {
         if let data = try? JSONEncoder().encode(pins) { defaults.set(data, forKey: "modelList") }
         defaults.synchronize()
 
-        if CaptureRun.isEnabled {
-            defaults.set(true, forKey: "hydraEnabled")
-        }
         let repos = output.appendingPathComponent("repos", isDirectory: true)
         if CommandLine.arguments.contains("--cursor-repro") {
             defaults.set(false, forKey: "sidebarActivityView")
             defaults.set("all", forKey: "modelsSettingsSelectedGroup")
             defaults.set(false, forKey: "showsProviderUsage")
-            defaults.set(false, forKey: "checksCLIUpdates")
-            defaults.set(true, forKey: "showsProviderBinaryPaths")
             defaults.removeObject(forKey: "modelSections")
             defaults.removeObject(forKey: "disabledProviders")
             defaults.synchronize()

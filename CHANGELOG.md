@@ -8,7 +8,53 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+## [3.2.3-beta.2] - 2026-12-13
+
+### English
+
+### New features
+
+- Codex voice styles in Settings › Chat sync with your signed-in ChatGPT account and add a Play sample button so you can preview voices before starting a call.
+- Settings › Lead Model & Sub-agents adds an expandable visual guide comparing Same model, Model combos, and Adaptive roles across concrete model setups and trade-offs.
+
+### Bug fixes
+
+- Creating a custom role in Settings › Lead Model & Sub-agents now opens a popover right at the button and scrolls the new role into view, instead of silently adding a blank card offscreen.
+- Conversations with an open sub-agent panel or a narrower window wrap cleanly inside the detail area after switching back from another chat or Settings, instead of clipping under the sidebar.
+- The pointer returns to the arrow reliably after scrolling over replies, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as an I-beam.
+
+### Refinements
+
+- Adaptive roles now use a compact 3+1 routing table—three configurable common model slots plus a remembered per-role custom model—with disabled roles preserved in the role library for one-click restoration.
+- Model combos place Suggested combos and Add combo together in the section header with streamlined guidance, while Settings › Lead Model & Sub-agents removes redundant global enable switches so modes are picked directly per chat.
+- Concurrent sub-agents use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—working-directory descriptions clarify isolated copies versus shared folders, and completed Codex sub-agent sessions archive automatically.
+- Settings pages use clearer section headings and wider spacing, while Chat and Provider cards keep the card working indicator and check installed CLIs for updates automatically.
+- Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」中的 Codex 语音风格现已与已登录的 ChatGPT 账号同步，并新增「试听」按钮，发起语音通话前即可试听各音色。
+- 「设置 › 主模型和子代理」页顶新增可按需展开的三模式对比卡片，结合具体模型示意与四维权衡直观呈现「同模型」「模型搭配」与「自适应角色」的差异。
+
+### 问题修复
+
+- 在「设置 › 主模型和子代理」中新建自定义角色时，现会直接在按钮旁弹出创建浮窗并在创建后自动滚动定位，不再在页面底部视野外静默追加空白角色。
+- 从其他对话或设置页切回带有子代理悬浮面板的对话、或在后台窄化窗口后，对话内容与顶栏都会在详情区内正常排版，不再向左穿入侧栏被裁切。
+- 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再残留为文本竖杠光标。
+
+### 优化改进
+
+- 自适应角色重排为简洁的 3+1 路由台：3 个可自由选配的常用模型槽位搭配每角色独立记忆的自选模型，一键即可在常用与自选之间来回切换，停用角色保留在角色库中随时恢复。
+- 模型搭配将「推荐模型搭配」与「+ 添加模型搭配」并排收拢至标题行并精简了说明文案；同时移除易生歧义的全局开关，统一在每个对话的模型选择器中按需选用子代理模式。
+- 并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录补充了独立副本与共用的适用场景说明，已完成的 Codex 子代理会话现默认自动归档。
+- 设置页放大了板块标题字号并拉宽模块间距，对话与服务商配置也精简了冗余开关，默认采用卡片式工作状态栏并自动检查已安装 CLI 更新。
+- 移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.2.2] - 2026-12-07
 

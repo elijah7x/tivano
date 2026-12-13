@@ -9,8 +9,7 @@ protocol ProviderSettings: AnyObject {
     func binaryPath(for provider: ProviderKind) -> String
     func lastModel(for provider: ProviderKind) -> String?
     func apiKey(for provider: ProviderKind) -> String
-    /// Whether update checks stay on for this provider. The app defaults this to on and
-    /// remembers a switch off. A conformer with no opinion of its own stays monitored.
+    /// Whether update checks stay on for this provider. Always on outside capture runs.
     func monitorsUpdates(_ provider: ProviderKind) -> Bool
     /// Whether the Providers page shows and reads plan limits and balances.
     /// The chat usage ring is not affected.
@@ -23,7 +22,7 @@ protocol ProviderSettings: AnyObject {
 }
 
 extension ProviderSettings {
-    func monitorsUpdates(_ provider: ProviderKind) -> Bool { true }
+    func monitorsUpdates(_ provider: ProviderKind) -> Bool { !CaptureRun.isEnabled }
     var showsProviderUsage: Bool { true }
     var byokEndpoints: [BYOKEndpoint] { [] }
     func byokAPIKey(for endpoint: BYOKEndpoint) -> String { "" }

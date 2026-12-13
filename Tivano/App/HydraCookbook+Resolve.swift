@@ -40,7 +40,7 @@ extension HydraCookbook {
         let heads = model(named: recipe.heads.models, for: headsProvider, registry: registry)
         pair.workerModel = heads?.id
         pair.workerEffort = effort(recipe.heads.effort, for: heads ?? registry.defaultModel(for: headsProvider))
-        pair.maxHeads = recipe.maxHeads
+        pair.concurrencyTier = recipe.concurrencyTier
         pair.headsNote = recipe.headsNote
         return pair
     }

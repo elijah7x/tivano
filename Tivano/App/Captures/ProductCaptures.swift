@@ -95,7 +95,7 @@ enum ProductCaptures {
             await model.providers.loadCatalog(.claude)
             await model.providers.loadCatalog(.antigravity)
             await model.providers.loadCatalog(.opencode)
-            model.settings.hydraEnabled = true
+            model.updateThread(WebsiteCaptures.freshThreadID) { $0.hydraEnabled = true }
             await ensurePairs(model)
             guard let thread = model.thread(WebsiteCaptures.freshThreadID) else { return nil }
             let list = ModelList(thread: thread, hasHistory: false, onChoose: { _ in }, onBack: {})
@@ -172,7 +172,7 @@ enum ProductCaptures {
         await capture(model, stage, recorder, name: "capture-recipes", backdrop: .hydra, size: NSSize(width: 960, height: 600)) {
             if model.sidebar.isVisible { model.sidebar.toggle() }
             model.selectedThreadID = WebsiteCaptures.freshThreadID
-            model.settings.hydraEnabled = true
+            model.updateThread(WebsiteCaptures.freshThreadID) { $0.hydraEnabled = true }
             try? await Task.sleep(for: .milliseconds(900))
             // The panel sizes itself (460 by 540); the popover takes that width whole.
             let panel = HydraCookbookPanel().environment(model)

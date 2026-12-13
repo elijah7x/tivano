@@ -34,7 +34,7 @@ extension AppModel {
             guard !thread.isArchived,
                   let parent: UUID = thread.parentThreadID,
                   let runtime = existingRuntime(for: thread.id) else { continue }
-            if runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }
+            if runtime.isRunning || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }
             if !runtime.approvals.isEmpty { approvalParents.insert(parent) }
             if !runtime.questions.isEmpty { questionParents.insert(parent) }
         }
@@ -53,28 +53,25 @@ extension AppModel {
             let hasApprovals: Bool
             let runtimeNeedsAnswer: Bool
             let isRunning: Bool
-            let isMerging: Bool
             let hasBackgroundTasks: Bool
             let isWaitingForLimit: Bool
             if let runtime {
                 hasApprovals = !runtime.approvals.isEmpty
                 runtimeNeedsAnswer = runtime.needsUserAnswer
                 isRunning = runtime.isRunning
-                isMerging = runtime.isHydraMerging
                 hasBackgroundTasks = !runtime.backgroundTasks.isEmpty
                 isWaitingForLimit = runtime.isWaitingForLimit
             } else {
                 hasApprovals = false
                 runtimeNeedsAnswer = false
                 isRunning = false
-                isMerging = false
                 hasBackgroundTasks = false
                 isWaitingForLimit = false
             }
             let needsApproval: Bool = hasApprovals || approvalParents.contains(thread.id)
             let needsAnswer: Bool = runtimeNeedsAnswer || questionParents.contains(thread.id)
             let hasWorkingParent: Bool = workingParents.contains(thread.id)
-            let isRuntimeWorking: Bool = isRunning || isMerging || hasBackgroundTasks || isWaitingForLimit
+            let isRuntimeWorking: Bool = isRunning || hasBackgroundTasks || isWaitingForLimit
             let isWorking: Bool = isRuntimeWorking || hasWorkingParent
             return ThreadActivityStatus.resolve(
                 lastStatus: lastStatus,

@@ -36,7 +36,7 @@ struct HydraPairRecipe: Identifiable, Sendable {
     let tagline: String
     let lead: Side
     let heads: Side
-    let maxHeads: Int?
+    let concurrencyTier: HydraConcurrencyTier
     let headsNote: String?
 
     init(
@@ -46,7 +46,7 @@ struct HydraPairRecipe: Identifiable, Sendable {
         tagline: String,
         lead: Side,
         heads: Side,
-        maxHeads: Int? = nil,
+        concurrencyTier: HydraConcurrencyTier = .unlimited,
         headsNote: String? = nil
     ) {
         self.id = id
@@ -55,7 +55,7 @@ struct HydraPairRecipe: Identifiable, Sendable {
         self.tagline = tagline
         self.lead = lead
         self.heads = heads
-        self.maxHeads = maxHeads
+        self.concurrencyTier = concurrencyTier
         self.headsNote = headsNote
     }
 }
@@ -99,10 +99,10 @@ enum HydraCookbook {
             id: "claude-opus-gemini-flash",
             category: .fast,
             title: "Opus leads Flash",
-            tagline: "Opus writes the briefs, and up to six Flash sub-agents run them in parallel.",
+            tagline: "Opus writes the briefs, and Flash sub-agents run them in parallel.",
             lead: .init(providers: [.claude, .commandcode], models: ["Opus"], effort: "high"),
             heads: .init(providers: [.antigravity, .commandcode], models: ["Gemini Flash", "Flash"], effort: "medium"),
-            maxHeads: 6,
+            concurrencyTier: .relaxed,
             headsNote: "fast"
         ),
     ]
