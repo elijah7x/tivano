@@ -6186,6 +6186,17 @@
         }
       }
     },
+    "%lld roles": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个角色"
+          }
+        }
+      }
+    },
     "%lld tools · %@": {
       "extractionState": "manual",
       "localizations": {
@@ -6761,6 +6772,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "（受阻：%@）"
+          }
+        }
+      }
+    },
+    "+ More": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+ 更多"
           }
         }
       }
@@ -7402,6 +7424,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 張圖片"
+          }
+        }
+      }
+    },
+    "1 lead + 1 executor": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一主一辅"
           }
         }
       }
@@ -14781,6 +14814,17 @@
         }
       }
     },
+    "Assigns specialized models—often mixing multiple providers—to roles like exploration, coding, and review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按探路、实现、审查等工种分别指派擅长模型，常跨多个服务商混搭以发挥各自长处。"
+          }
+        }
+      }
+    },
     "Astra leads Sol": {
       "extractionState": "manual",
       "localizations": {
@@ -21619,6 +21663,17 @@
         }
       }
     },
+    "Clear slot": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空槽位"
+          }
+        }
+      }
+    },
     "Click Sign in on the right.": {
       "extractionState": "manual",
       "localizations": {
@@ -21650,6 +21705,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "按一下右側的「登入」按鈕。"
+          }
+        }
+      }
+    },
+    "Click a column header to set up to 3 common models, click a dot to switch, or save a dedicated model for any role on the right. Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点列头选配 3 个常用槽位，点圆点快速切换，也可在右侧为单个角色保留自选模型；点角色名可编辑提示词。"
+          }
+        }
+      }
+    },
+    "Click a column header to set your 3 common models, click a dot to assign, or pick another model on the right. Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点列头选配 3 个常用模型，点圆点快速指派，更多模型可在右侧按角色单独选择；点角色名可编辑提示词。"
+          }
+        }
+      }
+    },
+    "Click a dot to assign": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点圆点换模型"
+          }
+        }
+      }
+    },
+    "Click a dot to assign common models; extra models show on the right. Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点圆点快速切换常用模型，更多模型直接在右侧显示；点角色名可编辑提示词。"
           }
         }
       }
@@ -23477,6 +23576,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "直欄"
+          }
+        }
+      }
+    },
+    "Column model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常用列模型"
           }
         }
       }
@@ -28060,6 +28170,17 @@
         }
       }
     },
+    "Create role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建角色"
+          }
+        }
+      }
+    },
     "Created a new Git worktree and started its setup scripts in Terminal. Send again once setup finishes.": {
       "extractionState": "manual",
       "localizations": {
@@ -32552,6 +32673,28 @@
         }
       }
     },
+    "Disabled roles": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用角色"
+          }
+        }
+      }
+    },
+    "Disabled roles stay in the role library with their prompt and model preserved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用后从路由台隐藏，仍可在角色库中一键重新启用并保留原有提示词和模型。"
+          }
+        }
+      }
+    },
     "Disconnect": {
       "extractionState": "manual",
       "localizations": {
@@ -33959,6 +34102,17 @@
         }
       }
     },
+    "Ease of setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开箱省心"
+          }
+        }
+      }
+    },
     "Edit": {
       "extractionState": "manual",
       "localizations": {
@@ -35020,6 +35174,17 @@
         }
       }
     },
+    "Enable role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用角色"
+          }
+        }
+      }
+    },
     "Enable this imported login in account settings before using it. Accounts awaiting cleanup must be removed.": {
       "extractionState": "manual",
       "localizations": {
@@ -35270,6 +35435,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請輸入 HTTPS 位址；留空則僅限這部 Mac 存取。"
+          }
+        }
+      }
+    },
+    "Enter both a role name and a prompt to create the role.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写角色名称和提示词后即可创建。"
           }
         }
       }
@@ -35911,6 +36087,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "將於 %@ 到期"
+          }
+        }
+      }
+    },
+    "Explore": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "探路"
           }
         }
       }
@@ -41047,6 +41234,17 @@
         }
       }
     },
+    "How the three sub-agent modes differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三种子代理模式有什么区别？"
+          }
+        }
+      }
+    },
     "Hydra is on. This chat leads the work, delegating independent pieces to a team of heads instead of doing everything itself.": {
       "extractionState": "manual",
       "localizations": {
@@ -41229,6 +41427,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "图片"
+          }
+        }
+      }
+    },
+    "Implement": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实现"
           }
         }
       }
@@ -44823,6 +45032,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "主模型和子代理"
+          }
+        }
+      }
+    },
+    "Lead model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型"
+          }
+        }
+      }
+    },
+    "Lead quota savings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省主模型额度"
           }
         }
       }
@@ -48759,6 +48990,17 @@
         }
       }
     },
+    "Model combos": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型搭配"
+          }
+        }
+      }
+    },
     "Model groups": {
       "extractionState": "manual",
       "localizations": {
@@ -49249,6 +49491,17 @@
         }
       }
     },
+    "Move %lld roles in this column too": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这一列的 %lld 个角色一起换"
+          }
+        }
+      }
+    },
     "Move down": {
       "extractionState": "manual",
       "localizations": {
@@ -49407,6 +49660,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "上移"
+          }
+        }
+      }
+    },
+    "Multi-model strengths": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发挥各家所长"
           }
         }
       }
@@ -50234,6 +50498,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "新對話會優先使用專案所設定的模型搭配；否則會繼承目前對話的模型與推理設定，或使用你已儲存的預設值。"
+          }
+        }
+      }
+    },
+    "New custom role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建自定义角色"
           }
         }
       }
@@ -57354,6 +57629,17 @@
         }
       }
     },
+    "Other…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他…"
+          }
+        }
+      }
+    },
     "Out of time": {
       "extractionState": "manual",
       "localizations": {
@@ -57420,6 +57706,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "輸出"
+          }
+        }
+      }
+    },
+    "Output consistency": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风格一致"
           }
         }
       }
@@ -57540,6 +57837,17 @@
         }
       }
     },
+    "Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把主模型与子代理模型（可跨服务商）保存为搭配，在模型选择器顶部一键选用，也可右键侧栏项目设为默认。"
+          }
+        }
+      }
+    },
     "Pair presets": {
       "extractionState": "manual",
       "localizations": {
@@ -57606,6 +57914,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型搭配"
+          }
+        }
+      }
+    },
+    "Pairs two different models—often across providers—so the lead plans and verifies while a second model handles execution.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型和子代理通常搭配两个不同模型（也可跨服务商）：主模型负责规划与验收，另一模型统一负责执行。"
           }
         }
       }
@@ -58373,6 +58692,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "釘選"
+          }
+        }
+      }
+    },
+    "Pin to column": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钉选到常用列"
           }
         }
       }
@@ -60714,6 +61044,17 @@
         }
       }
     },
+    "Quota control": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度调配"
+          }
+        }
+      }
+    },
     "Quote: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -60955,6 +61296,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "樹莓紅"
+          }
+        }
+      }
+    },
+    "Re-enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新启用"
           }
         }
       }
@@ -65667,6 +66019,17 @@
         }
       }
     },
+    "Role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色"
+          }
+        }
+      }
+    },
     "Role library": {
       "extractionState": "manual",
       "localizations": {
@@ -65685,6 +66048,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "角色库（%lld 个可添加）"
+          }
+        }
+      }
+    },
+    "Role precision": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分工精度"
           }
         }
       }
@@ -66627,6 +67001,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "與主代理相同"
+          }
+        }
+      }
+    },
+    "Same model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同模型"
           }
         }
       }
@@ -81265,6 +81650,17 @@
         }
       }
     },
+    "The lead and sub-agents share the same model in parallel with zero setup, lowering sub-agent reasoning by one step by default to save quota.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型和子代理使用同一个模型并行处理任务，无需额外配置，默认降一档推理以节省额度。"
+          }
+        }
+      }
+    },
     "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge.": {
       "extractionState": "manual",
       "localizations": {
@@ -91943,6 +92339,17 @@
         }
       }
     },
+    "Upfront setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前期配置"
+          }
+        }
+      }
+    },
     "Usage": {
       "extractionState": "manual",
       "localizations": {
@@ -95083,6 +95490,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "多個子代理同時執行時，第 2 個起的子代理會自動開啟各自的浮動面板：視窗夠寬時分列對話兩側，較窄時則於單側堆疊顯示。"
+          }
+        }
+      }
+    },
+    "When off, only the column header changes and existing roles keep their current model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭时只更换列头，原有角色保持当前模型并移至右侧其他模型列。"
           }
         }
       }

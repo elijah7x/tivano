@@ -113,14 +113,13 @@ struct HydraIntroPopover: View {
 }
 
 struct HydraInfoPopover: View {
-    enum Topic { case hydra, heads, history }
+    enum Topic { case hydra, heads }
     let topic: Topic
 
     private var title: String {
         switch topic {
         case .hydra: "Sub-agents"
         case .heads: "Sub-agents"
-        case .history: "Codex sub-agent history"
         }
     }
 
@@ -128,7 +127,6 @@ struct HydraInfoPopover: View {
         switch topic {
         case .hydra: "One chat leads a team of sub-agents, keeping judgement and delegating independent work."
         case .heads: "The helpers a chat sends out, one brief each."
-        case .history: "Archive completed sub-agents and keep the option to continue."
         }
     }
 
@@ -184,22 +182,6 @@ struct HydraInfoPopover: View {
                         glyph: AnyView(Image(systemName: "arrow.uturn.backward.circle").font(.ui(size: 20)).foregroundStyle(Chrome.success)),
                         title: "Reports back to the lead",
                         line: "A finished sub-agent hands its report to the lead, which checks the work and answers you. Completed sub-agents collapse automatically; their reports stay in completion cards in the chat."
-                    )
-                case .history:
-                    hydraIntroStep(
-                        glyph: AnyView(Image(systemName: "checkmark.circle").font(.ui(size: 20)).foregroundStyle(Chrome.success)),
-                        title: "Only newly dispatched sub-agents",
-                        line: "Only newly dispatched Codex sub-agents managed by Tivano can be archived after successful completion. Lead chats, older sessions, sub-agents with user follow-ups or descendant sessions, and sub-agents not confirmed idle stay visible."
-                    )
-                    hydraIntroStep(
-                        glyph: AnyView(Image(systemName: "arrow.uturn.backward.circle").font(.ui(size: 20)).foregroundStyle(Chrome.success)),
-                        title: "Continue when needed",
-                        line: "Archived sessions keep their IDs and can be resumed. Archiving does not affect Tivano's sidebar or history on provider websites."
-                    )
-                    hydraIntroStep(
-                        glyph: AnyView(Image(systemName: "archivebox").font(.ui(size: 18)).foregroundStyle(Chrome.primaryText)),
-                        title: "Codex only, no permanent deletion",
-                        line: "Other providers do not currently offer this archive option. Permanent deletion is unavailable to avoid also deleting child sessions."
                     )
                 }
             }

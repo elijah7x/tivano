@@ -23,7 +23,15 @@ Covers three self-contained suites (no real network, Keychain, or user HOME acce
 - Case C (Settings & design-contract static assertions):
   Verifies `Chrome.swift` spacing & `.ui(.title3, weight: .semibold)` section headers,
   `ShortcutsSettingsPage.swift` `ShortcutSectionHeader`, removal of retired properties
-  from `AppSettings.swift` and settings views, `CONTRACT.md` 44pt spacing sync, plus
+  from `AppSettings.swift` and settings views, `CONTRACT.md` 44pt spacing sync,
+  `SubagentModesIntroCard.swift` 4 trade-off stat labels + concrete cross-provider model
+  names and `HydraSettingsPage.swift` wiring, `ComboSettingsSection.swift` consolidated
+  `HydraCookbookButton` + `HydraAddPairButton` header without `"Another combo"`,
+  `AppSettings.swift` `chimeraPinnedColumns`, `chimeraRoleOtherPicks`, and
+  `createCustomChimeraRole(name:specialty:pick:)` guard, `ChimeraPresetsSection.swift`
+  flat 3+1 routing-desk markers without `ChimeraDifficulty.allCases` tier group headers,
+  `"Pin to column"`, or silent empty `ChimeraPreset(specialty: "", pick: nil)` direct
+  append, `Localizable.xcstrings` non-empty `zh-Hans` translations for those keys, plus
   in-memory negative controls.
 """
 from __future__ import annotations
@@ -74,9 +82,53 @@ SHORTCUTS_PAGE = ROOT / "Tivano/App/Views/Settings/ShortcutsSettingsPage.swift"
 CONVERSATION_PAGE = ROOT / "Tivano/App/Views/Settings/ConversationSettingsPage.swift"
 PROVIDER_SELECTION = ROOT / "Tivano/App/Views/Settings/ProviderSelectionSection.swift"
 HYDRA_PAGE = ROOT / "Tivano/App/Views/Settings/HydraSettingsPage.swift"
+SUBAGENT_MODES_INTRO_CARD = ROOT / "Tivano/App/Views/Settings/SubagentModesIntroCard.swift"
+CHIMERA_PRESETS_SECTION = ROOT / "Tivano/App/Views/Settings/ChimeraPresetsSection.swift"
 COMBO_SECTION = ROOT / "Tivano/App/Views/Settings/ComboSettingsSection.swift"
 APP_SETTINGS = ROOT / "Tivano/App/AppSettings.swift"
 DESIGN_CONTRACT = ROOT / "docs/design/CONTRACT.md"
+LOCALIZABLE_XCSTRINGS = ROOT / "Tivano/Resources/Localizable.xcstrings"
+
+INTRO_CARD_REQUIRED_STRINGS = (
+    "How the three sub-agent modes differ",
+    "Same model",
+    "Model combos",
+    "Adaptive roles",
+    "Ease of setup",
+    "Lead quota savings",
+    "Multi-model strengths",
+    "Output consistency",
+    "The lead and sub-agents share the same model in parallel with zero setup, lowering sub-agent reasoning by one step by default to save quota.",
+    "Pairs two different models—often across providers—so the lead plans and verifies while a second model handles execution.",
+    "Assigns specialized models—often mixing multiple providers—to roles like exploration, coding, and review.",
+)
+
+INTRO_CARD_REQUIRED_MODEL_NAMES = (
+    "Opus",
+    "Gemini Flash",
+    "Sonnet",
+    "Codex",
+)
+
+CHIMERA_ROUTING_DESK_REQUIRED_STRINGS = (
+    "Role",
+    "Other models",
+    "Other…",
+    "New custom role",
+    "Create role",
+    "Clear slot",
+)
+
+REQUIRED_ZH_HANS_KEYS = (
+    *INTRO_CARD_REQUIRED_STRINGS,
+    *CHIMERA_ROUTING_DESK_REQUIRED_STRINGS,
+    "Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default.",
+    "Click a column header to set up to 3 common models, click a dot to switch, or save a dedicated model for any role on the right. Click a role name to edit its prompt.",
+)
+
+SILENT_EMPTY_CHIMERA_PRESET_RE = re.compile(
+    r'\bChimeraPreset\s*\(\s*(?:name\s*:\s*""\s*,\s*)?specialty\s*:\s*""\s*,\s*pick\s*:\s*nil\b(?!\s*,\s*builtin\s*:)'
+)
 
 RETIRED_APP_SETTINGS_PROPERTIES = (
     "showReasoning",
@@ -84,6 +136,7 @@ RETIRED_APP_SETTINGS_PROPERTIES = (
     "checksCLIUpdates",
     "showsProviderBinaryPaths",
     "hydraAutoMerge",
+    "hydraArchivesCodexHeads",
     "alphaChimeraEnabled",
     "isChimeraEnabled",
     "hydraEnabled",
@@ -209,6 +262,101 @@ def mask_swift_comments_and_strings(source: str, *, mask_strings: bool = True) -
         i += 1
 
     return "".join(out)
+
+
+def extract_swift_string_literals(source: str) -> list[tuple[str, bool, bool]]:
+    """Extract non-comment Swift string literals as (text, is_multiline, has_newline_escape)."""
+    literals: list[tuple[str, bool, bool]] = []
+    length = len(source)
+    i = 0
+    # Stack entries:
+    # - ["string" | "multiline", hashes, chars, has_nl]
+    # - ["interp", paren_depth]
+    stack: list[list[Any]] = []
+
+    while i < length:
+        ch = source[i]
+        top = stack[-1][0] if stack else "code"
+
+        if top in ("code", "interp"):
+            if ch == "/" and source[i + 1 : i + 2] == "/":
+                i += 2
+                while i < length and source[i] != "\n":
+                    i += 1
+                continue
+            if ch == "/" and source[i + 1 : i + 2] == "*":
+                depth = 1
+                i += 2
+                while i < length and depth > 0:
+                    if source[i : i + 2] == "/*":
+                        depth += 1
+                        i += 2
+                    elif source[i : i + 2] == "*/":
+                        depth -= 1
+                        i += 2
+                    else:
+                        i += 1
+                continue
+            if ch == "#":
+                hashes = 0
+                while i + hashes < length and source[i + hashes] == "#":
+                    hashes += 1
+                if source[i + hashes : i + hashes + 3] == '"""':
+                    stack.append(["multiline", hashes, [], False])
+                    i += hashes + 3
+                    continue
+                if i + hashes < length and source[i + hashes] == '"':
+                    stack.append(["string", hashes, [], False])
+                    i += hashes + 1
+                    continue
+            if source[i : i + 3] == '"""':
+                stack.append(["multiline", 0, [], False])
+                i += 3
+                continue
+            if ch == '"':
+                stack.append(["string", 0, [], False])
+                i += 1
+                continue
+            if top == "interp":
+                if ch == "(":
+                    stack[-1][1] += 1
+                elif ch == ")":
+                    if stack[-1][1] == 0:
+                        stack.pop()
+                    else:
+                        stack[-1][1] -= 1
+            i += 1
+            continue
+
+        frame = stack[-1]
+        kind: str = frame[0]
+        hashes = int(frame[1])
+        escape = "\\" + ("#" * hashes)
+        if source.startswith(escape + "(", i):
+            frame[2].append(" ")
+            stack.append(["interp", 0])
+            i += len(escape) + 1
+            continue
+        if source.startswith(escape, i):
+            esc_pos = i + len(escape)
+            # In a raw string (#"...") a "\n" is literal text, not a line break.
+            if hashes == 0 and esc_pos < length and source[esc_pos] == "n":
+                frame[3] = True
+            i = min(esc_pos + 1, length)
+            continue
+        closing = ('"""' if kind == "multiline" else '"') + ("#" * hashes)
+        if source.startswith(closing, i):
+            text = "".join(frame[2])
+            is_multiline = kind == "multiline"
+            has_nl = bool(frame[3])
+            stack.pop()
+            literals.append((text, is_multiline, has_nl))
+            i += len(closing)
+            continue
+        frame[2].append(ch)
+        i += 1
+
+    return literals
 
 
 def find_matching_delim(masked: str, open_idx: int, open_ch: str, close_ch: str, label: str) -> int:
@@ -1159,7 +1307,27 @@ def check_design_contract(contract_text: str) -> list[str]:
     return failures
 
 
-def check_settings_pages_hygiene() -> list[str]:
+def check_hydra_settings_page(hydra_page_text: str) -> list[str]:
+    failures: list[str] = []
+    hydra_page_no_comments = mask_swift_comments_and_strings(hydra_page_text, mask_strings=False)
+    hydra_page_masked = mask_swift_comments_and_strings(hydra_page_text, mask_strings=True)
+    for retired in (
+        "hydraEnabled",
+        "alphaChimeraEnabled",
+        "isChimeraEnabled",
+        "hydraAutoMerge",
+        "hydraArchivesCodexHeads",
+    ):
+        if re.search(r"\b" + re.escape(retired) + r"\b", hydra_page_masked):
+            failures.append(f"HydraSettingsPage.swift: must not reference retired {retired!r}")
+    if "Codex sub-agent history" in hydra_page_no_comments:
+        failures.append("HydraSettingsPage.swift: must not render retired 'Codex sub-agent history' section")
+    if "hydraConcurrencyTier" not in hydra_page_masked:
+        failures.append("HydraSettingsPage.swift: must bind settings.hydraConcurrencyTier")
+    return failures
+
+
+def check_settings_pages_hygiene(hydra_page_text: str) -> list[str]:
     failures: list[str] = []
 
     conv_text = read_required(CONVERSATION_PAGE)
@@ -1178,20 +1346,253 @@ def check_settings_pages_hygiene() -> list[str]:
         if re.search(r"\b" + re.escape(retired) + r"\b", provider_sel_masked):
             failures.append(f"ProviderSelectionSection.swift: must not reference retired {retired!r}")
 
-    hydra_page_masked = mask_swift_comments_and_strings(read_required(HYDRA_PAGE), mask_strings=True)
-    for retired in ("hydraEnabled", "alphaChimeraEnabled", "isChimeraEnabled", "hydraAutoMerge"):
-        if re.search(r"\b" + re.escape(retired) + r"\b", hydra_page_masked):
-            failures.append(f"HydraSettingsPage.swift: must not reference retired {retired!r}")
-    if "hydraConcurrencyTier" not in hydra_page_masked:
-        failures.append("HydraSettingsPage.swift: must bind settings.hydraConcurrencyTier")
+    failures.extend(check_hydra_settings_page(hydra_page_text))
+    return failures
 
-    combo_masked = mask_swift_comments_and_strings(read_required(COMBO_SECTION), mask_strings=True)
+
+def find_hstack_bodies(masked: str) -> list[str]:
+    bodies: list[str] = []
+    length = len(masked)
+    for match in re.finditer(r"\bHStack\b", masked):
+        pos = match.end()
+        while pos < length and masked[pos].isspace():
+            pos += 1
+        if pos < length and masked[pos] == "(":
+            close_paren = find_matching_delim(masked, pos, "(", ")", "HStack arguments")
+            pos = close_paren + 1
+            while pos < length and masked[pos].isspace():
+                pos += 1
+        if pos < length and masked[pos] == "{":
+            close_brace = find_matching_delim(masked, pos, "{", "}", "HStack body")
+            bodies.append(masked[pos : close_brace + 1])
+    return bodies
+
+
+def check_combo_settings_section(combo_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(combo_text, mask_strings=False)
+    masked = mask_swift_comments_and_strings(combo_text, mask_strings=True)
+
     for retired in ("hydraMaxHeads", "pair.maxHeads"):
-        if retired in combo_masked:
+        if retired in masked:
             failures.append(f"ComboSettingsSection.swift: must not reference retired {retired!r}")
-    if "pair.concurrencyTier" not in combo_masked or "hydraConcurrencyTier" not in combo_masked:
+    if "pair.concurrencyTier" not in masked or "hydraConcurrencyTier" not in masked:
         failures.append("ComboSettingsSection.swift: must read pair.concurrencyTier and settings.hydraConcurrencyTier")
 
+    if '"Another combo"' in no_comments:
+        failures.append(
+            "ComboSettingsSection.swift: must not render the separate 'Another combo' bottom row"
+        )
+
+    has_grouped_buttons = any(
+        re.search(r"\bHydraCookbookButton\s*\(", body) and re.search(r"\bHydraAddPairButton\s*\(", body)
+        for body in find_hstack_bodies(masked)
+    )
+    if not has_grouped_buttons:
+        failures.append(
+            "ComboSettingsSection.swift: must place HydraCookbookButton and HydraAddPairButton together in one HStack"
+        )
+    return failures
+
+
+def check_subagent_modes_intro_card(card_text: str, hydra_page_text: str) -> list[str]:
+    failures: list[str] = []
+    card_no_comments = mask_swift_comments_and_strings(card_text, mask_strings=False)
+    card_masked = mask_swift_comments_and_strings(card_text, mask_strings=True)
+    hydra_masked = mask_swift_comments_and_strings(hydra_page_text, mask_strings=True)
+
+    if not re.search(r"\bstruct\s+SubagentModesIntroCard\b", card_masked):
+        failures.append("SubagentModesIntroCard.swift: missing struct SubagentModesIntroCard declaration")
+    if not re.search(r"\bSubagentModesIntroCard\b", hydra_masked):
+        failures.append("HydraSettingsPage.swift: must reference SubagentModesIntroCard")
+
+    for required in INTRO_CARD_REQUIRED_STRINGS:
+        if f'"{required}"' not in card_no_comments:
+            failures.append(f"SubagentModesIntroCard.swift: missing required label {required!r}")
+
+    string_literals = extract_swift_string_literals(card_text)
+    for model_name in INTRO_CARD_REQUIRED_MODEL_NAMES:
+        if not any(model_name in literal_text for literal_text, _, _ in string_literals):
+            failures.append(
+                f"SubagentModesIntroCard.swift: missing concrete cross-provider model name {model_name!r}"
+            )
+
+    if re.search(r"execution\s+speed", card_no_comments, re.IGNORECASE):
+        failures.append("SubagentModesIntroCard.swift: must not contain ambiguous 'Execution speed' copy")
+
+    for literal_text, is_multiline, has_nl in string_literals:
+        non_empty_lines = [line for line in literal_text.splitlines() if line.strip()]
+        if has_nl or (is_multiline and len(non_empty_lines) >= 2):
+            failures.append(
+                f"SubagentModesIntroCard.swift: must not contain two-line slogan literal {literal_text!r}"
+            )
+
+    return failures
+
+
+def check_chimera_app_settings(settings_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(settings_text, mask_strings=False)
+    masked = mask_swift_comments_and_strings(settings_text, mask_strings=True)
+
+    if not re.search(r"\bstatic\s+let\s+chimeraPinnedColumns\b", masked):
+        failures.append("AppSettings.swift: missing persistence key static let chimeraPinnedColumns")
+    if not re.search(r"\bforKey:\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*chimeraPinnedColumns\b", masked):
+        failures.append("AppSettings.swift: chimeraPinnedColumns persistence key must be read or written via forKey:")
+    if not re.search(r"\bvar\s+chimeraPinnedColumns\s*:\s*\[\s*ChimeraPick\?\s*\]", masked):
+        failures.append(
+            "AppSettings.swift: chimeraPinnedColumns must be [ChimeraPick?] so 3 independent slots persist empty slots"
+        )
+    if not re.search(r"\bstatic\s+let\s+chimeraRoleOtherPicks\b", masked):
+        failures.append("AppSettings.swift: missing persistence key static let chimeraRoleOtherPicks")
+    if not re.search(r"\bforKey:\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*chimeraRoleOtherPicks\b", masked):
+        failures.append("AppSettings.swift: chimeraRoleOtherPicks persistence key must be read or written via forKey:")
+    if not re.search(r"\bstatic\s+let\s+chimeraRoleUsesOtherSlot\b", masked):
+        failures.append("AppSettings.swift: missing persistence key static let chimeraRoleUsesOtherSlot")
+    if not re.search(r"\bforKey:\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*chimeraRoleUsesOtherSlot\b", masked):
+        failures.append("AppSettings.swift: chimeraRoleUsesOtherSlot persistence key must be read or written via forKey:")
+
+    fn_matches = list(re.finditer(r"\bfunc\s+createCustomChimeraRole\s*\(", masked))
+    if len(fn_matches) != 1:
+        failures.append(
+            f"AppSettings.swift: expected 1 func createCustomChimeraRole(name:specialty:pick:) declaration, found {len(fn_matches)}"
+        )
+        return failures
+
+    fn_match = fn_matches[0]
+    open_paren = fn_match.end() - 1
+    close_paren = find_matching_delim(
+        masked, open_paren, "(", ")", "AppSettings.swift createCustomChimeraRole signature"
+    )
+    params = masked[open_paren + 1 : close_paren]
+    if not re.search(
+        r"\bname\b[^,)]*:[^,)]*,\s*[^,)]*\bspecialty\b[^,)]*:[^,)]*,\s*[^,)]*\bpick\b[^,)]*:",
+        params,
+    ):
+        failures.append(
+            "AppSettings.swift: createCustomChimeraRole must have signature (name:specialty:pick:)"
+        )
+
+    open_brace = masked.find("{", close_paren + 1)
+    if open_brace < 0:
+        failures.append("AppSettings.swift: missing body brace for createCustomChimeraRole(name:specialty:pick:)")
+        return failures
+    close_brace = find_matching_delim(
+        masked, open_brace, "{", "}", "AppSettings.swift createCustomChimeraRole body"
+    )
+    body_text = no_comments[open_brace : close_brace + 1]
+    if not re.search(r"\b(?:guard|if|precondition)\b", body_text):
+        failures.append(
+            "AppSettings.swift: createCustomChimeraRole(name:specialty:pick:) must reject empty custom roles with a guard"
+        )
+    if not re.search(r'\bisEmpty\b|\bnilIfEmpty\b|==\s*""|\bcount\s*==\s*0\b', body_text):
+        failures.append(
+            "AppSettings.swift: createCustomChimeraRole(name:specialty:pick:) must test name/specialty for emptiness"
+        )
+    return failures
+
+
+def check_chimera_presets_section(presets_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(presets_text, mask_strings=False)
+    masked = mask_swift_comments_and_strings(presets_text, mask_strings=True)
+
+    for required in CHIMERA_ROUTING_DESK_REQUIRED_STRINGS:
+        if f'"{required}"' not in no_comments:
+            failures.append(f"ChimeraPresetsSection.swift: missing routing-desk label {required!r}")
+
+    if re.search(r"pin\s+to\s+column", no_comments, re.IGNORECASE):
+        failures.append(
+            "ChimeraPresetsSection.swift: must not contain removed 'Pin to column' action"
+        )
+
+    if SILENT_EMPTY_CHIMERA_PRESET_RE.search(no_comments):
+        failures.append(
+            'ChimeraPresetsSection.swift: must not silently construct empty ChimeraPreset(specialty: "", pick: nil)'
+        )
+    if re.search(r"\bchimeraPresets\.append\s*\(", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must not directly append to chimeraPresets; "
+            "route custom role creation through AppSettings"
+        )
+
+    if re.search(r"\bChimeraDifficulty\.allCases\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must render a flat role list without ChimeraDifficulty.allCases tier group headers"
+        )
+
+    if not re.search(r"\b(?:chimeraRoleOtherPicks|setChimeraRoleOtherPick)\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must read/write per-role remembered Other picks via "
+            "chimeraRoleOtherPicks or setChimeraRoleOtherPick"
+        )
+    if not re.search(r"\b(?:chimeraRoleUsesOtherSlot|setChimeraRoleUsesOtherSlot)\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must track active +1 Other slot selection independently via "
+            "chimeraRoleUsesOtherSlot"
+        )
+    if not re.search(r"\bstoredSlotColumns\s*\(", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must mutate raw storedSlotColumns() rather than availability-filtered columns"
+        )
+
+    col_key_match = re.search(r"\bstruct\s+ChimeraColumnKey\s*:[^{]*\bHashable\b[^{]*\{", masked)
+    if col_key_match is None:
+        failures.append("ChimeraPresetsSection.swift: missing struct ChimeraColumnKey: Hashable")
+    else:
+        col_open = masked.find("{", col_key_match.start())
+        col_close = find_matching_delim(masked, col_open, "{", "}", "ChimeraColumnKey body")
+        col_body = masked[col_open : col_close + 1]
+        if not re.search(r"\blet\s+effort\s*:\s*String\?", col_body):
+            failures.append(
+                "ChimeraPresetsSection.swift: ChimeraColumnKey must include effort so distinct efforts do not collide"
+            )
+
+    if not re.search(r"\bchimeraCanRun\s*\(", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must check chimeraCanRun(...) before promoting or pinning columns"
+        )
+    if '"%@ (unavailable)"' not in no_comments:
+        failures.append(
+            "ChimeraPresetsSection.swift: must mark unrunnable role picks with '%@ (unavailable)'"
+        )
+    if not re.search(r"\bscrollRequest\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must scroll newly created custom roles into view via scrollRequest"
+        )
+    if '"Choose a model"' not in no_comments:
+        failures.append(
+            "ChimeraPresetsSection.swift: empty slots must expose clickable 'Choose a model' header"
+        )
+    return failures
+
+
+def load_localizable_strings(path: Path) -> dict[str, Any]:
+    raw = read_required(path)
+    try:
+        catalog = json.loads(raw)
+    except ValueError as error:
+        fail(f"{path.relative_to(ROOT)} is not valid JSON: {error}")
+    strings = catalog.get("strings") if isinstance(catalog, dict) else None
+    if not isinstance(strings, dict) or not strings:
+        fail(f"{path.relative_to(ROOT)} missing top-level 'strings' object")
+    return strings
+
+
+def check_localizable_zh_hans(catalog_strings: dict[str, Any]) -> list[str]:
+    failures: list[str] = []
+    for key in REQUIRED_ZH_HANS_KEYS:
+        entry = catalog_strings.get(key)
+        localizations = entry.get("localizations") if isinstance(entry, dict) else None
+        zh_entry = localizations.get("zh-Hans") if isinstance(localizations, dict) else None
+        unit = zh_entry.get("stringUnit") if isinstance(zh_entry, dict) else None
+        state = unit.get("state") if isinstance(unit, dict) else None
+        value = unit.get("value") if isinstance(unit, dict) else None
+        if state != "translated" or not isinstance(value, str) or not value.strip():
+            failures.append(
+                f"Localizable.xcstrings: key {key!r} must have a non-empty translated zh-Hans stringUnit "
+                f"(state={state!r}, value={value!r})"
+            )
     return failures
 
 
@@ -1200,11 +1601,28 @@ def run_case_c_negative_controls(
     shortcuts_text: str,
     settings_text: str,
     contract_text: str,
+    hydra_page_text: str,
+    intro_card_text: str,
+    combo_section_text: str,
+    chimera_presets_text: str,
+    catalog_strings: dict[str, Any],
 ) -> None:
     def mutate_once(text: str, old: str, new: str, label: str) -> str:
         mutated = text.replace(old, new, 1)
         if mutated == text:
             fail(f"Case C negative control setup failed ({label}): missing {old!r}")
+        return mutated
+
+    def mutate_all(text: str, old: str, new: str, label: str) -> str:
+        mutated = text.replace(old, new)
+        if mutated == text:
+            fail(f"Case C negative control setup failed ({label}): missing {old!r}")
+        return mutated
+
+    def mutate_regex(text: str, pattern: str, repl: str, label: str) -> str:
+        mutated, count = re.subn(pattern, repl, text)
+        if count == 0 or mutated == text:
+            fail(f"Case C negative control setup failed ({label}): missing {pattern!r}")
         return mutated
 
     if not check_chrome_tokens_and_section(
@@ -1221,8 +1639,255 @@ def run_case_c_negative_controls(
         fail("Case C negative control failed: did not catch ShortcutSectionHeader title font regression")
     if not check_app_settings_surface(settings_text + "\n    var showReasoning: Bool = false\n"):
         fail("Case C negative control failed: did not catch re-introduced AppSettings.showReasoning")
+    if not check_app_settings_surface(settings_text + "\n    var hydraArchivesCodexHeads: Bool = false\n"):
+        fail("Case C negative control failed: did not catch re-introduced AppSettings.hydraArchivesCodexHeads")
+    if not check_hydra_settings_page(hydra_page_text + '\nChromeSection(title: "Codex sub-agent history") {}\n'):
+        fail("Case C negative control failed: did not catch re-introduced 'Codex sub-agent history' section")
     if not check_design_contract(mutate_once(contract_text, "44pt", "36pt", "CONTRACT.md spacing")):
         fail("Case C negative control failed: did not catch stale CONTRACT.md spacing")
+
+    # #7 SubagentModesIntroCard negative controls
+    mutated_hydra_no_intro = re.sub(r"\bSubagentModesIntroCard\b", "RemovedModesIntroCard", hydra_page_text)
+    if mutated_hydra_no_intro == hydra_page_text:
+        fail("Case C negative control setup failed (SubagentModesIntroCard reference): missing SubagentModesIntroCard")
+    if not check_subagent_modes_intro_card(intro_card_text, mutated_hydra_no_intro):
+        fail("Case C negative control failed: did not catch removed SubagentModesIntroCard reference in HydraSettingsPage")
+    for required in INTRO_CARD_REQUIRED_STRINGS:
+        mutated_card = mutate_all(intro_card_text, f'"{required}"', '"Removed intro label"', f"intro card {required}")
+        if not check_subagent_modes_intro_card(mutated_card, hydra_page_text):
+            fail(f"Case C negative control failed: did not catch missing intro card label {required!r}")
+    for model_name in INTRO_CARD_REQUIRED_MODEL_NAMES:
+        mutated_card = mutate_all(
+            intro_card_text, model_name, "RemovedModel", f"intro card model name {model_name}"
+        )
+        model_failures = check_subagent_modes_intro_card(mutated_card, hydra_page_text)
+        if not any(model_name in failure for failure in model_failures):
+            fail(f"Case C negative control failed: did not catch missing intro card model name {model_name!r}")
+    if not check_subagent_modes_intro_card(
+        intro_card_text + '\nprivate let leakedMetric = "Execution speed"\n',
+        hydra_page_text,
+    ):
+        fail("Case C negative control failed: did not catch re-introduced 'Execution speed' copy")
+    if not check_subagent_modes_intro_card(
+        intro_card_text + '\nprivate let extraHeader = "Pick one mode\\nScale work effortlessly"\n',
+        hydra_page_text,
+    ):
+        fail("Case C negative control failed: did not catch two-line '\\n' slogan copy")
+    if not check_subagent_modes_intro_card(
+        intro_card_text + '\nprivate let extraHeader = """\nPick one mode\nScale work effortlessly\n"""\n',
+        hydra_page_text,
+    ):
+        fail("Case C negative control failed: did not catch multiline two-line slogan copy")
+    # ComboSettingsSection consolidated header buttons & removed "Another combo" row negative controls
+    another_combo_failures = check_combo_settings_section(
+        combo_section_text + '\nprivate let regressedAnotherCombo = "Another combo"\n'
+    )
+    if not any("Another combo" in failure for failure in another_combo_failures):
+        fail("Case C negative control failed: did not catch re-introduced 'Another combo' bottom row")
+
+    separated_add_combo = (
+        mutate_regex(
+            combo_section_text,
+            r"\bHydraAddPairButton\s*\(",
+            "RemovedAddPairButton(",
+            "ComboSettingsSection HydraAddPairButton",
+        )
+        + "\nprivate var regressedSeparateAddRow: some View { HStack { HydraAddPairButton() } }\n"
+    )
+    separated_add_failures = check_combo_settings_section(separated_add_combo)
+    if not any(
+        "HydraCookbookButton" in failure and "HydraAddPairButton" in failure
+        for failure in separated_add_failures
+    ):
+        fail(
+            "Case C negative control failed: did not catch HydraAddPairButton separated from HydraCookbookButton"
+        )
+
+    separated_cookbook_combo = (
+        mutate_regex(
+            combo_section_text,
+            r"\bHydraCookbookButton\s*\(",
+            "RemovedCookbookButton(",
+            "ComboSettingsSection HydraCookbookButton",
+        )
+        + "\nprivate var regressedSeparateCookbookRow: some View { HStack { HydraCookbookButton() } }\n"
+    )
+    separated_cookbook_failures = check_combo_settings_section(separated_cookbook_combo)
+    if not any(
+        "HydraCookbookButton" in failure and "HydraAddPairButton" in failure
+        for failure in separated_cookbook_failures
+    ):
+        fail(
+            "Case C negative control failed: did not catch HydraCookbookButton separated from HydraAddPairButton"
+        )
+
+    # #9 AppSettings persistence key & anti-empty custom role negative controls
+    if not check_chimera_app_settings(
+        mutate_all(settings_text, "chimeraPinnedColumns", "removedPinnedColumns", "chimeraPinnedColumns")
+    ):
+        fail("Case C negative control failed: did not catch removed AppSettings.chimeraPinnedColumns")
+    missing_other_key = mutate_regex(
+        settings_text,
+        r"\bstatic\s+let\s+chimeraRoleOtherPicks\b",
+        "static let removedRoleOtherPicks",
+        "static let chimeraRoleOtherPicks",
+    )
+    other_key_failures = check_chimera_app_settings(missing_other_key)
+    if not any("static let chimeraRoleOtherPicks" in failure for failure in other_key_failures):
+        fail("Case C negative control failed: did not catch removed AppSettings static let chimeraRoleOtherPicks")
+    missing_other_forkey = mutate_regex(
+        settings_text,
+        r"\bforKey:\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*chimeraRoleOtherPicks\b",
+        "forKey: Key.removedRoleOtherPicks",
+        "forKey chimeraRoleOtherPicks",
+    )
+    other_forkey_failures = check_chimera_app_settings(missing_other_forkey)
+    if not any("chimeraRoleOtherPicks" in failure and "forKey:" in failure for failure in other_forkey_failures):
+        fail("Case C negative control failed: did not catch removed AppSettings forKey: chimeraRoleOtherPicks")
+    if not check_chimera_app_settings(
+        mutate_all(settings_text, "chimeraRoleUsesOtherSlot", "removedUsesOtherSlot", "chimeraRoleUsesOtherSlot")
+    ):
+        fail("Case C negative control failed: did not catch removed AppSettings.chimeraRoleUsesOtherSlot")
+    if not check_chimera_presets_section(
+        mutate_all(chimera_presets_text, "chimeraRoleUsesOtherSlot", "removedUsesOther", "chimeraRoleUsesOtherSlot")
+        .replace("setChimeraRoleUsesOtherSlot", "removedSetUsesOther")
+    ):
+        fail("Case C negative control failed: did not catch removed chimeraRoleUsesOtherSlot wiring")
+    if not check_chimera_presets_section(
+        mutate_all(chimera_presets_text, "storedSlotColumns", "removedStoredSlots", "storedSlotColumns")
+    ):
+        fail("Case C negative control failed: did not catch removed storedSlotColumns() guard")
+    if not check_chimera_app_settings(
+        mutate_all(settings_text, "createCustomChimeraRole", "removedCustomChimeraRole", "createCustomChimeraRole")
+    ):
+        fail("Case C negative control failed: did not catch removed AppSettings.createCustomChimeraRole")
+
+    settings_masked = mask_swift_comments_and_strings(settings_text, mask_strings=True)
+    create_fn = re.search(r"\bfunc\s+createCustomChimeraRole\s*\(", settings_masked)
+    if create_fn is None:
+        fail("Case C negative control setup failed (createCustomChimeraRole body): missing declaration")
+    create_close_paren = find_matching_delim(
+        settings_masked, create_fn.end() - 1, "(", ")", "Case C negative control createCustomChimeraRole signature"
+    )
+    create_open_brace = settings_masked.find("{", create_close_paren + 1)
+    create_close_brace = find_matching_delim(
+        settings_masked, create_open_brace, "{", "}", "Case C negative control createCustomChimeraRole body"
+    )
+    unguarded_settings = (
+        settings_text[:create_open_brace]
+        + "{\n        let added = ChimeraPreset(name: name, specialty: specialty, pick: pick)\n"
+        + "        chimeraPresets.append(added)\n        return added\n    }"
+        + settings_text[create_close_brace + 1 :]
+    )
+    if not check_chimera_app_settings(unguarded_settings):
+        fail("Case C negative control failed: did not catch unguarded createCustomChimeraRole allowing empty roles")
+
+    # #9 ChimeraPresetsSection routing desk & silent empty append negative controls
+    for required in CHIMERA_ROUTING_DESK_REQUIRED_STRINGS:
+        mutated_presets = mutate_all(
+            chimera_presets_text, f'"{required}"', '"Removed routing label"', f"routing desk {required}"
+        )
+        if not check_chimera_presets_section(mutated_presets):
+            fail(f"Case C negative control failed: did not catch missing routing-desk label {required!r}")
+
+    pin_failures = check_chimera_presets_section(
+        chimera_presets_text + '\nprivate let regressedPinAction = "Pin to column"\n'
+    )
+    if not any("Pin to column" in failure for failure in pin_failures):
+        fail("Case C negative control failed: did not catch re-introduced 'Pin to column' action")
+
+    silent_append_regression = (
+        chimera_presets_text
+        + '\nprivate func regressedSilentAppend() {\n'
+        + '    let added = ChimeraPreset(specialty: "", pick: nil)\n'
+        + '    model.settings.chimeraPresets.append(added)\n'
+        + '}\n'
+    )
+    if not check_chimera_presets_section(silent_append_regression):
+        fail(
+            'Case C negative control failed: did not catch re-introduced silent '
+            'ChimeraPreset(specialty: "", pick: nil) direct append'
+        )
+    if not check_chimera_presets_section(
+        chimera_presets_text + '\nprivate let regressedEmpty = ChimeraPreset(specialty: "", pick: nil)\n'
+    ):
+        fail(
+            'Case C negative control failed: did not catch re-introduced empty '
+            'ChimeraPreset(specialty: "", pick: nil)'
+        )
+    if not check_chimera_presets_section(
+        chimera_presets_text
+        + "\nprivate func regressedDirectAppend(_ p: ChimeraPreset) { model.settings.chimeraPresets.append(p) }\n"
+    ):
+        fail("Case C negative control failed: did not catch re-introduced direct chimeraPresets.append(...)")
+    tier_group_failures = check_chimera_presets_section(
+        chimera_presets_text
+        + "\n@ViewBuilder private func regressedTierGroups() -> some View {\n"
+        + "    ForEach(ChimeraDifficulty.allCases, id: \\.self) { _ in EmptyView() }\n"
+        + "}\n"
+    )
+    if not any("ChimeraDifficulty.allCases" in failure for failure in tier_group_failures):
+        fail(
+            "Case C negative control failed: did not catch re-introduced ChimeraDifficulty.allCases tier group headers"
+        )
+
+    other_picks_mutated = mutate_regex(
+        chimera_presets_text,
+        r"\b(?:chimeraRoleOtherPicks|setChimeraRoleOtherPick)\b",
+        "removedRoleOtherPick",
+        "chimeraRoleOtherPicks / setChimeraRoleOtherPick",
+    )
+    other_picks_failures = check_chimera_presets_section(other_picks_mutated)
+    if not any("chimeraRoleOtherPicks" in failure for failure in other_picks_failures):
+        fail(
+            "Case C negative control failed: did not catch removed chimeraRoleOtherPicks / setChimeraRoleOtherPick wiring"
+        )
+
+    if not check_chimera_presets_section(
+        mutate_once(chimera_presets_text, "let effort: String?", "let droppedEffort: Int?", "ChimeraColumnKey effort")
+    ):
+        fail("Case C negative control failed: did not catch dropped ChimeraColumnKey.effort")
+    if not check_chimera_presets_section(
+        mutate_all(chimera_presets_text, "chimeraCanRun", "ignoredCanRun", "chimeraCanRun")
+    ):
+        fail("Case C negative control failed: did not catch removed chimeraCanRun check")
+    if not check_chimera_presets_section(
+        mutate_all(chimera_presets_text, '"%@ (unavailable)"', '"Removed unavailable label"', "unavailable label")
+    ):
+        fail("Case C negative control failed: did not catch removed '%@ (unavailable)' label")
+    if not check_chimera_app_settings(
+        mutate_once(settings_text, "var chimeraPinnedColumns: [ChimeraPick?]", "var chimeraPinnedColumns: [ChimeraPick]", "optional chimeraPinnedColumns")
+    ):
+        fail("Case C negative control failed: did not catch non-optional [ChimeraPick] dropping empty slot persistence")
+    if not check_chimera_presets_section(
+        mutate_all(chimera_presets_text, "scrollRequest", "removedScrollReq", "scrollRequest")
+    ):
+        fail("Case C negative control failed: did not catch removed new-role scrollRequest")
+    if not check_chimera_presets_section(
+        mutate_all(chimera_presets_text, '"Choose a model"', '"Removed empty slot"', "Choose a model")
+    ):
+        fail("Case C negative control failed: did not catch removed empty-slot 'Choose a model' label")
+
+    # Localizable.xcstrings zh-Hans negative controls
+    missing_key_catalog = dict(catalog_strings)
+    missing_key_catalog.pop("How the three sub-agent modes differ", None)
+    if not check_localizable_zh_hans(missing_key_catalog):
+        fail("Case C negative control failed: did not catch missing Localizable.xcstrings key")
+
+    empty_zh_catalog = dict(catalog_strings)
+    empty_zh_catalog["Other models"] = {
+        "extractionState": "manual",
+        "localizations": {
+            "zh-Hans": {
+                "stringUnit": {
+                    "state": "translated",
+                    "value": "   ",
+                }
+            }
+        },
+    }
+    if not check_localizable_zh_hans(empty_zh_catalog):
+        fail("Case C negative control failed: did not catch blank zh-Hans translation in Localizable.xcstrings")
 
 
 def run_case_c() -> None:
@@ -1230,21 +1895,45 @@ def run_case_c() -> None:
     shortcuts_text = read_required(SHORTCUTS_PAGE)
     settings_text = read_required(APP_SETTINGS)
     contract_text = read_required(DESIGN_CONTRACT)
+    hydra_page_text = read_required(HYDRA_PAGE)
+    intro_card_text = read_required(SUBAGENT_MODES_INTRO_CARD)
+    combo_section_text = read_required(COMBO_SECTION)
+    chimera_presets_text = read_required(CHIMERA_PRESETS_SECTION)
+    catalog_strings = load_localizable_strings(LOCALIZABLE_XCSTRINGS)
 
     failures: list[str] = []
     failures.extend(check_chrome_tokens_and_section(chrome_text))
     failures.extend(check_shortcut_section_header(shortcuts_text))
     failures.extend(check_app_settings_surface(settings_text))
+    failures.extend(check_chimera_app_settings(settings_text))
     failures.extend(check_design_contract(contract_text))
-    failures.extend(check_settings_pages_hygiene())
+    failures.extend(check_settings_pages_hygiene(hydra_page_text))
+    failures.extend(check_subagent_modes_intro_card(intro_card_text, hydra_page_text))
+    failures.extend(check_combo_settings_section(combo_section_text))
+    failures.extend(check_chimera_presets_section(chimera_presets_text))
+    failures.extend(check_localizable_zh_hans(catalog_strings))
 
     if failures:
         for item in failures:
             print(f"FAIL: {item}", file=sys.stderr)
         raise SystemExit(1)
 
-    run_case_c_negative_controls(chrome_text, shortcuts_text, settings_text, contract_text)
-    print("PASS Case C: Chrome spacing/title3 tokens, retired AppSettings removal, settings pages hygiene, and CONTRACT.md 44pt sync")
+    run_case_c_negative_controls(
+        chrome_text,
+        shortcuts_text,
+        settings_text,
+        contract_text,
+        hydra_page_text,
+        intro_card_text,
+        combo_section_text,
+        chimera_presets_text,
+        catalog_strings,
+    )
+    print(
+        "PASS Case C: Chrome spacing/title3 tokens, retired AppSettings removal, settings pages hygiene, "
+        "CONTRACT.md 44pt sync, SubagentModesIntroCard, ComboSettingsSection, "
+        "Chimera 3+1 routing desk & custom role guard, and zh-Hans localization"
+    )
 
 
 def main() -> int:

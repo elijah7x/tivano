@@ -2781,7 +2781,7 @@ final class ThreadRuntime {
 
     func retainCodexHeadSessionForHistory() -> CodexHeadCompletionSession? {
         guard canArchiveCompletedHeadHistory,
-              let app, app.settings.hydraArchivesCodexHeads,
+              !CaptureRun.isIsolated,
               let head = thread, head.provider == .codex, let info = head.hydra,
               info.kind == .tivano, info.origin == .delegated, info.tracksProviderHistory,
               !info.codexHistoryArchived, let ownedID = info.ownedCodexSessionID,
@@ -2837,7 +2837,7 @@ final class ThreadRuntime {
         guard isCurrentCompletionSession(completion),
               thread?.providerSessionID == completion.providerSessionID,
               providerHistoryOperation == nil, canArchiveCompletedHeadHistory,
-              let app, app.settings.hydraArchivesCodexHeads,
+              let app, !CaptureRun.isIsolated,
               let head = thread, head.provider == .codex, let info = head.hydra,
               info.kind == .tivano, info.origin == .delegated, info.tracksProviderHistory, info.status == .completed,
               !info.codexHistoryArchived, let ownedID = info.ownedCodexSessionID,
@@ -2853,7 +2853,7 @@ final class ThreadRuntime {
                     guard let self, let current = thread else { return false }
                     return session === codex && sessionEpoch == epoch && canArchiveCompletedHeadHistory
                         && autoStartedTurnToken == continuationToken
-                        && app.settings.hydraArchivesCodexHeads && current.provider == .codex
+                        && !CaptureRun.isIsolated && current.provider == .codex
                         && current.providerSessionID == ownedID && current.hydra?.ownedCodexSessionID == ownedID
                         && current.hydra?.status == .completed && !current.isArchived
                 }, willArchive: {
