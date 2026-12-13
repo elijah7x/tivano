@@ -10,6 +10,30 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### New features
+
+- Codex voice styles in Settings › Chat now sync with your signed-in ChatGPT account and include a Play sample button so you can hear each voice before starting a call.
+
+### Refinements
+
+- Settings › Lead Model & Sub-agents (formerly Sub-agents & Combos) removes redundant global enable switches so sub-agents, combos, and adaptive roles are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
+- Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, and streamlined Chat and Provider management cards automatically check installed CLIs for updates, keep the card working indicator by default, and trim verbose descriptions and rarely needed toggles.
+- Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」中的 Codex 语音风格现已与已登录的 ChatGPT 账号同步，并新增「试听」按钮，发起语音通话前即可试听各音色。
+
+### 优化改进
+
+- 「设置 › 主模型和子代理」（原「子代理与组合」）移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
+- 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏并自动检查已安装 CLI 的更新。
+- 已移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
+
 ## [3.2.2] - 2026-12-07
 
 ### English

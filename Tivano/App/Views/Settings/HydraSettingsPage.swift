@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// Switches sub-agents on for the app and configures the three sub-agent modes,
-/// execution, delegation, completion review, and Codex sub-agent history.
+/// Configures the three sub-agent modes, execution, delegation, completion review,
+/// and Codex sub-agent history.
 struct HydraSettingsPage: View {
     @Environment(AppModel.self) private var model
     var query = ""
 
-    private static let maxHeadsOptions = [ChromeSegmentedOption(value: Int?.none, title: "No cap", symbol: "infinity")]
-        + HydraPair.maxHeadsRange.map { ChromeSegmentedOption(value: Optional($0), title: String($0)) }
+    private static let concurrencyTierOptions: [(HydraConcurrencyTier, String)] = [
+        (.conservative, "Conservative (1–4)"),
+        (.relaxed, "Relaxed (4–8)"),
+        (.unlimited, "Unlimited"),
+    ]
     private static let checkoutOptions = [(true, "Own copy"), (false, "Shared")]
     private static let detailOptions = [(false, "Progress bar"), (true, "Live steps")]
     private enum PanelLayout: Hashable {
@@ -80,10 +83,6 @@ struct HydraSettingsPage: View {
             "Another combo",
         ])
         let isFilteringCombos = !trimmedQuery.isEmpty && !matchingCombos.isEmpty
-        let showsHeader = shows([
-            "Sub-agents",
-            "Let the lead model split independent work across parallel sub-agents.",
-        ])
         let showsSameModel = shows([
             "Same-model sub-agents",
             "The current model splits the work and sends sub-agents on the same model.",
@@ -111,7 +110,6 @@ struct HydraSettingsPage: View {
             "Adaptive roles",
             "Adaptive sub-agents",
             "The lead splits work across specialized roles, running each on its assigned model in parallel.",
-            "Enable adaptive roles",
             "Auto-dispatch",
             "Send sub-agents out as soon as the lead picks them, without waiting for you.",
             "Role library",
@@ -123,7 +121,10 @@ struct HydraSettingsPage: View {
         let showsExecution = shows([
             "Execution & panels",
             "Working directory",
-            "Sub-agents at once per chat",
+            "Concurrent sub-agents",
+            "Conservative (1–4)",
+            "Relaxed (4–8)",
+            "Unlimited",
             "Floating panel content",
             "Floating panel layout",
             "Off",
@@ -140,7 +141,6 @@ struct HydraSettingsPage: View {
             "When sub-agents finish",
             "Independent review",
             "Review models",
-            "Commit and merge automatically when done",
         ])
         let showsHistory = shows([
             "Codex sub-agent history",
@@ -150,159 +150,114 @@ struct HydraSettingsPage: View {
             "Codex",
         ])
 
-        if showsHeader {
-            VStack(alignment: .leading, spacing: Chrome.sectionHeaderSpacing) {
+        if showsSameModel {
+            ChromeSection(title: "Same-model sub-agents") {
+                sectionDetail("The current model splits the work and sends sub-agents on the same model.")
+                ChromeCard {
+                    toggleRow(
+                        "Lower the default reasoning effort for sub-agents",
+                        detail: "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.",
+                        isOn: $settings.hydraTempersHeadEffort
+                    )
+                }
+            }
+        }
+        if showsPreset {
+            ComboSettingsSection(
+                pairs: isFilteringCombos ? matchingCombos : settings.hydraPairs,
+                isFiltering: isFilteringCombos
+            )
+        }
+        if showsAdaptive {
+            ChromeSection(title: "Adaptive roles") {
+                sectionDetail("The lead splits work across specialized roles, running each on its assigned model in parallel.")
                 ChromeCard {
                     ChromeRow(
-                        title: "Sub-agents",
-                        detail: "Let the lead model split independent work across parallel sub-agents."
+                        title: "Auto-dispatch",
+                        detail: "Send sub-agents out as soon as the lead picks them, without waiting for you."
                     ) {
-                        HStack(spacing: 8) {
-                            InfoHoverButton(help: "How sub-agent teams work") { HydraInfoPopover(topic: .hydra) }
-                            SettingsSwitch(isOn: $settings.hydraEnabled)
-                                .accessibilityLabel(Text("Sub-agents"))
-                        }
+                        SettingsSwitch(isOn: $settings.chimeraAutoDispatch)
+                            .accessibilityLabel(Text("Auto-dispatch"))
                     }
                 }
-                // One note for the mode and execution sections: they dim together rather than
-                // each row repeating why it is off.
-                if !settings.hydraEnabled {
-                    Text("Turn on sub-agents to configure modes and execution.")
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .padding(.horizontal, 4)
-                }
+                ChimeraPresetsSection()
             }
         }
-        Group {
-            if showsSameModel {
-                ChromeSection(title: "Same-model sub-agents") {
-                    sectionDetail("The current model splits the work and sends sub-agents on the same model.")
-                    ChromeCard {
-                        toggleRow(
-                            "Lower the default reasoning effort for sub-agents",
-                            detail: "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.",
-                            isOn: $settings.hydraTempersHeadEffort
+        if showsExecution {
+            ChromeSection(title: "Execution & panels", accessory: AnyView(InfoHoverButton(help: "How sub-agents work") { HydraInfoPopover(topic: .heads) })) {
+                ChromeCard {
+                    ChromeRow(
+                        title: "Working directory",
+                        detail: settings.hydraIsolateHeads
+                            ? "Recommended for Git projects. Each file-editing sub-agent works in an isolated copy and merges changes back when reporting, preventing mid-flight conflicts. Choose Shared for non-Git folders, huge repositories where copies are slow, or tasks that need edits visible immediately."
+                            : "All sub-agents read and edit the chat's folder directly with zero copy overhead-best for non-Git folders, huge repositories, or tasks where edits must be visible right away. For parallel code changes in Git projects, Own copy is recommended."
+                    ) {
+                        ChromeVisualPicker(options: Self.checkoutOptions, selection: $settings.hydraIsolateHeads) { isolated in
+                            Image(systemName: isolated ? "doc.on.doc" : "folder")
+                        }
+                    }
+                    ChromeRowDivider()
+                    ChromeRow(
+                        title: "Concurrent sub-agents",
+                        detail: Self.concurrencyTierDetail(settings.hydraConcurrencyTier)
+                    ) {
+                        GlassPickerButton(
+                            options: Self.concurrencyTierOptions,
+                            selection: $settings.hydraConcurrencyTier
                         )
+                        .accessibilityLabel(Text("Concurrent sub-agents"))
                     }
-                }
-            }
-            if showsPreset {
-                ComboSettingsSection(
-                    pairs: isFilteringCombos ? matchingCombos : settings.hydraPairs,
-                    isFiltering: isFilteringCombos
-                )
-            }
-            if showsAdaptive {
-                ChromeSection(title: "Adaptive roles") {
-                    sectionDetail("The lead splits work across specialized roles, running each on its assigned model in parallel.")
-                    ChromeCard {
-                        ChromeRow(title: "Enable adaptive roles", detail: nil) {
-                            SettingsSwitch(isOn: $settings.alphaChimeraEnabled)
-                                .accessibilityLabel(Text("Enable adaptive roles"))
-                        }
-                        ChromeRowDivider()
-                        ChromeRow(
-                            title: "Auto-dispatch",
-                            detail: "Send sub-agents out as soon as the lead picks them, without waiting for you."
-                        ) {
-                            SettingsSwitch(isOn: $settings.chimeraAutoDispatch)
-                                .accessibilityLabel(Text("Auto-dispatch"))
-                        }
-                        .disabled(!settings.isChimeraEnabled)
-                        .opacity(settings.isChimeraEnabled ? 1 : 0.5)
-                        .animation(.smooth(duration: 0.2), value: settings.isChimeraEnabled)
-                    }
-                    ChimeraPresetsSection()
-                        .disabled(!settings.isChimeraEnabled)
-                        .opacity(settings.isChimeraEnabled ? 1 : 0.5)
-                        .animation(.smooth(duration: 0.2), value: settings.isChimeraEnabled)
-                }
-            }
-            if showsExecution {
-                ChromeSection(title: "Execution & panels", accessory: AnyView(InfoHoverButton(help: "How sub-agents work") { HydraInfoPopover(topic: .heads) })) {
-                    ChromeCard {
-                        ChromeRow(
-                            title: "Working directory",
-                            detail: settings.hydraIsolateHeads
-                                ? "Each sub-agent works in a copy of its own; its changes land in the chat's checkout when it reports."
-                                : "Sub-agents work in the chat's checkout itself."
-                        ) {
-                            ChromeVisualPicker(options: Self.checkoutOptions, selection: $settings.hydraIsolateHeads) { isolated in
-                                Image(systemName: isolated ? "doc.on.doc" : "folder")
-                            }
-                        }
-                        ChromeRowDivider()
-                        ChromeRow(
-                            title: "Sub-agents at once per chat",
-                            detail: "The lower of this limit and the combo's limit applies. No cap adds no limit here."
-                        ) {
-                            ChromeSegmentedPicker(
-                                options: Self.maxHeadsOptions,
-                                selection: $settings.hydraMaxHeads
-                            )
-                        }
-                        ChromeRowDivider()
-                        ChromeRow(
-                            title: "Floating panel content",
-                            detail: settings.hydraShowsHeadDetails ? "Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged." : "Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged."
-                        ) {
-                            ChromeVisualPicker(options: Self.detailOptions, selection: $settings.hydraShowsHeadDetails) { showsSteps in
-                                Image(systemName: showsSteps ? "list.number" : "chart.bar")
-                            }
-                        }
-                        ChromeRowDivider()
-                        ChromeRow(
-                            title: "Floating panel layout",
-                            detail: panelLayoutDetail
-                        ) {
-                            ChromeVisualPicker(options: Self.panelOptions, selection: panelLayoutBinding) { layout in
-                                Image(systemName: layout.symbol)
-                            }
+                    ChromeRowDivider()
+                    ChromeRow(
+                        title: "Floating panel content",
+                        detail: settings.hydraShowsHeadDetails ? "Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged." : "Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged."
+                    ) {
+                        ChromeVisualPicker(options: Self.detailOptions, selection: $settings.hydraShowsHeadDetails) { showsSteps in
+                            Image(systemName: showsSteps ? "list.number" : "chart.bar")
                         }
                     }
-                }
-            }
-            if showsDelegation {
-                ChromeSection(title: "Delegation") {
-                    ChromeCard {
-                        ChromeRow(
-                            title: "How much sub-agents take on",
-                            detail: Self.tiltDetail(settings.hydraTilt)
-                        ) {
-                            GlassPickerButton(
-                                options: [(HydraTilt.restrained, "Restrained"), (HydraTilt.active, "Proactive"), (HydraTilt.aggressive, "Aggressive")],
-                                selection: $settings.hydraTilt
-                            )
-                            .accessibilityLabel(Text("How much sub-agents take on"))
+                    ChromeRowDivider()
+                    ChromeRow(
+                        title: "Floating panel layout",
+                        detail: panelLayoutDetail
+                    ) {
+                        ChromeVisualPicker(options: Self.panelOptions, selection: panelLayoutBinding) { layout in
+                            Image(systemName: layout.symbol)
                         }
                     }
-                }
-            }
-            if showsFinish {
-                ChromeSection(title: "When sub-agents finish") {
-                    ChromeCard {
-                        toggleRow("Independent review", detail: "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead, before auto-merge when that is on.", isOn: $settings.hydraReviewEnabled)
-                        ChromeRowDivider()
-                        HydraReviewRow()
-                            .disabled(!settings.hydraReviewEnabled)
-                            .opacity(settings.hydraReviewEnabled ? 1 : 0.5)
-                        ChromeRowDivider()
-                        toggleRow("Commit and merge automatically when done", detail: "Off: the team's changes stay in your working copy for you to handle. On: Tivano commits them, pushes to the remote, opens a pull or merge request and tries to merge it; needs a configured remote and access.", isOn: $settings.hydraAutoMerge)
-                    }
-                    Text("If the first choice can't run (not signed in, or its CLI isn't found), the second is used; if neither can, the review is skipped. A provider other than the lead's gives a more independent review.")
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .padding(.horizontal, 4)
                 }
             }
         }
-        .disabled(!settings.hydraEnabled)
-        .opacity(settings.hydraEnabled ? 1 : 0.5)
-        .animation(.smooth(duration: 0.2), value: settings.hydraEnabled)
-        // Off for the app, Adaptive sub-agents hands every chat it held back to its sub-agent mode.
-        .onChange(of: settings.isChimeraEnabled) { _, on in
-            if !on { model.leaveChimeraEverywhere() }
+        if showsDelegation {
+            ChromeSection(title: "Delegation") {
+                ChromeCard {
+                    ChromeRow(
+                        title: "How much sub-agents take on",
+                        detail: Self.tiltDetail(settings.hydraTilt)
+                    ) {
+                        GlassPickerButton(
+                            options: [(HydraTilt.restrained, "Restrained"), (HydraTilt.active, "Proactive"), (HydraTilt.aggressive, "Aggressive")],
+                            selection: $settings.hydraTilt
+                        )
+                        .accessibilityLabel(Text("How much sub-agents take on"))
+                    }
+                }
+            }
+        }
+        if showsFinish {
+            ChromeSection(title: "When sub-agents finish") {
+                ChromeCard {
+                    toggleRow("Independent review", detail: "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead.", isOn: $settings.hydraReviewEnabled)
+                    ChromeRowDivider()
+                    HydraReviewRow()
+                        .disabled(!settings.hydraReviewEnabled)
+                        .opacity(settings.hydraReviewEnabled ? 1 : 0.5)
+                }
+                Text("If the first choice can't run (not signed in, or its CLI isn't found), the second is used; if neither can, the review is skipped. A provider other than the lead's gives a more independent review.")
+                    .font(.ui(.subheadline))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .padding(.horizontal, 4)
+            }
         }
         if showsHistory {
             ChromeSection(title: "Codex sub-agent history", accessory: AnyView(InfoHoverButton(help: "About Codex sub-agent history") { HydraInfoPopover(topic: .history) })) {
@@ -321,7 +276,6 @@ struct HydraSettingsPage: View {
             }
         }
         if !trimmedQuery.isEmpty,
-           !showsHeader,
            !showsSameModel,
            !showsPreset,
            !showsAdaptive,
@@ -342,6 +296,18 @@ struct HydraSettingsPage: View {
             .foregroundStyle(Chrome.secondaryText)
             .padding(.horizontal, 4)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// What a concurrency tier guides the lead to do, with the combo-precedence rule.
+    private static func concurrencyTierDetail(_ tier: HydraConcurrencyTier) -> String {
+        switch tier {
+        case .conservative:
+            "Guides the lead to run 1–4 sub-agents at once, keeping token usage and system load low. If a combo sets a stricter tier, the stricter one applies."
+        case .relaxed:
+            "Guides the lead to run 4–8 sub-agents at once for broader parallel work without overwhelming your Mac. If a combo sets a stricter tier, the stricter one applies."
+        case .unlimited:
+            "Lets the lead decide how many sub-agents to run at once with no fixed cap. If a combo sets a stricter tier, the stricter one applies."
+        }
     }
 
     /// What a tilt does and what it trades, so the choice can be weighed.

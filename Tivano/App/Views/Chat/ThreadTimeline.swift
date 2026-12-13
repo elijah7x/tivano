@@ -244,13 +244,12 @@ struct ThreadTimeline: View, Equatable {
         let pills = HeadPills(earlier: earlier.map(\.index), later: later.map(\.index))
         // A backgrounded command still running after the turn ended: kept out of the cache,
         // so the row comes and goes with the list.
-        let waitingTasks = !runtime.isRunning && !runtime.isHydraMerging ? runtime.backgroundTasks : []
+        let waitingTasks = !runtime.isRunning ? runtime.backgroundTasks : []
         let showsHelpersWorking = HelpersWorkingRow.shows(runtime: runtime, model: model)
         let resolved = blockCache.resolvedBlocks(
             for: entries,
-            showReasoning: model.settings.showReasoning,
+            showReasoning: false,
             isRunning: runtime.isRunning,
-            hydraMergeID: runtime.isHydraMerging ? (runtime.hydraMergeNoteID ?? "hydra-merging") : nil,
             pills: pills,
             waitingTasks: waitingTasks,
             showsHelpersWorking: showsHelpersWorking
@@ -947,7 +946,7 @@ struct ThreadTimeline: View, Equatable {
                 return min(1400, 48 + max(32, lines * 20))
             }
             return 112
-        case .working, .merging, .headsWorking, .backgroundTasks, .helpersWorking:
+        case .working, .headsWorking, .backgroundTasks, .helpersWorking:
             return 72
         }
     }
@@ -4727,13 +4726,6 @@ enum DisplayBlock: Identifiable, Equatable {
     /// The working line on its own, for a running turn whose latest entries belong to no
     /// turn. Never built from the entries: the timeline appends it while waiting on a reply.
     case working(turnID: UUID?, liveWork: [TimelineEntry])
-    /// The team's work on its way to the remote once the lead's turn is over (see
-    /// `AppModel.autoMergeHydraWork`). Never built from the entries either: the timeline
-    /// appends its pill while the merge runs and drops it when the note about the outcome
-    /// lands, the pill morphing in place into the merged report. Carries the id the
-    /// outcome note will land under (`ThreadRuntime.hydraMergeNoteID`), so the note's
-    /// block takes this one's identity and the pill morphs into the merged report.
-    case merging(id: String)
     /// The heads still out on the lead's behalf once its turn is over, by their roster
     /// index in the order they went. Never built from the entries: the timeline appends
     /// it while any head works and drops it when the last one reports back.
@@ -4749,7 +4741,6 @@ enum DisplayBlock: Identifiable, Equatable {
         case .turn(let id, _, _, _, _): id
         case .group(let group, _, _): group.id
         case .working(let turnID, _): "working-\(turnID?.uuidString ?? "")"
-        case .merging(let id): id
         case .headsWorking(_, let trailing): trailing ? "hydra-heads-working-tail" : "hydra-heads-working"
         case .backgroundTasks: "background-tasks"
         case .helpersWorking: "helpers-working"
@@ -4761,7 +4752,7 @@ enum DisplayBlock: Identifiable, Equatable {
         switch self {
         case .turn(_, let turnID, _, _, _): turnID
         case .group(.single(let entry), _, _): entry.turnID
-        case .group(.work, _, _), .group(.heads, _, _), .working, .merging, .headsWorking, .backgroundTasks, .helpersWorking: nil
+        case .group(.work, _, _), .group(.heads, _, _), .working, .headsWorking, .backgroundTasks, .helpersWorking: nil
         }
     }
 
@@ -4771,22 +4762,7 @@ enum DisplayBlock: Identifiable, Equatable {
         switch self {
         case .turn(_, _, let entries, _, _): entries.contains { $0.kind == .user }
         case .group(.single(let entry), _, _): entry.kind == .user
-        case .group(.work, _, _), .group(.heads, _, _), .working, .merging, .headsWorking, .backgroundTasks, .helpersWorking: false
-        }
-    }
-
-    /// The merge pill's state when this block is the pill: the merge under way, or the
-    /// note about its outcome. The note lands under the merging block's own id (see
-    /// `ThreadRuntime.hydraMergeNoteID`), so the block keeps its identity across the
-    /// change and one row morphs from the one state to the other.
-    @MainActor
-    var hydraMergePhase: HydraMergePhase? {
-        switch self {
-        case .merging: return .merging
-        case .group(.single(let entry), _, _):
-            guard case .user(let message) = entry.item.content, Self.isMergeOutcome(message, id: entry.item.id) else { return nil }
-            return .outcome(message)
-        default: return nil
+        case .group(.work, _, _), .group(.heads, _, _), .working, .headsWorking, .backgroundTasks, .helpersWorking: false
         }
     }
 
@@ -4803,14 +4779,14 @@ enum DisplayBlock: Identifiable, Equatable {
     }
 
     @MainActor
-    static func build(_ entries: [TimelineEntry], meta: TimelineMeta, showReasoning: Bool, isRunning: Bool, hydraMergeID: String?, pills: HeadPills = HeadPills()) -> [DisplayBlock] {
-        build(entries, from: 0, keeping: [], meta: meta, showReasoning: showReasoning, isRunning: isRunning, hydraMergeID: hydraMergeID, pills: pills).blocks
+    static func build(_ entries: [TimelineEntry], meta: TimelineMeta, showReasoning: Bool, isRunning: Bool, pills: HeadPills = HeadPills()) -> [DisplayBlock] {
+        build(entries, from: 0, keeping: [], meta: meta, showReasoning: showReasoning, isRunning: isRunning, pills: pills).blocks
     }
 
     /// The blocks for the entries from `start` on, after `kept`: the blocks the entries
     /// before `start` built last time. Building from 0 with nothing kept is the full build.
     @MainActor
-    static func build(_ entries: [TimelineEntry], from start: Int, keeping kept: ArraySlice<DisplayBlock>, meta: TimelineMeta, showReasoning: Bool, isRunning: Bool, hydraMergeID: String?, pills: HeadPills) -> Built {
+    static func build(_ entries: [TimelineEntry], from start: Int, keeping kept: ArraySlice<DisplayBlock>, meta: TimelineMeta, showReasoning: Bool, isRunning: Bool, pills: HeadPills) -> Built {
         // Partition into contiguous runs sharing one turnID (nil groups together), so every
         // turn becomes one block. A run is a range of indices: no entry is copied to find it.
         var runs: [(turnID: UUID?, range: Range<Int>)] = []
@@ -4865,41 +4841,12 @@ enum DisplayBlock: Identifiable, Equatable {
         if !pills.later.isEmpty {
             blocks.append(.headsWorking(heads: pills.later, trailing: isRunning))
         }
-        // The merge begins once the lead's turn is over; while it runs, its pill ends the
-        // timeline, and stays if the user starts the lead on something else meanwhile.
-        // The pill shares the merged report's frame, so when the note about the outcome
-        // lands the merging state morphs into it in place. The outcome and the pill never
-        // show together: the note and the flag clearing land in one pass, and this guard
-        // covers the beat between them, so there is no second row.
-        if let hydraMergeID, !Self.endsWithMergeOutcome(entries) {
-            blocks.append(.merging(id: hydraMergeID))
-        }
         return Built(blocks: blocks, stableCount: stableCount, lastRunStart: runs.last?.range.lowerBound ?? start)
     }
 
     private var carriesWorkingLine: Bool {
         if case .turn(_, _, _, _, true) = self { return true }
         return false
-    }
-
-    /// Whether the timeline already ends with the merge's outcome note, so the merging
-    /// pill has already become the merged report and must not linger as a second row.
-    @MainActor
-    private static func endsWithMergeOutcome(_ entries: [TimelineEntry]) -> Bool {
-        guard let last = entries.last, case .user(let message) = last.item.content else { return false }
-        return isMergeOutcome(message, id: last.item.id)
-    }
-
-    /// Whether a Hydra note is about a merge's outcome. The note's words are localized as
-    /// they are written, so its row is recognized by the id it lands under: the merging
-    /// pill's own, which every merge note carries (see `ThreadRuntime.newHydraMergeNoteID`).
-    /// Notes from before that id existed are English and titled "Hydra …".
-    @MainActor
-    static func isMergeOutcome(_ message: UserMessage, id: String) -> Bool {
-        guard message.isFromHydra, (message.hydraHeads ?? []).isEmpty else { return false }
-        if id.hasPrefix(ThreadRuntime.hydraMergeNotePrefix) { return true }
-        let title = message.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? ""
-        return title.hasPrefix("Hydra ")
     }
 }
 
@@ -4940,8 +4887,6 @@ final class TimelineBlockCache {
         /// the price of one integer, should a marker ever be written into a row in place.
         var turnEnds: Int
         var isRunning: Bool
-        /// The merge's row comes and goes on this alone; no entry changes for it.
-        var hydraMergeID: String?
         /// The heads' row likewise: it comes and goes as heads start and finish.
         var pills: HeadPills
         var showReasoning: Bool
@@ -4951,7 +4896,6 @@ final class TimelineBlockCache {
             entries.count > old.entries.count
                 && imageEntries == old.imageEntries
                 && isRunning == old.isRunning
-                && hydraMergeID == old.hydraMergeID
                 && pills == old.pills
                 && showReasoning == old.showReasoning
                 && entries.starts(with: old.entries)
@@ -5020,12 +4964,10 @@ final class TimelineBlockCache {
         entries: [TimelineEntry],
         showReasoning: Bool,
         isRunning: Bool,
-        hydraMergeID: String?,
         pills: HeadPills
     ) -> Bool {
         guard cached.entries.count == entries.count,
               cached.isRunning == isRunning,
-              cached.hydraMergeID == hydraMergeID,
               cached.pills == pills,
               cached.showReasoning == showReasoning else { return false }
         var imageCursor = 0
@@ -5044,8 +4986,8 @@ final class TimelineBlockCache {
         return imageCursor == cachedImages.count && turnEnds == cached.turnEnds
     }
 
-    func blocks(for entries: [TimelineEntry], showReasoning: Bool, isRunning: Bool, hydraMergeID: String?, pills: HeadPills = HeadPills()) -> [DisplayBlock] {
-        if let key, matchesKey(key, entries: entries, showReasoning: showReasoning, isRunning: isRunning, hydraMergeID: hydraMergeID, pills: pills) {
+    func blocks(for entries: [TimelineEntry], showReasoning: Bool, isRunning: Bool, pills: HeadPills = HeadPills()) -> [DisplayBlock] {
+        if let key, matchesKey(key, entries: entries, showReasoning: showReasoning, isRunning: isRunning, pills: pills) {
             return built.blocks
         }
         var identities: [ObjectIdentifier] = []
@@ -5063,16 +5005,15 @@ final class TimelineBlockCache {
             imageEntries: imageEntries,
             turnEnds: turnEnds,
             isRunning: isRunning,
-            hydraMergeID: hydraMergeID,
             pills: pills,
             showReasoning: showReasoning
         )
         if let key, wanted.extends(key),
-           let tail = buildTail(entries, appendedFrom: key.entries.count, showReasoning: showReasoning, isRunning: isRunning, hydraMergeID: hydraMergeID, pills: pills) {
+           let tail = buildTail(entries, appendedFrom: key.entries.count, showReasoning: showReasoning, isRunning: isRunning, pills: pills) {
             built = tail
         } else {
             meta = TimelineMeta.build(entries)
-            built = DisplayBlock.build(entries, from: 0, keeping: [], meta: meta, showReasoning: showReasoning, isRunning: isRunning, hydraMergeID: hydraMergeID, pills: pills)
+            built = DisplayBlock.build(entries, from: 0, keeping: [], meta: meta, showReasoning: showReasoning, isRunning: isRunning, pills: pills)
         }
         key = wanted
         builtGeneration &+= 1
@@ -5083,7 +5024,6 @@ final class TimelineBlockCache {
         for entries: [TimelineEntry],
         showReasoning: Bool,
         isRunning: Bool,
-        hydraMergeID: String?,
         pills: HeadPills = HeadPills(),
         waitingTasks: [String],
         showsHelpersWorking: Bool
@@ -5092,7 +5032,6 @@ final class TimelineBlockCache {
             for: entries,
             showReasoning: showReasoning,
             isRunning: isRunning,
-            hydraMergeID: hydraMergeID,
             pills: pills
         )
         if resolvedGeneration == builtGeneration,
@@ -5203,7 +5142,7 @@ final class TimelineBlockCache {
     /// entries, and the rest is kept. Nil when a new end marker folds a kept turn block or
     /// the kept prefix holds a synthetic `.headsWorking` or unfinished `.turn` block;
     /// that build starts over.
-    private func buildTail(_ entries: [TimelineEntry], appendedFrom appended: Int, showReasoning: Bool, isRunning: Bool, hydraMergeID: String?, pills: HeadPills) -> DisplayBlock.Built? {
+    private func buildTail(_ entries: [TimelineEntry], appendedFrom appended: Int, showReasoning: Bool, isRunning: Bool, pills: HeadPills) -> DisplayBlock.Built? {
         if built.blocks[..<built.stableCount].contains(where: { block in
             switch block {
             case .headsWorking, .turn(_, _, _, nil, _): return true
@@ -5220,14 +5159,14 @@ final class TimelineBlockCache {
                 return nil
             }
         }
-        let tail = DisplayBlock.build(entries, from: built.lastRunStart, keeping: built.blocks[..<built.stableCount], meta: grown, showReasoning: showReasoning, isRunning: isRunning, hydraMergeID: hydraMergeID, pills: pills)
+        let tail = DisplayBlock.build(entries, from: built.lastRunStart, keeping: built.blocks[..<built.stableCount], meta: grown, showReasoning: showReasoning, isRunning: isRunning, pills: pills)
         #if DEBUG
         // The fast path must be invisible: now and then, hold it against a full build.
         // A difference is a bug in the fast path, not a reason to crash a chat: it is
         // logged, and the full build stands in.
         tailBuilds += 1
         if tailBuilds % 20 == 0 {
-            let full = DisplayBlock.build(entries, meta: grown, showReasoning: showReasoning, isRunning: isRunning, hydraMergeID: hydraMergeID, pills: pills)
+            let full = DisplayBlock.build(entries, meta: grown, showReasoning: showReasoning, isRunning: isRunning, pills: pills)
             if tail.blocks != full {
                 print("ThreadTimeline: the tail build differed from a full build after \(entries.count) entries")
                 return nil
@@ -5460,72 +5399,62 @@ private struct DisplayBlockView: View, Equatable {
     }
 
     var body: some View {
-        // The merge pill in either state: the block keeps its id from the merge's first
-        // stage to its outcome note, so this one branch keeps the row's identity and the
-        // pill morphs rather than being swapped for another.
-        if let phase = block.hydraMergePhase {
-            HydraMergeRow(runtime: runtime, phase: phase)
-        } else {
-            switch block {
-            case .group(let group, let summary, let hasReply):
-                TimelineGroupView(group: group, runtime: runtime, summary: summary, hasReply: hasReply, context: context)
-            case .turn(_, let turnID, let entries, let summary, let showsWorking):
-                // The fold is a change of what the block shows, in the same frame, with no
-                // transition: a fade over a block that can run to thousands of points is a
-                // whole-layer composite the renderer may draw as nothing.
-                if let summary {
-                    let split = Self.splitTurnEntries(entries)
-                    let continueAction: (() -> Void)? = context.continuableTurnID == turnID ? {
-                        _ = runtime.sendContinuation(after: turnID, text: AutoContinue.failedTurnContinueMessage, userInitiated: true)
-                    } : nil
-                    if let reviewer = HydraReviewTurnCard.reviewer(of: split.userEntries) {
-                        HydraReviewTurnCard(
-                            runtime: runtime,
-                            turnID: turnID,
-                            summary: summary,
-                            userEntries: split.userEntries,
-                            content: split.content,
-                            workingDirectory: context.workingDirectory,
-                            canUndo: context.canRewind,
-                            chronological: context.chronological,
-                            continueAction: continueAction,
-                            continueDisabled: context.continuationDisabled,
-                            turnHasOutput: context.turnHasOutput,
-                            reviewer: reviewer
-                        )
-                        .transition(.identity)
-                    } else {
-                        TurnFinishedBlock(
-                            runtime: runtime,
-                            turnID: turnID,
-                            summary: summary,
-                            userEntries: split.userEntries,
-                            content: split.content,
-                            workingDirectory: context.workingDirectory,
-                            canUndo: context.canRewind,
-                            chronological: context.chronological,
-                            continueAction: continueAction,
-                            continueDisabled: context.continuationDisabled,
-                            turnHasOutput: context.turnHasOutput
-                        )
-                        .transition(.identity)
-                    }
+        switch block {
+        case .group(let group, let summary, let hasReply):
+            TimelineGroupView(group: group, runtime: runtime, summary: summary, hasReply: hasReply, context: context)
+        case .turn(_, let turnID, let entries, let summary, let showsWorking):
+            // The fold is a change of what the block shows, in the same frame, with no
+            // transition: a fade over a block that can run to thousands of points is a
+            // whole-layer composite the renderer may draw as nothing.
+            if let summary {
+                let split = Self.splitTurnEntries(entries)
+                let continueAction: (() -> Void)? = context.continuableTurnID == turnID ? {
+                    _ = runtime.sendContinuation(after: turnID, text: AutoContinue.failedTurnContinueMessage, userInitiated: true)
+                } : nil
+                if let reviewer = HydraReviewTurnCard.reviewer(of: split.userEntries) {
+                    HydraReviewTurnCard(
+                        runtime: runtime,
+                        turnID: turnID,
+                        summary: summary,
+                        userEntries: split.userEntries,
+                        content: split.content,
+                        workingDirectory: context.workingDirectory,
+                        canUndo: context.canRewind,
+                        chronological: context.chronological,
+                        continueAction: continueAction,
+                        continueDisabled: context.continuationDisabled,
+                        turnHasOutput: context.turnHasOutput,
+                        reviewer: reviewer
+                    )
+                    .transition(.identity)
                 } else {
-                    TurnRunningBlock(runtime: runtime, entries: entries, showsWorking: showsWorking, context: context)
-                        .transition(.identity)
+                    TurnFinishedBlock(
+                        runtime: runtime,
+                        turnID: turnID,
+                        summary: summary,
+                        userEntries: split.userEntries,
+                        content: split.content,
+                        workingDirectory: context.workingDirectory,
+                        canUndo: context.canRewind,
+                        chronological: context.chronological,
+                        continueAction: continueAction,
+                        continueDisabled: context.continuationDisabled,
+                        turnHasOutput: context.turnHasOutput
+                    )
+                    .transition(.identity)
                 }
-            case .working(_, let liveWork):
-                WorkingBlockView(runtime: runtime, liveWork: liveWork, workingDirectory: context.workingDirectory)
-            case .merging:
-                // Routed through `hydraMergePhase` above; never reached.
-                EmptyView()
-            case .headsWorking(let heads, _):
-                HydraHeadsWorkingRow(heads: heads, runtime: runtime)
-            case .backgroundTasks(let descriptions):
-                BackgroundTasksWorkingRow(descriptions: descriptions)
-            case .helpersWorking:
-                HelpersWorkingRow(runtime: runtime)
+            } else {
+                TurnRunningBlock(runtime: runtime, entries: entries, showsWorking: showsWorking, context: context)
+                    .transition(.identity)
             }
+        case .working(_, let liveWork):
+            WorkingBlockView(runtime: runtime, liveWork: liveWork, workingDirectory: context.workingDirectory)
+        case .headsWorking(let heads, _):
+            HydraHeadsWorkingRow(heads: heads, runtime: runtime)
+        case .backgroundTasks(let descriptions):
+            BackgroundTasksWorkingRow(descriptions: descriptions)
+        case .helpersWorking:
+            HelpersWorkingRow(runtime: runtime)
         }
     }
 }
@@ -5693,7 +5622,7 @@ private struct WorkingIndicator: View {
     /// The tool run in progress, folded into this line while it runs.
     let liveWork: [TimelineEntry]
     let turnEntries: [TimelineEntry]
-    /// The card with the bar (see `AppSettings.showsWorkingCard`); off, the one-line badge.
+    /// The card with the bar; always on.
     let showsCard: Bool
     var finishedAt: Date?
     var chronological = false
@@ -5975,7 +5904,6 @@ extension EnvironmentValues {
 /// and no transition: the row arrives and leaves exactly like every other block. The indicator
 /// is one row tall, like a reply, so the reply that takes its line begins where its text was.
 private struct WorkingBlockView: View {
-    @Environment(AppModel.self) private var model
     let runtime: ThreadRuntime
     /// The tool run in progress, shown on the working line instead of as a group.
     let liveWork: [TimelineEntry]
@@ -5986,11 +5914,7 @@ private struct WorkingBlockView: View {
     var earlierEntries: [TimelineEntry]?
 
     var body: some View {
-        let includeThinking = earlierEntries == nil && model.settings.showReasoning
-        let current = earlierEntries == nil
-            ? Self.currentTurnData(of: runtime, includeThinking: includeThinking)
-            : nil
-        let turnEntries = earlierEntries ?? current!.entries
+        let turnEntries = earlierEntries ?? Self.currentTurnEntries(of: runtime)
 #if DEBUG
         if ProbeKnobs.isOff("card") {
             EmptyView()
@@ -5999,10 +5923,10 @@ private struct WorkingBlockView: View {
                 runtime: runtime,
                 startedAt: earlierEntries?.first?.item.date ?? runtime.turnStartedAt ?? .now,
                 seed: WorkingWords.seed(runtime.threadID.uuidString),
-                thinkingSteps: current?.thinking ?? [],
+                thinkingSteps: [],
                 liveWork: liveWork,
                 turnEntries: turnEntries,
-                showsCard: model.settings.showsWorkingCard,
+                showsCard: true,
                 finishedAt: earlierEntries?.last?.item.date,
                 chronological: chronological,
                 workingDirectory: workingDirectory
@@ -6013,10 +5937,10 @@ private struct WorkingBlockView: View {
             runtime: runtime,
             startedAt: earlierEntries?.first?.item.date ?? runtime.turnStartedAt ?? .now,
             seed: WorkingWords.seed(runtime.threadID.uuidString),
-            thinkingSteps: current?.thinking ?? [],
+            thinkingSteps: [],
             liveWork: liveWork,
             turnEntries: turnEntries,
-            showsCard: model.settings.showsWorkingCard,
+            showsCard: true,
             finishedAt: earlierEntries?.last?.item.date,
             chronological: chronological,
             workingDirectory: workingDirectory
@@ -6024,22 +5948,17 @@ private struct WorkingBlockView: View {
 #endif
     }
 
-    /// The running turn's rows and thinking in one backward pass from the end, stopping at the previous turn.
-    private static func currentTurnData(of runtime: ThreadRuntime, includeThinking: Bool) -> (entries: [TimelineEntry], thinking: [ThinkingStep]) {
-        guard let turnID = runtime.entries.last.flatMap(\.turnID) else { return ([], []) }
+    /// The running turn's rows in one backward pass from the end, stopping at the previous turn.
+    private static func currentTurnEntries(of runtime: ThreadRuntime) -> [TimelineEntry] {
+        guard let turnID = runtime.entries.last.flatMap(\.turnID) else { return [] }
         var rows: [TimelineEntry] = []
-        var steps: [ThinkingStep] = []
         for entry in runtime.entries.reversed() {
             guard let entryTurn = entry.turnID else { continue }
             guard entryTurn == turnID else { break }
             rows.append(entry)
-            if includeThinking, entry.kind == .reasoning, case .reasoning(let block) = entry.item.content, !block.text.isEmpty {
-                steps.append(ThinkingStep(text: block.text, isStreaming: block.isStreaming))
-            }
         }
         rows.reverse()
-        steps.reverse()
-        return (rows, steps)
+        return rows
     }
 }
 

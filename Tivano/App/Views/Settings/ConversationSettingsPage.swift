@@ -3,6 +3,7 @@ import SwiftUI
 /// New-thread defaults, conversation interface controls, thread list rules and realtime voice.
 struct ConversationSettingsPage: View {
     @Environment(AppModel.self) private var model
+    @State private var previewController = CodexVoicePreviewController()
 
     private static let workspaceOptions = WorkspaceMode.allCases.map { ($0, $0.title) }
     private static let autoShelveOptions: [(Int, String)] = [
@@ -37,16 +38,6 @@ struct ConversationSettingsPage: View {
 
         ChromeSection(title: "Conversation interface") {
             ChromeCard {
-                ChromeRow(title: "Show thinking", detail: "The working line opens to the agent's thinking") {
-                    SettingsSwitch(isOn: $settings.showReasoning)
-                }
-                ChromeRowDivider()
-                ChromeRow(title: "Working line", detail: "A card with the turn's progress bar, or a plain line") {
-                    ChromeVisualPicker(options: [(true, "Card"), (false, "Line")], selection: $settings.showsWorkingCard) { isCard in
-                        Image(systemName: isCard ? "rectangle.fill" : "minus")
-                    }
-                }
-                ChromeRowDivider()
                 ChromeRow(title: "Chime when a turn finishes", detail: "A soft chime, whether or not the thread is in view") {
                     SettingsSwitch(isOn: $settings.chimeWhenFinished)
                 }
@@ -113,18 +104,29 @@ struct ConversationSettingsPage: View {
 
         ChromeSection(title: "Realtime voice") {
             ChromeCard {
-                ChromeRow(title: "Codex realtime voice", detail: "Talk with Codex out loud. Start a call from the waveform button next to send in any Codex chat's composer. Codex listens, answers and does the work in the chat. Needs Codex 0.159 or later, signed in with ChatGPT. Turning this off ends the current call.") {
+                ChromeRow(
+                    title: "Codex realtime voice",
+                    detail: "Talk with Codex from the waveform button in any Codex chat, and let it work directly in the thread. Requires ChatGPT sign-in; turning this off ends an active call."
+                ) {
                     SettingsSwitch(isOn: $settings.voiceEnabled)
                         .accessibilityLabel(Text("Codex realtime voice"))
                 }
                 if settings.voiceEnabled {
                     ChromeRowDivider()
-                    VoiceStyleRow()
+                    VoiceStyleRow(previewController: previewController)
                 }
             }
         }
         .onChange(of: settings.isVoiceEnabled) { _, enabled in
-            if !enabled { model.voice.end() }
+            if !enabled {
+                previewController.stop()
+                previewController.cancelPendingLoad()
+                model.voice.end()
+            }
+        }
+        .onDisappear {
+            previewController.stop()
+            previewController.cancelPendingLoad()
         }
     }
 }
@@ -656,17 +658,99 @@ private struct DefaultModelStageChip: View {
 
 private struct VoiceStyleRow: View {
     @Environment(AppModel.self) private var model
+    let previewController: CodexVoicePreviewController
 
     var body: some View {
-        @Bindable var settings = model.settings
-        var options = model.voice.voices
-        if let saved = settings.codexVoice, !options.contains(saved) { options.append(saved) }
-        return ChromeRow(title: "Codex voice style", detail: "Applies to your next voice session") {
-            GlassPickerButton(
-                options: [(String?.none, "Codex default")] + options.map { (String?.some($0), VoiceCatalog.label($0)) },
-                selection: $settings.codexVoice
-            )
-            .accessibilityLabel(Text("Codex voice style"))
+        let settingsVoice = model.settings.codexVoice
+        let effectiveSelection = previewController.effectiveVoiceID(settingsVoice: settingsVoice)
+        let pickerSelection = Binding<String?>(
+            get: {
+                previewController.supportsAccountSync ? effectiveSelection : settingsVoice
+            },
+            set: { newValue in
+                previewController.selectVoice(newValue, model: model)
+            }
+        )
+        let options = pickerOptions(selected: pickerSelection.wrappedValue)
+        let baseDetail = previewController.supportsAccountSync
+            ? Chrome.localized("Syncs with your ChatGPT account for your next voice call.")
+            : Chrome.localized("Applies to your next voice session")
+        let detail = previewController.statusMessage ?? baseDetail
+
+        return ChromeRow(
+            title: "Codex voice style",
+            detail: detail,
+            localizesDetail: false
+        ) {
+            HStack(spacing: 8) {
+                if previewController.showsPreviewButton {
+                    previewButton(for: effectiveSelection)
+                }
+                GlassPickerButton(
+                    options: options,
+                    selection: pickerSelection
+                )
+                .accessibilityLabel(Text("Codex voice style"))
+            }
         }
+        .onAppear {
+            previewController.loadCatalogIfNeeded(model: model)
+        }
+        .onDisappear {
+            previewController.stop()
+            previewController.cancelPendingLoad()
+        }
+    }
+
+    private func pickerOptions(selected: String?) -> [(String?, String)] {
+        if previewController.supportsAccountSync, !previewController.catalog.isEmpty {
+            var options: [(String?, String)] = previewController.catalog.map { (String?.some($0.id), $0.name) }
+            if let selected, !previewController.catalog.contains(where: { $0.id == selected }) {
+                options.append((String?.some(selected), VoiceCatalog.label(selected)))
+            } else if selected == nil {
+                options.insert((String?.none, "Codex default"), at: 0)
+            }
+            return options
+        }
+        var fallback = model.voice.voices
+        if let selected, !fallback.contains(selected) {
+            fallback.append(selected)
+        }
+        return [(String?.none, "Codex default")] + fallback.map { (String?.some($0), VoiceCatalog.label($0)) }
+    }
+
+    @ViewBuilder
+    private func previewButton(for voiceID: String?) -> some View {
+        Button {
+            previewController.togglePreview(for: voiceID, model: model)
+        } label: {
+            if previewController.isPlayingPreview {
+                Label {
+                    Text(verbatim: Chrome.localized("Stop"))
+                } icon: {
+                    Image(systemName: "stop.fill")
+                }
+            } else if previewController.isLoadingPreview {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(verbatim: Chrome.localized("Loading…"))
+                }
+            } else {
+                Label {
+                    Text(verbatim: Chrome.localized("Play sample"))
+                } icon: {
+                    Image(systemName: "speaker.wave.2")
+                }
+            }
+        }
+        .chromePillButton()
+        .accessibilityLabel(Text(verbatim: Chrome.localized(
+            previewController.isPlayingPreview
+                ? "Stop voice preview"
+                : previewController.isLoadingPreview
+                    ? "Loading voice preview"
+                    : "Preview voice"
+        )))
     }
 }

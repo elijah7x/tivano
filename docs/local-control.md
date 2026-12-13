@@ -90,12 +90,11 @@ option must be in the App's current catalog; refresh providers in the UI if need
 
 Creation never inherits the selected thread's model, permissions, Hydra pair,
 selection or draft. New threads use supervised permissions and Hydra off unless
-`--hydra on` is passed (`--hydra off` explicitly disables it). Enabling Hydra
-requires the app-wide Hydra switch; otherwise creation fails with
-`unsupported` / `hydra_disabled`. It applies the provider's saved Hydra pair,
-including its lead model only when `--model` is omitted. This does not change the
-UI's default for new chats. A provider that cannot operate supervised cannot be
-externally created. Ordinary
+`--hydra on` is passed (`--hydra off` explicitly disables it). Passing
+`--hydra on` enables Hydra for the created thread and applies the provider's
+saved Hydra pair, including its lead model only when `--model` is omitted. This
+does not change the UI's default for new chats. A provider that cannot operate
+supervised cannot be externally created. Ordinary
 existing threads keep their current permissions; the CLI cannot change them.
 Missing project records are errors, never standalone tasks.
 
@@ -134,7 +133,7 @@ and transitions to `ready` with the new thread's `threadID` once created, or
 through Remote MCP.
 
 A Hydra lead accepts send/interrupt. Send is rejected as busy while any of its
-heads is working, merging or reporting. A send's operation ends with the lead's
+heads is working or reporting. A send's operation ends with the lead's
 turn; later turns the lead takes on head reports are not tracked by that operation.
 Heads always run with full access, so a Remote MCP send to a Hydra lead fails
 with `permission` / `hydra_requires_remote_full_access` unless Remote MCP full

@@ -106,6 +106,116 @@ enum VoiceCatalog {
     }
 }
 
+/// One voice option returned by Codex's `account/voiceSettings/read`.
+struct CodexVoiceOption: Sendable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let description: String?
+    let accent: String?
+    let previewURL: URL?
+
+    init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        accent: String? = nil,
+        previewURL: URL? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.accent = accent
+        self.previewURL = previewURL
+    }
+}
+
+/// The account-level voice selection and catalog reported by Codex.
+struct CodexVoiceSettings: Sendable, Equatable {
+    let selected: String?
+    let voices: [CodexVoiceOption]
+
+    init(selected: String?, voices: [CodexVoiceOption]) {
+        self.selected = selected
+        self.voices = voices
+    }
+
+    /// Parses the JSON result of `account/voiceSettings/read`.
+    static func parseAccountVoiceSettings(_ json: JSONValue) -> CodexVoiceSettings? {
+        let root: JSONValue = if json["voices"] != nil
+            || json["selected"] != nil
+            || json["selectedVoice"] != nil
+            || json["selected_voice"] != nil
+            || json["voice"] != nil {
+            json
+        } else {
+            json["voiceSettings"] ?? json["voice_settings"] ?? json
+        }
+        guard case .object = root else { return nil }
+
+        let selected = (
+            root["selected"]?.string
+                ?? root["selectedVoice"]?.string
+                ?? root["selected_voice"]?.string
+                ?? root["voice"]?.string
+        )?.trimmed.nilIfEmpty
+
+        let rawVoices = root["voices"]?.array
+        guard rawVoices != nil || selected != nil else { return nil }
+
+        var seen = Set<String>()
+        var options: [CodexVoiceOption] = []
+        for item in rawVoices ?? [] {
+            guard let id = (item["voice"]?.string ?? item["id"]?.string ?? item.string)?.trimmed.nilIfEmpty,
+                  seen.insert(id).inserted else {
+                continue
+            }
+            let name = (
+                item["name"]?.string
+                    ?? item["displayName"]?.string
+                    ?? item["display_name"]?.string
+            )?.trimmed.nilIfEmpty ?? VoiceCatalog.label(id)
+            let description = item["description"]?.string?.trimmed.nilIfEmpty
+            let accent = item["accent"]?.string?.trimmed.nilIfEmpty
+            let rawPreviewURL = (item["previewUrl"]?.string ?? item["preview_url"]?.string)?.trimmed.nilIfEmpty
+            let previewURL = rawPreviewURL.flatMap(Self.validatedPreviewURL)
+            options.append(CodexVoiceOption(
+                id: id,
+                name: name,
+                description: description,
+                accent: accent,
+                previewURL: previewURL
+            ))
+        }
+        return CodexVoiceSettings(selected: selected, voices: options)
+    }
+
+    /// Maps preferred language identifiers (such as `Locale.preferredLanguages`) to the
+    /// `spokenLanguage` parameter for `account/voiceSettings/read`.
+    static func spokenLanguage(for preferredLanguages: [String] = Locale.preferredLanguages) -> String? {
+        for raw in preferredLanguages {
+            let trimmed = raw.trimmed
+            guard !trimmed.isEmpty else { continue }
+            let primary = trimmed
+                .lowercased()
+                .split(whereSeparator: { $0 == "-" || $0 == "_" })
+                .first
+                .map(String.init) ?? trimmed.lowercased()
+            return primary == "zh" ? "zh" : "en"
+        }
+        return nil
+    }
+
+    private static func validatedPreviewURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              url.host != nil else {
+            return nil
+        }
+        return url
+    }
+}
+
 /// The live caption across speaker turns. Codex interleaves them: a user turn's final
 /// often lands after the assistant has started answering. Each turn keeps its own text
 /// and the caption stays on the newest one, so a late final never takes the caption

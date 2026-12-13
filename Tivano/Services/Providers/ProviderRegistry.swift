@@ -471,7 +471,7 @@ final class ProviderRegistry {
 
     func executable(for provider: ProviderKind) -> URL? {
         guard !provider.isAPIKeyBased else { return nil }
-        let custom = settings.binaryPath(for: provider)
+        let custom = (CaptureRun.isControlReplay || CaptureRun.isEnabled) ? settings.binaryPath(for: provider) : ""
         #if DEBUG
         if CaptureRun.isControlReplay {
             guard !custom.isEmpty, FileManager.default.isExecutableFile(atPath: custom) else { return nil }

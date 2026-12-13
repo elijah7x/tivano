@@ -59,7 +59,7 @@ extension AppModel {
         if thread.chimeraEnabled {
             guard canSwitchChimeraMode(threadID) else { return }
             if openHydraJob(of: threadID) != nil {
-                Task { await endHydraJobsForHydraOff(of: threadID) }
+                endHydraJobsForHydraOff(of: threadID)
             }
         }
         let provider = pair.provider
@@ -102,7 +102,6 @@ extension AppModel {
         settings.remember(model: lead.model, effort: lead.effort, for: provider)
         settings.defaultProvider = provider
         settings.lastHydraPairID = temporary ? nil : pair.id
-        settings.hydraEnabled = true
         settings.hydraDefaultEnabled = true
     }
 

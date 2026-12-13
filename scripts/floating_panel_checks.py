@@ -251,7 +251,7 @@ def check_head_stop_reports_background_tasks(sources):
 
 
 WEATHER_INSERT = 'workingParents.insert(parent)'
-WEATHER_GUARD_TERMS = frozenset({'runtime.isRunning', 'runtime.isHydraMerging', '!runtime.backgroundTasks.isEmpty'})
+WEATHER_GUARD_TERMS = frozenset({'runtime.isRunning', '!runtime.backgroundTasks.isEmpty'})
 
 
 def normalize_operand(text):
@@ -282,10 +282,10 @@ def split_alternatives(expression):
 
 
 def weather_parent_guard_problem(source):
-    """Why the `if` guarding workingParents.insert(parent) is not exactly runtime.isRunning,
-    runtime.isHydraMerging and !runtime.backgroundTasks.isEmpty joined by ||, whatever its line
-    breaks; None when it is. Closing a helper's panel keeps one with background tasks out, so the
-    sidebar weather must count them too or it runs on where nothing shows it."""
+    """Why the `if` guarding workingParents.insert(parent) is not exactly runtime.isRunning
+    and !runtime.backgroundTasks.isEmpty joined by ||, whatever its line breaks; None when it
+    is. Closing a helper's panel keeps one with background tasks out, so the sidebar weather
+    must count them too or it runs on where nothing shows it."""
     normalized = ' '.join(source.split())
     count = normalized.count(WEATHER_INSERT)
     if count != 1:
@@ -336,14 +336,13 @@ def check_helpers_working_self_test(sources):
     cases = (
         (
             'one-line',
-            leading + '    if runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
+            leading + '    if runtime.isRunning || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
             True,
         ),
         (
-            'three-line',
+            'two-line',
             leading + (
                 '    if runtime.isRunning\n'
-                '        || runtime.isHydraMerging\n'
                 '        || !runtime.backgroundTasks.isEmpty {\n'
                 '        workingParents.insert(parent)\n'
                 '    }\n'
@@ -353,7 +352,12 @@ def check_helpers_working_self_test(sources):
         ),
         (
             'without the background-task term',
-            leading + '    if runtime.isRunning || runtime.isHydraMerging { workingParents.insert(parent) }\n}\n',
+            leading + '    if runtime.isRunning { workingParents.insert(parent) }\n}\n',
+            False,
+        ),
+        (
+            'with an unexpected term',
+            leading + '    if runtime.isRunning || runtime.hasWorkingHelpers || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
             False,
         ),
     )

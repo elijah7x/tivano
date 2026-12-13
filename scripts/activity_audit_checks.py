@@ -19,7 +19,7 @@ actor Gate {
     var entered: Bool { waiting != nil }
 }
 @MainActor final class ThreadRuntime {
-    var isRunning = false, isVoiceOrchestrator = false, isHydraMerging = false, isCLIStarting = false
+    var isRunning = false, isVoiceOrchestrator = false, isCLIStarting = false
     var hydraReviewRunning: String?
     var hydraReviewClaimed = false, hydraBackgroundSettleTask: Int?
     struct Lifecycle { var pendingSettle: Int? }
