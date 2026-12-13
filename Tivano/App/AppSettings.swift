@@ -290,7 +290,6 @@ final class AppSettings {
         static let hydraReviewEnabled = "hydraReviewEnabled"
         static let hydraReviewFirst = "hydraReviewFirst"
         static let hydraReviewSecond = "hydraReviewSecond"
-        static let hydraArchivesCodexHeads = "hydraArchivesCodexHeads"
         static let hydraShowsHeadDetails = "hydraShowsHeadDetails"
         static let hydraAutoPopsHeads = "hydraAutoPopsHeads"
         static let hydraAutoOpensPanels = "hydraAutoOpensPanels"
@@ -298,6 +297,9 @@ final class AppSettings {
         static let hydraConcurrencyTier = "hydraConcurrencyTier"
         static let hydraMaxHeads = "hydraMaxHeads"
         static let chimeraPresets = "chimeraPresets"
+        static let chimeraPinnedColumns = "chimeraPinnedColumns"
+        static let chimeraRoleOtherPicks = "chimeraRoleOtherPicks"
+        static let chimeraRoleUsesOtherSlot = "chimeraRoleUsesOtherSlot"
         static let chimeraCatalogVersion = "chimeraCatalogVersion"
         static let chimeraAutoDispatch = "chimeraAutoDispatch"
         static let hydraPairs = "hydraPairs"
@@ -1261,11 +1263,6 @@ final class AppSettings {
         didSet { store(hydraReviewSecond, forKey: Key.hydraReviewSecond) }
     }
 
-    /// Provider-side history, independent of Tivano's sidebar. Never sweeps old heads.
-    var hydraArchivesCodexHeads: Bool {
-        didSet { defaults.set(hydraArchivesCodexHeads, forKey: Key.hydraArchivesCodexHeads) }
-    }
-
     /// A head's panel shows its whole conversation instead of the progress bar. Off unless
     /// asked: the bar says how far it is and how long it took, the steps are the sidebar's
     /// to show.
@@ -1301,6 +1298,32 @@ final class AppSettings {
         didSet { store(chimeraPresets, forKey: Key.chimeraPresets) }
     }
 
+    var chimeraPinnedColumns: [ChimeraPick?] {
+        didSet {
+            let normalized = Self.normalizedChimeraPinnedColumns(chimeraPinnedColumns)
+            if normalized != chimeraPinnedColumns {
+                chimeraPinnedColumns = normalized
+            }
+            store(chimeraPinnedColumns, forKey: Key.chimeraPinnedColumns)
+        }
+    }
+
+    var chimeraRoleOtherPicks: [UUID: ChimeraPick] {
+        didSet {
+            let encoded = Dictionary(uniqueKeysWithValues: chimeraRoleOtherPicks.map { ($0.key.uuidString, $0.value) })
+            store(encoded, forKey: Key.chimeraRoleOtherPicks)
+        }
+    }
+
+    /// Role IDs whose active routing slot is their dedicated +1 Other slot, kept
+    /// distinct even when that Other slot holds the same model as a fixed slot.
+    var chimeraRoleUsesOtherSlot: Set<UUID> {
+        didSet {
+            let encoded = chimeraRoleUsesOtherSlot.map(\.uuidString).sorted()
+            store(encoded, forKey: Key.chimeraRoleUsesOtherSlot)
+        }
+    }
+
     private(set) var hydraPairs: [HydraPair] {
         didSet { store(hydraPairs, forKey: Key.hydraPairs) }
     }
@@ -1311,7 +1334,15 @@ final class AppSettings {
         defaultProvider = ProviderKind(storedValue: defaults.string(forKey: Key.defaultProvider) ?? "") ?? .codex
         defaultRuntimeMode = RuntimeMode(rawValue: defaults.string(forKey: Key.runtimeMode) ?? "") ?? .fullAccess
         defaultWorkspaceMode = WorkspaceMode(rawValue: defaults.string(forKey: Key.workspaceMode) ?? "") ?? .auto
-        newThreadDefault = Self.load(NewThreadDefault.self, forKey: Key.newThreadDefault)
+        let loadedNewThreadDefault = Self.load(NewThreadDefault.self, forKey: Key.newThreadDefault)
+        let earlyLegacyHydraDisabled = !defaults.bool(forKey: Key.didMigratePerChatSubagentsV1)
+            && (defaults.object(forKey: Key.legacyHydraEnabled) as? Bool) == false
+        if earlyLegacyHydraDisabled, loadedNewThreadDefault?.pairID != nil {
+            newThreadDefault = nil
+            defaults.removeObject(forKey: Key.newThreadDefault)
+        } else {
+            newThreadDefault = loadedNewThreadDefault
+        }
         newThreadLocation = NewThreadLocation(rawValue: defaults.string(forKey: Key.newThreadLocation) ?? "") ?? .recent
         quickChatEnabled = defaults.bool(forKey: Key.quickChatEnabled)
         quickChatChord = defaults.bool(forKey: Key.quickChatChordCleared) ? nil : (Self.load(KeyChord.self, forKey: Key.quickChatChord) ?? Self.defaultQuickChatChord)
@@ -1515,7 +1546,12 @@ final class AppSettings {
         modelPreferences = Self.movingRetiredPreferences(Self.load([String: ModelPreference].self, forKey: Key.modelPreferences) ?? [:])
         collapsedModelSections = Set((defaults.stringArray(forKey: Key.collapsedModelSections) ?? []).compactMap(UUID.init(uuidString:)))
         lastNewChatModel = Self.load(ModelPin.self, forKey: Key.lastNewChatModel)
-        lastNewChatPair = Self.load(HydraPair.self, forKey: Key.lastNewChatPair)
+        if legacyHydraDisabled {
+            lastNewChatPair = nil
+            defaults.removeObject(forKey: Key.lastNewChatPair)
+        } else {
+            lastNewChatPair = Self.load(HydraPair.self, forKey: Key.lastNewChatPair)
+        }
         dismissedModelGroupsTip = defaults.bool(forKey: Key.dismissedModelGroupsTip)
         hidesOutdatedModels = defaults.object(forKey: Key.hidesOutdatedModels) as? Bool ?? true
         if legacyHydraDisabled {
@@ -1554,6 +1590,7 @@ final class AppSettings {
         }
         if !CaptureRun.isIsolated {
             defaults.removeObject(forKey: Key.legacyHydraAutoMerge)
+            defaults.removeObject(forKey: "hydraArchivesCodexHeads")
         }
         hydraReviewEnabled = defaults.object(forKey: Key.hydraReviewEnabled) as? Bool ?? true
         if let choice = Self.load(HydraReviewChoice.self, forKey: Key.hydraReviewFirst),
@@ -1568,7 +1605,6 @@ final class AppSettings {
         } else {
             hydraReviewSecond = .defaultSecond
         }
-        hydraArchivesCodexHeads = defaults.object(forKey: Key.hydraArchivesCodexHeads) as? Bool ?? false
         hydraShowsHeadDetails = defaults.object(forKey: Key.hydraShowsHeadDetails) as? Bool ?? false
         hydraAutoPopsHeads = defaults.object(forKey: Key.hydraAutoPopsHeads) as? Bool ?? false
         hydraAutoOpensPanels = defaults.object(forKey: Key.hydraAutoOpensPanels) as? Bool ?? true
@@ -1592,6 +1628,40 @@ final class AppSettings {
             loadedPresets = ChimeraPreset.ordered(loadedPresets)
         }
         chimeraPresets = loadedPresets
+        let rawPinnedColumns: [ChimeraPick?] = {
+            guard let data = defaults.data(forKey: Key.chimeraPinnedColumns),
+                  let decoded = try? JSONDecoder().decode([Lenient<ChimeraPick>?].self, from: data) else {
+                return []
+            }
+            return decoded.map { $0?.value }
+        }()
+        chimeraPinnedColumns = Self.normalizedChimeraPinnedColumns(rawPinnedColumns)
+        let rawRoleOtherPicks: [UUID: ChimeraPick] = {
+            guard let data = defaults.data(forKey: Key.chimeraRoleOtherPicks),
+                  let decoded = try? JSONDecoder().decode([String: Lenient<ChimeraPick>].self, from: data) else {
+                return [:]
+            }
+            var picks: [UUID: ChimeraPick] = [:]
+            for (rawID, entry) in decoded {
+                guard let id = UUID(uuidString: rawID),
+                      let pick = entry.value else { continue }
+                picks[id] = ChimeraPick(
+                    provider: pick.provider,
+                    model: pick.model?.trimmed.nilIfEmpty,
+                    effort: pick.effort?.trimmed.nilIfEmpty
+                )
+            }
+            return picks
+        }()
+        chimeraRoleOtherPicks = rawRoleOtherPicks
+        let rawRoleUsesOtherSlot: Set<UUID> = {
+            guard let data = defaults.data(forKey: Key.chimeraRoleUsesOtherSlot),
+                  let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+                return []
+            }
+            return Set(decoded.compactMap(UUID.init(uuidString:)))
+        }()
+        chimeraRoleUsesOtherSlot = rawRoleUsesOtherSlot
         hydraPairs = Self.load([Lenient<HydraPair>].self, forKey: Key.hydraPairs)?.compactMap(\.value) ?? []
         TypeScale.shared.ui = uiFontSize
         TypeScale.shared.content = contentFontSize
@@ -1653,6 +1723,73 @@ final class AppSettings {
 
     func removeChimeraPreset(_ id: UUID) {
         chimeraPresets.removeAll { $0.id == id }
+        chimeraRoleOtherPicks.removeValue(forKey: id)
+        chimeraRoleUsesOtherSlot.remove(id)
+    }
+
+    func setChimeraRoleUsesOtherSlot(_ usesOther: Bool, for id: UUID) {
+        if usesOther {
+            if !chimeraRoleUsesOtherSlot.contains(id) {
+                chimeraRoleUsesOtherSlot.insert(id)
+            }
+        } else if chimeraRoleUsesOtherSlot.contains(id) {
+            chimeraRoleUsesOtherSlot.remove(id)
+        }
+    }
+
+    func setChimeraRoleOtherPick(_ pick: ChimeraPick?, for id: UUID) {
+        guard let pick else {
+            chimeraRoleOtherPicks.removeValue(forKey: id)
+            return
+        }
+        let normalized = ChimeraPick(
+            provider: pick.provider,
+            model: pick.model?.trimmed.nilIfEmpty,
+            effort: pick.effort?.trimmed.nilIfEmpty
+        )
+        if chimeraRoleOtherPicks[id] != normalized {
+            chimeraRoleOtherPicks[id] = normalized
+        }
+    }
+
+    @discardableResult
+    func createCustomChimeraRole(name: String, specialty: String, pick: ChimeraPick? = nil) -> ChimeraPreset? {
+        let trimmedName = name.trimmed
+        let trimmedSpecialty = specialty.trimmed
+        guard !trimmedName.isEmpty, !trimmedSpecialty.isEmpty else { return nil }
+        let preset = ChimeraPreset(
+            name: trimmedName,
+            specialty: trimmedSpecialty,
+            pick: pick,
+            builtin: nil,
+            enabled: true
+        )
+        chimeraPresets.append(preset)
+        return preset
+    }
+
+    private static func normalizedChimeraPinnedColumns(_ slots: [ChimeraPick?]) -> [ChimeraPick?] {
+        guard !slots.isEmpty else { return [] }
+        var seen = Set<String>()
+        var result: [ChimeraPick?] = []
+        for slot in slots.prefix(3) {
+            guard let pick = slot else {
+                result.append(nil)
+                continue
+            }
+            let normalizedModel = pick.model?.trimmed.nilIfEmpty
+            let normalizedEffort = pick.effort?.trimmed.nilIfEmpty
+            let key = "\(pick.provider.rawValue)/\(normalizedModel ?? "")/\(normalizedEffort ?? "")"
+            guard seen.insert(key).inserted else {
+                result.append(nil)
+                continue
+            }
+            result.append(ChimeraPick(provider: pick.provider, model: normalizedModel, effort: normalizedEffort))
+        }
+        while result.count < 3 {
+            result.append(nil)
+        }
+        return result
     }
 
     func hydraPair(_ id: UUID?) -> HydraPair? {

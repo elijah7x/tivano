@@ -15,10 +15,16 @@ struct ComboSettingsSection: View {
     private static let slide = Animation.spring(response: 0.28, dampingFraction: 0.82)
 
     var body: some View {
-        // The cookbook opens from the section's header, at its far right: the card
-        // below keeps its width for the words.
-        ChromeSection(title: "Preset sub-agents", trailing: isFiltering ? nil : AnyView(HydraCookbookButton())) {
-            Text("Save a lead model with a sub-agent model or provider, then pick it in the model picker.")
+        ChromeSection(
+            title: "Preset sub-agents",
+            trailing: isFiltering ? nil : AnyView(
+                HStack(spacing: 8) {
+                    HydraCookbookButton()
+                    HydraAddPairButton()
+                }
+            )
+        ) {
+            Text(verbatim: Chrome.localized("Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default."))
                 .font(.ui(.subheadline))
                 .foregroundStyle(Chrome.secondaryText)
                 .padding(.horizontal, 4)
@@ -26,13 +32,12 @@ struct ComboSettingsSection: View {
             ChromeCard {
                 if pairs.isEmpty {
                     ChromeRow(title: "No combos yet", detail: "Sub-agents run on the chat's own model until a chat joins a combo.") {
-                        HydraAddPairButton()
+                        EmptyView()
                     }
                 } else {
                     // A plain stack, not a lazy one: a lazy stack rebuilds a row that
                     // changes slot and animates it in from the container's origin, and
-                    // it ignores zIndex, which the lifted row needs. The add row stays
-                    // outside, so a drag only reorders combos that already exist.
+                    // it ignores zIndex, which the lifted row needs.
                     VStack(spacing: 0) {
                         ForEach(pairs) { pair in
                             let isDragged = drag.id == pair.id
@@ -52,12 +57,6 @@ struct ComboSettingsSection: View {
                         }
                     }
                     .zIndex(drag.id == nil ? 0 : 1)
-                    if !isFiltering {
-                        ChromeRowDivider()
-                        ChromeRow(title: "Another combo", detail: "One per provider is enough.") {
-                            HydraAddPairButton()
-                        }
-                    }
                 }
             }
             .onChange(of: pairs.map(\.id)) { _, ids in
@@ -68,12 +67,6 @@ struct ComboSettingsSection: View {
                 if let dragged = drag.id, !kept.contains(dragged) {
                     drag = RowDrag()
                 }
-            }
-            if !isFiltering {
-                Text("Combos sit at the top of the model picker: a click puts the chat in one. A combo can use lead and sub-agent models from different providers. Right-click a project in the sidebar to start each of its new chats on one combo.")
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .padding(.horizontal, 4)
             }
         }
     }

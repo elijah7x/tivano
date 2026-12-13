@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Configures the three sub-agent modes, execution, delegation, completion review,
-/// and Codex sub-agent history.
+/// Configures the three sub-agent modes, execution, delegation, and completion review.
 struct HydraSettingsPage: View {
     @Environment(AppModel.self) private var model
     var query = ""
@@ -25,7 +24,6 @@ struct HydraSettingsPage: View {
         }
     }
     private static let panelOptions = [(PanelLayout.single, "Single panel"), (.independent, "One per sub-agent"), (.off, "Off")]
-    private static let historyOptions = [(false, "Keep visible"), (true, "Auto-archive")]
 
     private var trimmedQuery: String { query.trimmed }
 
@@ -76,13 +74,22 @@ struct HydraSettingsPage: View {
             : settings.hydraPairs.filter { ComboSettingsSection.matches($0, registry: model.providers, query: searchQuery) }
         let matchesPresetSection = shows([
             "Preset sub-agents",
-            "Save a lead model with a sub-agent model or provider, then pick it in the model picker.",
+            "Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default.",
             "Suggested combos",
             "Combos",
             "Add combo",
-            "Another combo",
         ])
         let isFilteringCombos = !trimmedQuery.isEmpty && !matchingCombos.isEmpty
+        let showsIntro = trimmedQuery.isEmpty || shows([
+            "How the three sub-agent modes differ",
+            "Same model",
+            "Model combos",
+            "Adaptive roles",
+            "Ease of setup",
+            "Lead quota savings",
+            "Multi-model strengths",
+            "Output consistency",
+        ])
         let showsSameModel = shows([
             "Same-model sub-agents",
             "The current model splits the work and sends sub-agents on the same model.",
@@ -142,14 +149,10 @@ struct HydraSettingsPage: View {
             "Independent review",
             "Review models",
         ])
-        let showsHistory = shows([
-            "Codex sub-agent history",
-            "After completion",
-            "Keep visible",
-            "Auto-archive",
-            "Codex",
-        ])
 
+        if showsIntro {
+            SubagentModesIntroCard()
+        }
         if showsSameModel {
             ChromeSection(title: "Same-model sub-agents") {
                 sectionDetail("The current model splits the work and sends sub-agents on the same model.")
@@ -169,19 +172,7 @@ struct HydraSettingsPage: View {
             )
         }
         if showsAdaptive {
-            ChromeSection(title: "Adaptive roles") {
-                sectionDetail("The lead splits work across specialized roles, running each on its assigned model in parallel.")
-                ChromeCard {
-                    ChromeRow(
-                        title: "Auto-dispatch",
-                        detail: "Send sub-agents out as soon as the lead picks them, without waiting for you."
-                    ) {
-                        SettingsSwitch(isOn: $settings.chimeraAutoDispatch)
-                            .accessibilityLabel(Text("Auto-dispatch"))
-                    }
-                }
-                ChimeraPresetsSection()
-            }
+            ChimeraPresetsSection()
         }
         if showsExecution {
             ChromeSection(title: "Execution & panels", accessory: AnyView(InfoHoverButton(help: "How sub-agents work") { HydraInfoPopover(topic: .heads) })) {
@@ -259,30 +250,14 @@ struct HydraSettingsPage: View {
                     .padding(.horizontal, 4)
             }
         }
-        if showsHistory {
-            ChromeSection(title: "Codex sub-agent history", accessory: AnyView(InfoHoverButton(help: "About Codex sub-agent history") { HydraInfoPopover(topic: .history) })) {
-                ChromeCard {
-                    ChromeRow(title: "After completion", detail: nil) {
-                        ChromeVisualPicker(options: Self.historyOptions, selection: $settings.hydraArchivesCodexHeads) { archive in
-                            Image(systemName: archive ? "archivebox" : "eye")
-                        }
-                    }
-                }
-                Text("Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.")
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .padding(.horizontal, 4)
-                HydraProviderHistoryIssues()
-            }
-        }
         if !trimmedQuery.isEmpty,
+           !showsIntro,
            !showsSameModel,
            !showsPreset,
            !showsAdaptive,
            !showsExecution,
            !showsDelegation,
-           !showsFinish,
-           !showsHistory {
+           !showsFinish {
             Text(verbatim: String(format: Chrome.localized("No sub-agent settings or combos match “%@”."), trimmedQuery))
                 .font(.ui(size: 13))
                 .foregroundStyle(Chrome.secondaryText)
@@ -330,19 +305,6 @@ struct HydraSettingsPage: View {
         }
         .disabled(reason != nil)
         .opacity(reason == nil ? 1 : 0.5)
-    }
-}
-
-private struct HydraProviderHistoryIssues: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ForEach(model.threads.filter { $0.provider == .codex && $0.hydra?.providerHistoryIssue != nil }) { head in
-            Text("\(head.displayTitle): \(head.hydra?.providerHistoryIssue ?? "")")
-                .font(.ui(.subheadline))
-                .foregroundStyle(Chrome.secondaryText)
-                .padding(.horizontal, 4)
-        }
     }
 }
 

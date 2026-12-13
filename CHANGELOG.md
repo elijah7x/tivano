@@ -18,6 +18,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
+- Creating a custom role in Settings › Lead Model & Sub-agents now opens an immediate creation popover right at the button instead of silently appending blank roles out of view at the bottom of the page.
 - Conversations with an open sub-agent panel or a narrower window after switching back from another chat or Settings now wrap cleanly within the detail area instead of overflowing under the sidebar and clipping the top-right controls.
 - The pointer returns to the arrow reliably after scrolling over reply text, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as a text I-beam.
 
@@ -25,8 +26,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Large sub-agent teams across multiple chats now pace starts automatically by available memory—prioritizing the conversation in view and noting when tasks wait for a slot—while starting independent agent CLIs and isolated worktrees in parallel. Finished sub-agents release their memory promptly, and sidebar indicators pause while hidden or covered.
 - Sub-agent reports now live in a dedicated database alongside your chat library, keeping routine saves small and fast even across thousands of sub-agent runs. If that database is unavailable at launch, Tivano still opens your conversations, preserves every report reference, and lets you know how to restore them.
-- Settings › Lead Model & Sub-agents (formerly Sub-agents & Combos) removes redundant global enable switches so sub-agents, combos, and adaptive roles are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
-- Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, and streamlined Chat and Provider management cards automatically check installed CLIs for updates, keep the card working indicator by default, and trim verbose descriptions and rarely needed toggles.
+- Settings › Lead Model & Sub-agents (formerly Sub-agents & Combos) adds an expandable visual comparison of Same model, Model combos, and Adaptive roles, streamlines combo controls, replaces the long adaptive-role card list with a compact 3+1 routing table (three configurable common slots plus a remembered per-role custom slot, with disabled roles kept in the role library), and removes redundant global enable switches so sub-agent modes are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
+- Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, streamlined Chat and Provider management cards automatically check installed CLIs for updates and keep the card working indicator by default, and completed Codex sub-agent sessions now archive automatically.
 - Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
 
 ### 简体中文
@@ -37,6 +38,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 问题修复
 
+- 在「设置 › 主模型和子代理」中新建自定义角色时，现会直接在按钮旁弹出创建浮层并在填妥名称与提示词后生效，不再在页面底部视野外静默追加空白角色。
 - 从其他对话或设置页切回带有子代理悬浮面板的对话、或在后台窄化窗口后，对话内容与顶栏都会在详情区内正常排版，不再向左穿入侧栏被裁切或将右上角按钮挤出窗口。
 - 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再莫名残留或跳变为文本竖杠光标。
 
@@ -44,8 +46,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 在多个对话中同时拉起大批量子代理时，Tivano 会根据可用内存自动调度并发容量，优先放行当前查看的对话并在时间线提示排队状态，同时并行启动独立 CLI 与工作副本。已结束的子代理会及时释放内存，侧栏被收起或遮盖时状态动画也会自动暂停。
 - 子代理报告现已独立存放于旁路数据库中，即便累计上千次子代理运行，日常保存依然轻快。若启动时未能读取报告数据库，对话仍会照常打开并保留全部报告引用，同时提示恢复方式。
-- 「设置 › 主模型和子代理」（原「子代理与组合」）移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
-- 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏并自动检查已安装 CLI 的更新。
+- 「设置 › 主模型和子代理」（原「子代理与组合」）新增可按需展开的三模式对比卡片，收拢了模型搭配的操作入口，将冗长的自适应角色大卡重排为紧凑的 3+1 路由台（3 个可自由选配的常用槽位加每角色独立记忆的自选模型，停用角色保留在角色库中随时一键恢复），并移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
+- 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏、自动检查已安装 CLI 的更新，并默认自动归档已完成的 Codex 子代理会话。
 - 已移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
 
 ## [3.2.2] - 2026-12-07

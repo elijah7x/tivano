@@ -619,12 +619,16 @@ CHECKS = (
            'Tivano/App/Views/Settings/ConversationSettingsPage.swift',
            'Tivano/App/Views/Settings/ProviderSelectionSection.swift',
            'Tivano/App/Views/Settings/HydraSettingsPage.swift',
+           'Tivano/App/Views/Settings/SubagentModesIntroCard.swift',
+           'Tivano/App/Views/Settings/ChimeraPresetsSection.swift',
+           'Tivano/App/Views/Settings/ChimeraRoleLibraryPopover.swift',
            'Tivano/App/Views/Settings/ComboSettingsSection.swift',
            'Tivano/App/AppSettings.swift',
            'Tivano/App/AppModel.swift',
            'Tivano/App/Runtime/CodexVoicePreview.swift',
            'Tivano/Services/MCP/MCPProxy.swift',
            'docs/design/CONTRACT.md',
+           'Tivano/Resources/Localizable.xcstrings',
            *paths(MODELS, 'Hydra.swift Hydra2.swift HydraPrompts+V2.swift HydraFileClaims.swift '
                   'HydraDelegationStream.swift Chimera.swift Voice.swift'),
            *paths(SUPPORT, 'Coding.swift JSONValue.swift Formatting.swift PathIdentity.swift '

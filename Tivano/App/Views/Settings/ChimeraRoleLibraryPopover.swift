@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Anchored popover listing additional built-in adaptive roles grouped by category,
-/// letting the user choose a model before adding each role to their roster.
+/// Anchored popover listing disabled roles for quick re-enabling and additional built-in
+/// adaptive roles grouped by category, letting the user choose a model before adding each role.
 struct ChimeraRoleLibraryPopover: View {
     @Environment(AppModel.self) private var model
     @Environment(\.closePopoverBox) private var closePopoverBox
@@ -15,8 +15,17 @@ struct ChimeraRoleLibraryPopover: View {
         }
     }
 
+    private func reEnable(_ id: UUID) {
+        guard let index = model.settings.chimeraPresets.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(Chrome.panelSlide) {
+            model.settings.chimeraPresets[index].enabled = true
+        }
+    }
+
     var body: some View {
+        let disabledPresets = model.settings.chimeraPresets.filter { !$0.enabled }
         let categories = ChimeraCategory.allCases.filter { !ChimeraBuiltin.libraryCases(in: $0).isEmpty }
+        let disabledProviders = Array(Set(disabledPresets.compactMap { $0.pick?.provider }))
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
@@ -46,13 +55,32 @@ struct ChimeraRoleLibraryPopover: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if !disabledPresets.isEmpty {
+                        PopoverSectionHeader("Disabled roles")
+                            .padding(.horizontal, 8)
+                            .padding(.top, 6)
+                        ForEach(disabledPresets) { preset in
+                            ChimeraDisabledRoleRow(preset: preset) {
+                                reEnable(preset.id)
+                            }
+                            if preset.id != disabledPresets.last?.id {
+                                Divider().opacity(0.35).padding(.leading, 50)
+                            }
+                        }
+                        if !categories.isEmpty {
+                            Divider().opacity(0.45).padding(.top, 6)
+                        }
+                    }
+
                     ForEach(categories, id: \.self) { category in
                         let items = ChimeraBuiltin.libraryCases(in: category)
                         PopoverSectionHeader(category.title)
                             .padding(.horizontal, 8)
-                            .padding(.top, category == categories.first ? 6 : 10)
+                            .padding(.top, (category == categories.first && disabledPresets.isEmpty) ? 6 : 10)
                         ForEach(items, id: \.self) { builtin in
-                            ChimeraRoleLibraryRow(builtin: builtin)
+                            ChimeraRoleLibraryRow(builtin: builtin) { id in
+                                reEnable(id)
+                            }
                             if builtin != items.last {
                                 Divider().opacity(0.35).padding(.leading, 50)
                             }
@@ -65,12 +93,111 @@ struct ChimeraRoleLibraryPopover: View {
         }
         .frame(width: 468)
         .frame(idealHeight: 520, maxHeight: 520)
+        .task(id: disabledProviders) {
+            for provider in disabledProviders {
+                guard !Task.isCancelled else { return }
+                await model.providers.loadCatalog(provider)
+            }
+        }
+    }
+}
+
+private struct ChimeraDisabledRoleRow: View {
+    @Environment(AppModel.self) private var model
+    let preset: ChimeraPreset
+    let onReEnable: () -> Void
+
+    private var displayTitle: String {
+        if let custom = preset.name.trimmed.nilIfEmpty {
+            return custom
+        }
+        if let builtin = preset.builtin {
+            return Chrome.localized(builtin.title)
+        }
+        return Chrome.localized("Custom role")
+    }
+
+    private var promptSummary: String {
+        let raw: String
+        if let builtin = preset.builtin, preset.specialty.trimmed.isEmpty {
+            raw = Chrome.localized(builtin.defaultPrompt)
+        } else {
+            raw = preset.effectivePrompt
+        }
+        return raw.replacingOccurrences(of: "\n", with: " ").trimmed
+    }
+
+    private func modelLabel(for pick: ChimeraPick) -> String {
+        let registry = model.providers
+        if let modelID = pick.model?.trimmed.nilIfEmpty {
+            return registry.model(modelID, for: pick.provider)?.shortName ?? modelID
+        }
+        return registry.defaultModel(for: pick.provider)?.shortName ?? Chrome.localized("Default model")
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: preset.systemImage)
+                .font(.ui(size: 12, weight: .medium))
+                .foregroundStyle(Chrome.primaryText.opacity(0.85))
+                .frame(width: 24, height: 24)
+                .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(verbatim: displayTitle)
+                        .font(.ui(.body, weight: .semibold))
+                        .foregroundStyle(Chrome.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    preservedModelTag
+                }
+                if !promptSummary.isEmpty {
+                    Text(verbatim: promptSummary)
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: 8)
+
+            Button(action: onReEnable) {
+                Text(verbatim: Chrome.localized("Re-enable"))
+            }
+            .chromePillButton()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var preservedModelTag: some View {
+        HStack(spacing: 4) {
+            if let pick = preset.pick {
+                ProviderIcon(provider: pick.provider, size: 11)
+                Text(verbatim: modelLabel(for: pick))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                Text(verbatim: Chrome.localized("Follow the lead"))
+                    .lineLimit(1)
+            }
+        }
+        .font(.ui(size: 10.5, weight: .medium))
+        .foregroundStyle(Chrome.secondaryText)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Chrome.overlay(0.06), in: Capsule(style: .continuous))
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
 private struct ChimeraRoleLibraryRow: View {
     @Environment(AppModel.self) private var model
     let builtin: ChimeraBuiltin
+    let onReEnable: (UUID) -> Void
 
     @State private var isPickerPresented = false
     @State private var stagedPick: ChimeraPick?
@@ -79,7 +206,7 @@ private struct ChimeraRoleLibraryRow: View {
     @State private var keepPickerOpenBox = PopoverCloseBox {}
 
     var body: some View {
-        let isInRoster = model.settings.chimeraPresets.contains(where: { $0.builtin == builtin })
+        let existingPreset = model.settings.chimeraPresets.first(where: { $0.builtin == builtin })
 
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: builtin.systemImage)
@@ -109,12 +236,21 @@ private struct ChimeraRoleLibraryRow: View {
 
             Spacer(minLength: 8)
 
-            if isInRoster {
-                Label("In roster", systemImage: "checkmark")
-                    .font(.ui(.callout, weight: .medium))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .padding(.horizontal, 8)
-                    .fixedSize()
+            if let existingPreset {
+                if existingPreset.enabled {
+                    Label("In roster", systemImage: "checkmark")
+                        .font(.ui(.callout, weight: .medium))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .padding(.horizontal, 8)
+                        .fixedSize()
+                } else {
+                    Button {
+                        onReEnable(existingPreset.id)
+                    } label: {
+                        Text(verbatim: Chrome.localized("Re-enable"))
+                    }
+                    .chromePillButton()
+                }
             } else {
                 Button {
                     stagedPick = nil

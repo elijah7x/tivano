@@ -817,13 +817,17 @@ final class AppModel {
         let projectsRevisionAtLoad = projectsRevision
         let threadsRevisionAtLoad = threadsRevision
         isLibraryLoaded = true
-        var didMigrateThreads = false
+        var didMigrateLibrary = false
         if !CaptureRun.isEnabled, !libraryWritesBlocked, let migration = settings.pendingPerChatSubagentsMigration {
             let revisionBeforeMigration = threadsRevision
+            let projectsRevisionBeforeMigration = projectsRevision
             if migration.leaveChimeraEverywhere {
                 leaveChimeraEverywhere(only: knownThreads)
             }
             if migration.disableExistingHydra {
+                for index in projects.indices where knownProjects.contains(projects[index].id) && projects[index].hydraPairID != nil {
+                    projects[index].hydraPairID = nil
+                }
                 let targetIDs = threads.filter { knownThreads.contains($0.id) && !$0.isHelper }.map(\.id)
                 updateEachThread(targetIDs) { thread in
                     if !thread.chimeraEnabled {
@@ -834,8 +838,8 @@ final class AppModel {
                     }
                 }
             }
-            didMigrateThreads = threadsRevision != revisionBeforeMigration
-            if !didMigrateThreads || !persistenceEnabled {
+            didMigrateLibrary = threadsRevision != revisionBeforeMigration || projectsRevision != projectsRevisionBeforeMigration
+            if !didMigrateLibrary || !persistenceEnabled {
                 settings.completePerChatSubagentsMigration()
             } else if await commitLibraryAsync(currentLibrary()) {
                 settings.completePerChatSubagentsMigration()
