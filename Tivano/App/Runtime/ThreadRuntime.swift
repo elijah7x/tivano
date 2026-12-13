@@ -1890,7 +1890,7 @@ final class ThreadRuntime {
         }
     }
 
-    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
+    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
         clearPromptPrediction()
         cancelPendingThreadCue()
         #if DEBUG
@@ -2014,7 +2014,7 @@ final class ThreadRuntime {
         if let externalTurnID { turn.id = externalTurnID }
         controlSendingTurns.insert(turn.id)
         defer { completeControlSubmission(turn.id) }
-        let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraBrief: hydraBrief ? true : nil)))
+        let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraHeadModels: hydraHeadModels, hydraHeadIDs: hydraHeadIDs, hydraBrief: hydraBrief ? true : nil)))
         turn.userItemID = userItem.id
         turns.append(turn)
         markTurnDirty(turn.id)
@@ -4445,12 +4445,7 @@ final class ThreadRuntime {
             // rather than holding it until some later turn ends.
             flushFollowUpsIfIdle()
         case .tivano:
-            let report = HydraReport(
-                headIndex: info.index, task: info.task, origin: info.origin, status: status, stopReason: info.stopReason, text: summary ?? "",
-                landing: landing, copyPath: copyPath, elapsed: Date.now.timeIntervalSince(info.startedAt), toolCalls: info.toolCalls,
-                provider: provider, startupFailure: startupFailure, notes: info.reportNotes,
-                expectsNotes: info.jobID != nil, readOnly: readOnly, changedInPlace: changedInPlace
-            )
+            let report = makeTivanoHydraReport(headID: headID, info: info, status: status, summary: summary, landing: landing, copyPath: copyPath, provider: provider, startupFailure: startupFailure, readOnly: readOnly, changedInPlace: changedInPlace)
             hydraPendingReports.removeAll { $0.headIndex == info.index }
             if let batchID = info.batchID, hydraBatches[batchID] != nil {
                 hydraBatches[batchID]?.pending.remove(headID)
@@ -4530,8 +4525,9 @@ final class ThreadRuntime {
         let refused = deferredRefusals.map { $0 + "\n\n" }.joined()
         deferredRefusals.removeAll()
         let text = refused + skipped + HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking)
+        let provenance = Self.hydraReportProvenance(from: reports)
         await ensureLoaded()
-        await startTurn(text: text, attachments: [], hydraHeads: reports.map(\.headIndex))
+        await startTurn(text: text, attachments: [], hydraHeads: reports.map(\.headIndex), hydraHeadModels: provenance.models, hydraHeadIDs: provenance.threadIDs)
     }
 
     /// Hydra 2: hands the cross-vendor review of the job's work to the lead as a turn of

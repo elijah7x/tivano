@@ -55,12 +55,25 @@ extension TimelineItem {
     }
 }
 
+/// Provider raw value and model id captured when a sub-agent reports back, so archived
+/// heads and reused roster slots keep the exact model that produced the report.
+struct HydraHeadModelSnapshot: Codable, Hashable, Sendable {
+    var provider: String
+    var model: String?
+}
+
 struct UserMessage: Codable, Hashable, Sendable {
     var text: String
     var attachments: [Attachment] = []
     /// Set when the message is Hydra's rather than the user's own words: the roster
     /// places of the heads reporting back, or empty for a note from Hydra itself.
     var hydraHeads: [Int]?
+    /// Model snapshot per reporting head's roster name, captured when the report is written.
+    /// Optional, so threads stored before it still decode.
+    var hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil
+    /// Thread id per reporting head's roster name, captured when the report is written so
+    /// archived heads and reused roster slots keep pointing to the original thread.
+    var hydraHeadIDs: [String: UUID]? = nil
     /// Set when the message is the lead's brief to a head, shown as a pill rather
     /// than a plain bubble. Optional, so threads stored before it still decode.
     var hydraBrief: Bool?
