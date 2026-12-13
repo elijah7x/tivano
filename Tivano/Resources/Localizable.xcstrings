@@ -21720,6 +21720,17 @@
         }
       }
     },
+    "Click a column header to set up to 3 common models, or use Other models on the right (Follow the lead by default). Click a role name to edit its prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点列头选配 3 个常用槽位，其余模型与「跟随主代理」统一在右侧「其他模型」中切换或清空；点角色名可编辑提示词。"
+          }
+        }
+      }
+    },
     "Click a column header to set your 3 common models, click a dot to assign, or pick another model on the right. Click a role name to edit its prompt.": {
       "extractionState": "manual",
       "localizations": {

@@ -10,9 +10,8 @@ struct ChimeraPresetsSection: View {
     @State private var pendingScrollPresetID: ChimeraPreset.ID?
     @State private var showCreatedFeedback = false
 
-    private static let roleColumnWidth: CGFloat = 124
-    private static let wideOverflowWidth: CGFloat = 152
-    private static let compactOverflowWidth: CGFloat = 96
+    private static let roleColumnWidth: CGFloat = 128
+    private static let otherColumnWidth: CGFloat = 172
 
     private var availableLibraryCount: Int {
         let existingBuiltins = Set(model.settings.chimeraPresets.compactMap(\.builtin))
@@ -47,23 +46,12 @@ struct ChimeraPresetsSection: View {
         @Bindable var settings = model.settings
         let enabledPresets = ChimeraPreset.ordered(settings.chimeraPresets.filter(\.enabled))
         let effectiveColumns = resolvedSlotColumns()
-        let columnKeys = Set(effectiveColumns.compactMap { $0.map(ChimeraColumnKey.init) })
-        let hasAnyOtherEntry = enabledPresets.contains { preset in
-            if settings.chimeraRoleOtherPicks[preset.id] != nil {
-                return true
-            }
-            if let pick = preset.pick, !columnKeys.contains(ChimeraColumnKey(pick)) {
-                return true
-            }
-            return false
-        }
-        let overflowWidth = hasAnyOtherEntry ? Self.wideOverflowWidth : Self.compactOverflowWidth
 
         let builtins = enabledPresets.filter { !$0.isCustomRole }
         let customs = enabledPresets.filter(\.isCustomRole)
 
         ChromeSection(title: "Adaptive roles", trailing: AnyView(headerControls)) {
-            Text(verbatim: Chrome.localized("Click a column header to set up to 3 common models, click a dot to switch, or save a dedicated model for any role on the right. Click a role name to edit its prompt."))
+            Text(verbatim: Chrome.localized("Click a column header to set up to 3 common models, or use Other models on the right (Follow the lead by default). Click a role name to edit its prompt."))
                 .font(.ui(.subheadline))
                 .foregroundStyle(Chrome.secondaryText)
                 .padding(.horizontal, 4)
@@ -74,9 +62,8 @@ struct ChimeraPresetsSection: View {
                     ChimeraRoutingHeaderRow(
                         effectiveColumns: effectiveColumns,
                         enabledPresets: enabledPresets,
-                        hasAnyOtherEntry: hasAnyOtherEntry,
                         roleColumnWidth: Self.roleColumnWidth,
-                        overflowWidth: overflowWidth,
+                        otherColumnWidth: Self.otherColumnWidth,
                         hoveredColumn: $hoveredColumn,
                         onReplaceColumn: { index, newPick, moveRoles in
                             replaceColumn(
@@ -119,9 +106,7 @@ struct ChimeraPresetsSection: View {
                             ForEach(builtins) { preset in
                                 routingRow(
                                     for: preset,
-                                    effectiveColumns: effectiveColumns,
-                                    hasAnyOtherEntry: hasAnyOtherEntry,
-                                    overflowWidth: overflowWidth
+                                    effectiveColumns: effectiveColumns
                                 )
                             }
 
@@ -134,9 +119,7 @@ struct ChimeraPresetsSection: View {
                             ForEach(customs) { preset in
                                 routingRow(
                                     for: preset,
-                                    effectiveColumns: effectiveColumns,
-                                    hasAnyOtherEntry: hasAnyOtherEntry,
-                                    overflowWidth: overflowWidth
+                                    effectiveColumns: effectiveColumns
                                 )
                             }
                         }
@@ -155,7 +138,6 @@ struct ChimeraPresetsSection: View {
                             .accessibilityLabel(Text("Auto-dispatch"))
                     }
                 }
-                .animation(routingAnimation, value: hasAnyOtherEntry)
             }
             .task(id: catalogTargetProviders) {
                 for provider in catalogTargetProviders {
@@ -244,17 +226,14 @@ struct ChimeraPresetsSection: View {
 
     private func routingRow(
         for preset: ChimeraPreset,
-        effectiveColumns: [ChimeraPick?],
-        hasAnyOtherEntry: Bool,
-        overflowWidth: CGFloat
+        effectiveColumns: [ChimeraPick?]
     ) -> some View {
         let id = preset.id
         return ChimeraRoutingRow(
             preset: presetBinding(for: preset),
             effectiveColumns: effectiveColumns,
-            hasAnyOtherEntry: hasAnyOtherEntry,
             roleColumnWidth: Self.roleColumnWidth,
-            overflowWidth: overflowWidth,
+            otherColumnWidth: Self.otherColumnWidth,
             hoveredColumn: $hoveredColumn,
             isHighlighted: highlightedPresetID == id,
             pendingScrollToMe: pendingScrollPresetID == id,
@@ -424,22 +403,8 @@ private enum ChimeraRoutingFormat {
         return "\(pick.provider.displayName) · \(modelName)"
     }
 
-    static var followLeadColor: Color { Chrome.secondaryText.opacity(0.65) }
-    static var fixedSlotColor: Color { Chrome.accent.opacity(0.84) }
-    static let otherSlotColor = Color(red: 0.36, green: 0.42, blue: 0.52)
-
-    static func columnColor(for column: Int?, isAvailable: Bool = true) -> Color {
-        if !isAvailable {
-            return .orange
-        }
-        switch column {
-        case 0:
-            return followLeadColor
-        case 1, 2, 3:
-            return fixedSlotColor
-        default:
-            return otherSlotColor
-        }
+    static func activeDotColor(isAvailable: Bool = true) -> Color {
+        isAvailable ? Chrome.accent.opacity(0.86) : .orange
     }
 }
 
@@ -449,9 +414,8 @@ private struct ChimeraRoutingHeaderRow: View {
     @Environment(AppModel.self) private var model
     let effectiveColumns: [ChimeraPick?]
     let enabledPresets: [ChimeraPreset]
-    let hasAnyOtherEntry: Bool
     let roleColumnWidth: CGFloat
-    let overflowWidth: CGFloat
+    let otherColumnWidth: CGFloat
     @Binding var hoveredColumn: Int?
     let onReplaceColumn: (Int, ChimeraPick, Bool) -> Void
     let onClearColumn: (Int) -> Void
@@ -469,13 +433,9 @@ private struct ChimeraRoutingHeaderRow: View {
                 .frame(width: roleColumnWidth, alignment: .leading)
 
             HStack(spacing: 0) {
-                // Column 0: Follow the lead
-                followLeadHeader
-                    .frame(maxWidth: .infinity)
-
-                // Columns 1...3: Fixed configurable common model slots (including empty slots)
+                // Columns 0..<3: Fixed configurable common model slots (including empty slots)
                 ForEach(Array(effectiveColumns.enumerated()), id: \.offset) { offset, pick in
-                    let colIndex = offset + 1
+                    let colIndex = offset
                     let colKey = pick.map(ChimeraColumnKey.init)
                     let colCount = colKey.map { key in
                         enabledPresets.filter { preset in
@@ -498,41 +458,13 @@ private struct ChimeraRoutingHeaderRow: View {
                 }
 
                 // Rightmost static "Other models" column header
-                overflowHeader
-                    .frame(width: overflowWidth)
+                otherModelsHeader
+                    .frame(width: otherColumnWidth)
             }
             .frame(maxWidth: .infinity)
         }
         .frame(height: 40)
         .background(Chrome.overlay(0.03), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    }
-
-    private var followLeadHeader: some View {
-        let isHot = hoveredColumn == 0
-        return HStack(spacing: 4) {
-            Image(systemName: "doc.on.doc")
-                .font(.ui(size: 10.5, weight: .medium))
-                .foregroundStyle(Chrome.secondaryText)
-            Text(verbatim: Chrome.localized("Follow the lead"))
-                .font(.ui(size: 11.5, weight: .medium))
-                .foregroundStyle(Chrome.primaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isHot ? Chrome.overlay(0.06) : .clear)
-        )
-        .contentShape(.rect)
-        .onHover { hovering in
-            if hovering {
-                hoveredColumn = 0
-            } else if hoveredColumn == 0 {
-                hoveredColumn = nil
-            }
-        }
     }
 
     private func columnHeaderButton(
@@ -625,15 +557,15 @@ private struct ChimeraRoutingHeaderRow: View {
         }
     }
 
-    private var overflowHeader: some View {
+    private var otherModelsHeader: some View {
         Text(verbatim: Chrome.localized("Other models"))
             .font(.ui(size: 11.5, weight: .medium))
-            .foregroundStyle(hasAnyOtherEntry ? Chrome.primaryText : Chrome.secondaryText)
+            .foregroundStyle(Chrome.primaryText)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.leading, hasAnyOtherEntry ? 26 : 4)
+            .padding(.leading, 26)
             .padding(.trailing, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasAnyOtherEntry ? .leading : .center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 
@@ -644,9 +576,8 @@ private struct ChimeraRoutingRow: View {
     @Environment(\.settingsStickyContext) private var stickyContext
     @Binding var preset: ChimeraPreset
     let effectiveColumns: [ChimeraPick?]
-    let hasAnyOtherEntry: Bool
     let roleColumnWidth: CGFloat
-    let overflowWidth: CGFloat
+    let otherColumnWidth: CGFloat
     @Binding var hoveredColumn: Int?
     let isHighlighted: Bool
     let pendingScrollToMe: Bool
@@ -668,11 +599,6 @@ private struct ChimeraRoutingRow: View {
         let viewportHeight: CGFloat
     }
 
-    private struct PuckAnimationKey: Equatable {
-        let activeColumn: Int?
-        let hasAnyOtherEntry: Bool
-    }
-
     private var displayTitle: String {
         if let custom = preset.name.trimmed.nilIfEmpty {
             return custom
@@ -687,29 +613,26 @@ private struct ChimeraRoutingRow: View {
         preset.builtin != nil && (!preset.name.trimmed.isEmpty || !preset.specialty.trimmed.isEmpty)
     }
 
-    /// 0 = Follow the lead, 1...effectiveColumns.count = configured common slots, nil = overflow/+1 Other column.
-    private var activeColumn: Int? {
-        guard let pick = preset.pick else { return 0 }
+    /// 0..<effectiveColumns.count = configured common slots; nil = rightmost Other models column (dedicated model or Follow the lead).
+    private var activeFixedSlot: Int? {
+        guard let pick = preset.pick else { return nil }
         let key = ChimeraColumnKey(pick)
         if model.settings.chimeraRoleUsesOtherSlot.contains(preset.id),
            let savedOther = model.settings.chimeraRoleOtherPicks[preset.id],
            ChimeraColumnKey(savedOther) == key {
             return nil
         }
-        if let index = effectiveColumns.firstIndex(where: { $0.map { ChimeraColumnKey($0) == key } ?? false }) {
-            return index + 1
-        }
-        return nil
+        return effectiveColumns.firstIndex(where: { $0.map { ChimeraColumnKey($0) == key } ?? false })
     }
 
     var body: some View {
-        let mainColumnCount = 1 + effectiveColumns.count
-        let selectedColumn = activeColumn
-        let isOverflowSelected = selectedColumn == nil
+        let mainColumnCount = effectiveColumns.count
+        let selectedSlot = activeFixedSlot
+        let isOtherSlotActive = selectedSlot == nil
         let isPickAvailable = preset.pick.map { model.chimeraCanRun($0) } ?? true
-        let puckColor = ChimeraRoutingFormat.columnColor(for: selectedColumn, isAvailable: isPickAvailable)
+        let puckColor = ChimeraRoutingFormat.activeDotColor(isAvailable: isPickAvailable)
         let savedOtherPick = model.settings.chimeraRoleOtherPicks[preset.id]
-        let displayOtherPick: ChimeraPick? = isOverflowSelected ? preset.pick : savedOtherPick
+        let displayOtherPick: ChimeraPick? = isOtherSlotActive ? preset.pick : savedOtherPick
 
         HStack(spacing: 0) {
             // Left role name button
@@ -750,21 +673,19 @@ private struct ChimeraRoutingRow: View {
 
             // Right track area with animated column-locked puck
             GeometryReader { geo in
-                let mainWidth = max(0, geo.size.width - overflowWidth)
+                let mainWidth = max(0, geo.size.width - otherColumnWidth)
                 let colWidth = mainColumnCount > 0 ? mainWidth / CGFloat(mainColumnCount) : 0
-                let puckX: CGFloat = if let col = selectedColumn {
-                    colWidth * (CGFloat(col) + 0.5)
+                let puckX: CGFloat = if let slot = selectedSlot {
+                    colWidth * (CGFloat(slot) + 0.5)
                 } else {
                     mainWidth + 13
                 }
 
                 ZStack(alignment: .leading) {
-                    // Subtle hover track rail connecting active radio columns
-                    if mainColumnCount > 1 {
+                    // Subtle hover track rail connecting all 4 routing columns
+                    if mainColumnCount > 0 {
                         let railStart = colWidth * 0.5
-                        let railEnd = displayOtherPick != nil
-                            ? mainWidth + 13
-                            : colWidth * (CGFloat(mainColumnCount) - 0.5)
+                        let railEnd = mainWidth + 13
                         let railLength = max(0, railEnd - railStart)
                         Capsule(style: .continuous)
                             .fill(Chrome.overlay(0.08))
@@ -776,20 +697,16 @@ private struct ChimeraRoutingRow: View {
                     }
 
                     HStack(spacing: 0) {
-                        // Columns 0...3 dot hit targets (empty slots are quiet placeholders)
+                        // Columns 0..<3 dot hit targets (empty slots are quiet placeholders)
                         ForEach(0..<mainColumnCount, id: \.self) { col in
-                            if col == 0 || effectiveColumns[col - 1] != nil {
-                                let targetPick: ChimeraPick? = col == 0 ? nil : effectiveColumns[col - 1]
+                            if let targetPick = effectiveColumns[col] {
                                 let isCellHot = hoveredCell == col || hoveredColumn == col
-                                let dotColor = ChimeraRoutingFormat.columnColor(for: col)
-                                let accessibilityLabel = targetPick.map {
-                                    ChimeraRoutingFormat.fullModelSummary(for: $0, registry: model.providers)
-                                } ?? Chrome.localized("Follow the lead")
+                                let accessibilityLabel = ChimeraRoutingFormat.fullModelSummary(for: targetPick, registry: model.providers)
 
                                 Button {
-                                    if isOverflowSelected,
-                                       model.settings.chimeraRoleOtherPicks[preset.id] == nil,
-                                       let currentOther = preset.pick {
+                                    if isOtherSlotActive,
+                                       let currentOther = preset.pick,
+                                       model.settings.chimeraRoleOtherPicks[preset.id] == nil {
                                         model.settings.setChimeraRoleOtherPick(currentOther, for: preset.id)
                                     }
                                     model.settings.setChimeraRoleUsesOtherSlot(false, for: preset.id)
@@ -799,7 +716,7 @@ private struct ChimeraRoutingRow: View {
                                 } label: {
                                     ZStack {
                                         Circle()
-                                            .fill(isCellHot ? dotColor.opacity(0.55) : Chrome.overlay(0.18))
+                                            .fill(isCellHot ? Chrome.accent.opacity(0.55) : Chrome.overlay(0.18))
                                             .frame(width: isCellHot ? 7 : 4, height: isCellHot ? 7 : 4)
                                             .animation(Chrome.hover, value: isCellHot)
                                     }
@@ -809,7 +726,7 @@ private struct ChimeraRoutingRow: View {
                                 .buttonStyle(.plain)
                                 .pointerStyle(.default)
                                 .accessibilityLabel(Text(verbatim: "\(displayTitle) · \(accessibilityLabel)"))
-                                .accessibilityAddTraits(selectedColumn == col ? [.isSelected] : [])
+                                .accessibilityAddTraits(selectedSlot == col ? [.isSelected] : [])
                                 .onHover { hovering in
                                     if hovering {
                                         hoveredCell = col
@@ -830,12 +747,13 @@ private struct ChimeraRoutingRow: View {
                             }
                         }
 
-                        // Rightmost persistent +1 "Other" slot
-                        overflowSlotView(
+                        // Rightmost "Other models" slot (dedicated model or Follow the lead)
+                        otherSlotView(
+                            savedOtherPick: savedOtherPick,
                             displayOtherPick: displayOtherPick,
-                            isOverflowSelected: isOverflowSelected
+                            isOtherSlotActive: isOtherSlotActive
                         )
-                        .frame(width: overflowWidth, height: 34)
+                        .frame(width: otherColumnWidth, height: 34)
                     }
 
                     // Refined calm active puck indicator
@@ -848,14 +766,11 @@ private struct ChimeraRoutingRow: View {
                         }
                         .background {
                             Circle()
-                                .fill(puckColor.opacity(0.13))
+                                .fill(puckColor.opacity(0.14))
                                 .frame(width: 15, height: 15)
                         }
                         .position(x: puckX, y: 17)
-                        .animation(
-                            routingAnimation,
-                            value: PuckAnimationKey(activeColumn: selectedColumn, hasAnyOtherEntry: hasAnyOtherEntry)
-                        )
+                        .animation(routingAnimation, value: selectedSlot)
                         .allowsHitTesting(false)
                 }
             }
@@ -915,9 +830,10 @@ private struct ChimeraRoutingRow: View {
         onScrolledIntoView()
     }
 
-    private func overflowSlotView(
+    private func otherSlotView(
+        savedOtherPick: ChimeraPick?,
         displayOtherPick: ChimeraPick?,
-        isOverflowSelected: Bool
+        isOtherSlotActive: Bool
     ) -> some View {
         let isOtherAvailable = displayOtherPick.map { model.chimeraCanRun($0) } ?? true
         let isLabelHot = isOtherLabelHovering || isOtherPickerPresented
@@ -926,57 +842,60 @@ private struct ChimeraRoutingRow: View {
             isOtherAvailable ? name : String(format: Chrome.localized("%@ (unavailable)"), name)
         }
         let helpText: String = {
-            guard let displayOtherPick else { return Chrome.localized("Other…") }
+            guard let displayOtherPick else { return Chrome.localized("Follow the lead") }
             let summary = ChimeraRoutingFormat.fullModelSummary(for: displayOtherPick, registry: model.providers)
             return isOtherAvailable ? summary : String(format: Chrome.localized("%@ (unavailable)"), summary)
         }()
+        let canClearOther = savedOtherPick != nil || (isOtherSlotActive && preset.pick != nil)
 
         return HStack(spacing: 0) {
-            if let otherPick = displayOtherPick {
-                if isOverflowSelected {
-                    Color.clear
-                        .frame(width: 26, height: 34)
-                        .allowsHitTesting(false)
-                } else {
-                    Button {
-                        model.settings.setChimeraRoleOtherPick(otherPick, for: preset.id)
-                        model.settings.setChimeraRoleUsesOtherSlot(true, for: preset.id)
-                        withAnimation(routingAnimation) {
-                            preset.pick = otherPick
-                        }
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(
-                                    isOtherDotHovering
-                                        ? ChimeraRoutingFormat.otherSlotColor.opacity(0.55)
-                                        : Chrome.overlay(0.18)
-                                )
-                                .frame(width: isOtherDotHovering ? 7 : 4, height: isOtherDotHovering ? 7 : 4)
-                                .animation(Chrome.hover, value: isOtherDotHovering)
-                        }
-                        .frame(width: 26, height: 34)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.default)
-                    .accessibilityLabel(Text(verbatim: "\(displayTitle) · \(helpText)"))
-                    .help(Text(verbatim: helpText))
-                    .onHover { hovering in
-                        isOtherDotHovering = hovering
-                    }
-                }
-            } else if hasAnyOtherEntry {
+            if isOtherSlotActive {
                 Color.clear
                     .frame(width: 26, height: 34)
                     .allowsHitTesting(false)
+            } else {
+                Button {
+                    isOtherDotHovering = false
+                    if let saved = savedOtherPick {
+                        model.settings.setChimeraRoleOtherPick(saved, for: preset.id)
+                        model.settings.setChimeraRoleUsesOtherSlot(true, for: preset.id)
+                        withAnimation(routingAnimation) {
+                            preset.pick = saved
+                        }
+                    } else {
+                        model.settings.setChimeraRoleUsesOtherSlot(false, for: preset.id)
+                        withAnimation(routingAnimation) {
+                            preset.pick = nil
+                        }
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                isOtherDotHovering
+                                    ? Chrome.accent.opacity(0.55)
+                                    : Chrome.overlay(0.18)
+                            )
+                            .frame(width: isOtherDotHovering ? 7 : 4, height: isOtherDotHovering ? 7 : 4)
+                            .animation(Chrome.hover, value: isOtherDotHovering)
+                    }
+                    .frame(width: 26, height: 34)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.default)
+                .accessibilityLabel(Text(verbatim: "\(displayTitle) · \(helpText)"))
+                .help(Text(verbatim: helpText))
+                .onHover { hovering in
+                    isOtherDotHovering = hovering
+                }
             }
 
             Button {
                 isOtherPickerPresented.toggle()
             } label: {
-                if let otherPick = displayOtherPick, let otherModelName {
-                    HStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    if let otherPick = displayOtherPick, let otherModelName {
                         if !isOtherAvailable {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.ui(size: 10.5))
@@ -989,45 +908,34 @@ private struct ChimeraRoutingRow: View {
                             .foregroundStyle(isOtherAvailable ? Chrome.primaryText : Color.orange)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(Chrome.chevronFont)
+                    } else {
+                        Image(systemName: "doc.on.doc")
+                            .font(.ui(size: 10.5, weight: .medium))
                             .foregroundStyle(Chrome.secondaryText)
-                    }
-                    .opacity(isOverflowSelected ? 1 : (isLabelHot ? 0.9 : 0.62))
-                    .padding(.horizontal, 5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isLabelHot ? Chrome.overlay(0.06) : .clear)
-                    )
-                    .contentShape(.rect)
-                } else {
-                    HStack(spacing: 3) {
-                        Text(verbatim: Chrome.localized("Other…"))
+                        Text(verbatim: Chrome.localized("Follow the lead"))
                             .font(.ui(size: 11.5, weight: .medium))
+                            .foregroundStyle(Chrome.primaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(Chrome.chevronFont)
                     }
-                    .foregroundStyle(isLabelHot ? Chrome.primaryText : Chrome.secondaryText.opacity(0.78))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Chrome.overlay(isLabelHot ? 0.09 : (isRowHovering ? 0.05 : 0.03)))
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasAnyOtherEntry ? .leading : .center)
-                    .animation(Chrome.hover, value: isLabelHot)
-                    .animation(Chrome.hover, value: isRowHovering)
-                    .contentShape(.rect)
+                    Image(systemName: "chevron.down")
+                        .font(Chrome.chevronFont)
+                        .foregroundStyle(Chrome.secondaryText)
                 }
+                .opacity(isOtherSlotActive ? 1 : (isLabelHot ? 0.9 : 0.58))
+                .padding(.horizontal, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isLabelHot ? Chrome.overlay(0.06) : .clear)
+                )
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .pointerStyle(.default)
             .accessibilityLabel(Text(verbatim: "\(displayTitle) · \(helpText)"))
-            .accessibilityAddTraits(isOverflowSelected ? [.isSelected] : [])
+            .accessibilityAddTraits(isOtherSlotActive ? [.isSelected] : [])
             .help(Text(verbatim: helpText))
             .onHover { hovering in
                 if isOtherLabelHovering != hovering {
@@ -1038,7 +946,17 @@ private struct ChimeraRoutingRow: View {
                 ChimeraRowOtherModelPopover(
                     roleName: displayTitle,
                     systemImage: preset.systemImage,
-                    currentPick: displayOtherPick
+                    currentPick: displayOtherPick,
+                    canClearOther: canClearOther,
+                    onClearOther: {
+                        model.settings.setChimeraRoleOtherPick(nil, for: preset.id)
+                        if isOtherSlotActive {
+                            model.settings.setChimeraRoleUsesOtherSlot(false, for: preset.id)
+                            withAnimation(routingAnimation) {
+                                preset.pick = nil
+                            }
+                        }
+                    }
                 ) { chosen in
                     if let chosen {
                         let newPick = ChimeraPick(
@@ -1052,11 +970,7 @@ private struct ChimeraRoutingRow: View {
                             preset.pick = newPick
                         }
                     } else {
-                        if isOverflowSelected,
-                           model.settings.chimeraRoleOtherPicks[preset.id] == nil,
-                           let previousOther = preset.pick {
-                            model.settings.setChimeraRoleOtherPick(previousOther, for: preset.id)
-                        }
+                        model.settings.setChimeraRoleOtherPick(nil, for: preset.id)
                         model.settings.setChimeraRoleUsesOtherSlot(false, for: preset.id)
                         withAnimation(routingAnimation) {
                             preset.pick = nil
@@ -1475,11 +1389,23 @@ private struct ChimeraColumnModelPopover: View {
 
 private struct ChimeraRowOtherModelPopover: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.closePopoverBox) private var closePopoverBox
+    @Environment(\.dismiss) private var dismiss
 
     let roleName: String
     let systemImage: String
     let currentPick: ChimeraPick?
+    let canClearOther: Bool
+    let onClearOther: () -> Void
     let onSelect: (NewThreadModelSelection?) -> Void
+
+    private func closePopover() {
+        if let close = closePopoverBox?.close {
+            close()
+        } else {
+            dismiss()
+        }
+    }
 
     var body: some View {
         let registry = model.providers
@@ -1540,6 +1466,29 @@ private struct ChimeraRowOtherModelPopover: View {
             ) { chosen in
                 onSelect(chosen)
             }
+
+            Divider().opacity(0.5)
+
+            HStack(spacing: 8) {
+                if canClearOther {
+                    Button {
+                        onClearOther()
+                        closePopover()
+                    } label: {
+                        Text(verbatim: Chrome.localized("Clear slot"))
+                    }
+                    .chromePillButton()
+                }
+                Spacer()
+                Button {
+                    closePopover()
+                } label: {
+                    Text(verbatim: Chrome.localized("Done"))
+                }
+                .chromePillButton(prominent: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
         .frame(width: 360)
     }

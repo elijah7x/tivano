@@ -30,8 +30,10 @@ Covers four self-contained suites (no real network, Keychain, or user HOME acces
   `AppSettings.swift` `chimeraPinnedColumns`, `chimeraRoleOtherPicks`, and
   `createCustomChimeraRole(name:specialty:pick:)` guard, `ChimeraPresetsSection.swift`
   flat 3+1 routing-desk markers without `ChimeraDifficulty.allCases` tier group headers,
-  `"Pin to column"`, or silent empty `ChimeraPreset(specialty: "", pick: nil)` direct
-  append, `Localizable.xcstrings` non-empty `zh-Hans` translations for those keys,
+  `"Pin to column"`, separate `followLeadHeader`, separate gray `followLeadColor` /
+  `otherSlotColor`, or silent empty `ChimeraPreset(specialty: "", pick: nil)` direct
+  append, with `onClearOther` wired for clearing the Other slot, `Localizable.xcstrings`
+  non-empty `zh-Hans` translations for those keys,
   `AppSettings` preservation of `Key.binaryPaths`, `ProviderRegistry` saved-path fallback
   structure, `AppModel.applyPair` respecting `settings.hydraDefaultEnabled`, and
   `MCPProxy.connectionLimit >= 1024`, plus in-memory negative controls.
@@ -124,7 +126,7 @@ INTRO_CARD_REQUIRED_MODEL_NAMES = (
 CHIMERA_ROUTING_DESK_REQUIRED_STRINGS = (
     "Role",
     "Other models",
-    "Other…",
+    "Follow the lead",
     "New custom role",
     "Create role",
     "Clear slot",
@@ -134,7 +136,7 @@ REQUIRED_ZH_HANS_KEYS = (
     *INTRO_CARD_REQUIRED_STRINGS,
     *CHIMERA_ROUTING_DESK_REQUIRED_STRINGS,
     "Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default.",
-    "Click a column header to set up to 3 common models, click a dot to switch, or save a dedicated model for any role on the right. Click a role name to edit its prompt.",
+    "Click a column header to set up to 3 common models, or use Other models on the right (Follow the lead by default). Click a role name to edit its prompt.",
 )
 
 SILENT_EMPTY_CHIMERA_PRESET_RE = re.compile(
@@ -1575,6 +1577,25 @@ def check_chimera_presets_section(presets_text: str) -> list[str]:
         failures.append(
             "ChimeraPresetsSection.swift: empty slots must expose clickable 'Choose a model' header"
         )
+    if re.search(r"\bfollowLeadHeader\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must not keep a separate followLeadHeader column "
+            "(Follow the lead is merged into the Other models column)"
+        )
+    if re.search(r"\bfollowLeadColor\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must not keep separate gray followLeadColor "
+            "(use unified active highlight color)"
+        )
+    if re.search(r"\botherSlotColor\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must not keep separate gray otherSlotColor "
+            "(use unified active highlight color)"
+        )
+    if not re.search(r"\bonClearOther\b", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: must wire onClearOther so the +1 Other slot popover supports Clear slot"
+        )
     return failures
 
 
@@ -2078,6 +2099,30 @@ def run_case_c_negative_controls(
         mutate_all(chimera_presets_text, '"Choose a model"', '"Removed empty slot"', "Choose a model")
     ):
         fail("Case C negative control failed: did not catch removed empty-slot 'Choose a model' label")
+
+    follow_lead_header_failures = check_chimera_presets_section(
+        chimera_presets_text + "\nprivate var followLeadHeader: some View { EmptyView() }\n"
+    )
+    if not any("followLeadHeader" in failure for failure in follow_lead_header_failures):
+        fail("Case C negative control failed: did not catch re-introduced separate followLeadHeader column")
+
+    follow_lead_color_failures = check_chimera_presets_section(
+        chimera_presets_text + "\nprivate let followLeadColor = Chrome.secondaryText.opacity(0.65)\n"
+    )
+    if not any("followLeadColor" in failure for failure in follow_lead_color_failures):
+        fail("Case C negative control failed: did not catch re-introduced separate gray followLeadColor")
+
+    other_slot_color_failures = check_chimera_presets_section(
+        chimera_presets_text + "\nprivate let otherSlotColor = Color(red: 0.36, green: 0.42, blue: 0.52)\n"
+    )
+    if not any("otherSlotColor" in failure for failure in other_slot_color_failures):
+        fail("Case C negative control failed: did not catch re-introduced separate gray otherSlotColor")
+
+    on_clear_other_failures = check_chimera_presets_section(
+        mutate_regex(chimera_presets_text, r"\bonClearOther\b", "removedClearOther", "onClearOther")
+    )
+    if not any("onClearOther" in failure for failure in on_clear_other_failures):
+        fail("Case C negative control failed: did not catch removed onClearOther wiring")
 
     # Localizable.xcstrings zh-Hans negative controls
     missing_key_catalog = dict(catalog_strings)
