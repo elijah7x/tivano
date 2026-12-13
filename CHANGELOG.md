@@ -10,6 +10,20 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Bug fixes
+
+- Conversations with an open sub-agent panel or a narrower window after switching back from another chat or Settings now wrap cleanly within the detail area instead of overflowing under the sidebar and clipping the top-right controls.
+- The pointer returns to the arrow reliably after scrolling over reply text, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as a text I-beam.
+
+### 简体中文
+
+### 问题修复
+
+- 从其他对话或设置页切回带有子代理悬浮面板的对话、或在后台窄化窗口后，对话内容与顶栏都会在详情区内正常排版，不再向左穿入侧栏被裁切或将右上角按钮挤出窗口。
+- 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再莫名残留或跳变为文本竖杠光标。
+
 ## [3.2.2] - 2026-12-07
 
 ### English

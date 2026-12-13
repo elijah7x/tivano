@@ -2237,11 +2237,10 @@ extension ThreadTimeline {
 
         func body(content: Content) -> some View {
             let isReshaping = ThreadTimeline.isReshaping(visibility: visibility, liveResize: liveResize, sidebar: model.sidebar, runtime: runtime)
-            let paneGeometry = widthLayout.paneGeometry
-            let width = isReshaping || !visibility.isShown || !paneGeometry.isShown
+            let width = isReshaping || !visibility.isShown
                 ? ThreadTimeline.layoutWidth(
                     visibility: visibility,
-                    paneGeometry: paneGeometry,
+                    paneGeometry: widthLayout.paneGeometry,
                     isReshaping: isReshaping,
                     liveResizeActive: liveResize.isActive,
                     sidebar: model.sidebar,
@@ -2296,12 +2295,25 @@ extension ThreadTimeline {
         let widthLayout: WidthLayout
 
         func body(content: Content) -> some View {
-            let _ = visibility.isShown
-            content.onGeometryChange(for: PaneGeometry.self, of: { geometry in
-                PaneGeometry(width: geometry.size.width, isShown: visibility.isShown)
-            }) {
-                widthLayout.paneGeometry = $0
-            }
+            let isShown = visibility.isShown
+            content
+                .onGeometryChange(for: PaneGeometry.self, of: { [isShown] geometry in
+                    PaneGeometry(width: geometry.size.width, isShown: isShown)
+                }) {
+                    widthLayout.paneGeometry = $0
+                }
+                .onChange(of: isShown) { _, shown in
+                    if !shown {
+                        if widthLayout.paneGeometry.isShown {
+                            widthLayout.paneGeometry.isShown = false
+                        }
+                    } else if !widthLayout.paneGeometry.isShown && widthLayout.paneGeometry.width > 0 {
+                        Task { @MainActor in
+                            guard visibility.isShown, !widthLayout.paneGeometry.isShown, widthLayout.paneGeometry.width > 0 else { return }
+                            widthLayout.paneGeometry.isShown = true
+                        }
+                    }
+                }
         }
     }
 
@@ -6050,7 +6062,15 @@ private struct ScrollFreeze: ViewModifier {
     let tracking: TimelineScrollTracking
 
     func body(content: Content) -> some View {
-        content.allowsHitTesting(!tracking.isReaderScrolling)
+        let frozen = tracking.isReaderScrolling
+        content
+            .allowsHitTesting(!frozen)
+            .environment(\.timelineHitTestingFrozen, frozen)
+            .onChange(of: frozen) { _, isFrozen in
+                if isFrozen {
+                    CursorClaims.noteTextFrozen()
+                }
+            }
     }
 }
 
