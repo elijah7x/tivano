@@ -16,6 +16,11 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Codex voice styles in Settings › Chat now sync with your signed-in ChatGPT account and include a Play sample button so you can hear each voice before starting a call.
 
+### Bug fixes
+
+- Conversations with an open sub-agent panel or a narrower window after switching back from another chat or Settings now wrap cleanly within the detail area instead of overflowing under the sidebar and clipping the top-right controls.
+- The pointer returns to the arrow reliably after scrolling over reply text, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as a text I-beam.
+
 ### Refinements
 
 - Settings › Lead Model & Sub-agents (formerly Sub-agents & Combos) removes redundant global enable switches so sub-agents, combos, and adaptive roles are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
@@ -27,6 +32,11 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 新功能
 
 - 「设置 › 对话」中的 Codex 语音风格现已与已登录的 ChatGPT 账号同步，并新增「试听」按钮，发起语音通话前即可试听各音色。
+
+### 问题修复
+
+- 从其他对话或设置页切回带有子代理悬浮面板的对话、或在后台窄化窗口后，对话内容与顶栏都会在详情区内正常排版，不再向左穿入侧栏被裁切或将右上角按钮挤出窗口。
+- 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再莫名残留或跳变为文本竖杠光标。
 
 ### 优化改进
 

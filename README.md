@@ -4,9 +4,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**Website and download: [tivano.app](https://tivano.app/)**
+**Website and download: [tivano.app](https://tivano.app/) · [GitHub Releases](https://github.com/elijah7x/tivano/releases)**
 
 A native macOS home for your coding agents — written in Swift and SwiftUI for Apple silicon Macs on macOS 15 Sequoia and later (with Liquid Glass on macOS 26 and later).
+
+![Tivano - Native macOS workspace for coding agents with adaptive sub-agents, isolated Git worktrees, and Liquid Glass](docs/assets/tivano-hero.png)
 
 ## What Tivano believes
 
@@ -27,7 +29,7 @@ Tivano is a wind — a gentle morning breeze off Lake Como. In the icon, that br
 Configured in **Settings › Sub-agents & Combos**:
 
 - **Three modes:** Same-model sub-agents (split work on the current model), Preset sub-agents (saved lead + sub-agent combos, including cross-provider pairs), and Adaptive sub-agents.
-- **Adaptive sub-agents with identities:** Six built-in identities (`Scout`, `Builder`, `Reviewer`, `Designer`, `Researcher`, `Writer`) plus your own custom identities with a prompt and model; turn on **Auto-dispatch** to let the lead send teams out without waiting for confirmation.
+- **Adaptive roles:** Eight core roles (`Scout`, `Writer`, `Researcher`, `Tester`, `Builder`, `Designer`, `Reviewer`, `Solver`), an eight-role on-demand **Role library** (`SecOps`, `Data & SQL`, `Performance`, `Migration`, `3D & Graphics`, `Localization`, `Product`, `Red Team`), and custom roles with their own prompt and model — plus **Analyze & configure** to recommend role assignments from recent chats, and **Auto-dispatch** across multi-stage tasks with non-overlapping file claims.
 - **Isolated or shared work:** Run each sub-agent in its own Git worktree copy (**Own copy**) or in the chat's checkout (**Shared**), with per-chat concurrency caps and adjustable delegation (`Restrained`, `Proactive`, `Aggressive`).
 - **Floating panels:** Choose **Single panel**, **One per sub-agent**, or **Off** (keeping sub-agents running quietly behind a status pill), and switch panel content between a compact **Progress bar** and **Live steps**.
 - **Independent review:** Have a second model (ideally from another provider) review the team's diff and send findings back to the lead; the result folds into an expandable review card before optional auto-commit and merge.
@@ -60,18 +62,27 @@ Configured in **Settings › Appearance**:
 ### Everyday workflow
 
 - **Workspace Auto:** New chats edit your project folder directly when it is idle and spin up an isolated Git worktree automatically when another chat is already active in that repository (or lock to **Local** or **New worktree** in **Settings › Conversation**).
-- **Diffs, checkpoints, and terminal:** Per-turn diffs stored as hidden Git checkpoints with revert, an embedded terminal per thread, and commit/push/PR flows with generated commit messages and titles.
-- **Composer controls:** Plan mode, model and reasoning effort pickers, inline `@` file chips, and four permission modes per thread (`Supervised`, `Auto-accept edits`, `Auto`, `Full access`).
+- **Toolbox, checkpoints, and terminal:** A floating **Toolbox** over the chat unites generated **Outputs**, **Changes · Git** (hidden per-turn Git checkpoints with revert, branch and worktree switching, and commit/push/PR flows with generated commit messages), and a dual-mode **Terminal** that runs in the Toolbox or docks below the chat.
+- **Composer controls:** Plan mode, model and reasoning effort pickers, inline `@` mentions and a unified `@` context picker for files, folders, other conversations (read-only context snapshots), recent downloads, and `/` skills — alongside **Branch from here** on any message and four permission modes per thread (`Supervised`, `Auto-accept edits`, `Auto`, `Full access`).
+- **Focus, cues, and search:** **Current focus** (`⌥⌘U`) gathers threads active in the last 24 hours along with any still running or waiting, background **Thread cues** summarize each chat's goal and stage, and `⌘K` searches full text across active and archived chats.
 - **Limits and voice:** Plan limits, remaining quotas, and balances in a usage ring beside the composer; optional **Codex realtime voice** calls from Codex chats.
 - **Quick chat:** Opt in under **Settings › Shortcuts** (`⇧⌘Space` by default) to open a floating chat box over any app and send straight into a new chat or sub-agent preset.
-- **What's new after updates:** **Settings › Version** highlights a one-time summary after updates (including silent automatic updates) and keeps an expandable **What's new** log for every version since your last run.
+- **What's new after updates:** **Settings › Version** offers **Stable**, **Preview**, and **Beta** update channels, highlights a one-time summary after updates (including silent automatic updates), and keeps an expandable **What's new** log for every version since your last run.
+
+### Connections
+
+Configured in **Settings › Connections**:
+
+- **MCP servers:** Connect built-in catalog servers or your own custom local and HTTP MCP servers once, and share them across your agent sessions.
+- **Remote MCP:** Opt in to an OAuth 2.1 **Remote MCP** endpoint (listening locally behind a tunnel you run) so cloud agents can inspect and drive Tivano chats after a one-time in-app owner approval.
+- **Local control and CLI:** Turn on **Local control** to script projects and chats with the `tivano` CLI, or let companion macOS apps run headless turns via `tivano agent` and append drafts without auto-sending.
 
 ## Supported providers
 
-Tivano drives **17 providers** using your own subscriptions or API keys:
+Tivano drives **15 providers** using your own subscriptions, API keys, or local models:
 
-- **Agent CLIs:** Antigravity, Claude Code, Codex, Command Code, Copilot, DeepSeek Harness, Devin, Grok Build, Kimi Code, MiniMax Code, omp, OpenCode, Pi, and ZCode.
-- **Built-in API harness (Tivano Code):** DeepSeek, Meta, and Z.ai.
+- **Agent CLIs (14):** Antigravity, Claude Code, Codex, Command Code, Copilot, DeepSeek Harness, Devin, Grok Build, Kimi Code, MiniMax Code, omp, OpenCode, Pi, and ZCode.
+- **Tivano Code:** A unified built-in BYOK multi-endpoint harness supporting OpenAI Chat, OpenAI Responses, and Anthropic Messages, with presets for **DeepSeek**, **Meta**, **Z.ai**, **Anthropic**, **OpenAI**, **OpenRouter**, **Gemini**, keyless local **Ollama**, and custom endpoints.
 
 ## Privacy and local data
 
@@ -80,8 +91,8 @@ Tivano keeps its conversation library locally on your Mac. Token usage in **Sett
 ## Requirements
 
 - A Mac with Apple silicon running **macOS 15 Sequoia or later** (macOS 26 or later for Liquid Glass and Full window weather)
-- At least one provider CLI installed and signed in (for example `codex login`, `claude auth login`, `copilot login`, `cmd login`, or `pi`), or an API key for DeepSeek, Meta, or Z.ai
-- Git, plus `gh` (GitHub), `glab` (GitLab), `origin` (Cursor Origin), or `tea` (Gitea) for pull and merge requests
+- At least one provider CLI installed and signed in (for example `codex login`, `claude auth login`, `copilot login`, `cmd login`, or `pi`), or an API key or local Ollama endpoint in Tivano Code
+- Git, plus `gh` (GitHub), `glab` (GitLab), `origin` (Cursor Origin), or `tea` (Gitea / Forgejo) for pull and merge requests
 - Optional: [Token Taken](https://elijah.ac.cn/tt) for **Settings › Token usage**
 
 ## Build

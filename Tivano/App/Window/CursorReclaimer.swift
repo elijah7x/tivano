@@ -28,6 +28,8 @@ enum CursorReclaimer {
     private static var monitor: Any?
     private static var pending = false
     private static var sawText = false
+    private static var sawClaimedText = false
+    private static var sawNonKeySample = false
     private static var lastOwnerClass: String?
     /// The window the latest pointer event went to; key events keep it, since the pointer stayed.
     private static weak var pointerWindow: NSWindow?
@@ -61,7 +63,11 @@ enum CursorReclaimer {
         }
         #endif
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp, .scrollWheel, .keyDown]
+            matching: [
+                .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                .rightMouseUp, .otherMouseUp, .mouseEntered, .mouseExited,
+                .cursorUpdate, .scrollWheel, .keyDown,
+            ]
         ) { event in
             MainActor.assumeIsolated {
                 sample(event)
@@ -71,13 +77,20 @@ enum CursorReclaimer {
     }
 
     private static func sample(_ event: NSEvent) {
+        if CursorClaims.textClaimedInLatestEvent {
+            sawClaimedText = true
+            if lastOwnerClass == nil {
+                lastOwnerClass = "CursorClaims"
+            }
+        }
         CursorClaims.eventSerial &+= 1
         let screenPoint: NSPoint
         if event.type == .keyDown {
             screenPoint = NSEvent.mouseLocation
         } else {
-            pointerWindow = event.window
-            screenPoint = event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
+            sawNonKeySample = true
+            if event.window != nil { pointerWindow = event.window }
+            screenPoint = event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? NSEvent.mouseLocation
         }
         if let owner = classify(pointerWindow, atScreenPoint: screenPoint).owner {
             sawText = true
@@ -109,16 +122,24 @@ enum CursorReclaimer {
             }
         }
         #endif
-        let (window, owner) = classify(pointerWindow, atScreenPoint: NSEvent.mouseLocation)
+        let screenPoint = NSEvent.mouseLocation
+        let (window, owner) = classify(pointerWindow, atScreenPoint: screenPoint)
         // Outside the window the pointer was last seen over (it closed, or the pointer left without
         // a pointer event reaching this app): keep what was seen and decide at the next one.
         guard let window else { return }
-        if sawText, owner == nil, showsIBeam {
-            if CursorClaims.textClaimedInLatestEvent {
+        let frozenText = CursorClaims.hasFrozenText
+        if frozenText {
+            CursorClaims.clearFrozenText()
+        }
+        let claimedText = !frozenText && isOverClaimedText(in: window, atScreenPoint: screenPoint)
+        let mouseButtonHeld = NSEvent.pressedMouseButtons != 0
+        if (sawText || frozenText || (sawClaimedText && sawNonKeySample)), owner == nil, showsIBeam {
+            if claimedText {
+                sawClaimedText = true
                 #if DEBUG
                 debugStats.skippedForTextClaim += 1
                 #endif
-            } else {
+            } else if !mouseButtonHeld {
                 NSCursor.arrow.set()
                 reclaimCount += 1
                 #if DEBUG
@@ -131,11 +152,59 @@ enum CursorReclaimer {
         }
         if let owner {
             sawText = true
+            sawClaimedText = false
             lastOwnerClass = String(describing: type(of: owner))
-        } else {
+        } else if claimedText {
             sawText = false
-            lastOwnerClass = nil
+            sawClaimedText = true
+            lastOwnerClass = "CursorClaims"
+        } else if !mouseButtonHeld {
+            sawText = false
+            if sawNonKeySample || frozenText {
+                sawClaimedText = false
+            }
+            if !sawClaimedText {
+                lastOwnerClass = nil
+            }
         }
+        sawNonKeySample = false
+    }
+
+    private static func isOverClaimedText(in window: NSWindow, atScreenPoint screenPoint: NSPoint) -> Bool {
+        if CursorClaims.textClaimedInLatestEvent { return true }
+        guard !CursorClaims.hasFrozenText,
+              let view = CursorClaims.activeTextView as? LinkTextView else {
+            return false
+        }
+        guard view.window === window, isHierarchyInteractiveVisible(view) else {
+            CursorClaims.releaseActiveTextView(view)
+            return false
+        }
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        var ancestor: NSView? = view
+        while let current = ancestor {
+            let local = current.convert(windowPoint, from: nil)
+            if !current.bounds.contains(local) {
+                CursorClaims.releaseActiveTextView(view)
+                return false
+            }
+            ancestor = current.superview
+        }
+        let point = view.convert(windowPoint, from: nil)
+        let overGlyphs = !view.hasLink(at: point) && view.isOverText(at: point) && view.headMention(at: point) == nil
+        if !overGlyphs {
+            CursorClaims.releaseActiveTextView(view)
+        }
+        return overGlyphs
+    }
+
+    private static func isHierarchyInteractiveVisible(_ view: NSView) -> Bool {
+        var current: NSView? = view
+        while let node = current {
+            if !isInteractiveVisible(node) { return false }
+            current = node.superview
+        }
+        return true
     }
 
     /// The AppKit text control under `screenPoint` in `window`, if any.
@@ -157,7 +226,7 @@ enum CursorReclaimer {
         }
         let rootPoint = root.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         let owner: NSView?
-        if !root.isHidden, root.bounds.contains(rootPoint), !(root is LinkTextView) {
+        if isInteractiveVisible(root), root.bounds.contains(rootPoint), !(root is LinkTextView) {
             owner = isTextOwner(root) ? root : findTextOwner(in: root, point: rootPoint, depth: 0)
         } else {
             owner = nil
@@ -187,13 +256,17 @@ enum CursorReclaimer {
     }
     #endif
 
+    private static func isInteractiveVisible(_ view: NSView) -> Bool {
+        !view.isHidden && view.alphaValue > 0.001 && (view as? FrameHostingView)?.acceptsInteraction != false
+    }
+
     private static func findTextOwner(in view: NSView, point: NSPoint, depth: Int) -> NSView? {
         guard depth < 32 else { return nil }
         let subviews = view.subviews
         #if DEBUG
         debugVisited += subviews.count
         #endif
-        for subview in subviews.reversed() where !subview.isHidden && subview.frame.contains(point) {
+        for subview in subviews.reversed() where isInteractiveVisible(subview) && subview.frame.contains(point) {
             let local = subview.convert(point, from: view)
             guard subview.bounds.contains(local) else { continue }
             if subview is LinkTextView { continue }

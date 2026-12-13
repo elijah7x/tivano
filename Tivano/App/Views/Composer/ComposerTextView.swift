@@ -400,14 +400,26 @@ final class ComposerNSTextView: NSTextView {
     }
 
     /// Whether the view under the pointer, or one of its nearest ancestors, is text that keeps
-    /// its own I-beam: another field, a reply's text view.
+    /// its own I-beam: another editable/selectable field, or a reply's text view that claimed
+    /// the I-beam in the latest event.
     private static func isOverText(in window: NSWindow) -> Bool {
         guard let content = window.contentView, let superview = content.superview else { return false }
         let point = superview.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         var view = content.hitTest(point)
         var depth = 0
         while let current = view, depth < 4 {
-            if current is NSTextView || current is NSTextField { return true }
+            if let linkView = current as? LinkTextView {
+                if CursorClaims.textClaimedInLatestEvent { return true }
+                guard CursorClaims.activeTextView === linkView else { return false }
+                let local = linkView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                return !linkView.hasLink(at: local) && linkView.isOverText(at: local) && linkView.headMention(at: local) == nil
+            }
+            if let textView = current as? NSTextView, textView.isEditable || textView.isSelectable {
+                return true
+            }
+            if let field = current as? NSTextField, field.isEditable || field.isSelectable {
+                return true
+            }
             view = current.superview
             depth += 1
         }

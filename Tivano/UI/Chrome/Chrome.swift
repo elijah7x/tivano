@@ -1574,6 +1574,8 @@ struct ChromeReveal<Content: View>: View {
         ChromeRevealLayout(fraction: isExpanded ? 1 : 0) {
             if isExpanded || mountID != nil {
                 content()
+                    .allowsHitTesting(isExpanded)
+                    .accessibilityHidden(!isExpanded)
                     .transition(.identity)
             }
         }
@@ -1586,12 +1588,29 @@ struct ChromeReveal<Content: View>: View {
         }
         .transaction(value: isExpanded) { transaction in
             guard !isExpanded, let collapsingID = mountID else { return }
+            if transaction.animation == nil || transaction.disablesAnimations {
+                DispatchQueue.main.async {
+                    guard !isExpanded, mountID == collapsingID else { return }
+                    withTransaction(Transaction(animation: nil)) {
+                        mountID = nil
+                    }
+                }
+                return
+            }
             // Unmount only after the slide finishes so settled cards do no hidden layout work.
             transaction.addAnimationCompletion(criteria: .removed) {
                 guard mountID == collapsingID else { return }
                 withTransaction(Transaction(animation: nil)) {
                     mountID = nil
                 }
+            }
+        }
+        .task(id: isExpanded) {
+            guard !isExpanded, let collapsingID = mountID else { return }
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, !isExpanded, mountID == collapsingID else { return }
+            withTransaction(Transaction(animation: nil)) {
+                mountID = nil
             }
         }
     }
