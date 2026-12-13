@@ -1,5 +1,47 @@
 import SwiftUI
 
+struct HydraPopoverModelBadge: Equatable {
+    let provider: ProviderKind
+    let name: String
+
+    @MainActor
+    static func resolve(for thread: ChatThread, registry: ProviderRegistry) -> Self {
+        let name: String
+        if let shortName = registry.model(thread.model, for: thread.provider)?.shortName {
+            name = shortName
+        } else if let rawModel = thread.model?.trimmed, !rawModel.isEmpty {
+            name = ModelPin(provider: thread.provider, modelID: rawModel).displayName
+        } else {
+            name = thread.provider.displayName
+        }
+        return Self(provider: thread.provider, name: name)
+    }
+}
+
+struct HydraPopoverModelTag: View {
+    let badge: HydraPopoverModelBadge
+    var iconSize: CGFloat = 12
+    var font: Font = .ui(size: 12.5, weight: .medium)
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(Chrome.overlay(0.16))
+                .frame(width: 1, height: 11)
+                .accessibilityHidden(true)
+            HStack(alignment: .center, spacing: 4.5) {
+                ProviderIcon(provider: badge.provider, size: iconSize)
+                Text(verbatim: badge.name)
+                    .font(font)
+                    .foregroundStyle(Chrome.primaryText.opacity(0.68))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 /// A single-head popover's header: the head's glyph, its name with a status caption, and its task.
 struct HydraPopoverHeader: View {
     let persona: HydraPersona
@@ -7,6 +49,7 @@ struct HydraPopoverHeader: View {
     var caption: String? = nil
     var captionColor: Color = Chrome.secondaryText
     var title: String? = nil
+    var modelBadge: HydraPopoverModelBadge? = nil
 
     /// Sits at the header's trailing edge: a copy button, a link.
     var accessory: AnyView? = nil
@@ -16,14 +59,18 @@ struct HydraPopoverHeader: View {
             HydraGlyph(persona: persona, size: 28, status: status)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    HydraNameText(persona: persona, size: 14, weight: .semibold, color: Chrome.primaryText)
-                    if let caption, !caption.isEmpty {
-                        Text(verbatim: Chrome.localized(caption))
-                            .font(.ui(.subheadline, weight: .medium))
-                            .foregroundStyle(captionColor)
-                            .monospacedDigit()
-                            .lineLimit(1)
+                let name = HydraNameText(persona: persona, size: 14, weight: .semibold, color: Chrome.primaryText)
+                if let modelBadge {
+                    HStack(alignment: .center, spacing: 8) {
+                        name.fixedSize()
+                        HydraPopoverModelTag(badge: modelBadge)
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        name
+                        if let caption, !caption.isEmpty {
+                            captionLabel(caption).font(.ui(.subheadline, weight: .medium))
+                        }
                     }
                 }
                 if let title, !title.isEmpty {
@@ -32,6 +79,11 @@ struct HydraPopoverHeader: View {
                         .foregroundStyle(Chrome.primaryText.opacity(0.85))
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if modelBadge != nil, let caption, !caption.isEmpty {
+                    captionLabel(caption)
+                        .font(.ui(size: 11.5, weight: .medium))
+                        .padding(.top, 2)
                 }
             }
             Spacer(minLength: 0)
@@ -45,18 +97,27 @@ struct HydraPopoverHeader: View {
         // A shade of its own, so the header reads as the panel's top and the report as its page.
         .background(Chrome.overlay(0.035))
     }
+
+    private func captionLabel(_ caption: String) -> some View {
+        Text(verbatim: Chrome.localized(caption))
+            .foregroundStyle(captionColor)
+            .monospacedDigit()
+            .lineLimit(1)
+    }
 }
 
 /// A finished head's report in the popover its pill opens: the header stays put, the report scrolls under it.
 struct HydraHeadReportPopover: View {
     let head: HydraHeadInfo
+    let modelBadge: HydraPopoverModelBadge?
     private let blocks: [MarkdownBlock]
 
     private static let width: CGFloat = 460
 
     @MainActor
-    init(head: HydraHeadInfo) {
+    init(head: HydraHeadInfo, modelBadge: HydraPopoverModelBadge? = nil) {
         self.head = head
+        self.modelBadge = modelBadge
         let summary = HydraReportFlagsRows.withoutTrailingFlags(head.summary?.trimmed ?? "")
         blocks = summary.isEmpty ? [] : MarkdownView.blocks(for: summary)
     }
@@ -69,6 +130,7 @@ struct HydraHeadReportPopover: View {
                 caption: Self.caption(for: head),
                 captionColor: Self.captionColor(for: head.status),
                 title: head.task,
+                modelBadge: modelBadge,
                 accessory: blocks.isEmpty ? nil : AnyView(CopyButton(text: head.summary ?? "").pointerStyle(.default))
             )
             Divider()
@@ -131,21 +193,29 @@ struct HydraBriefPopover: View {
     let persona: HydraPersona
     let task: String?
     let text: String
+    let modelBadge: HydraPopoverModelBadge?
     private let blocks: [MarkdownBlock]
 
     private static let width: CGFloat = 520
 
     @MainActor
-    init(persona: HydraPersona, task: String?, text: String) {
+    init(persona: HydraPersona, task: String?, text: String, modelBadge: HydraPopoverModelBadge? = nil) {
         self.persona = persona
         self.task = task
         self.text = text
+        self.modelBadge = modelBadge
         blocks = MarkdownView.blocks(for: text)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HydraPopoverHeader(persona: persona, caption: "Brief", title: task, accessory: AnyView(CopyButton(text: text).pointerStyle(.default)))
+            HydraPopoverHeader(
+                persona: persona,
+                caption: "Brief",
+                title: task,
+                modelBadge: modelBadge,
+                accessory: AnyView(CopyButton(text: text).pointerStyle(.default))
+            )
             Divider()
             PopoverScroll(maxHeight: 460, width: Self.width) {
                 Group {

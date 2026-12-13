@@ -30,6 +30,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Sub-agent reports now live in a dedicated database alongside your chat library, keeping routine saves small and fast even across thousands of sub-agent runs. If that database is unavailable at launch, Tivano still opens your conversations, preserves every report reference, and lets you know how to restore them.
 - Settings › Sub-agent Modes (formerly Sub-agents & Combos) adds an expandable visual comparison of Same model, Model combos, and Adaptive roles, streamlines combo controls, replaces the long adaptive-role card list with a compact 3+1 routing table (three configurable common slots plus a remembered per-role custom slot, with disabled roles kept in the role library), and removes redundant global enable switches so sub-agent modes are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
 - Settings › Connections shows the full connected-servers note without truncation, folds Tivano CLI and Tivano MCP into collapsible cards, and removes the signed-in GitHub avatar for a cleaner list.
+- Sub-agent report and brief popovers now display each sub-agent's provider icon and model name beside its name, with completion status and duration tucked neatly below the task title.
 - Quick chat global shortcut settings now live in Settings › Conversation directly above Realtime voice, while the standalone Shortcuts page and app-level chat, window, and jump-to-chat shortcuts have been retired (built-in composer keys remain).
 - Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, streamlined Chat and Provider management cards automatically check installed CLIs for updates and keep the card working indicator by default, and completed Codex sub-agent sessions now archive automatically.
 - Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
@@ -54,6 +55,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 子代理报告现已独立存放于旁路数据库中，即便累计上千次子代理运行，日常保存依然轻快。若启动时未能读取报告数据库，对话仍会照常打开并保留全部报告引用，同时提示恢复方式。
 - 「设置 › 子代理模式」（原「子代理与组合」）新增可按需展开的三模式对比卡片，收拢了模型搭配的操作入口，将冗长的自适应角色大卡重排为紧凑的 3+1 路由台（3 个可自由选配的常用槽位加每角色独立记忆的自选模型，停用角色保留在角色库中随时一键恢复），并移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
 - 「设置 › 连接」现完整展示已连接服务器的优先级说明而不再截断，将 Tivano CLI 与 Tivano MCP 收拢为可折叠卡片，并移除了 GitHub 登录后的头像。
+- 子代理完成报告与简报气泡现会在名称后以细竖线分隔展示对应的服务商图标与模型名，并将完成状态与耗时置于任务标题下方。
 - 「快速对话」全局快捷键设置移至「设置 › 对话」中「实时语音」上方，同时移除了独立的「快捷键」菜单以及对话、窗口与数字跳转快捷键（保留输入框内置按键）。
 - 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏、自动检查已安装 CLI 的更新，并默认自动归档已完成的 Codex 子代理会话。
 - 已移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。

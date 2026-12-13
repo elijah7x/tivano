@@ -698,18 +698,23 @@ struct HydraHeadsWorkingRow: View {
         // `model.threads`: a write to some other chat never re-renders these pills.
         let team = model.helpers(of: runtime.threadID)
             .filter(\.isHydraHead)
-        let infos = Dictionary(team.compactMap(\.hydra).map { ($0.index, $0) }, uniquingKeysWith: { first, _ in first })
-        let finished = heads.compactMap { infos[$0] }
+        let byIndex = Dictionary(team.compactMap { thread in
+            thread.hydra.map { ($0.index, (thread: thread, info: $0)) }
+        }, uniquingKeysWith: { first, _ in first })
+        let finished = heads.compactMap { byIndex[$0] }
         // Every pill starts at the same left edge, glyphs in one column, whatever its
         // width: trailing alignment hung each narrower pill off the widest one's right
         // edge, and a head coming or going moved them all.
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(finished, id: \.index) { head in
-                FinishedHeadPill(head: head)
-                    .transition(.settleGlide)
+            ForEach(finished, id: \.info.index) { entry in
+                FinishedHeadPill(
+                    head: entry.info,
+                    modelBadge: HydraPopoverModelBadge.resolve(for: entry.thread, registry: model.providers)
+                )
+                .transition(.settleGlide)
             }
         }
-        .animation(.smooth(duration: 0.3), value: finished.map(\.index))
+        .animation(.smooth(duration: 0.3), value: finished.map(\.info.index))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 96)
     }
@@ -734,8 +739,14 @@ struct HydraHeadsWorkingRow: View {
 /// The working pill's small twin, without the shimmer.
 private struct FinishedHeadPill: View {
     let head: HydraHeadInfo
+    let modelBadge: HydraPopoverModelBadge?
 
     @State private var isShowingReport = false
+
+    init(head: HydraHeadInfo, modelBadge: HydraPopoverModelBadge? = nil) {
+        self.head = head
+        self.modelBadge = modelBadge
+    }
 
     var body: some View {
         let title: String = switch head.status {
@@ -766,7 +777,7 @@ private struct FinishedHeadPill: View {
         .buttonStyle(.plain)
         .help("Show the report")
         .badgePopover(isPresented: $isShowingReport) {
-            HydraHeadReportPopover(head: head)
+            HydraHeadReportPopover(head: head, modelBadge: modelBadge)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(title))
@@ -826,6 +837,7 @@ private struct HydraShimmer: ViewModifier {
 /// turn has no assistant output yet the head is still cooking, so the pill reads so with
 /// the thinking shimmer; once the head has answered it reads as the brief.
 struct HydraBriefRow: View {
+    @Environment(AppModel.self) private var model
     let message: UserMessage
     let entry: TimelineEntry
     let runtime: ThreadRuntime
@@ -876,7 +888,12 @@ struct HydraBriefRow: View {
             .focusable(false)
             .help("Show the brief")
             .badgePopover(isPresented: $isShowingBrief) {
-                HydraBriefPopover(persona: persona, task: runtime.thread?.hydra?.task, text: message.text)
+                HydraBriefPopover(
+                    persona: persona,
+                    task: runtime.thread?.hydra?.task,
+                    text: message.text,
+                    modelBadge: runtime.thread.map { HydraPopoverModelBadge.resolve(for: $0, registry: model.providers) }
+                )
             }
             .accessibilityLabel(Text(title))
         }
