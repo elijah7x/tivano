@@ -36,7 +36,7 @@ final class AppModel {
     @ObservationIgnored private(set) var localControl: AppControlService!
     @ObservationIgnored private(set) var remoteMCP: RemoteMCPService!
     /// How often each Tivano-run head has been started again after failing at the door
-    /// (see `hydraHeadTurnFinished`); a head gets two more goes.
+    /// (see `hydraHeadTurnFinished`); a head gets four more goes.
     @ObservationIgnored var hydraHeadRetries: [UUID: Int] = [:]
     /// Heads whose copy is being kept as a patch and removed: none of them may be sent back meanwhile.
     @ObservationIgnored var hydraCopiesReleasing: Set<UUID> = []
@@ -258,13 +258,6 @@ final class AppModel {
     @ObservationIgnored private var byokRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lastLibrarySave: ContinuousClock.Instant?
-    /// The repeating merge sweep started at bootstrap. A chat whose automatic merge never
-    /// got its moment while the app stayed open (a report batch left half-finished, a
-    /// dialog never answered, a turn that ended in a way the trigger skipped) would sit on
-    /// its files forever, with the merge note still promising they go out. The sweep asks
-    /// again every few minutes; it skips anything still running, so a busy chat is left alone.
-    @ObservationIgnored private var hydraMergeSweepTask: Task<Void, Never>?
-    @ObservationIgnored private var hydraMergeSweepID = UUID()
     @ObservationIgnored private var autoShelveTimer: Timer?
     @ObservationIgnored private var autoShelveActivationObserver: NSObjectProtocol?
     @ObservationIgnored private var lastActivationAutoShelve: Date?
@@ -310,7 +303,6 @@ final class AppModel {
         settings.onThreadCuesChanged = { [weak self] enabled in
             if !enabled { self?.cancelAllThreadCueTasks() }
         }
-        observeHydraEnabled()
         observeThreadCuesEnabled()
         MemoryPressureMonitor.start()
         memoryPressureObserver = NotificationCenter.default.addObserver(
@@ -328,7 +320,6 @@ final class AppModel {
         if let memoryPressureObserver {
             NotificationCenter.default.removeObserver(memoryPressureObserver)
         }
-        hydraMergeSweepTask?.cancel()
         byokRefreshTask?.cancel()
     }
 
@@ -403,62 +394,6 @@ final class AppModel {
         }
     }
 
-    private func syncHydraMergeSweep() {
-        guard settings.hydraAutoMerge, !libraryWritesBlocked, !CaptureRun.isEnabled else {
-            hydraMergeSweepID = UUID()
-            hydraMergeSweepTask?.cancel()
-            hydraMergeSweepTask = nil
-            return
-        }
-        guard hydraMergeSweepTask == nil else { return }
-        let sweepID = UUID()
-        hydraMergeSweepID = sweepID
-        // The launch sweep alone is not enough: a merge can also be missed while the app
-        // stays up, and then nothing asks again until the next launch. This task asks every
-        // five minutes for as long as the app runs; the sweep itself skips chats with a turn
-        // or a head still running, so it is safe to repeat.
-        hydraMergeSweepTask = Task { [weak self] in
-            defer {
-                if self?.hydraMergeSweepID == sweepID {
-                    self?.hydraMergeSweepTask = nil
-                }
-            }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(300))
-                guard !Task.isCancelled, let self, !self.libraryWritesBlocked, self.settings.hydraAutoMerge else { return }
-                await self.resumeHydraMerges()
-            }
-        }
-    }
-
-    private func observeHydraAutoMerge() {
-        withObservationTracking {
-            _ = settings.hydraAutoMerge
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.syncHydraMergeSweep()
-                self.observeHydraAutoMerge()
-            }
-        }
-    }
-
-    private func observeHydraEnabled() {
-        withObservationTracking {
-            _ = settings.hydraEnabled
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if !self.settings.hydraEnabled {
-                    for lead in self.threads where self.openHydraJob(of: lead.id) != nil {
-                        self.endHydraJobsForHydraOff(of: lead.id)
-                    }
-                }
-                self.observeHydraEnabled()
-            }
-        }
-    }
-
     func updateTaskSleepPrevention() {
         let voiceBusy = voice?.hasPendingWork == true
         var nextActive = Set<UUID>()
@@ -492,7 +427,6 @@ final class AppModel {
             let reason = if runtime.isRunning { "Running" }
                 else if runtime.isCLIStarting { "Starting its session" }
                 else if runtime.isVoiceOrchestrator { "Voice is live" }
-                else if runtime.isHydraMerging { "Landing sub-agent work" }
                 else if runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed { "Reviewing sub-agent work" }
                 else if !runtime.backgroundTasks.isEmpty { "Running background tasks" }
                 else if runtime.isWaitingForLimit { "Waiting for its usage limit to reset" }
@@ -514,7 +448,7 @@ final class AppModel {
     }
 
     private static func hasActiveTasks(_ runtime: ThreadRuntime) -> Bool {
-        runtime.isRunning || runtime.isVoiceOrchestrator || runtime.isHydraMerging || runtime.isCLIStarting
+        runtime.isRunning || runtime.isVoiceOrchestrator || runtime.isCLIStarting
             || runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed
             || !runtime.backgroundTasks.isEmpty || runtime.isWaitingForLimit || runtime.hasWorkingHelpers
     }
@@ -700,6 +634,30 @@ final class AppModel {
         let projectsRevisionAtLoad = projectsRevision
         let threadsRevisionAtLoad = threadsRevision
         isLibraryLoaded = true
+        var didMigrateThreads = false
+        if !CaptureRun.isEnabled, !libraryWritesBlocked, let migration = settings.pendingPerChatSubagentsMigration {
+            let revisionBeforeMigration = threadsRevision
+            if migration.leaveChimeraEverywhere {
+                leaveChimeraEverywhere(only: knownThreads)
+            }
+            if migration.disableExistingHydra {
+                let targetIDs = threads.filter { knownThreads.contains($0.id) && !$0.isHelper }.map(\.id)
+                updateEachThread(targetIDs) { thread in
+                    if !thread.chimeraEnabled {
+                        thread.hydraEnabled = false
+                    }
+                    if thread.chimeraHydraSnapshot != nil {
+                        thread.chimeraHydraSnapshot?.hydraEnabled = false
+                    }
+                }
+            }
+            didMigrateThreads = threadsRevision != revisionBeforeMigration
+            if !didMigrateThreads || !persistenceEnabled {
+                settings.completePerChatSubagentsMigration()
+            } else if await commitLibraryAsync(currentLibrary()) {
+                settings.completePerChatSubagentsMigration()
+            }
+        }
         localControl.refreshListening()
         remoteMCP.refresh()
         updateDockBadge()
@@ -731,7 +689,7 @@ final class AppModel {
         GitHubConnection.shared.start()
         // After the login environment, so git runs with the user's PATH.
         if !libraryWritesBlocked { await sweepHydraCopies() }
-        // A merge the last run did not finish (the app was quit under it) goes out now.
+        // Open Hydra jobs from the previous run are recovered and closed now.
         if !libraryWritesBlocked {
             for lead in threads {
                 guard let job = openHydraJob(of: lead.id) else { continue }
@@ -744,10 +702,7 @@ final class AppModel {
                 await runtime(for: lead.id).ensureLoaded()
                 await settleHydraJob(of: lead.id, ending: .recovered)
             }
-            await resumeHydraMerges()
         }
-        syncHydraMergeSweep()
-        observeHydraAutoMerge()
         await providers.refreshAll()
         // Load the live catalogs behind the launch seeds, overlapped. Claude's brings its
         // slash commands too, so the picker and the composer are complete before any turn.
@@ -1274,7 +1229,7 @@ final class AppModel {
                 shelfChangedAt: project.shelfChangedAt,
                 isBusy: projectThreads.contains { thread in
                     guard let runtime = existingRuntime(for: thread.id) else { return false }
-                    return runtime.isRunning || runtime.isHydraMerging
+                    return runtime.isRunning
                         || runtime.needsUserAttention
                         || !runtime.backgroundTasks.isEmpty || runtime.isWaitingForLimit
                 },
@@ -1318,10 +1273,6 @@ final class AppModel {
     }
 
     func removeProject(_ project: Project) {
-        guard !isAnyHydraMergeRunning else {
-            alert = AppAlert(title: "Project is busy", message: Chrome.localized("Wait for sub-agent merges to finish before removing this project."))
-            return
-        }
         let removed = threadsRemovedWithProject(project)
         let ids = Set(removed.map(\.id))
         let cleanup = deletionCleanup(for: removed)
@@ -1700,7 +1651,7 @@ final class AppModel {
             return status.isInstalled && status.isSignedIn && settings.isEnabled($0)
         }
         // The project's own pair, when it has one, sets the provider before anything else.
-        var projectPair = HydraPair.projectPair(project?.hydraPairID, hydraOn: settings.hydraEnabled, in: hydraPickerPairs)
+        var projectPair = HydraPair.projectPair(project?.hydraPairID, in: hydraPickerPairs)
         if projectPair == nil || explicitSelection, let defaultChoice = modelSelection {
             switch defaultChoice {
             case .model(let selection):
@@ -1719,8 +1670,7 @@ final class AppModel {
                     )
                 }
             case .pair(let id):
-                if settings.hydraEnabled,
-                   let pair = hydraPickerPairs.first(where: { $0.id == id }),
+                if let pair = hydraPickerPairs.first(where: { $0.id == id }),
                    providers.availableProviders.contains(pair.provider) {
                     // A pair with no lead model runs on any model, so the chat keeps the
                     // current chat's model when it is on the pair's provider, as the picker does.
@@ -1745,8 +1695,8 @@ final class AppModel {
         // this was remembered, the chat last worked in stands in: its pair if it led one,
         // and none if it had left its pair for a model of its own.
         let lastPairID = settings.lastHydraPairID
-            ?? threads.filter { !$0.isHelper && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }?.hydraPairID
-        let lastPair = current == nil && settings.hydraEnabled
+            ?? threads.filter { !$0.isHelper && $0.hydraEnabled && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }?.hydraPairID
+        let lastPair = current == nil && settings.hydraDefaultEnabled
             ? lastPairID.flatMap { id in hydraPickerPairs.first { $0.id == id } }
             : nil
         var provider = projectPair?.provider ?? current?.provider ?? lastPair?.provider ?? settings.defaultProvider
@@ -2370,7 +2320,7 @@ final class AppModel {
 
     private func isWorkingHelper(_ thread: ChatThread) -> Bool {
         guard let runtime = existingRuntime(for: thread.id) else { return false }
-        return runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty
+        return runtime.isRunning || !runtime.backgroundTasks.isEmpty
     }
 
     private func hideFloatingSubagentPanels() {
@@ -2396,7 +2346,7 @@ final class AppModel {
         // Closing only folds the panel away: a helper still at work keeps working, shown by
         // the pill at the end of its parent's stream and in the sidebar; an idle one has
         // nothing to wait for and lets its session go.
-        if let runtime = existingRuntime(for: id), !runtime.isRunning, !runtime.isHydraMerging, runtime.backgroundTasks.isEmpty {
+        if let runtime = existingRuntime(for: id), !runtime.isRunning, runtime.backgroundTasks.isEmpty {
             runtime.stopSession()
         }
         updateThread(id) { $0.isInPanel = false }
@@ -2829,7 +2779,7 @@ final class AppModel {
             )
         }
         let stillWorking = continues || runtime?.isWaitingForLimit == true || runtime?.isRunning == true
-            || runtime?.isHydraMerging == true || runtime?.hasWorkingHelpers == true
+            || runtime?.hasWorkingHelpers == true
             || !(runtime?.backgroundTasks.isEmpty ?? true)
         if !isHead && !userStopped && !continues && stillWorking {
             deferredResults[id] = (status, turnID)
@@ -3055,7 +3005,6 @@ final class AppModel {
         thread.hydraPairID = nil
         thread.temporaryHydraPair = nil
         if request.hydra == true {
-            guard settings.hydraEnabled else { throw ControlFailure(code: .unsupported, detail: "hydra_disabled") }
             thread.hydraEnabled = true
             let pair = settings.hydraPair(for: provider, model: thread.model)
             thread.hydraPairID = pair?.id

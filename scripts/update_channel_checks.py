@@ -572,10 +572,10 @@ def run_python_static_checks() -> None:
     )
     install_masked = mask_swift_comments_and_strings(install_block)
     handoff_idx = install_masked.find("handOff(")
-    merge_idx = install_masked.find("isAnyHydraMergeRunning")
-    if handoff_idx < 0 or merge_idx < 0:
-        fail("Tivano/App/AppUpdater.swift: install(_:) missing expected merge/handOff markers")
-    pre_handoff_segment = install_masked[merge_idx:handoff_idx]
+    active_turns_idx = install_masked.find("hasActiveTurns")
+    if handoff_idx < 0 or active_turns_idx < 0 or active_turns_idx >= handoff_idx:
+        fail("Tivano/App/AppUpdater.swift: install(_:) missing expected hasActiveTurns/handOff markers")
+    pre_handoff_segment = install_masked[active_turns_idx:handoff_idx]
     if "isEligibleUpdate" not in pre_handoff_segment:
         fail("Tivano/App/AppUpdater.swift: install(_:) must revalidate isEligibleUpdate before handOff")
     print("PASS AppUpdater.install(_:) revalidates channel eligibility before handOff")

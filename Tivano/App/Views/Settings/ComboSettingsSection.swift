@@ -246,8 +246,8 @@ private struct HydraPairRow: View {
                 ? String(format: Chrome.localized("%@'s default"), pair.headsProvider.displayName)
                 : Chrome.localized("Same as the chat"))
         let headEffort = SubagentEditor.namedEffort(pair.workerEffort) ?? Chrome.localized("Automatic")
-        let effectiveCap = [pair.maxHeads, model.settings.hydraMaxHeads].compactMap { $0 }.min()
-        let cap = effectiveCap.map { String(format: Chrome.localized("Up to %lld"), $0) } ?? Chrome.localized("No cap")
+        let effectiveTier = Self.stricterTier(pair.concurrencyTier, model.settings.hydraConcurrencyTier)
+        let cap = Self.tierLabel(effectiveTier)
         var line = String(format: Chrome.localized("Lead: %@ - %@ | Sub-agent: %@ - %@ - %@"), leadModel, leadEffort, headModel, headEffort, cap)
         // Sub-agents on a provider this Mac cannot run stay on the lead's (see
         // `AppModel.hydraHeadsProvider`); the row says so rather than promising that team.
@@ -255,6 +255,26 @@ private struct HydraPairRow: View {
             line += " · " + String(format: Chrome.localized("%@ is not set up, sub-agents stay on %@"), pair.headsProvider.displayName, pair.provider.displayName)
         }
         return line
+    }
+
+    private static func tierRank(_ tier: HydraConcurrencyTier) -> Int {
+        switch tier {
+        case .conservative: 0
+        case .relaxed: 1
+        case .unlimited: 2
+        }
+    }
+
+    private static func stricterTier(_ lhs: HydraConcurrencyTier, _ rhs: HydraConcurrencyTier) -> HydraConcurrencyTier {
+        tierRank(lhs) <= tierRank(rhs) ? lhs : rhs
+    }
+
+    private static func tierLabel(_ tier: HydraConcurrencyTier) -> String {
+        switch tier {
+        case .conservative: Chrome.localized("Conservative (1–4)")
+        case .relaxed: Chrome.localized("Relaxed (4–8)")
+        case .unlimited: Chrome.localized("Unlimited")
+        }
     }
 }
 
@@ -323,8 +343,11 @@ struct HydraPairEditor: View {
     /// caret landing there read as a prompt to rename the combo. The field is given back
     /// its focus only on a click.
     @FocusState private var isNameFocused: Bool
-    private static let maxHeadsOptions = [(Int?.none, "No cap")]
-        + HydraPair.maxHeadsRange.map { (Optional($0), String($0)) }
+    private static let concurrencyTierOptions: [(HydraConcurrencyTier, String)] = [
+        (.conservative, "Conservative (1–4)"),
+        (.relaxed, "Relaxed (4–8)"),
+        (.unlimited, "Unlimited"),
+    ]
 
     var body: some View {
         let registry: ProviderRegistry = model.providers
@@ -596,12 +619,12 @@ struct HydraPairEditor: View {
                 )
             }
         }
-        SubagentEditor.row("Sub-agents at once per chat") {
+        SubagentEditor.row("Concurrent sub-agents") {
             GlassPickerButton(
-                options: Self.maxHeadsOptions,
-                selection: Binding<Int?>(
-                    get: { pair.maxHeads },
-                    set: { (count: Int?) in update { $0.maxHeads = count } }
+                options: Self.concurrencyTierOptions,
+                selection: Binding<HydraConcurrencyTier>(
+                    get: { pair.concurrencyTier },
+                    set: { (tier: HydraConcurrencyTier) in update { $0.concurrencyTier = tier } }
                 )
             )
         }

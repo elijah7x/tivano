@@ -2,16 +2,16 @@ import Foundation
 
 extension AppModel {
     func chimeraAvailable(_ thread: ChatThread) -> Bool {
-        settings.isChimeraEnabled && !thread.isHelper
+        !thread.isHelper
     }
 
     func chimeraIsOn(_ thread: ChatThread) -> Bool {
-        settings.isChimeraEnabled && thread.chimeraEnabled && !thread.isHelper
+        thread.chimeraEnabled && !thread.isHelper
     }
 
     /// Hydra's own switch for display, unlike hydraIsOn which also covers Chimera's heads.
     func hydraModeIsOn(_ thread: ChatThread) -> Bool {
-        settings.hydraEnabled && thread.hydraEnabled && !thread.isHelper && !chimeraIsOn(thread)
+        thread.hydraEnabled && !thread.isHelper && !chimeraIsOn(thread)
     }
 
     /// Whether a cast pick can run on this Mac now: a remembered or preset pick may name a
@@ -48,7 +48,7 @@ extension AppModel {
               thread.chimeraEnabled != on else { return }
         guard !on || chimeraAvailable(thread) else { return }
         if openHydraJob(of: id) != nil {
-            Task { await endHydraJobsForHydraOff(of: id) }
+            endHydraJobsForHydraOff(of: id)
         }
         if on {
             let snapshot = ChimeraHydraSnapshot(
@@ -67,12 +67,12 @@ extension AppModel {
         }
     }
 
-    /// Chimera switched off for the app: every chat lit with it goes back to its Hydra, any
-    /// casting or heads of its job ended, so no chat is left with neither mode on.
-    func leaveChimeraEverywhere() {
-        for thread in threads where thread.chimeraEnabled {
+    /// Chimera switched off for the app: every matching chat lit with it goes back to its Hydra,
+    /// any casting or heads of its job ended, so no chat is left with neither mode on.
+    func leaveChimeraEverywhere(only eligibleIDs: Set<UUID>? = nil) {
+        for thread in threads where thread.chimeraEnabled && (eligibleIDs?.contains(thread.id) ?? true) {
             if openHydraJob(of: thread.id) != nil {
-                Task { await endHydraJobsForHydraOff(of: thread.id) }
+                endHydraJobsForHydraOff(of: thread.id)
             }
             restoreHydra(fromChimera: thread.id)
         }

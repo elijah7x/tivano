@@ -81,8 +81,8 @@ enum Chrome {
     static let sectionHeaderSpacing: CGFloat = 10
     // Settings pages space by level: sections far apart, units inside a section closer,
     // and every header tight to what it titles. Popovers keep the compact values above.
-    static let pageSectionSpacing: CGFloat = 36
-    static let pageSectionHeaderSpacing: CGFloat = 12
+    static let pageSectionSpacing: CGFloat = 44
+    static let pageSectionHeaderSpacing: CGFloat = 14
     static let unitSpacing: CGFloat = 20
     static let unitHeaderSpacing: CGFloat = 8
     static let contentHorizontalPadding: CGFloat = 16
@@ -1412,7 +1412,7 @@ struct ChromeSection<Content: View>: View {
         VStack(alignment: .leading, spacing: headerSpacing) {
             HStack(spacing: 4) {
                 Text(verbatim: Chrome.localized(title))
-                    .font(.ui(.body, weight: .semibold))
+                    .font(.ui(.title3, weight: .semibold))
                     .foregroundStyle(Chrome.secondaryText)
                 if let accessory { accessory }
                 if let trailing {
@@ -1574,6 +1574,8 @@ struct ChromeReveal<Content: View>: View {
         ChromeRevealLayout(fraction: isExpanded ? 1 : 0) {
             if isExpanded || mountID != nil {
                 content()
+                    .allowsHitTesting(isExpanded)
+                    .accessibilityHidden(!isExpanded)
                     .transition(.identity)
             }
         }
@@ -1586,12 +1588,29 @@ struct ChromeReveal<Content: View>: View {
         }
         .transaction(value: isExpanded) { transaction in
             guard !isExpanded, let collapsingID = mountID else { return }
+            if transaction.animation == nil || transaction.disablesAnimations {
+                DispatchQueue.main.async {
+                    guard !isExpanded, mountID == collapsingID else { return }
+                    withTransaction(Transaction(animation: nil)) {
+                        mountID = nil
+                    }
+                }
+                return
+            }
             // Unmount only after the slide finishes so settled cards do no hidden layout work.
             transaction.addAnimationCompletion(criteria: .removed) {
                 guard mountID == collapsingID else { return }
                 withTransaction(Transaction(animation: nil)) {
                     mountID = nil
                 }
+            }
+        }
+        .task(id: isExpanded) {
+            guard !isExpanded, let collapsingID = mountID else { return }
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, !isExpanded, mountID == collapsingID else { return }
+            withTransaction(Transaction(animation: nil)) {
+                mountID = nil
             }
         }
     }

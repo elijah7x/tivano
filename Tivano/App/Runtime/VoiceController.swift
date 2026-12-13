@@ -19,6 +19,8 @@ import SystemConfiguration
 @Observable
 final class VoiceController {
     private static let log = Logger(subsystem: "dev.tivano.Tivano", category: "voice")
+    /// Posted when a realtime voice call begins so any settings preview audio stops immediately.
+    static let willStartNotification = Notification.Name("dev.tivano.Tivano.voiceWillStart")
 
     private(set) var phase: VoicePhase = .closed {
         didSet { if phase != oldValue { app?.updateTaskSleepPrevention() } }
@@ -159,6 +161,7 @@ final class VoiceController {
         }
         cancel()
         guard let app, app.settings.isVoiceEnabled else { return }
+        NotificationCenter.default.post(name: Self.willStartNotification, object: self)
         // The call sounds as it is placed, well before the microphone opens.
         VoiceSound.play(start: true, enabled: app.settings.chimeWhenFinished)
         cued = true
@@ -228,6 +231,12 @@ final class VoiceController {
         guard let threadID, let app else { return }
         setStageOpen(false)
         app.selectedThreadID = threadID
+    }
+
+    /// Keeps the cached voice list in sync when Settings refreshes the account catalog.
+    func syncVoices(_ updated: [String]) {
+        guard !updated.isEmpty, voices != updated else { return }
+        voices = updated
     }
 
     // MARK: - The call

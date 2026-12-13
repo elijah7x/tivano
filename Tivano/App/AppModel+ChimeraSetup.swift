@@ -51,8 +51,6 @@ extension AppModel {
             }
         }
         guard appliedCount > 0 else { return 0 }
-        if !settings.hydraEnabled { settings.hydraEnabled = true }
-        if !settings.alphaChimeraEnabled { settings.alphaChimeraEnabled = true }
         settings.chimeraPresets = ChimeraPreset.ordered(updated)
         return appliedCount
     }

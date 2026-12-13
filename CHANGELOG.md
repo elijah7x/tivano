@@ -8,7 +8,47 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+## [3.2.3-beta.1] - 2026-12-13
+
+### English
+
+### New features
+
+- Codex voice styles in Settings › Chat now sync with your signed-in ChatGPT account and include a Play sample button so you can hear each voice before starting a call.
+
+### Bug fixes
+
+- Conversations with an open sub-agent panel or a narrower window after switching back from another chat or Settings now wrap cleanly within the detail area instead of overflowing under the sidebar and clipping the top-right controls.
+- The pointer returns to the arrow reliably after scrolling over reply text, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as a text I-beam.
+
+### Refinements
+
+- Settings › Lead Model & Sub-agents (formerly Sub-agents & Combos) removes redundant global enable switches so sub-agents, combos, and adaptive roles are chosen directly per chat in the model picker.
+- Concurrent sub-agents now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions clarify when to pick an isolated copy versus a shared folder.
+- Settings pages use clearer section headings and wider spacing between sections, while streamlined Chat and Provider management cards keep the card working indicator and check installed CLIs for updates automatically.
+- Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」中的 Codex 语音风格现已与已登录的 ChatGPT 账号同步，并新增「试听」按钮，发起语音通话前即可试听各音色。
+
+### 问题修复
+
+- 从其他对话或设置页切回带有子代理悬浮面板的对话、或在后台窄化窗口后，对话内容与顶栏都会在详情区内正常排版，不再向左穿入侧栏被裁切或将右上角按钮挤出窗口。
+- 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再莫名残留或跳变为文本竖杠光标。
+
+### 优化改进
+
+- 「设置 › 主模型和子代理」（原「子代理与组合」）移除了易生歧义的全局开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用。
+- 并发子代理规模改为「保守（1–4）」「宽松（4–8）」「不限」三档，由主模型自主决定数量；工作目录选项也补充了独立副本与共用的适用场景说明。
+- 设置页放大了模块标题字号并拉宽板块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏并自动检查已安装 CLI 的更新。
+- 移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.2.2] - 2026-12-07
 

@@ -142,9 +142,6 @@ extension AppModel {
         } else if runtime?.hydraReviewRunning != nil {
             liveStatus = Chrome.localized("Independent review in progress")
             isActivelyWorking = true
-        } else if runtime?.isHydraMerging == true {
-            liveStatus = Chrome.localized("Merging sub-agent changes")
-            isActivelyWorking = true
         } else if runtime?.isRunning == true {
             liveStatus = Chrome.localized("Running current turn")
             isActivelyWorking = true

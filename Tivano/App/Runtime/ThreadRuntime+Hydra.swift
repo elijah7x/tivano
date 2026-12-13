@@ -1,12 +1,8 @@
 import Foundation
 
 extension ThreadRuntime {
-    /// Every merge outcome note is drawn with an id carrying this prefix, so its row is
-    /// recognized without reading words that a translation may have changed (see
-    /// `TimelineBlock.isMergeOutcome`).
+    /// Prefix carried by historical merge outcome notes saved by earlier versions.
     static let hydraMergeNotePrefix = "hydra-merge-"
-
-    static func newHydraMergeNoteID() -> String { hydraMergeNotePrefix + UUID().uuidString }
 
     /// Whether any head of this lead is still at work. A turn with heads at work is never
     /// interrupted on the user's behalf by a new message: only the Stop button and
@@ -154,7 +150,7 @@ extension ThreadRuntime {
 
     /// How long background tasks alone may hold a lead's open job once its turn is over.
     /// Claude reports every task it starts, a dev server or a `tail -f` included, and one that
-    /// never ends held the job, its review and its merge open for good.
+    /// never ends held the job and its review open for good.
     static let hydraBackgroundHoldLimit: Duration = .seconds(30 * 60)
 
     /// Whether background tasks are all that keep this lead's job open: no report, batch or

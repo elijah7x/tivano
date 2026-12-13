@@ -37,6 +37,14 @@ enum TimelineStress {
     private static let shortThreadID = WebsiteCaptures.freshThreadID
     private static let fastHistoryThreadID = WebsiteCaptures.ID.diffPopover
 
+    private static func disableHydraForCapture(_ model: AppModel) {
+        model.settings.hasSeenHydraIntro = true
+        model.settings.hydraDefaultEnabled = false
+        for thread in model.threads where thread.hydraEnabled {
+            model.updateThread(thread.id) { $0.hydraEnabled = false }
+        }
+    }
+
     static func run(model: AppModel) async {
         guard let output = CaptureRun.outputDirectory else { return }
         await model.bootstrap()
@@ -52,10 +60,8 @@ enum TimelineStress {
             exit(2)
         }
         // Hydra's panel and intro would cover the column this run is here to watch.
-        // Auto-merge stays off in the capture defaults; turning Hydra off keeps a
-        // finished rehearsal from sending heads.
-        model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        // Turning sub-agents off keeps a finished rehearsal from sending heads.
+        disableHydraForCapture(model)
         WebsiteCaptures.log("stress start \(output.path)")
 
         let stage = Stage(model: model)
@@ -106,8 +112,7 @@ enum TimelineStress {
             saveReport(listFiles: true)
             exit(2)
         }
-        model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        disableHydraForCapture(model)
         WebsiteCaptures.log("history-scroll start \(output.path)")
 
         let stage = Stage(model: model)
@@ -153,8 +158,7 @@ enum TimelineStress {
             saveReport(listFiles: true)
             exit(2)
         }
-        model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        disableHydraForCapture(model)
         WebsiteCaptures.log("history-flick start \(output.path)")
 
         let stage = Stage(model: model)
@@ -207,8 +211,7 @@ enum TimelineStress {
             saveReport(listFiles: true)
             exit(2)
         }
-        model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        disableHydraForCapture(model)
         let scenario = MidScrollScenario.fromCommandLine()
         let traceURL = timelineTraceURL()
         let traceExistedBeforeRun = traceURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
@@ -274,8 +277,7 @@ enum TimelineStress {
             saveReport(listFiles: true)
             exit(2)
         }
-        model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        disableHydraForCapture(model)
         WebsiteCaptures.log("held-drag start \(output.path)")
 
         let stage = Stage(model: model)
@@ -6996,8 +6998,7 @@ extension TimelineStress {
         }
         defer { timeoutTask.cancel() }
 
-        model.settings.hasSeenHydraIntro = true
-        model.settings.hydraEnabled = false
+        disableHydraForCapture(model)
         WebsiteCaptures.log("subagent-panel-loop start \(output.path)")
 
         let stage = Stage(model: model)

@@ -54,7 +54,7 @@ struct HydraIntroPopover: View {
             hydraIntroStep(
                 glyph: AnyView(Image(systemName: "checkmark.circle").font(.ui(size: 20)).foregroundStyle(Chrome.success)),
                 title: "Reports come back, the lead finishes",
-                line: "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge."
+                line: "The lead checks their work, fixes what needs fixing and answers you. Their changes land back in this chat's working folder for the lead to review and verify."
             )
         }
     }
@@ -63,7 +63,7 @@ struct HydraIntroPopover: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Combos")
                 .font(.ui(.body, weight: .semibold))
-            Text("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.")
+            Text("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Lead Model & Sub-agents.")
                 .font(.ui(.callout))
                 .foregroundStyle(Chrome.secondaryText)
         }
@@ -167,7 +167,7 @@ struct HydraInfoPopover: View {
                     hydraIntroStep(
                         glyph: AnyView(Image(systemName: "checkmark.circle").font(.ui(size: 20)).foregroundStyle(Chrome.success)),
                         title: "Reports come back, the lead finishes",
-                        line: "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge."
+                        line: "The lead checks their work, fixes what needs fixing and answers you. Their changes land back in this chat's working folder for the lead to review and verify."
                     )
                 case .heads:
                     hydraIntroStep(

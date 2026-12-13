@@ -214,10 +214,8 @@ final class AppSettings {
         static let chime = "chimeWhenFinished"
         static let confirmDelete = "confirmBeforeDeleting"
         static let autoShelveDays = "autoShelveDays"
-        static let showReasoning = "showReasoning"
         static let autoUpdateEnabled = "autoUpdateEnabled"
         static let updateChannel = UpdateChannel.defaultsKey
-        static let showsWorkingCard = "showsWorkingCard"
         static let uiFontSize = "uiFontSize"
         static let contentFontSize = "contentFontSize"
         static let codeFontSize = "codeFontSize"
@@ -232,7 +230,8 @@ final class AppSettings {
         static let alphaEnabled = "alphaEnabled"
         static let promptPredictionsEnabled = "promptPredictionsEnabled"
         static let threadCuesEnabled = "threadCuesEnabled"
-        static let alphaChimeraEnabled = "alphaChimeraEnabled"
+        static let legacyAlphaChimeraEnabled = "alphaChimeraEnabled"
+        static let didMigratePerChatSubagentsV1 = "didMigratePerChatSubagentsV1"
         static let externalControlEnabled = "externalControlEnabled"
         static let remoteMCPEnabled = "remoteMCPEnabled"
         static let controlLeftAlpha = "controlLeftAlpha"
@@ -254,8 +253,6 @@ final class AppSettings {
         static let disabledProviders = "disabledProviders"
         static let unmonitoredProviders = "unmonitoredProviderUpdates"
         static let showsProviderUsage = "showsProviderUsage"
-        static let checksCLIUpdates = "checksCLIUpdates"
-        static let showsProviderBinaryPaths = "showsProviderBinaryPaths"
         static let models = "lastModels"
         static let efforts = "lastEfforts"
         static let lastHydraPair = "lastHydraPairID"
@@ -284,12 +281,12 @@ final class AppSettings {
         static let zaiAPIKey = "zaiAPIKey"
         static let zaiRegion = ZaiRegion.defaultsKey
         static let commandcodeAPIKey = "commandcodeAPIKey"
-        static let hydraEnabled = "hydraEnabled"
+        static let legacyHydraEnabled = "hydraEnabled"
         static let panelSize = "floatingPanelSize"
         static let hydraDefaultEnabled = AppSettings.hydraDefaultEnabledKey
         static let hydraTilt = "hydraTilt"
         static let hydraIsolateHeads = "hydraIsolateHeads"
-        static let hydraAutoMerge = "hydraAutoMerge"
+        static let legacyHydraAutoMerge = "hydraAutoMerge"
         static let hydraReviewEnabled = "hydraReviewEnabled"
         static let hydraReviewFirst = "hydraReviewFirst"
         static let hydraReviewSecond = "hydraReviewSecond"
@@ -298,6 +295,7 @@ final class AppSettings {
         static let hydraAutoPopsHeads = "hydraAutoPopsHeads"
         static let hydraAutoOpensPanels = "hydraAutoOpensPanels"
         static let hydraTempersHeadEffort = "hydraTempersHeadEffort"
+        static let hydraConcurrencyTier = "hydraConcurrencyTier"
         static let hydraMaxHeads = "hydraMaxHeads"
         static let chimeraPresets = "chimeraPresets"
         static let chimeraCatalogVersion = "chimeraCatalogVersion"
@@ -374,10 +372,6 @@ final class AppSettings {
         didSet { defaults.set(autoShelveDays, forKey: Key.autoShelveDays) }
     }
 
-    var showReasoning: Bool {
-        didSet { defaults.set(showReasoning, forKey: Key.showReasoning) }
-    }
-
     var autoUpdateEnabled: Bool {
         didSet {
             defaults.set(autoUpdateEnabled, forKey: Key.autoUpdateEnabled)
@@ -392,12 +386,6 @@ final class AppSettings {
                 UpdateChecker.shared.channelChanged(to: updateChannel)
             }
         }
-    }
-
-    /// The running turn's line as the head panel's progress card (the task, the stave bar
-    /// of the turn's steps, the time); off, it is the one-line badge with the words and the time.
-    var showsWorkingCard: Bool {
-        didSet { defaults.set(showsWorkingCard, forKey: Key.showsWorkingCard) }
     }
 
     /// Base sizes in points. Each shifts its category off the original rendering baseline.
@@ -472,14 +460,16 @@ final class AppSettings {
 
     var isVoiceEnabled: Bool { voiceEnabled }
 
-    var alphaChimeraEnabled: Bool {
-        didSet {
-            defaults.set(alphaChimeraEnabled, forKey: Key.alphaChimeraEnabled)
-            HydraPrompts.acceptsChimeraFence = isChimeraEnabled
-        }
-    }
+    /// Pending one-time library migration captured in `init` and finalized by `AppModel`
+    /// once the conversation library finishes loading.
+    @ObservationIgnored var pendingPerChatSubagentsMigration: (disableExistingHydra: Bool, leaveChimeraEverywhere: Bool)?
 
-    var isChimeraEnabled: Bool { alphaChimeraEnabled }
+    func completePerChatSubagentsMigration() {
+        pendingPerChatSubagentsMigration = nil
+        defaults.set(true, forKey: Key.didMigratePerChatSubagentsV1)
+        defaults.removeObject(forKey: Key.legacyHydraEnabled)
+        defaults.removeObject(forKey: Key.legacyAlphaChimeraEnabled)
+    }
 
     var chimeraAutoDispatch: Bool {
         didSet { defaults.set(chimeraAutoDispatch, forKey: Key.chimeraAutoDispatch) }
@@ -1136,7 +1126,10 @@ final class AppSettings {
     }
 
     private(set) var binaryPaths: [String: String] {
-        didSet { defaults.set(binaryPaths, forKey: Key.binaryPaths) }
+        didSet {
+            guard CaptureRun.isControlReplay || CaptureRun.isEnabled else { return }
+            defaults.set(binaryPaths, forKey: Key.binaryPaths)
+        }
     }
 
     private(set) var disabledProviders: [String] {
@@ -1151,14 +1144,6 @@ final class AppSettings {
 
     var showsProviderUsage: Bool {
         didSet { defaults.set(showsProviderUsage, forKey: Key.showsProviderUsage) }
-    }
-
-    var checksCLIUpdates: Bool {
-        didSet { defaults.set(checksCLIUpdates, forKey: Key.checksCLIUpdates) }
-    }
-
-    var showsProviderBinaryPaths: Bool {
-        didSet { defaults.set(showsProviderBinaryPaths, forKey: Key.showsProviderBinaryPaths) }
     }
 
     private(set) var lastModels: [String: String] {
@@ -1217,15 +1202,8 @@ final class AppSettings {
         didSet { store(lastNewChatPair, forKey: Key.lastNewChatPair) }
     }
 
-    /// Hydra is on for the app from the first launch: what the app is for. Switched
-    /// off in Settings › Hydra, or per chat from the mark.
-    var hydraEnabled: Bool {
-        didSet { defaults.set(hydraEnabled, forKey: Key.hydraEnabled) }
-    }
-
-    /// The per-chat Hydra choice new threads start with. Every per-chat switch flip saves
-    /// here too, so the choice sticks as the default for next threads across relaunch.
-    /// True until the user first switches a chat off.
+    /// The per-chat Hydra choice new threads start with. Updated when toggling sub-agents
+    /// on an empty new chat, so the choice sticks as the default across relaunches.
     var hydraDefaultEnabled: Bool {
         didSet { defaults.set(hydraDefaultEnabled, forKey: Key.hydraDefaultEnabled) }
     }
@@ -1247,22 +1225,28 @@ final class AppSettings {
         didSet { defaults.set(hydraIsolateHeads, forKey: Key.hydraIsolateHeads) }
     }
 
-    /// The cap on heads at work at once for every chat, set on the Hydra page; nil is
-    /// off. A pair's own cap still counts where it is lower.
-    var hydraMaxHeads: Int? {
+    /// How aggressively the lead may run parallel sub-agents across chats.
+    /// A pair's own concurrency tier still applies when stricter.
+    var hydraConcurrencyTier: HydraConcurrencyTier {
         didSet {
-            if let hydraMaxHeads {
-                defaults.set(hydraMaxHeads, forKey: Key.hydraMaxHeads)
-            } else {
+            defaults.set(hydraConcurrencyTier.rawValue, forKey: Key.hydraConcurrencyTier)
+            if !CaptureRun.isControlReplay {
                 defaults.removeObject(forKey: Key.hydraMaxHeads)
             }
         }
     }
 
-    /// Once the lead has finished and every head is back, the team's work goes out as a
-    /// merge request and lands, and the checkout is brought up to date. Off unless asked.
-    var hydraAutoMerge: Bool {
-        didSet { defaults.set(hydraAutoMerge, forKey: Key.hydraAutoMerge) }
+    /// Resolves the runtime cap on parallel sub-agents for a launch.
+    /// When `CaptureRun.isControlReplay` is true and defaults holds an integer `"hydraMaxHeads"`,
+    /// that integer override wins so blackbox replay queuing tests remain lossless.
+    func resolvedMaxConcurrentHeads(pairTier: HydraConcurrencyTier?) -> Int? {
+        if CaptureRun.isControlReplay,
+           let override = defaults.object(forKey: Key.hydraMaxHeads) as? Int,
+           override > 0 {
+            return override
+        }
+        let effective = pairTier.map { HydraConcurrencyTier.stricter($0, hydraConcurrencyTier) } ?? hydraConcurrencyTier
+        return effective.maxConcurrentHeads
     }
 
     var hydraReviewEnabled: Bool {
@@ -1336,10 +1320,8 @@ final class AppSettings {
         confirmBeforeDeleting = defaults.object(forKey: Key.confirmDelete) as? Bool ?? true
         let storedAutoShelveDays = defaults.integer(forKey: Key.autoShelveDays)
         autoShelveDays = ProjectShelfPolicy.dayOptions.contains(storedAutoShelveDays) ? storedAutoShelveDays : 0
-        showReasoning = defaults.object(forKey: Key.showReasoning) as? Bool ?? false
         autoUpdateEnabled = defaults.object(forKey: Key.autoUpdateEnabled) as? Bool ?? true
         updateChannel = UpdateChannel.resolved(from: defaults.string(forKey: Key.updateChannel))
-        showsWorkingCard = defaults.object(forKey: Key.showsWorkingCard) as? Bool ?? true
         let initialZaiRegion = ZaiRegion(rawValue: defaults.string(forKey: Key.zaiRegion) ?? "") ?? .global
         zaiRegion = initialZaiRegion
         uiFontSize = Self.clampedFontSize(defaults, key: Key.uiFontSize, stock: TypeScale.defaultUI, range: TypeScale.uiRange)
@@ -1353,9 +1335,7 @@ final class AppSettings {
         voiceEnabled = defaults.bool(forKey: Key.voiceEnabled)
         promptPredictionsEnabled = defaults.object(forKey: Key.promptPredictionsEnabled) as? Bool ?? true
         threadCuesEnabled = defaults.object(forKey: Key.threadCuesEnabled) as? Bool ?? false
-        let storedChimera = defaults.bool(forKey: Key.alphaChimeraEnabled)
-        alphaChimeraEnabled = storedChimera
-        HydraPrompts.acceptsChimeraFence = storedChimera
+        HydraPrompts.acceptsChimeraFence = true
         chimeraAutoDispatch = defaults.bool(forKey: Key.chimeraAutoDispatch)
         // Local control and Remote MCP used to need Alpha too; keep what was in effect.
         let storedAlphaEnabled = defaults.bool(forKey: Key.alphaEnabled)
@@ -1439,7 +1419,12 @@ final class AppSettings {
                 defaults.set(data, forKey: Key.byokEndpoints)
             }
         }
-        binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
+        if CaptureRun.isControlReplay || CaptureRun.isEnabled {
+            binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
+        } else {
+            defaults.removeObject(forKey: Key.binaryPaths)
+            binaryPaths = [:]
+        }
         let rawDefaultProvider = defaults.string(forKey: Key.defaultProvider)
         let rawLastModels = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
         let rawLastEfforts = defaults.dictionary(forKey: Key.efforts) as? [String: String] ?? [:]
@@ -1476,8 +1461,6 @@ final class AppSettings {
         disabledProviders = disabled
         unmonitoredProviders = defaults.stringArray(forKey: Key.unmonitoredProviders) ?? []
         showsProviderUsage = defaults.object(forKey: Key.showsProviderUsage) as? Bool ?? true
-        checksCLIUpdates = defaults.object(forKey: Key.checksCLIUpdates) as? Bool ?? false
-        showsProviderBinaryPaths = defaults.object(forKey: Key.showsProviderBinaryPaths) as? Bool ?? false
         var migratedLastModels = rawLastModels
         var migratedLastEfforts = rawLastEfforts
         let retiredTivanoCode = ["deepseek", "meta", "zai"]
@@ -1519,7 +1502,15 @@ final class AppSettings {
         }
         lastModels = migratedLastModels
         lastEfforts = migratedLastEfforts
-        lastHydraPairID = defaults.string(forKey: Key.lastHydraPair).flatMap(UUID.init(uuidString:))
+        let didMigratePerChatSubagents = defaults.bool(forKey: Key.didMigratePerChatSubagentsV1)
+        let legacyHydraDisabled = !didMigratePerChatSubagents && (defaults.object(forKey: Key.legacyHydraEnabled) as? Bool) == false
+        let legacyChimeraEnabled = defaults.bool(forKey: Key.legacyAlphaChimeraEnabled)
+        if legacyHydraDisabled {
+            lastHydraPairID = nil
+            defaults.removeObject(forKey: Key.lastHydraPair)
+        } else {
+            lastHydraPairID = defaults.string(forKey: Key.lastHydraPair).flatMap(UUID.init(uuidString:))
+        }
         let pinned = Self.uniquePins(
             Self.load([ModelPin].self, forKey: Key.modelList) ?? [],
             sections: Self.load([ModelSection].self, forKey: Key.modelSections) ?? []
@@ -1532,16 +1523,43 @@ final class AppSettings {
         lastNewChatPair = Self.load(HydraPair.self, forKey: Key.lastNewChatPair)
         dismissedModelGroupsTip = defaults.bool(forKey: Key.dismissedModelGroupsTip)
         hidesOutdatedModels = defaults.object(forKey: Key.hidesOutdatedModels) as? Bool ?? true
-        hydraEnabled = defaults.object(forKey: Key.hydraEnabled) as? Bool ?? true
-        hydraDefaultEnabled = defaults.object(forKey: Key.hydraDefaultEnabled) as? Bool ?? true
+        if legacyHydraDisabled {
+            hydraDefaultEnabled = false
+            defaults.set(false, forKey: Key.hydraDefaultEnabled)
+        } else {
+            hydraDefaultEnabled = defaults.object(forKey: Key.hydraDefaultEnabled) as? Bool ?? true
+        }
+        if !didMigratePerChatSubagents {
+            pendingPerChatSubagentsMigration = (
+                disableExistingHydra: legacyHydraDisabled,
+                leaveChimeraEverywhere: !legacyChimeraEnabled
+            )
+        }
         hasSeenHydraIntro = defaults.object(forKey: Key.hasSeenHydraIntro) as? Bool ?? false
         if let stored = defaults.array(forKey: Key.panelSize) as? [Double], stored.count == 2 {
             panelSize = CGSize(width: stored[0], height: stored[1])
         }
         hydraTilt = defaults.string(forKey: Key.hydraTilt).flatMap(HydraTilt.init(rawValue:)) ?? .active
         hydraIsolateHeads = defaults.object(forKey: Key.hydraIsolateHeads) as? Bool ?? true
-        hydraMaxHeads = HydraPair.clampedCap(defaults.object(forKey: Key.hydraMaxHeads) as? Int)
-        hydraAutoMerge = defaults.object(forKey: Key.hydraAutoMerge) as? Bool ?? false
+        if let storedTierRaw = defaults.string(forKey: Key.hydraConcurrencyTier),
+           let storedTier = HydraConcurrencyTier(rawValue: storedTierRaw) {
+            hydraConcurrencyTier = storedTier
+            if !CaptureRun.isControlReplay {
+                defaults.removeObject(forKey: Key.hydraMaxHeads)
+            }
+        } else if let legacyMax = defaults.object(forKey: Key.hydraMaxHeads) as? Int {
+            let migrated = HydraConcurrencyTier.fromLegacyMaxHeads(legacyMax)
+            hydraConcurrencyTier = migrated
+            defaults.set(migrated.rawValue, forKey: Key.hydraConcurrencyTier)
+            if !CaptureRun.isControlReplay {
+                defaults.removeObject(forKey: Key.hydraMaxHeads)
+            }
+        } else {
+            hydraConcurrencyTier = .unlimited
+        }
+        if !CaptureRun.isIsolated {
+            defaults.removeObject(forKey: Key.legacyHydraAutoMerge)
+        }
         hydraReviewEnabled = defaults.object(forKey: Key.hydraReviewEnabled) as? Bool ?? true
         if let choice = Self.load(HydraReviewChoice.self, forKey: Key.hydraReviewFirst),
            HydraReviewChoice.providers.contains(choice.provider) {
@@ -1604,7 +1622,6 @@ final class AppSettings {
         guard let index = hydraPairs.firstIndex(where: { $0.id == id }) else { return }
         var pair = hydraPairs[index]
         change(&pair)
-        pair.maxHeads = HydraPair.clampedCap(pair.maxHeads)
         guard pair != hydraPairs[index] else { return }
         hydraPairs[index] = pair
     }
@@ -1966,10 +1983,12 @@ final class AppSettings {
     }
 
     func binaryPath(for provider: ProviderKind) -> String {
-        binaryPaths[provider.rawValue] ?? ""
+        guard CaptureRun.isControlReplay || CaptureRun.isEnabled else { return "" }
+        return binaryPaths[provider.rawValue] ?? ""
     }
 
     func setBinaryPath(_ path: String, for provider: ProviderKind) {
+        guard CaptureRun.isControlReplay || CaptureRun.isEnabled else { return }
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         binaryPaths[provider.rawValue] = trimmed.isEmpty ? nil : trimmed
     }
@@ -1984,7 +2003,7 @@ final class AppSettings {
     }
 
     func monitorsUpdates(_ provider: ProviderKind) -> Bool {
-        checksCLIUpdates
+        !CaptureRun.isEnabled
     }
 
     func lastModel(for provider: ProviderKind) -> String? {

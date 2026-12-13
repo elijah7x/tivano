@@ -62,6 +62,64 @@ struct HydraHeadProfile: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// How aggressively a lead may fan out parallel sub-agents.
+enum HydraConcurrencyTier: String, Codable, CaseIterable, Hashable, Sendable {
+    case conservative
+    case relaxed
+    case unlimited
+
+    var title: String {
+        switch self {
+        case .conservative: "Conservative"
+        case .relaxed: "Relaxed"
+        case .unlimited: "Unlimited"
+        }
+    }
+
+    var rangeBadge: String {
+        switch self {
+        case .conservative: "1–4"
+        case .relaxed: "4–8"
+        case .unlimited: "Unlimited"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .conservative:
+            "The lead keeps parallel sub-agents small (1–4) and picks only what the task needs."
+        case .relaxed:
+            "The lead uses fewer sub-agents for small tasks and runs 4–8 in parallel when work splits cleanly."
+        case .unlimited:
+            "The lead decides how many sub-agents to run from the task's independent parts, with no fixed cap."
+        }
+    }
+
+    var maxConcurrentHeads: Int? {
+        switch self {
+        case .conservative: 4
+        case .relaxed: 8
+        case .unlimited: nil
+        }
+    }
+
+    static func fromLegacyMaxHeads(_ count: Int?) -> HydraConcurrencyTier {
+        guard let count else { return .unlimited }
+        return count <= 4 ? .conservative : .relaxed
+    }
+
+    static func stricter(_ lhs: HydraConcurrencyTier, _ rhs: HydraConcurrencyTier) -> HydraConcurrencyTier {
+        func rank(_ tier: HydraConcurrencyTier) -> Int {
+            switch tier {
+            case .conservative: 0
+            case .relaxed: 1
+            case .unlimited: 2
+            }
+        }
+        return rank(lhs) <= rank(rhs) ? lhs : rhs
+    }
+}
+
 /// A lead-and-heads pairing: which model runs the heads when a chat on this provider leads.
 /// `orchestratorModel` nil means any model on the provider; a nil worker field means the
 /// heads inherit the chat's own model or effort. `workerProvider` nil keeps the heads on
@@ -79,8 +137,8 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
     var orchestratorDshMode: DshAgentMode?
     /// DeepSeek Harness's agent mode for heads on it; nil runs them in the standard mode.
     var workerDshMode: DshAgentMode?
-    /// How many heads may work at once; nil puts no cap on them, as with no pair at all.
-    var maxHeads: Int?
+    /// Concurrency tier for parallel heads on this pair; unlimited puts no pair-specific cap on them.
+    var concurrencyTier: HydraConcurrencyTier = .unlimited
     /// The name the user gave the pair, shown wherever the pair is named in place of its models; nil or blank is none.
     var name: String?
     /// The purpose-tuned heads of the pair's advanced mode; empty, every head runs on the
@@ -90,12 +148,27 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
     /// edits", "front-end"). Hydra 2 puts it in the lead's policy; nil or blank is none.
     var headsNote: String?
 
-    static let maxHeadsRange = 1...8
-
     init(provider: ProviderKind) {
         id = UUID()
         self.provider = provider
         headProfiles = []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case provider
+        case orchestratorModel
+        case orchestratorEffort
+        case workerProvider
+        case workerModel
+        case workerEffort
+        case orchestratorDshMode
+        case workerDshMode
+        case concurrencyTier
+        case maxHeads
+        case name
+        case headProfiles
+        case headsNote
     }
 
     private struct RawHeadProfileProvider: Decodable {
@@ -134,7 +207,12 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
         orchestratorDshMode = container.value(.orchestratorDshMode, default: nil)
         workerDshMode = container.value(.workerDshMode, default: nil)
         name = container.value(.name, default: nil)
-        maxHeads = Self.clampedCap(container.value(.maxHeads, default: nil))
+        if let decodedTier: HydraConcurrencyTier = container.value(.concurrencyTier, default: nil) {
+            concurrencyTier = decodedTier
+        } else {
+            let legacyMaxHeads: Int? = container.value(.maxHeads, default: nil)
+            concurrencyTier = HydraConcurrencyTier.fromLegacyMaxHeads(legacyMaxHeads)
+        }
         var decodedProfiles: [HydraHeadProfile] = container.value(.headProfiles, default: [])
         let rawProfileProviders: [RawHeadProfileProvider] = container.value(.headProfiles, default: [])
         for index in decodedProfiles.indices {
@@ -157,6 +235,23 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
         headsNote = container.value(.headsNote, default: nil)
     }
 
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(provider, forKey: .provider)
+        try container.encodeIfPresent(orchestratorModel, forKey: .orchestratorModel)
+        try container.encodeIfPresent(orchestratorEffort, forKey: .orchestratorEffort)
+        try container.encodeIfPresent(workerProvider, forKey: .workerProvider)
+        try container.encodeIfPresent(workerModel, forKey: .workerModel)
+        try container.encodeIfPresent(workerEffort, forKey: .workerEffort)
+        try container.encodeIfPresent(orchestratorDshMode, forKey: .orchestratorDshMode)
+        try container.encodeIfPresent(workerDshMode, forKey: .workerDshMode)
+        try container.encode(concurrencyTier, forKey: .concurrencyTier)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encode(headProfiles, forKey: .headProfiles)
+        try container.encodeIfPresent(headsNote, forKey: .headsNote)
+    }
+
     /// The provider the heads run on: the lead's, unless the pair sends them elsewhere.
     var headsProvider: ProviderKind { workerProvider ?? provider }
 
@@ -169,17 +264,11 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// A cap kept inside the range, or none.
-    static func clampedCap(_ cap: Int?) -> Int? {
-        cap.map { min(max($0, maxHeadsRange.lowerBound), maxHeadsRange.upperBound) }
-    }
-
-    /// The pair a project's new chats start on. The rule applies only when all three hold:
-    /// Hydra is on, the project names a pair, and that pair is in `available` (the pairs
-    /// the model picker can offer now). In every other case the result is nil and the
-    /// caller uses its own fallback.
-    static func projectPair(_ id: UUID?, hydraOn: Bool, in available: [HydraPair]) -> HydraPair? {
-        guard hydraOn, let id else { return nil }
+    /// The pair a project's new chats start on when the project names a pair that is in
+    /// `available` (the pairs the model picker can offer now). In every other case the
+    /// result is nil and the caller uses its own fallback.
+    static func projectPair(_ id: UUID?, in available: [HydraPair]) -> HydraPair? {
+        guard let id else { return nil }
         return available.first { $0.id == id }
     }
 }
@@ -199,19 +288,18 @@ struct HydraLaunch: Hashable, Sendable {
     var workerEffort: String?
     /// The agent mode heads on DeepSeek Harness start in; nil is the standard one.
     var workerDshMode: DshAgentMode?
-    /// The cap on heads at work at once: the lower of the pair's and the Hydra page's;
-    /// nil, with neither set, lets as many out as the work asks for.
+    /// The effective concurrency tier for this launch (stricter of pair and global setting).
+    var concurrencyTier: HydraConcurrencyTier = .unlimited
+    /// Runtime concurrency cap derived from `AppSettings.resolvedMaxConcurrentHeads(pairTier:)`;
+    /// nil lets the lead decide the parallel count with no runtime cap.
     var maxHeads: Int?
     /// The pair's purpose-tuned heads (its advanced mode): a delegation naming one runs
     /// on that profile's model and effort. Empty, every head takes the worker fields.
     var headProfiles: [HydraHeadProfile] = []
     /// Whether Tivano-run heads get copies of the checkout of their own.
     var isolatesHeads = true
-    /// Whether Tivano lands the team's finished work itself (see
-    /// `AppModel.autoMergeHydraWork`); the lead is told so it never merges by hand.
-    var autoMerges = false
     /// The projects in the sidebar, the chat's own first: the lead may send a head to any
-    /// of them by name, and its work lands and merges there.
+    /// of them by name, and its work lands there.
     var projects: [HydraProjectRef] = []
     /// The pair's note on what its heads are good at.
     var headsNote: String?
@@ -228,17 +316,11 @@ struct HydraLaunch: Hashable, Sendable {
     var chimeraPresetList: [ChimeraPreset] = []
     var chimeraAutoDispatch: Bool = false
 
-    /// How many Tivano-run heads may work at once for a pair with no cap of its own. The
-    /// tasks past it wait their turn (`ThreadRuntime.spawnWaitingHeads`) and go out as
-    /// heads finish, so a lead may still ask for as many as the job needs. Twenty-one heads
-    /// at once each streaming into the app, each on its own copy of the checkout and its
-    /// own CLI, kept the main thread and the GPU busy past the point of answering, and
-    /// the app had to be force quit.
-    static let uncappedConcurrency = 8
-
     /// Whether one more head may go out with `running` already at work.
+    /// `nil` (`HydraConcurrencyTier.unlimited`) places no artificial runtime cap.
     func hasRoom(running: Int) -> Bool {
-        running < (maxHeads ?? Self.uncappedConcurrency)
+        guard let maxHeads else { return true }
+        return running < maxHeads
     }
 
     /// The profile a delegation asked for; nil when the name matches none, and the head
@@ -467,11 +549,6 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
     var pendingProjectReference: String?
     /// Where the head's work went the last time it reported.
     var landing: HydraLanding?
-    /// When the auto-merge took this head's work out: the next merge leaves it be. The
-    /// head is what remembers, not the lead's turns: a head can finish between two of the
-    /// lead's turns, and a merge that only counted heads finished since its first
-    /// unmerged turn began skipped exactly those, leaving their files in the checkout.
-    var mergedAt: Date?
     /// The three lines its last report ended with; nil on older heads.
     var reportNotes: HydraReportNotes?
     /// Hydra 2: the job in the lead's `hydraJobs` this head belongs to.
@@ -545,7 +622,6 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
         notBackedUpFiles = container.value(.notBackedUpFiles, default: nil)
         pendingProjectReference = container.value(.pendingProjectReference, default: nil)
         landing = container.value(.landing, default: nil)
-        mergedAt = container.value(.mergedAt, default: nil)
         reportNotes = container.value(.reportNotes, default: nil)
         jobID = container.value(.jobID, default: nil)
         tracksProviderHistory = container.value(.tracksProviderHistory, default: false)
@@ -636,32 +712,6 @@ struct HydraDelegation: Hashable, Sendable {
     /// Hydra 2: the name of a finished head of this lead's job to send back to its part
     /// in its own session (`"continue"`), instead of a new head.
     var continueHead: String?
-}
-
-/// The stages a Hydra merge walks through, in this order, one dot each on the merging
-/// pill's track. With several projects the merge runs the stages after the first once per
-/// project, so the track starts over with the project's name on the words.
-enum HydraMergeStage: Int, CaseIterable, Sendable {
-    case gathering
-    case committing
-    case describing
-    case pushing
-    case opening
-    case merging
-    case syncing
-
-    /// The stage in words, as the pill and the sidebar show it.
-    var words: String {
-        switch self {
-        case .gathering: "Gathering the team's files"
-        case .committing: "Writing the commit"
-        case .describing: "Writing the commit message"
-        case .pushing: "Pushing the branch"
-        case .opening: "Opening the merge request"
-        case .merging: "Merging"
-        case .syncing: "Bringing the checkout up to date"
-        }
-    }
 }
 
 /// A project the lead may send heads to: its name in the sidebar and its folder.
@@ -943,52 +993,6 @@ enum HydraPrompts {
     /// providers, and Claude, Codex and Copilot, which define it at launch.
     static func fallbackPolicy(_ launch: HydraLaunch) -> String {
         return v2Policy(launch)
-    }
-
-    /// The true merge state for the front of a lead's message, so it never promises a merge that already happened or claims one that failed.
-    static func mergeStatus(merges: [HydraMergeRecord], unmergedFiles: Int, now: Date = .now) -> String? {
-        func files(_ count: Int) -> String { count == 1 ? "1 file" : "\(count) files" }
-        func when(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
-        func merged(_ record: HydraMergeRecord) -> String {
-            let link = [record.label, record.url?.absoluteString].compactMap { $0 }.joined(separator: " ")
-            let scope = record.project.map { " in \($0)" } ?? ""
-            return "the team's work already merged as \(link)\(scope) at \(when(record.at)) (\(files(record.files)))."
-        }
-        func pendingLine(_ prefix: String) -> String {
-            let one = unmergedFiles == 1
-            return "\(prefix) \(one ? "is" : "are") not merged yet; \(one ? "it goes" : "they go") out by \(one ? "itself" : "themselves") once you finish this answer with every head back."
-        }
-        let pending = unmergedFiles > 0
-            ? pendingLine("\(files(unmergedFiles)) changed since then")
-            : "Nothing has changed since, so no merge is pending and none is coming."
-        guard let last = merges.last else {
-            guard unmergedFiles > 0 else { return nil }
-            return "Merge state: \(pendingLine("\(files(unmergedFiles)) changed in this chat"))"
-        }
-        switch last.outcome {
-        case .merged:
-            return "Merge state: \(merged(last)) \(pending)"
-        case .failed:
-            if last.retryable == true {
-                return "Merge state: the last try at \(when(last.at)) did not land yet (\(last.detail ?? "no reason recorded")). Tivano retries it by itself within a minute; nothing is needed from the user, so do not ask for anything or describe it as a problem. Do not claim a successful merge."
-            }
-            return "Merge state: the last merge failed at \(when(last.at)): \(last.detail ?? "no reason recorded"). The work is still in the checkout and goes out by itself once that is settled; if the reason needs the user (a sign-in, conflict markers, a real conflict with the remote), say exactly that."
-        case .held:
-            // Written only by earlier versions: a merge never waits on another chat now.
-            guard unmergedFiles > 0 else {
-                return "Merge state: nothing from this job is left to merge. Do not claim a new merge or promise another one."
-            }
-            return "Merge state: \(pendingLine("\(files(unmergedFiles)) from this job"))"
-        case .settled:
-            return "Merge state: at \(when(last.at)), Hydra found every change from this chat already on main, so nothing was sent. \(pending) Do not describe this as a new merge."
-        case .stray:
-            // A stray note right after a merge is a footnote to it: the merge is the news.
-            var parts = ["Merge state:"]
-            if let landed = merges.last(where: { $0.outcome == .merged }) { parts.append(merged(landed)) }
-            parts.append("At \(when(last.at)) \(last.detail ?? "files were changed outside every project")")
-            parts.append(pending)
-            return parts.joined(separator: " ")
-        }
     }
 
     /// In front of the user's own message: the team so far, when there is one.

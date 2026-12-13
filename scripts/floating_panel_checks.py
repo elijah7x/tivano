@@ -62,6 +62,10 @@ def require_absent(source, needle, label):
         raise ValueError(f'{label}: unexpected {needle!r}')
 
 
+def strip_line_comments(text):
+    return '\n'.join(line.split('//', 1)[0] for line in text.splitlines())
+
+
 def check_working_indicator_max_width(sources):
     label = '#56 WorkingIndicator card width'
     indicator = block(sources[TIMELINE], 'private struct WorkingIndicator: View {', label)
@@ -251,7 +255,7 @@ def check_head_stop_reports_background_tasks(sources):
 
 
 WEATHER_INSERT = 'workingParents.insert(parent)'
-WEATHER_GUARD_TERMS = frozenset({'runtime.isRunning', 'runtime.isHydraMerging', '!runtime.backgroundTasks.isEmpty'})
+WEATHER_GUARD_TERMS = frozenset({'runtime.isRunning', '!runtime.backgroundTasks.isEmpty'})
 
 
 def normalize_operand(text):
@@ -282,10 +286,10 @@ def split_alternatives(expression):
 
 
 def weather_parent_guard_problem(source):
-    """Why the `if` guarding workingParents.insert(parent) is not exactly runtime.isRunning,
-    runtime.isHydraMerging and !runtime.backgroundTasks.isEmpty joined by ||, whatever its line
-    breaks; None when it is. Closing a helper's panel keeps one with background tasks out, so the
-    sidebar weather must count them too or it runs on where nothing shows it."""
+    """Why the `if` guarding workingParents.insert(parent) is not exactly runtime.isRunning
+    and !runtime.backgroundTasks.isEmpty joined by ||, whatever its line breaks; None when it
+    is. Closing a helper's panel keeps one with background tasks out, so the sidebar weather
+    must count them too or it runs on where nothing shows it."""
     normalized = ' '.join(source.split())
     count = normalized.count(WEATHER_INSERT)
     if count != 1:
@@ -336,14 +340,13 @@ def check_helpers_working_self_test(sources):
     cases = (
         (
             'one-line',
-            leading + '    if runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
+            leading + '    if runtime.isRunning || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
             True,
         ),
         (
-            'three-line',
+            'two-line',
             leading + (
                 '    if runtime.isRunning\n'
-                '        || runtime.isHydraMerging\n'
                 '        || !runtime.backgroundTasks.isEmpty {\n'
                 '        workingParents.insert(parent)\n'
                 '    }\n'
@@ -353,7 +356,12 @@ def check_helpers_working_self_test(sources):
         ),
         (
             'without the background-task term',
-            leading + '    if runtime.isRunning || runtime.isHydraMerging { workingParents.insert(parent) }\n}\n',
+            leading + '    if runtime.isRunning { workingParents.insert(parent) }\n}\n',
+            False,
+        ),
+        (
+            'with an unexpected term',
+            leading + '    if runtime.isRunning || runtime.hasWorkingHelpers || !runtime.backgroundTasks.isEmpty { workingParents.insert(parent) }\n}\n',
             False,
         ),
     )
@@ -363,6 +371,40 @@ def check_helpers_working_self_test(sources):
             raise ValueError(f'{label}: the {name} form must pass: {problem}')
         if not accepted and problem is None:
             raise ValueError(f'{label}: the {name} form must fail')
+
+
+def check_timeline_width_releases_at_rest(sources):
+    """At rest, TimelineWidthFrameModifier must release its fixed width instead of pinning on a
+    stale paneGeometry.isShown; PaneGeometryModifier must capture isShown by value and sync it via
+    onChange; ScrollFreeze must publish timelineHitTestingFrozen and notify CursorClaims."""
+    timeline = sources[TIMELINE]
+
+    width_label = 'TimelineWidthFrameModifier releases width at rest'
+    width_frame = strip_line_comments(
+        block(timeline, 'private struct TimelineWidthFrameModifier: ViewModifier {', width_label)
+    )
+    width_frame_norm = ' '.join(width_frame.split())
+    require(width_frame_norm, 'isReshaping || !visibility.isShown', width_label)
+    require_absent(width_frame_norm, '!paneGeometry.isShown', width_label)
+    if re.search(r'!\s*paneGeometry\s*\.\s*isShown\b', width_frame):
+        raise ValueError(f'{width_label}: unexpected !paneGeometry.isShown')
+
+    geom_label = 'PaneGeometryModifier captures and syncs isShown'
+    pane_geometry = strip_line_comments(
+        block(timeline, 'private struct PaneGeometryModifier: ViewModifier {', geom_label)
+    )
+    require(pane_geometry, '[isShown]', geom_label)
+    on_change = re.search(r'\.onChange\(\s*of:\s*isShown\s*(?:,|\))', pane_geometry)
+    if not on_change:
+        raise ValueError(f"{geom_label}: missing '.onChange(of: isShown)'")
+    require(pane_geometry[on_change.start():], 'paneGeometry.isShown', geom_label)
+
+    freeze_label = 'ScrollFreeze publishes freeze state and notifies CursorClaims'
+    scroll_freeze = strip_line_comments(
+        block(timeline, 'private struct ScrollFreeze: ViewModifier {', freeze_label)
+    )
+    require(scroll_freeze, 'timelineHitTestingFrozen', freeze_label)
+    require(scroll_freeze, 'CursorClaims.noteTextFrozen()', freeze_label)
 
 
 CHECKS = (
@@ -382,6 +424,7 @@ CHECKS = (
     ('head_stop_reports_background_tasks', check_head_stop_reports_background_tasks),
     ('helpers_working_agree', check_helpers_working_agree),
     ('helpers_working_self_test', check_helpers_working_self_test),
+    ('timeline_width_releases_at_rest', check_timeline_width_releases_at_rest),
 )
 
 
