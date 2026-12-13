@@ -266,6 +266,7 @@ CHECKS = (
            'Tivano/App/Views/Chat/ActivityTree.swift',
            'Tivano/App/Views/Chat/TimelineRows.swift',
            'Tivano/App/AppModel+Weather.swift',
+           'Tivano/App/Views/Composer/ComposerView.swift',
            'scripts/floating_panel_checks.py'),
           'none (read-only)'),
     check('markdown_link_checks', 'fast', (), 240, SWIFT,

@@ -1917,6 +1917,7 @@ struct CodeBlock: View {
                 .pointerStyle(.default)
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
         .onHover { [weak hoverBox] in hoverBox?.isHovering = $0 }
     }
@@ -1931,7 +1932,7 @@ struct MarkdownImageBlock: View {
     var body: some View {
         if let path = PreviewImages.localImagePath(source) {
             AttachmentStrip(attachments: [PreviewImages.attachment(for: path)], medium: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 2)
         } else {
             InlineText(alt.isEmpty ? source : alt, hasLinks: false)
@@ -2238,10 +2239,10 @@ struct TableBlock: View {
                     .pointerStyle(.default)
                 }
             }
-            .frame(width: cardWidth, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: cardWidth, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
             if width > 0 {
                 Self.rememberContainerWidth(width)

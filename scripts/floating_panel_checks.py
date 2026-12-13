@@ -18,6 +18,7 @@ PROGRESS_BAR = 'Tivano/App/Views/Chat/HydraProgressBar.swift'
 ACTIVITY_TREE = 'Tivano/App/Views/Chat/ActivityTree.swift'
 TIMELINE_ROWS = 'Tivano/App/Views/Chat/TimelineRows.swift'
 WEATHER = 'Tivano/App/AppModel+Weather.swift'
+COMPOSER_VIEW = 'Tivano/App/Views/Composer/ComposerView.swift'
 SOURCES = (
     TIMELINE,
     SUBAGENT_PANEL,
@@ -30,6 +31,7 @@ SOURCES = (
     ACTIVITY_TREE,
     TIMELINE_ROWS,
     WEATHER,
+    COMPOSER_VIEW,
 )
 
 
@@ -64,6 +66,14 @@ def require_absent(source, needle, label):
 
 def strip_line_comments(text):
     return '\n'.join(line.split('//', 1)[0] for line in text.splitlines())
+
+
+def normalize_call(text):
+    compact = ' '.join(text.split())
+    compact = re.sub(r'\(\s+', '(', compact)
+    compact = re.sub(r'\s+\)', ')', compact)
+    compact = re.sub(r'\s*,\s*', ', ', compact)
+    return compact
 
 
 def check_working_indicator_max_width(sources):
@@ -407,6 +417,141 @@ def check_timeline_width_releases_at_rest(sources):
     require(scroll_freeze, 'CursorClaims.noteTextFrozen()', freeze_label)
 
 
+def check_pane_horizontal_containment(sources):
+    """ChatView, ChatChromeRow, ThreadTimeline, TurnFileCard, and ComposerArea must cap
+    horizontal growth with minWidth: 0 so rigid inner content + trailing panel reserve can
+    never push the pane or top chrome bar past the window's edges."""
+    # (a) ChatView.swift
+    chat_label = 'ChatView pane horizontal containment'
+    chat_view = block(sources[CHAT_VIEW], 'struct ChatView: View {', chat_label)
+    chat_body = strip_line_comments(block(chat_view, '\n    var body: some View {', chat_label))
+
+    timeline_marker = 'ThreadTimeline('
+    safe_area_marker = '.safeAreaInset(edge: .bottom'
+    if chat_body.count(timeline_marker) != 1:
+        raise ValueError(
+            f'{chat_label}: marker {timeline_marker!r} found {chat_body.count(timeline_marker)} times, expected 1'
+        )
+    if chat_body.count(safe_area_marker) != 1:
+        raise ValueError(
+            f'{chat_label}: marker {safe_area_marker!r} found {chat_body.count(safe_area_marker)} times, expected 1'
+        )
+    timeline_idx = chat_body.index(timeline_marker)
+    safe_area_idx = chat_body.index(safe_area_marker)
+    if safe_area_idx <= timeline_idx:
+        raise ValueError(f'{chat_label}: {safe_area_marker!r} must follow {timeline_marker!r}')
+    timeline_section = chat_body[timeline_idx:safe_area_idx]
+    reserve_marker = '.modifier(ReserveSlide('
+    if timeline_section.count(reserve_marker) != 1:
+        raise ValueError(
+            f'{chat_label}: marker {reserve_marker!r} found {timeline_section.count(reserve_marker)} times '
+            f'between ThreadTimeline and safeAreaInset, expected 1'
+        )
+    after_timeline_reserve = timeline_section[timeline_section.index(reserve_marker):]
+    require(
+        normalize_call(after_timeline_reserve),
+        '.frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)',
+        f'{chat_label} (ThreadTimeline ReserveSlide -> safeAreaInset)',
+    )
+
+    safe_area_block = block(chat_body, safe_area_marker, chat_label)
+    safe_area_end = chat_body.index(safe_area_block) + len(safe_area_block)
+    chrome_marker = 'ChatChromeRow('
+    if chat_body.count(chrome_marker) != 1:
+        raise ValueError(
+            f'{chat_label}: marker {chrome_marker!r} found {chat_body.count(chrome_marker)} times, expected 1'
+        )
+    chrome_idx = chat_body.index(chrome_marker)
+    if chrome_idx <= safe_area_end:
+        raise ValueError(f'{chat_label}: {chrome_marker!r} must follow {safe_area_marker!r} block')
+    overlay_top_matches = list(
+        re.finditer(r'\.overlay\(\s*alignment:\s*\.top\s*\)\s*\{', chat_body[safe_area_end:chrome_idx])
+    )
+    if not overlay_top_matches:
+        raise ValueError(f'{chat_label}: missing .overlay(alignment: .top) {{ before ChatChromeRow')
+    chrome_overlay_start = safe_area_end + overlay_top_matches[-1].start()
+    require(
+        normalize_call(safe_area_block),
+        '.frame(minWidth: 0, maxWidth: .infinity)',
+        f'{chat_label} (composer safeAreaInset)',
+    )
+    after_safe_area = chat_body[safe_area_end:chrome_overlay_start]
+    require(
+        normalize_call(after_safe_area),
+        '.frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)',
+        f'{chat_label} (outer pane after safeAreaInset)',
+    )
+
+    chrome_row_label = 'ChatChromeRow horizontal containment'
+    chrome_row = block(sources[CHAT_VIEW], 'private struct ChatChromeRow: View {', chrome_row_label)
+    chrome_row_body = strip_line_comments(block(chrome_row, '\n    var body: some View {', chrome_row_label))
+    chrome_row_content = strip_line_comments(
+        block(chrome_row, 'private func chromeRowContent(', chrome_row_label)
+    )
+    require(
+        normalize_call(chrome_row_body),
+        '.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)',
+        f'{chrome_row_label} (body)',
+    )
+    require(
+        normalize_call(chrome_row_content),
+        '.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)',
+        f'{chrome_row_label} (chromeRowContent)',
+    )
+
+    # (b) ThreadTimeline.swift
+    timeline_label = 'ThreadTimeline timelineScroll horizontal containment'
+    timeline_scroll = strip_line_comments(
+        block(sources[TIMELINE], '    private func timelineScroll(', timeline_label)
+    )
+    timeline_scroll_norm = normalize_call(timeline_scroll)
+    require(
+        timeline_scroll_norm,
+        '.frame(minWidth: 0, maxWidth: 820, alignment: .leading)',
+        timeline_label,
+    )
+    require(
+        timeline_scroll_norm,
+        '.frame(minWidth: 0, maxWidth: .infinity, minHeight: viewportHeight, alignment: .top)',
+        timeline_label,
+    )
+    scroll_view_block = block(timeline_scroll, 'return ScrollView {', timeline_label)
+    scroll_view_end = timeline_scroll.index(scroll_view_block) + len(scroll_view_block)
+    after_scroll = timeline_scroll[scroll_view_end:]
+    pane_geom_marker = 'PaneGeometryModifier('
+    if after_scroll.count(pane_geom_marker) != 1:
+        raise ValueError(
+            f'{timeline_label}: marker {pane_geom_marker!r} found {after_scroll.count(pane_geom_marker)} '
+            f'times after ScrollView, expected 1'
+        )
+    before_pane_geom = after_scroll[:after_scroll.index(pane_geom_marker)]
+    require(
+        normalize_call(before_pane_geom),
+        '.frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)',
+        f'{timeline_label} (ScrollView -> PaneGeometryModifier)',
+    )
+
+    # (c) TimelineRows.swift (TurnFileCard — the turn-changes card)
+    turn_changes_label = 'TurnFileCard horizontal containment'
+    turn_file_card = strip_line_comments(
+        block(sources[TIMELINE_ROWS], 'private struct TurnFileCard: View {', turn_changes_label)
+    )
+    require(
+        normalize_call(turn_file_card),
+        '.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)',
+        turn_changes_label,
+    )
+
+    # (d) ComposerView.swift
+    composer_label = 'ComposerArea horizontal containment'
+    composer_area = strip_line_comments(
+        block(sources[COMPOSER_VIEW], 'struct ComposerArea: View {', composer_label)
+    )
+    composer_area_norm = normalize_call(composer_area)
+    require(composer_area_norm, '.frame(minWidth: 0, maxWidth: 820)', composer_label)
+    require(composer_area_norm, '.frame(minWidth: 0, maxWidth: .infinity)', composer_label)
+
+
 CHECKS = (
     ('working_indicator_max_width', check_working_indicator_max_width),
     ('working_indicator_toggle_unanimated', check_working_indicator_toggle_unanimated),
@@ -425,6 +570,7 @@ CHECKS = (
     ('helpers_working_agree', check_helpers_working_agree),
     ('helpers_working_self_test', check_helpers_working_self_test),
     ('timeline_width_releases_at_rest', check_timeline_width_releases_at_rest),
+    ('pane_horizontal_containment', check_pane_horizontal_containment),
 )
 
 
