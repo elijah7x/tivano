@@ -4959,8 +4959,8 @@ final class ThreadRuntime {
         hydraQueueNoted.formUnion(fresh)
         let queuedCount = hydraWaiting.count { fresh.contains($0.batchID) }
         let note = queuedCount == 1
-            ? String(format: Chrome.localized("Queued 1 sub-agent task (up to %d run in parallel per Settings › Lead Model & Sub-agents; it starts automatically as a running one finishes)."), cap)
-            : String(format: Chrome.localized("Queued %d sub-agent tasks (up to %d run in parallel per Settings › Lead Model & Sub-agents; queued tasks start automatically as running ones finish)."), queuedCount, cap)
+            ? String(format: Chrome.localized("Queued 1 sub-agent task (up to %d run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes)."), cap)
+            : String(format: Chrome.localized("Queued %d sub-agent tasks (up to %d run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish)."), queuedCount, cap)
         // A follow-up reply may be streaming while a casting is confirmed: the note
         // must not end it.
         appendHydraNote(note, endsStreaming: false)

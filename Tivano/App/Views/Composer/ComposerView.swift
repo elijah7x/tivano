@@ -467,7 +467,6 @@ struct ComposerView: View {
             send()
             return true
         case .steer:
-            steer()
             return true
         case .up:
             return recall(older: true)
@@ -518,23 +517,6 @@ struct ComposerView: View {
             // work it queues instead (a head takes it, or it waits for the lead): the
             // heads run inside the lead's session, and a stop would kill them.
             runtime.interruptAndSend()
-        } else {
-            runtime.send()
-        }
-    }
-
-    /// Command-Return: steer the running turn by queueing the draft behind it.
-    /// Idle, there is nothing to steer behind, so it just sends. The menu owns
-    /// the chord while a turn runs; this path only sees it when the command is
-    /// disabled or rebound, so it falls back to send once the chord moves.
-    private func steer() {
-        guard !headNeedsLead, !runtime.draft.isEmpty else { return }
-        runtime.promptPrediction = nil
-        historyIndex = nil
-        suggestions = SuggestionState()
-        if runtime.canQueue,
-           ShortcutStore.shared.chord(for: .queueChat) == KeyChord(keyCode: 36, modifiers: .command) {
-            runtime.queueDraftAsFollowUp()
         } else {
             runtime.send()
         }
@@ -1198,14 +1180,6 @@ private struct ContextMeter: View {
     }
 }
 
-/// The send shortcuts as plain text, cached once per process: the help reads them without
-/// touching the shortcut store on every render, so a keystroke never pays for a lookup.
-@MainActor
-private enum SendShortcutText {
-    static let queue = ShortcutStore.label(for: .queueChat)
-    static let stop = ShortcutStore.hint(for: .stopTurn)
-}
-
 private struct SendButton: View {
     let runtime: ThreadRuntime
     let send: () -> Void
@@ -1259,23 +1233,16 @@ private struct SendDraftState: View {
         .accessibilityLabel(Text(verbatim: isRunning ? Chrome.localized("Stop") : Chrome.localized("Send")))
     }
 
-    /// The chords come from the one cached lookup above, so the help never promises
-    /// a key the store no longer answers to within a launch.
     private func helpText(isRunning: Bool, headsWorking: Bool) -> String {
-        let queues = SendShortcutText.queue
         if isRunning {
             // Return does not steer while heads work, it queues: the help says where the
             // message lands rather than promising a stop that never comes.
             if headsWorking {
                 return Chrome.localized("Sub-agents are at work: your message waits for the lead")
             }
-            var parts = [String(format: Chrome.localized("Stop%@"), SendShortcutText.stop), Chrome.localized("Return steers")]
-            if let queues { parts.append(String(format: Chrome.localized("%@ queues"), queues)) }
-            return parts.joined(separator: " · ")
+            return [Chrome.localized("Stop"), Chrome.localized("Return steers")].joined(separator: " · ")
         }
-        var parts = [Chrome.localized("Send (Return)")]
-        if let queues { parts.append(String(format: Chrome.localized(headsWorking ? "%@ queues until the sub-agents report" : "%@ queues while running"), queues)) }
-        return parts.joined(separator: " · ")
+        return Chrome.localized("Send (Return)")
     }
 }
 

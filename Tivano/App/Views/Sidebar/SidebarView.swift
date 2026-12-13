@@ -147,7 +147,7 @@ struct SidebarView: View {
                         onMove: { (delta: Int) in moveSearchSelection(by: delta, helpers: helpers) }
                     )
                 } else {
-                    let newThreadHelp: String = Chrome.localized("New thread") + ShortcutStore.hint(for: .newThread)
+                    let newThreadHelp: String = Chrome.localized("New thread")
                     let isActivityView: Bool = model.settings.sidebarActivityView
                     let activityHelp: String = isActivityView ? "Show all threads" : "Focus on last 24 hours"
                     let activityValue: String = Chrome.localized(isActivityView ? "On" : "Off")
@@ -1489,7 +1489,7 @@ struct SidebarToggleButton: View {
 
     var body: some View {
         if !SettingsNavigation.shared.isPresented {
-            ChromeCircleButton(symbol: "sidebar.left", help: Chrome.localized("Toggle sidebar") + ShortcutStore.hint(for: .toggleSidebar), glass: !inSidebar) {
+            ChromeCircleButton(symbol: "sidebar.left", help: Chrome.localized("Toggle sidebar"), glass: !inSidebar) {
                 model.sidebar.toggle()
             }
         }

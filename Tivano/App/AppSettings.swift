@@ -194,6 +194,27 @@ struct ModelPreference: Codable, Hashable, Sendable {
     var fastMode = false
 }
 
+/// Persisted usage signals checked once during the Extensions migration to decide
+/// whether existing users keep Connections or Token usage visible in Settings.
+struct ExtensionsUsageSignals: Equatable, Sendable {
+    var hasMCPConnections: Bool = false
+    var hasCustomMCPServers: Bool = false
+    var hasLocalControlOrCLI: Bool = false
+    var hasRemoteMCP: Bool = false
+    var hasExplicitGitHubUsage: Bool = false
+    var hasTokenUsageSnapshot: Bool = false
+
+    var usedConnections: Bool {
+        hasMCPConnections
+            || hasCustomMCPServers
+            || hasLocalControlOrCLI
+            || hasRemoteMCP
+            || hasExplicitGitHubUsage
+    }
+
+    var usedTokenUsage: Bool { hasTokenUsageSnapshot }
+}
+
 /// Preferences that belong to this Mac, stored in user defaults.
 @MainActor
 @Observable
@@ -239,6 +260,10 @@ final class AppSettings {
         static let remoteMCPPort = "remoteMCPPort"
         static let remoteMCPFullAccess = "remoteMCPFullAccess"
         static let cliInstallationTarget = "cliInstallationTarget"
+        static let extensionsConnectionsEnabled = "extensionsConnectionsEnabled"
+        static let extensionsTokenUsageEnabled = "extensionsTokenUsageEnabled"
+        static let extensionsConnectionsUserEdited = "extensionsConnectionsUserEdited"
+        static let didMigrateExtensionsV1 = "didMigrateExtensionsV1"
         static let appTheme = "appTheme"
         static let themeStyle = "themeStyle"
         static let appIconChoice = "appIconChoice"
@@ -526,6 +551,110 @@ final class AppSettings {
     /// Receipt for user-action-only PATH repair/removal; not an authorization gate.
     var cliInstallationTarget: String? {
         didSet { defaults.set(cliInstallationTarget, forKey: Key.cliInstallationTarget) }
+    }
+
+    @ObservationIgnored private var isApplyingExtensionsAutoMigration = false
+    @ObservationIgnored private var explicitGitHubSignInObserver: NSObjectProtocol?
+
+    var extensionsConnectionsEnabled: Bool {
+        didSet {
+            defaults.set(extensionsConnectionsEnabled, forKey: Key.extensionsConnectionsEnabled)
+            if !isApplyingExtensionsAutoMigration {
+                defaults.set(true, forKey: Key.extensionsConnectionsUserEdited)
+            }
+        }
+    }
+
+    var extensionsTokenUsageEnabled: Bool {
+        didSet { defaults.set(extensionsTokenUsageEnabled, forKey: Key.extensionsTokenUsageEnabled) }
+    }
+
+    static func detectExtensionsUsageSignals(
+        defaults: UserDefaults,
+        externalControlEnabled: Bool,
+        remoteMCPEnabled: Bool,
+        storageRoot: URL,
+        tokenUsageSnapshotURL: URL
+    ) -> ExtensionsUsageSignals {
+        let hasMCPConnections = mcpConnectionsHaveUsage(at: storageRoot.appendingPathComponent("mcp.json"))
+        let hasCustomMCPServers = customMCPServersHaveUsage(at: storageRoot.appendingPathComponent("custom-mcp.json"))
+        let hasLocalControlOrCLI = externalControlEnabled
+            || !(defaults.string(forKey: Key.cliInstallationTarget) ?? "").trimmed.isEmpty
+        let hasRemoteMCP = remoteMCPEnabled
+            || !(defaults.string(forKey: Key.remoteMCPPublicURL) ?? "").trimmed.isEmpty
+            || remoteMCPStateHasUsage(at: storageRoot.appendingPathComponent("remote-mcp.json"))
+        let hasExplicitGitHubUsage = defaults.bool(forKey: "GitHubCLIDeclined")
+        let hasTokenUsageSnapshot = FileManager.default.fileExists(atPath: tokenUsageSnapshotURL.path)
+        return ExtensionsUsageSignals(
+            hasMCPConnections: hasMCPConnections,
+            hasCustomMCPServers: hasCustomMCPServers,
+            hasLocalControlOrCLI: hasLocalControlOrCLI,
+            hasRemoteMCP: hasRemoteMCP,
+            hasExplicitGitHubUsage: hasExplicitGitHubUsage,
+            hasTokenUsageSnapshot: hasTokenUsageSnapshot
+        )
+    }
+
+    static func resolveInitialExtensionsState(
+        defaults: UserDefaults,
+        isCaptureRun: Bool = CaptureRun.isEnabled,
+        signals: () -> ExtensionsUsageSignals
+    ) -> (connections: Bool, tokenUsage: Bool) {
+        if defaults.bool(forKey: Key.didMigrateExtensionsV1) {
+            return (
+                defaults.bool(forKey: Key.extensionsConnectionsEnabled),
+                defaults.bool(forKey: Key.extensionsTokenUsageEnabled)
+            )
+        }
+        if isCaptureRun {
+            let connections = defaults.object(forKey: Key.extensionsConnectionsEnabled) as? Bool ?? false
+            let tokenUsage = defaults.object(forKey: Key.extensionsTokenUsageEnabled) as? Bool ?? false
+            defaults.set(connections, forKey: Key.extensionsConnectionsEnabled)
+            defaults.set(tokenUsage, forKey: Key.extensionsTokenUsageEnabled)
+            defaults.set(true, forKey: Key.didMigrateExtensionsV1)
+            return (connections, tokenUsage)
+        }
+        let detected = signals()
+        let connections = (defaults.object(forKey: Key.extensionsConnectionsEnabled) as? Bool) ?? detected.usedConnections
+        let tokenUsage = (defaults.object(forKey: Key.extensionsTokenUsageEnabled) as? Bool) ?? detected.usedTokenUsage
+        defaults.set(connections, forKey: Key.extensionsConnectionsEnabled)
+        defaults.set(tokenUsage, forKey: Key.extensionsTokenUsageEnabled)
+        defaults.set(true, forKey: Key.didMigrateExtensionsV1)
+        return (connections, tokenUsage)
+    }
+
+    private static func mcpConnectionsHaveUsage(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder.storage.decode([MCPConnection].self, from: data) else {
+            return false
+        }
+        return !decoded.isEmpty
+    }
+
+    private static func customMCPServersHaveUsage(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder.storage.decode([MCPCustomServer].self, from: data) else {
+            return false
+        }
+        return !decoded.isEmpty
+    }
+
+    private static func remoteMCPStateHasUsage(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder.storage.decode(RemoteMCPState.self, from: data) else {
+            return false
+        }
+        return !state.grants.isEmpty || !state.clients.isEmpty
+    }
+
+    private func enableConnectionsExtensionFromLegacySignInIfUnedited() {
+        guard !extensionsConnectionsEnabled,
+              !defaults.bool(forKey: Key.extensionsConnectionsUserEdited) else {
+            return
+        }
+        isApplyingExtensionsAutoMigration = true
+        defer { isApplyingExtensionsAutoMigration = false }
+        extensionsConnectionsEnabled = true
     }
 
     /// The sidebar lists every thread by when it was last active, instead of by project.
@@ -1385,6 +1514,17 @@ final class AppSettings {
         remoteMCPPort = defaults.integer(forKey: Key.remoteMCPPort)
         remoteMCPFullAccess = defaults.bool(forKey: Key.remoteMCPFullAccess)
         cliInstallationTarget = defaults.string(forKey: Key.cliInstallationTarget)
+        let initialExtensions = Self.resolveInitialExtensionsState(defaults: defaults) {
+            Self.detectExtensionsUsageSignals(
+                defaults: defaults,
+                externalControlEnabled: storedExternalControl,
+                remoteMCPEnabled: storedRemoteMCP,
+                storageRoot: Storage.root,
+                tokenUsageSnapshotURL: TokenUsageCache.fileURL
+            )
+        }
+        extensionsConnectionsEnabled = initialExtensions.connections
+        extensionsTokenUsageEnabled = initialExtensions.tokenUsage
         backdropOpacity = defaults.object(forKey: Key.backdropOpacity) as? Double ?? Self.defaultBackdropOpacity(for: .liquidGlass)
         collapseTopControls = defaults.object(forKey: Key.collapseTopControls) as? Bool ?? true
         let initialTheme = AppTheme(rawValue: defaults.string(forKey: Key.appTheme) ?? "") ?? .breeze
@@ -1666,6 +1806,23 @@ final class AppSettings {
         TypeScale.shared.ui = uiFontSize
         TypeScale.shared.content = contentFontSize
         TypeScale.shared.code = codeFontSize
+        if !CaptureRun.isEnabled {
+            explicitGitHubSignInObserver = NotificationCenter.default.addObserver(
+                forName: GitHubConnection.explicitStoredSignInNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.enableConnectionsExtensionFromLegacySignInIfUnedited()
+                }
+            }
+        }
+    }
+
+    isolated deinit {
+        if let explicitGitHubSignInObserver {
+            NotificationCenter.default.removeObserver(explicitGitHubSignInObserver)
+        }
     }
 
     /// A stored size outside its range is written back clamped. A missing key stays missing

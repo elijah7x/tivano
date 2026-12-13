@@ -2713,12 +2713,6 @@ final class AppModel {
         openThread(order[(index + offset + order.count) % order.count].id)
     }
 
-    func selectThread(number: Int) {
-        let order = sidebarThreads
-        guard order.indices.contains(number - 1) else { return }
-        openThread(order[number - 1].id)
-    }
-
     /// The longest branch name Tivano accepts, in characters; git's own limit is a
     /// 255-byte file name per path component, and a CJK character takes three.
     static let branchNameLimit = 60
