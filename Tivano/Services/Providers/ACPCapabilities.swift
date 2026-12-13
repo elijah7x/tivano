@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Maps Tivano's runtime and interaction modes onto an ACP agent's session mode IDs.
 struct ACPSessionModeMap: Sendable, Equatable {
@@ -73,11 +74,18 @@ struct ACPCapabilities: Sendable {
     var lostSessionErrorCode: String? = nil
     /// Localized key shown when an unsupported elicitation form is declined.
     var declinedFormElicitationMessage: String = "Kimi Code asked a question in a form Tivano cannot display. The request was declined."
+    /// Minimum spacing between consecutive process launches for this provider.
+    /// OpenCode uses a local SQLite store that requires spaced process starts to avoid
+    /// database-locked failures on simultaneous head launches, whereas independent ACP CLIs
+    /// launch without artificial serialization (`0`).
+    var launchSpacing: TimeInterval = 0
 }
 
 extension ProviderKind {
     var acpCapabilities: ACPCapabilities {
         switch self {
+        case .opencode:
+            ACPCapabilities(launchSpacing: 1.5)
         case .grok:
             ACPCapabilities(
                 suppressesAutoAuthenticate: true,
@@ -127,5 +135,46 @@ extension ProviderKind {
         default:
             ACPCapabilities()
         }
+    }
+}
+
+/// Spaces out the starts of ACP agent processes that share a local store. An agent whose
+/// store is SQLite (such as OpenCode) trips over its lock ("database is locked") when
+/// several heads start in the same instant, ending a head's first turn before it begins.
+/// A lone start never waits; a batch starts one every `spacing` seconds.
+actor ACPLaunchGate {
+    private let spacing: TimeInterval
+    private var nextSlot = Date.distantPast
+
+    init(spacing: TimeInterval) {
+        self.spacing = spacing
+    }
+
+    func wait() async {
+        let now = Date.now
+        let slot = max(now, nextSlot)
+        nextSlot = slot.addingTimeInterval(spacing)
+        if slot > now { try? await Task.sleep(for: .seconds(slot.timeIntervalSince(now))) }
+    }
+}
+
+/// Per-provider registry of `ACPLaunchGate` actors driven by `ACPCapabilities.launchSpacing`.
+enum ACPLaunchGates {
+    private static let gates = Mutex<[ProviderKind: ACPLaunchGate]>([:])
+
+    static func wait(for provider: ProviderKind, spacing overrideSpacing: TimeInterval? = nil) async {
+        let spacing = overrideSpacing ?? provider.acpCapabilities.launchSpacing
+        guard spacing > 0 else { return }
+        let gate = gates.withLock { gates in
+            if let existing = gates[provider] { return existing }
+            let created = ACPLaunchGate(spacing: spacing)
+            gates[provider] = created
+            return created
+        }
+        await gate.wait()
+    }
+
+    static func resetForTesting() {
+        gates.withLock { $0.removeAll() }
     }
 }

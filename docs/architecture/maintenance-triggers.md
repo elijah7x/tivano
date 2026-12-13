@@ -12,6 +12,21 @@ Tivano is in maintenance mode following the 2026-11 hardening campaign. Do not s
 - **Deferred by rule**: Hydra dispatch extraction was skipped because the fix ledger recorded 1 Hydra `lifecycle` fix in October and 0 in November (below the `>= 3/month` threshold). `ThreadRuntime.swift` shrank by 22 lines without a speculative split.
 - **Rendering baseline**: After `3.0.41`, owner-host validation over ~9 hours and 99 chat switches recorded 0 `HostNestingSentinel`, `Cycle detected`, `reentrantly`, and `TextDisplayAudit` faults.
 
+## Owner commission: sub-agent scale (2026-12-13)
+
+The owner commissioned structural work so that a dozen conversations can run about 100–150 sub-agents at once and stay smooth. Mac comes first. Windows gets no shared kernel and no Rust rewrite. Refactoring is a means, judged only by measured results.
+
+- **Target**: build host (Thor, 32 GB) running an optimized isolated Dev build with offline fake providers, 12 leads × 10 sub-agents. Acceptance thresholds:
+  - No main-thread stall of 100 ms or more.
+  - Main-thread latency p99 under 33 ms.
+  - Tivano's own peak memory footprint at most 2 GB, and back within 300 MB of the pre-run idle footprint once the sub-agents finish.
+  - No sub-agent fails because of an infrastructure limit: open files, proxy connections, worktree timeouts.
+  - Admitted sub-agents start within 10 s at p95.
+  - Every change is measured against the `main` baseline (`3ad69add4`) with `scripts/perf/hydra_scale_bench.py`.
+- **Approved scope**: global sub-agent admission budget and a raised file-descriptor limit; event-stream coalescing; incremental lifecycle bookkeeping and eviction of finished sub-agents; group commit and single-encode library saves; process and MCP sharing where a provider's protocol allows it; worktree and landing throughput.
+- **Storage format**: the owner accepts forward-only changes. Sub-agent reports move out of `library.json` and `library-cold.json` into a side store. Downgrades stay unsupported.
+- **Still gated**: per-row SQLite for thread metadata stays behind the SQLite trigger below, re-measured after reports leave the library files. The background daemon stays rejected.
+
 ## Trigger summary
 
 | Area | Trigger to act | Evidence required | Default stance |

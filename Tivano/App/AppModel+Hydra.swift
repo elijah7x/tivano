@@ -730,7 +730,8 @@ extension AppModel {
         // A lead with no heads left starts the roster over. The count would otherwise
         // climb for the life of the chat, and a lead that has sent out twenty-five heads
         // over a morning would name its next one "Hank 2" with one head in the panel.
-        let sequential = hydraTeam(of: parentID).isEmpty ? 0 : parent.hydraSpawnCount
+        let team = hydraTeam(of: parentID)
+        let sequential = team.isEmpty ? 0 : parent.hydraSpawnCount
         // A delegation that announced its head by name is authoritative: the spawned head
         // carries exactly the announced roster name, so "Sent Gus" never spawns Otto.
         // Two heads sharing one index would merge each other's reports, so a name a
@@ -742,7 +743,6 @@ extension AppModel {
         // the index the fallback used, and by one for a pin, so ordering and future
         // names never shift for a pin: "Gus" on a fresh team does not make the next head
         // "Ezra 2".
-        let team = hydraTeam(of: parentID)
         let taken = Set(team.compactMap { $0.hydra?.index })
         let rounds = HydraRoster.personas.count
         var pinned: Int?
@@ -955,13 +955,22 @@ extension AppModel {
         let suffix = String(head.id.uuidString.lowercased().prefix(8))
         let path = Storage.worktreesDirectory.appendingPathComponent("\(folder)-\(name)-\(suffix)").path
         do {
+            // Another chat's head may be landing in this checkout: landings hold the lease
+            // exclusively, so a copy never starts from half-applied files. Copies only read
+            // the checkout and add their own worktree, so they share the lease.
+            let lease = try await git.repositorySharedLease(wait: true)
+            defer { withExtendedLifetime(lease) {} }
             // The heads of one delegation block start within milliseconds of each other
             // and want the same checkout, so they share one capture of it (see
             // `HydraTreeCache`); only the worktree itself is made per head.
             let capture = try await HydraTreeCache.capture(of: checkout, with: git)
+            // A head's copy is short-lived: it gets no file watch of its own and its tree
+            // is captured on demand, so a hundred copies don't evict the user's checkouts.
+            WorkingTreeWatch.markEphemeral(URL(fileURLWithPath: path))
             try await git.addDetachedWorktree(at: path, commit: capture.commit)
             return (path, capture.tree)
         } catch {
+            WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: path))
             try? FileManager.default.removeItem(atPath: path)
             return nil
         }
@@ -1054,6 +1063,10 @@ extension AppModel {
                 leadRuntime.hydraAutoPanelDocks[id] = nil
                 leadRuntime.hydraAutoPanelPlaced[id] = nil
                 leadRuntime.panelStackOrder.removeAll { $0 == .auto(id) }
+            }
+            if let status = self.thread(head.id)?.hydra?.status,
+               status == .completed || status == .failed || status == .stopped {
+                self.releaseIdleRuntime(head.id)
             }
         }
         guard let parentID = head.parentThreadID, let finished = thread(id)?.hydra else { return }
@@ -1696,7 +1709,9 @@ extension AppModel {
         let runtime = existingRuntime(for: id)
         do {
             let git = Git(directory)
-            let lease = try await git.repositoryWriteLease(wait: true)
+            // Keeping the copy's work reads only the copy, and removing it touches only its
+            // own worktree, so this shares the lease with other copies; landings exclude it.
+            let lease = try await git.repositorySharedLease(wait: true)
             defer { withExtendedLifetime(lease) {} }
             // A previous successful landing does not prove that the copy is unchanged
             // now. Preserve current work first; once it is kept, the copy's uncommitted
@@ -1711,6 +1726,7 @@ extension AppModel {
                   runtime?.isRunning != true else { return }
             runtime?.stopSession()
             try await Git(root.path).removeWorktree(at: copy, force: true)
+            WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: copy))
             // A restarted head may now own another copy, even on the same thread.
             guard !libraryWritesBlocked, thread(id)?.hydra == info, thread(id)?.worktreePath == copy,
                   existingRuntime(for: id) === runtime,
@@ -1770,7 +1786,11 @@ extension AppModel {
     // MARK: - Watchdog
 
     private var hasRunningTivanoHead: Bool {
-        threads.contains { $0.isHydraHead && $0.hydra?.kind == .tivano && $0.hydra?.status == .running }
+        parentsWithRunningHeads.contains { parentID in
+            children(of: parentID).contains {
+                !$0.isArchived && $0.isHydraHead && $0.hydra?.kind == .tivano && $0.hydra?.status == .running
+            }
+        }
     }
 
     /// Keeps an eye on the Tivano-run heads at work, every half minute. One quiet for
@@ -1797,50 +1817,52 @@ extension AppModel {
     /// One look at the heads: the label goes on and comes off, a stalled or abandoned head is stopped.
     private func watchHydraHeads() {
         var toolCounts: [UUID: Int] = [:]
-        for head in threads where head.isHydraHead && head.hydra?.kind == .tivano && head.hydra?.status == .running {
-            guard let headRuntime = existingRuntime(for: head.id), headRuntime.isRunning else { continue }
-            if !headRuntime.approvals.isEmpty || !headRuntime.questions.isEmpty {
-                headRuntime.hydraLastEventAt = .now
-                toolCounts[head.id] = headRuntime.hydraToolCalls
-                if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+        for parentID in parentsWithRunningHeads {
+            for head in children(of: parentID) where !head.isArchived && head.isHydraHead && head.hydra?.kind == .tivano && head.hydra?.status == .running {
+                guard let headRuntime = existingRuntime(for: head.id), headRuntime.isRunning else { continue }
+                if !headRuntime.approvals.isEmpty || !headRuntime.questions.isEmpty {
+                    headRuntime.hydraLastEventAt = .now
+                    toolCounts[head.id] = headRuntime.hydraToolCalls
+                    if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+                        headRuntime.hydraActivity = nil
+                        headRuntime.hydraThinkingLabel = nil
+                    }
+                    continue
+                }
+                let idle = headRuntime.hydraIdleSeconds
+                let tools = headRuntime.hydraToolCalls
+                toolCounts[head.id] = tools
+                if head.provider == .antigravity, idle >= HydraWatchdog.abandonedAfter {
+                    stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: true)
+                    continue
+                }
+                let hasRunningTool = headRuntime.entries.contains {
+                    if case .tool(let tool) = $0.item.content { return tool.status == .running }
+                    return false
+                }
+                if hasRunningTool {
+                    if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+                        headRuntime.hydraActivity = nil
+                        headRuntime.hydraThinkingLabel = nil
+                    }
+                    continue
+                }
+                if idle >= HydraWatchdog.stalledAfter, headRuntime.hydraEditCount == 0, HydraWatchdog.toolCounts[head.id] == tools {
+                    stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: false)
+                    continue
+                }
+                if idle >= HydraWatchdog.thinkingAfter {
+                    // Written only when the minute changes, so the row is not redrawn each look.
+                    let label = String(format: Chrome.localized("Thinking for %lld min…"), Int64(idle / 60))
+                    if headRuntime.hydraActivity != label { headRuntime.hydraActivity = label }
+                    // Remembered, not matched by its words: they are localized (see `hydraThinkingLabel`).
+                    headRuntime.hydraThinkingLabel = label
+                    HydraWatchdog.labelled.insert(head.id)
+                } else if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
+                    // Back at work: the label comes off, and the row says "working" again.
                     headRuntime.hydraActivity = nil
                     headRuntime.hydraThinkingLabel = nil
                 }
-                continue
-            }
-            let idle = headRuntime.hydraIdleSeconds
-            let tools = headRuntime.hydraToolCalls
-            toolCounts[head.id] = tools
-            if head.provider == .antigravity, idle >= HydraWatchdog.abandonedAfter {
-                stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: true)
-                continue
-            }
-            let hasRunningTool = headRuntime.entries.contains {
-                if case .tool(let tool) = $0.item.content { return tool.status == .running }
-                return false
-            }
-            if hasRunningTool {
-                if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
-                    headRuntime.hydraActivity = nil
-                    headRuntime.hydraThinkingLabel = nil
-                }
-                continue
-            }
-            if idle >= HydraWatchdog.stalledAfter, headRuntime.hydraEditCount == 0, HydraWatchdog.toolCounts[head.id] == tools {
-                stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: false)
-                continue
-            }
-            if idle >= HydraWatchdog.thinkingAfter {
-                // Written only when the minute changes, so the row is not redrawn each look.
-                let label = String(format: Chrome.localized("Thinking for %lld min…"), Int64(idle / 60))
-                if headRuntime.hydraActivity != label { headRuntime.hydraActivity = label }
-                // Remembered, not matched by its words: they are localized (see `hydraThinkingLabel`).
-                headRuntime.hydraThinkingLabel = label
-                HydraWatchdog.labelled.insert(head.id)
-            } else if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
-                // Back at work: the label comes off, and the row says "working" again.
-                headRuntime.hydraActivity = nil
-                headRuntime.hydraThinkingLabel = nil
             }
         }
         HydraWatchdog.toolCounts = toolCounts
@@ -1886,6 +1908,11 @@ extension AppModel {
         // Awaited by bootstrap, so stale copy paths are cleared before jobs are settled or resumed.
         if !candidates.isEmpty {
             let missing = await Self.missingHydraCopies(candidates)
+            // Copies that survived a relaunch stay off the file-watch budget, as when made.
+            let missingCopies = Set(missing.map(\.copy))
+            for item in candidates where !missingCopies.contains(item.copy) {
+                WorkingTreeWatch.markEphemeral(URL(fileURLWithPath: item.copy))
+            }
             let missingIDs = missing.compactMap { item -> UUID? in
                 guard !libraryWritesBlocked, let head = thread(item.id),
                       head.hydra?.hasOwnCopy == true,

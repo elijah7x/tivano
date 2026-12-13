@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var mcpShutdownCompleted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ProcessLimits.raiseOpenFileLimit()
+        ScaleProbe.startIfRequested()
         CursorReclaimer.install()
         // Nothing the app fetches is worth keeping on disk (API calls, the MCP proxy's
         // streams, link titles), and the shared cache wrote a SQLite commit for every
@@ -26,7 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         if CaptureRun.isControlReplay {
-            _ = NSApp.setActivationPolicy(.accessory)
+            if !ScaleProbe.configureControlReplayWindow(windows: windows) {
+                _ = NSApp.setActivationPolicy(.accessory)
+            }
             Task {
                 await windows.model.bootstrap()
                 for provider in ProviderKind.allCases where windows.model.providers.status(provider).isInstalled {

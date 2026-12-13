@@ -446,6 +446,7 @@ def build_source():
     if lock_url.count(location) != 1:
         raise ValueError("resource lock path changed; isolation adapter needs review")
     locks += "\n" + lock_url.replace(location, 'Audit.root.appendingPathComponent("support")')
+    locks += "\n" + decl(GIT, "final class RepositoryLeaseGate:")
     filter_method = decl("Tivano/App/AppModel+Hydra.swift", "    private static func hydraWork(in copyGit:")
     touched = whole("Tivano/Core/Support/PathIdentity.swift") + "\n" + whole("Tivano/Services/Git/TouchedPaths.swift")
     # The unused matches helper requires DiffFile; a leaf stub keeps the real file intact.

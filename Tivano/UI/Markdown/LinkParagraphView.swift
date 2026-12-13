@@ -221,6 +221,11 @@ struct LinkParagraphView: NSViewRepresentable {
             costLimit: 12 * 1024 * 1024,
             entryCostLimit: 1 * 1024 * 1024
         )
+        dragonCache = RecentCache<String, NSImage>(
+            limit: 256,
+            costLimit: 4 * 1024 * 1024,
+            entryCostLimit: 256 * 1024
+        )
         TextHeightMeasurer.clear()
     }
 
@@ -307,15 +312,26 @@ struct LinkParagraphView: NSViewRepresentable {
         return out
     }
 
-    @MainActor private static var dragonCache: [String: NSImage] = [:]
+    @MainActor private static var dragonCache = RecentCache<String, NSImage>(
+        limit: 256,
+        costLimit: 4 * 1024 * 1024,
+        entryCostLimit: 256 * 1024
+    )
+
+    private static func dragonImageCost(size: CGFloat) -> Int {
+        guard size.isFinite, size > 0 else { return 256 }
+        let side = min(Int(ceil(size)), 1024)
+        return max(256, side * side * 16)
+    }
 
     private static func nsColor(_ persona: HydraPersona) -> NSColor {
         NSColor(red: Double((persona.hex >> 16) & 0xFF) / 255, green: Double((persona.hex >> 8) & 0xFF) / 255, blue: Double(persona.hex & 0xFF) / 255, alpha: 1)
     }
 
     @MainActor private static func dragonImage(_ persona: HydraPersona, size: CGFloat) -> NSImage {
+        RichLink.armMemoryPressure()
         let key = persona.asset + "@" + String(format: "%06X", persona.hex) + "@\(size)"
-        if let cached = dragonCache[key] { return cached }
+        if let cached = dragonCache.value(for: key) { return cached }
         let tint = nsColor(persona)
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             let source = NSImage(named: persona.asset)
@@ -324,7 +340,7 @@ struct LinkParagraphView: NSViewRepresentable {
             rect.fill(using: .sourceAtop)
             return true
         }
-        dragonCache[key] = image
+        dragonCache.insert(image, for: key, cost: dragonImageCost(size: size))
         return image
     }
 

@@ -23,20 +23,11 @@ extension LibraryLoad {
 final class LibraryPartitionStore: Sendable {
     static let shared = LibraryPartitionStore()
 
-    private struct HotLibraryBody: Codable, Sendable {
-        var projects: [Project]
-        var threads: [ChatThread]
-    }
-
     private struct HotLibraryFile: Codable, Sendable {
         var projects: [Project]
         var threads: [ChatThread]
         var writeGeneration: UInt64
         var hasColdPartition: Bool
-    }
-
-    private struct ColdLibraryBody: Codable, Sendable {
-        var threads: [ChatThread]
     }
 
     private struct ColdLibraryFile: Codable, Sendable {
@@ -68,16 +59,15 @@ final class LibraryPartitionStore: Sendable {
     }
 
     private struct PartitionState {
-        var lastHotBody: Data?
         var lastHotIDs: Set<UUID> = []
         var lastHotProjects: [Project]?
         var lastHotThreads: [ChatThread]?
         var lastHasColdPartition: Bool?
         var unversionedHotDigest: String?
-        var lastColdBody: Data?
         var lastColdIDs: Set<UUID> = []
         var lastColdThreads: [ChatThread]?
         var generation: UInt64 = 0
+        var pendingSearchIDs = Set<UUID>()
         var needsMigration = false
         var hotFileExists = false
         var coldFileExists = false
@@ -143,7 +133,7 @@ final class LibraryPartitionStore: Sendable {
     func encodeAndWrite(_ library: Library, root: URL = Storage.root, completion: @escaping @Sendable (Bool) -> Void) {
         let hotURL = Self.hotURL(for: root)
         DiskWriter.shared.coalesceWrite(for: hotURL, writeAction: { [self] in
-            self.writeRecordingError(library, root: root, hotURL: hotURL)
+            try self.writePartitioned(library, root: root)
         }, completion: completion)
     }
 
@@ -151,26 +141,14 @@ final class LibraryPartitionStore: Sendable {
     func writeSynchronously(_ library: Library, root: URL = Storage.root) -> Bool {
         let hotURL = Self.hotURL(for: root)
         return DiskWriter.shared.performWriteSynchronously(for: hotURL) {
-            writeRecordingError(library, root: root, hotURL: hotURL)
+            try writePartitioned(library, root: root)
         }
     }
 
-    func writeOrThrow(_ library: Library, root: URL = Storage.root) async throws {
+    nonisolated(nonsending) func writeOrThrow(_ library: Library, root: URL = Storage.root) async throws {
         let hotURL = Self.hotURL(for: root)
         try await DiskWriter.shared.performWriteOrThrow(for: hotURL) { [self] in
             try self.writePartitioned(library, root: root)
-        }
-    }
-
-    private func writeRecordingError(_ library: Library, root: URL, hotURL: URL) -> Int? {
-        do {
-            let bytes = try writePartitioned(library, root: root)
-            DiskWriter.shared.setWriteError(nil, for: hotURL)
-            return bytes
-        } catch {
-            DiskWriter.shared.setWriteError(error.localizedDescription, for: hotURL)
-            NSLog("Tivano could not save %@: %@", hotURL.lastPathComponent, error.localizedDescription)
-            return nil
         }
     }
 
@@ -204,9 +182,6 @@ final class LibraryPartitionStore: Sendable {
                     state.lastHotIDs = Set(probe.threads.map(\.id))
                     hotHasArchived = probe.threads.contains(where: \.isArchived)
                     if !hotHasArchived {
-                        state.lastHotBody = try? JSONEncoder.storage.encode(
-                            HotLibraryBody(projects: probe.projects, threads: probe.threads)
-                        )
                         state.lastHotProjects = probe.projects
                         state.lastHotThreads = probe.threads
                     }
@@ -238,9 +213,6 @@ final class LibraryPartitionStore: Sendable {
                 if let probe = try? JSONDecoder.storage.decode(ColdDiskProbe.self, from: data) {
                     diskColdGen = probe.writeGeneration
                     state.lastColdIDs = Set(probe.threads.map(\.id))
-                    state.lastColdBody = try? JSONEncoder.storage.encode(
-                        ColdLibraryBody(threads: probe.threads)
-                    )
                     state.lastColdThreads = probe.threads
                 } else {
                     diskColdGen = (try? JSONDecoder.storage.decode(GenerationProbe.self, from: data))?.writeGeneration
@@ -262,6 +234,34 @@ final class LibraryPartitionStore: Sendable {
         return state
     }
 
+    private static func changedThreadIDs(_ library: Library, since state: PartitionState) -> Set<UUID> {
+        func names(_ projects: [Project]) -> [UUID: String] {
+            Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
+        }
+        let before = names(state.lastHotProjects ?? [])
+        let after = names(library.projects)
+        let hot = state.lastHotThreads ?? []
+        let cold = state.lastColdThreads ?? []
+        var offsets = [UUID: Int]()
+        offsets.reserveCapacity(hot.count + cold.count)
+        for i in hot.indices { offsets[hot[i].id] = i }
+        for i in cold.indices { offsets[cold[i].id] = hot.count + i }
+
+        var changed = state.pendingSearchIDs
+        for thread in library.threads {
+            guard let offset = offsets.removeValue(forKey: thread.id) else {
+                changed.insert(thread.id)
+                continue
+            }
+            let same = offset < hot.count ? hot[offset] == thread : cold[offset - hot.count] == thread
+            if !same || thread.projectID.map({ before[$0] != after[$0] }) == true {
+                changed.insert(thread.id)
+            }
+        }
+        changed.formUnion(offsets.keys)
+        return changed
+    }
+
     private func writePartitioned(_ library: Library, root: URL) throws -> Int {
         let key = root.standardizedFileURL.path
         var state = states.withLock { $0[key] } ?? seedState(for: root)
@@ -271,8 +271,13 @@ final class LibraryPartitionStore: Sendable {
         let coldPreviousURL = root.appendingPathComponent("library-cold-previous.json")
         let fileManager = FileManager.default
 
-        let hotThreads = library.threads.filter { !$0.isArchived }
-        let coldThreads = library.threads.filter { $0.isArchived }
+        if !state.hotFileExists || !fileManager.fileExists(atPath: root.path) {
+            try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        var projected = library
+        projected.threads = HydraReportStore.project(library.threads, root: root)
+        let hotThreads = projected.threads.filter { !$0.isArchived }
+        let coldThreads = projected.threads.filter { $0.isArchived }
 
         let newHotIDs = Set(hotThreads.map(\.id))
         let newColdIDs = Set(coldThreads.map(\.id))
@@ -284,42 +289,30 @@ final class LibraryPartitionStore: Sendable {
         let actualColdOnDisk = fileManager.fileExists(atPath: coldURL.path)
         let hasColdPartition = state.coldPartitionEstablished || actualColdOnDisk || !coldThreads.isEmpty || !movingToCold.isEmpty || !movingToHot.isEmpty
 
-        let newHotBody: Data
-        if let cached = state.lastHotBody,
-           state.lastHotProjects == library.projects,
-           state.lastHotThreads == hotThreads {
-            newHotBody = cached
-        } else {
-            newHotBody = try JSONEncoder.storage.encode(HotLibraryBody(projects: library.projects, threads: hotThreads))
-        }
-
-        let newColdBody: Data?
-        let coldDirty: Bool
-        if !hasColdPartition {
-            newColdBody = nil
-            coldDirty = false
-        } else if actualColdOnDisk,
-                  let cached = state.lastColdBody,
-                  state.lastColdThreads == coldThreads {
-            newColdBody = cached
-            coldDirty = false
-        } else {
-            let encoded = try JSONEncoder.storage.encode(ColdLibraryBody(threads: coldThreads))
-            newColdBody = encoded
-            coldDirty = !actualColdOnDisk || state.lastColdBody != encoded
-        }
-
         let hotDirty = !actualHotOnDisk
             || state.needsMigration
             || state.lastHasColdPartition != hasColdPartition
-            || state.lastHotBody != newHotBody
+            || state.lastHotProjects != library.projects
+            || state.lastHotThreads != hotThreads
+        let coldDirty = hasColdPartition && (!actualColdOnDisk
+            || state.lastColdThreads != coldThreads)
 
         if movingToCold.isEmpty && movingToHot.isEmpty && !hotDirty && !coldDirty {
             states.withLock { $0[key] = state }
+            if root == Storage.root { ThreadSearchIndex.shared.retryPendingLibraryWork() }
+            HydraReportStore.scheduleCollection(root: root)
             return 0
         }
 
-        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = JSONEncoder.storage.dateEncodingStrategy
+        encoder.outputFormatting = JSONEncoder.storage.outputFormatting
+
+        // Each successful leg caches its own state. If a later leg fails, carry
+        // its predecessor's changed IDs forward until the next complete save.
+        if root == Storage.root {
+            state.pendingSearchIDs = Self.changedThreadIDs(projected, since: state)
+        }
 
         let knownProjectIDs = library.projects.map(\.id)
         let knownHotThreadIDs = hotThreads.map(\.id)
@@ -337,13 +330,12 @@ final class LibraryPartitionStore: Sendable {
                 writeGeneration: gen,
                 hasColdPartition: hasColdPartition
             )
-            let data = try JSONEncoder.storage.encode(payload)
+            let data = try encoder.encode(payload)
             try data.write(to: hotURL, options: .atomic)
             if !fileManager.fileExists(atPath: hotPreviousURL.path) {
                 try? data.write(to: hotPreviousURL, options: .atomic)
             }
             state.hotFileExists = true
-            state.lastHotBody = newHotBody
             state.lastHotIDs = newHotIDs
             state.lastHotProjects = library.projects
             state.lastHotThreads = hotThreads
@@ -355,7 +347,7 @@ final class LibraryPartitionStore: Sendable {
             return data.count
         }
 
-        func writeColdFile(threads: [ChatThread], canonicalBody: Data, ids: Set<UUID>) throws -> Int {
+        func writeColdFile(threads: [ChatThread], ids: Set<UUID>) throws -> Int {
             let gen = nextGen()
             let payload = ColdLibraryFile(
                 threads: threads,
@@ -364,52 +356,45 @@ final class LibraryPartitionStore: Sendable {
                 knownProjectIDs: knownProjectIDs,
                 knownHotThreadIDs: knownHotThreadIDs
             )
-            let data = try JSONEncoder.storage.encode(payload)
+            let data = try encoder.encode(payload)
             try data.write(to: coldURL, options: .atomic)
             if !fileManager.fileExists(atPath: coldPreviousURL.path) {
                 try? data.write(to: coldPreviousURL, options: .atomic)
             }
             state.coldFileExists = true
             state.coldPartitionEstablished = true
-            state.lastColdBody = canonicalBody
             state.lastColdIDs = ids
             state.lastColdThreads = threads
             states.withLock { $0[key] = state }
             return data.count
         }
 
-        let resolvedColdBody: Data
-        if let newColdBody {
-            resolvedColdBody = newColdBody
-        } else {
-            resolvedColdBody = try JSONEncoder.storage.encode(ColdLibraryBody(threads: coldThreads))
-        }
-
         var totalBytes = 0
         if !movingToCold.isEmpty && !movingToHot.isEmpty {
             let transitionalCold = coldThreads + hotThreads.filter { movingToHot.contains($0.id) }
-            let transitionalBody = try JSONEncoder.storage.encode(ColdLibraryBody(threads: transitionalCold))
             let transitionalIDs = Set(transitionalCold.map(\.id))
-            totalBytes += try writeColdFile(threads: transitionalCold, canonicalBody: transitionalBody, ids: transitionalIDs)
+            totalBytes += try writeColdFile(threads: transitionalCold, ids: transitionalIDs)
             totalBytes += try writeHotFile()
-            totalBytes += try writeColdFile(threads: coldThreads, canonicalBody: resolvedColdBody, ids: newColdIDs)
+            totalBytes += try writeColdFile(threads: coldThreads, ids: newColdIDs)
         } else if !movingToCold.isEmpty {
-            totalBytes += try writeColdFile(threads: coldThreads, canonicalBody: resolvedColdBody, ids: newColdIDs)
+            totalBytes += try writeColdFile(threads: coldThreads, ids: newColdIDs)
             totalBytes += try writeHotFile()
         } else if !movingToHot.isEmpty {
             totalBytes += try writeHotFile()
-            totalBytes += try writeColdFile(threads: coldThreads, canonicalBody: resolvedColdBody, ids: newColdIDs)
+            totalBytes += try writeColdFile(threads: coldThreads, ids: newColdIDs)
         } else {
             if coldDirty {
-                totalBytes += try writeColdFile(threads: coldThreads, canonicalBody: resolvedColdBody, ids: newColdIDs)
+                totalBytes += try writeColdFile(threads: coldThreads, ids: newColdIDs)
             }
             if hotDirty {
                 totalBytes += try writeHotFile()
             }
         }
         if root == Storage.root {
-            ThreadSearchIndex.shared.syncLibrary(library)
+            ThreadSearchIndex.shared.syncLibrary(library, changedIDs: state.pendingSearchIDs)
+            states.withLock { $0[key]?.pendingSearchIDs = [] }
         }
+        HydraReportStore.scheduleCollection(root: root)
         return totalBytes
     }
 }

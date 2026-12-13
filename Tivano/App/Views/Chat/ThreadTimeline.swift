@@ -4891,6 +4891,16 @@ final class TimelineBlockCache {
         return created
     }
 
+    @MainActor static func removeThread(_ id: UUID) {
+        shared.removeValue(forKey: id)
+        order.removeAll { $0 == id }
+    }
+
+    @MainActor static func removeAll() {
+        shared.removeAll()
+        order.removeAll()
+    }
+
     private struct Key: Equatable {
         var entries: [ObjectIdentifier]
         var imageEntries: [ObjectIdentifier]

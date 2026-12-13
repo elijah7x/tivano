@@ -253,9 +253,11 @@ extension AppModel {
                 // Stopped or sent elsewhere while the copy was being made: drop the unused copy.
                 guard let current = thread(headID)?.hydra, current.status == .running,
                       current.batchID == batchID, headRuntime.phase == .idle else {
-                    if let copy, let lease = try? await Git(checkout).repositoryWriteLease(wait: true) {
+                    if let copy, let lease = try? await Git(checkout).repositorySharedLease(wait: true) {
                         defer { withExtendedLifetime(lease) {} }
-                        try? await Git(checkout).removeWorktree(at: copy.path, force: true)
+                        if (try? await Git(checkout).removeWorktree(at: copy.path, force: true)) != nil {
+                            WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: copy.path))
+                        }
                     }
                     return
                 }

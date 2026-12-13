@@ -9,6 +9,7 @@ struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(WindowLiveResize.self) private var liveResize: WindowLiveResize?
+    @Environment(\.sidebarVisibility) private var sidebarVisibility
     /// Shown from the chat's Threads button while the sidebar is hidden: the same list in a
     /// popover, without the window buttons' clearance or the window-dragging background, and
     /// picking a thread closes it.
@@ -300,6 +301,7 @@ struct SidebarView: View {
                     .padding(.bottom, 12)
             }
         }
+        .environment(\.sidebarVisibility, inPopover ? .alwaysShown : sidebarVisibility)
         .animation(Chrome.panelSlide, value: model.settings.showsPortholeNow)
         .frame(maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self, of: { (proxy: GeometryProxy) -> CGFloat in proxy.size.height }) { (height: CGFloat) in sidebarHeight.value = height }
@@ -1006,6 +1008,7 @@ struct SidebarView: View {
             } threadRow: { thread in
                 threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: false, isNested: true)
             }
+            .environment(\.sidebarVisibility, inPopover ? .alwaysShown : sidebarVisibility)
         }
     }
 

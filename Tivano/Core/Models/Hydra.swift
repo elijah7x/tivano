@@ -488,7 +488,11 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
     var stopReason: StopReason?
     /// The head's report, once it has one: the provider's summary for a native head, the
     /// final reply for a Tivano-run one.
-    var summary: String?
+    var summary: String? {
+        didSet { if summary != nil { unresolvedSummaryRef = nil } }
+    }
+    /// Only populated until a referenced report resolves. Never infer a ref from a thread ID.
+    var unresolvedSummaryRef: String?
     /// The provider's one-line progress note, or the last tool the head used.
     var activity: String?
     var toolCalls = 0
@@ -588,7 +592,9 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
         // became of it would answer the user for a team that never came back.
         status = container.value(.status, default: .stopped)
         stopReason = container.value(.stopReason, default: nil)
-        summary = container.value(.summary, default: nil)
+        let inline: String? = container.value(.summary, default: nil)
+        summary = inline
+        unresolvedSummaryRef = inline == nil ? container.value(.summaryRef, default: nil) : nil
         activity = container.value(.activity, default: nil)
         toolCalls = container.value(.toolCalls, default: 0)
         tokens = container.value(.tokens, default: 0)
@@ -629,6 +635,67 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
         ownedCodexWorkingDirectory = container.value(.ownedCodexWorkingDirectory, default: nil)
         codexHistoryArchived = container.value(.codexHistoryArchived, default: false)
         providerHistoryIssue = container.value(.providerHistoryIssue, default: nil)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case index, task, kind, origin
+        case status, stopReason, summary, summaryRef, activity
+        case toolCalls, tokens, startedAt, finishedAt
+        case queuedAt, executionStartedAt, executionFinishedAt, landingStartedAt
+        case landingFinishedAt, nativeID, nativeTaskID, toolUseID
+        case batchID, profile, canStop, isBackground
+        case baseTree, targetCheckout, filesBase, isNonGitCheckout
+        case backupPath, backupOwnedPaths, backedUpFiles, newFiles
+        case notBackedUpFiles, pendingProjectReference, landing, reportNotes
+        case jobID, tracksProviderHistory, ownedCodexSessionID, ownedCodexWorkingDirectory
+        case codexHistoryArchived, providerHistoryIssue
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(index, forKey: .index)
+        try container.encode(task, forKey: .task)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(origin, forKey: .origin)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(stopReason, forKey: .stopReason)
+        try container.encodeIfPresent(summary, forKey: .summary)
+        if summary == nil { try container.encodeIfPresent(unresolvedSummaryRef, forKey: .summaryRef) }
+        try container.encodeIfPresent(activity, forKey: .activity)
+        try container.encode(toolCalls, forKey: .toolCalls)
+        try container.encode(tokens, forKey: .tokens)
+        try container.encode(startedAt, forKey: .startedAt)
+        try container.encodeIfPresent(finishedAt, forKey: .finishedAt)
+        try container.encodeIfPresent(queuedAt, forKey: .queuedAt)
+        try container.encodeIfPresent(executionStartedAt, forKey: .executionStartedAt)
+        try container.encodeIfPresent(executionFinishedAt, forKey: .executionFinishedAt)
+        try container.encodeIfPresent(landingStartedAt, forKey: .landingStartedAt)
+        try container.encodeIfPresent(landingFinishedAt, forKey: .landingFinishedAt)
+        try container.encodeIfPresent(nativeID, forKey: .nativeID)
+        try container.encodeIfPresent(nativeTaskID, forKey: .nativeTaskID)
+        try container.encodeIfPresent(toolUseID, forKey: .toolUseID)
+        try container.encodeIfPresent(batchID, forKey: .batchID)
+        try container.encodeIfPresent(profile, forKey: .profile)
+        try container.encode(canStop, forKey: .canStop)
+        try container.encode(isBackground, forKey: .isBackground)
+        try container.encodeIfPresent(baseTree, forKey: .baseTree)
+        try container.encodeIfPresent(targetCheckout, forKey: .targetCheckout)
+        try container.encodeIfPresent(filesBase, forKey: .filesBase)
+        try container.encodeIfPresent(isNonGitCheckout, forKey: .isNonGitCheckout)
+        try container.encodeIfPresent(backupPath, forKey: .backupPath)
+        try container.encodeIfPresent(backupOwnedPaths, forKey: .backupOwnedPaths)
+        try container.encodeIfPresent(backedUpFiles, forKey: .backedUpFiles)
+        try container.encodeIfPresent(newFiles, forKey: .newFiles)
+        try container.encodeIfPresent(notBackedUpFiles, forKey: .notBackedUpFiles)
+        try container.encodeIfPresent(pendingProjectReference, forKey: .pendingProjectReference)
+        try container.encodeIfPresent(landing, forKey: .landing)
+        try container.encodeIfPresent(reportNotes, forKey: .reportNotes)
+        try container.encodeIfPresent(jobID, forKey: .jobID)
+        try container.encode(tracksProviderHistory, forKey: .tracksProviderHistory)
+        try container.encodeIfPresent(ownedCodexSessionID, forKey: .ownedCodexSessionID)
+        try container.encodeIfPresent(ownedCodexWorkingDirectory, forKey: .ownedCodexWorkingDirectory)
+        try container.encode(codexHistoryArchived, forKey: .codexHistoryArchived)
+        try container.encodeIfPresent(providerHistoryIssue, forKey: .providerHistoryIssue)
     }
 }
 

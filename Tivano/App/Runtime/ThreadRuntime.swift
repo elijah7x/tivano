@@ -344,6 +344,9 @@ final class ThreadRuntime {
             // (folders, a CLI update, the session's launch) that are no session gone quiet.
             if oldValue != .running, phase == .running { startQuietWatchdog() }
             if phase != .running { stopQuietWatchdog() }
+            if oldValue == .running, phase != .running, thread?.isHydraHead == true {
+                HydraAdmission.shared.noteHeadIdle(threadID)
+            }
         }
     }
     /// Whole minutes the running turn has gone without a word from its session, once that
@@ -4457,7 +4460,8 @@ final class ThreadRuntime {
                 hydraPendingReports.append(report)
             }
             // A finished head makes room for a task still waiting in a batch.
-            spawnWaitingHeads()
+            HydraAdmission.shared.release(head: headID)
+            if !hydraWaiting.isEmpty, HydraAdmission.shared.yieldsDirectSpawn(from: self) { HydraAdmission.shared.pump() } else { spawnWaitingHeads() }
             settleBatches()
             // An idle lead hears at once; one the user stopped waits for their next word.
             if phase == .idle, thread?.lastStatus != .interrupted { flushHydraReports() }
@@ -4871,6 +4875,7 @@ final class ThreadRuntime {
         deferredRefusals.removeAll()
         let queuedBatches = Set(hydraWaiting.map(\.batchID))
         hydraWaiting.removeAll()
+        HydraAdmission.shared.dequeue(lead: threadID)
         for id in queuedBatches where hydraBatches[id]?.pending.isEmpty == true {
             hydraBatches[id] = nil
         }
@@ -4961,14 +4966,16 @@ final class ThreadRuntime {
         appendHydraNote(note, endsStreaming: false)
     }
 
-    /// Sends out delegated tasks still waiting, as far as the pair's cap allows; without
-    /// a pair, or an uncapped one, all of them.
+    /// Sends out delegated tasks still waiting, as far as the pair's cap and global admission
+    /// budget allow; without a pair, or an uncapped one, all of them up to global capacity.
     @discardableResult
-    private func spawnWaitingHeads(launch: HydraLaunch? = nil, deferRefusalsToCaller: Bool = false) -> [String] {
+    private func spawnWaitingHeads(
+        launch: HydraLaunch? = nil,
+        deferRefusalsToCaller: Bool = false,
+        maxSpawns: Int? = nil
+    ) -> [String] {
         guard chimeraCasting == nil, let app, let thread, !hydraWaiting.isEmpty else { return [] }
-        func runningHeads() -> Int {
-            return app.hydraTeam(of: threadID).filter { $0.hydra?.kind == .tivano && $0.hydra?.status == .running }.count
-        }
+        var running = app.hydraTeam(of: threadID).count { $0.hydra?.kind == .tivano && $0.hydra?.status == .running }
         let launch = launch ?? app.hydraLaunch(for: thread)
         // Heads not on the provider the pair names (it is off or not installed): said once
         // per job, in the lead's timeline, rather than never.
@@ -4976,23 +4983,46 @@ final class ThreadRuntime {
             hydraFallbackNoted = pair.id
             appendHydraNote(String(format: Chrome.localized("Sub-agents: %@"), note), endsStreaming: false)
         }
+        var spawned = 0
         var batchRefusals: [String] = []
-        while !hydraWaiting.isEmpty, launch?.hasRoom(running: runningHeads()) ?? true {
-            let next = hydraWaiting.removeFirst()
+        while let next = hydraWaiting.first,
+              spawned < (maxSpawns ?? Int.max),
+              launch?.hasRoom(running: running) ?? true {
             let delegation = next.delegation
-            guard let batch = hydraBatches[next.batchID] else { continue }
+            guard let batch = hydraBatches[next.batchID] else {
+                hydraWaiting.removeFirst()
+                continue
+            }
             let packet = batch.packet
+            let provider = hydraAdmissionProvider(
+                continueHeadID: next.continueHeadID,
+                hasContinuePacket: delegation.continueHead != nil && packet != nil,
+                castProfile: next.profile,
+                launch: launch,
+                thread: thread,
+                app: app
+            )
+            guard let reservation = HydraAdmission.shared.reserve(lead: threadID, provider: provider) else {
+                HydraAdmission.shared.enqueue(self)
+                noteHydraCapacityWaitIfNeeded(jobID: batch.job.jobID, batchID: next.batchID, waitingCount: hydraWaiting.count)
+                break
+            }
+            hydraWaiting.removeFirst()
             if let headID = next.continueHeadID, let name = delegation.continueHead, let packet {
                 let previousBatch = app.thread(headID)?.hydra?.batchID
                 app.updateHydraHead(headID) { $0.batchID = next.batchID }
                 hydraBatches[next.batchID]?.pending.insert(headID)
                 if let reason = app.continueHydraHead(named: name, of: threadID, delegation: delegation, packet: packet) {
+                    reservation.cancel()
                     hydraBatches[next.batchID]?.pending.remove(headID)
                     app.updateHydraHead(headID) { $0.batchID = previousBatch }
                     hydraBatches[next.batchID]?.packet?.team.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
                     batchRefusals.append(HydraPrompts.v2ContinueRefusal(name: name, reason: reason))
                     continue
                 }
+                reservation.bind(headID: headID)
+                running += 1
+                spawned += 1
                 app.updateHydraHead(headID) { $0.queuedAt = next.queuedAt }
                 if let jobID = batch.job.jobID {
                     app.updateHydraJob(jobID, of: threadID) { job in
@@ -5017,7 +5047,13 @@ final class ThreadRuntime {
             guard let head = app.spawnTivanoHead(from: threadID, task: delegation.task, origin: .delegated, batchID: next.batchID, preferredIndex: preferredIndex, project: delegation.project, profile: nil, castProfile: next.profile, job: batch.job, brief: { persona, workplace in
                 let packet = headPacket
                 return HydraPrompts.v2HeadPrompt(persona: persona, delegation: delegation, workplace: workplace, packet: packet, rolePrompt: next.rolePrompt)
-            }) else { continue }
+            }) else {
+                reservation.cancel()
+                continue
+            }
+            reservation.bind(headID: head.id)
+            running += 1
+            spawned += 1
             app.updateHydraHead(head.id) { $0.queuedAt = next.queuedAt }
             hydraBatches[next.batchID]?.pending.insert(head.id)
             if let jobID = batch.job.jobID {
@@ -5036,6 +5072,24 @@ final class ThreadRuntime {
             _ = refuseBlock(batchRefusals.joined(separator: "\n\n"), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
         }
         return batchRefusals
+    }
+
+    func resumeWaitingHeadsAfterAdmission() {
+        _ = resumeWaitingHeadsAfterAdmission(maxSpawns: nil)
+    }
+
+    @discardableResult
+    func resumeWaitingHeadsAfterAdmission(maxSpawns: Int?) -> Int {
+        let before = hydraWaiting.count
+        let admittedBefore = HydraAdmission.shared.snapshot().admitted
+        _ = spawnWaitingHeads(launch: nil, deferRefusalsToCaller: false, maxSpawns: maxSpawns)
+        let spawned = max(0, HydraAdmission.shared.snapshot().admitted - admittedBefore)
+        if hydraWaiting.count != before {
+            settleBatches()
+            if phase == .idle, thread?.lastStatus != .interrupted { flushHydraReports() }
+            scheduleSave()
+        }
+        return spawned
     }
 
     // MARK: - Timeline mutations
@@ -5200,61 +5254,6 @@ final class ThreadRuntime {
         // flushes a second then, so the frames of the scroll are not spent laying the
         // streaming text out again (in the chat and in every head panel at once).
         return scrolling ? max(paced, 160) : paced
-    }
-
-
-    /// How many runtimes are streaming onto the screen right now, so a head's flushes
-    /// slow down as more heads talk at once. One head flushes at its own pace; with N
-    /// heads streaming, each waits about N times `headFlushBudget`, which keeps the
-    /// whole team to roughly one panel re-layout every `headFlushBudget` regardless of
-    /// how many heads went out. A runtime that has not flushed for two seconds no longer
-    /// counts, so a head that went quiet stops slowing the others.
-    @MainActor
-    final class StreamLoad {
-        static let shared = StreamLoad()
-        /// The interval the whole team of heads shares, in milliseconds.
-        private static let headFlushBudget = 70
-        private static let stale: Duration = .seconds(2)
-        private static let cleanupInterval: Duration = .milliseconds(250)
-        private var lastSeen: [ObjectIdentifier: ContinuousClock.Instant] = [:]
-        private var lastCleanupAt: ContinuousClock.Instant = .now
-
-        func noteStreaming(_ runtime: ThreadRuntime) {
-            lastSeen[ObjectIdentifier(runtime)] = .now
-        }
-
-        func forget(_ runtime: ThreadRuntime) {
-            lastSeen.removeValue(forKey: ObjectIdentifier(runtime))
-        }
-
-        /// Runtimes that flushed within the last two seconds.
-        var streamingCount: Int {
-            guard !lastSeen.isEmpty else { return 0 }
-            let now = ContinuousClock.now
-            var live = 0
-            var hasStale = false
-            for seen in lastSeen.values {
-                if now - seen < Self.stale {
-                    live += 1
-                } else {
-                    hasStale = true
-                }
-            }
-            if hasStale && now - lastCleanupAt >= Self.cleanupInterval {
-                lastCleanupAt = now
-                let expired = lastSeen.compactMap { now - $0.value >= Self.stale ? $0.key : nil }
-                for key in expired {
-                    lastSeen.removeValue(forKey: key)
-                }
-            }
-            return live
-        }
-
-        /// The least a head waits between two flushes while `streamingCount` heads talk.
-        var headFlushDelayMilliseconds: Int {
-            max(45, streamingCount * Self.headFlushBudget)
-        }
-
     }
 
     private func flushDeltas(scheduleSave: Bool = true) {

@@ -55,6 +55,7 @@ COPILOT_HARNESS_SOURCES: tuple[str, ...] = (
     'Tivano/Services/Providers/SessionSupport.swift',
     'Tivano/Core/Support/JSONRPC.swift',
     'Tivano/Core/Support/StdioProcess.swift',
+    'Tivano/Core/Support/StreamCoalescing.swift',
     'Tivano/Core/Support/StdioFramer.swift',
     'Tivano/Core/Support/JSONValue.swift',
     'Tivano/Core/Support/ISO8601.swift',

@@ -14,27 +14,384 @@ final class StdioProcess: @unchecked Sendable {
 
     /// Keeps a frame's bytes counted against this process's output backlog budget until released.
     final class BacklogHold: Sendable {
-        let bytes: Int
-        private let releaseState: Mutex<OSAllocatedUnfairLock<Int>?>
+        private struct State {
+            var bytes: Int
+            var ingress: OSAllocatedUnfairLock<Int>?
+        }
+
+        private let state: Mutex<State>
+
+        var bytes: Int {
+            state.withLock { $0.bytes }
+        }
 
         fileprivate init(bytes: Int, ingress: OSAllocatedUnfairLock<Int>) {
-            self.bytes = bytes
-            self.releaseState = Mutex<OSAllocatedUnfairLock<Int>?>(ingress)
+            self.state = Mutex(State(bytes: bytes, ingress: ingress))
+        }
+
+        /// Folds a coalesced frame's raw bytes into this hold before the entry is taken.
+        @discardableResult
+        fileprivate func absorb(_ additionalBytes: Int) -> Bool {
+            state.withLock { current in
+                guard current.ingress != nil else { return false }
+                current.bytes += additionalBytes
+                return true
+            }
         }
 
         func release() {
-            let ingress = releaseState.withLock { current -> OSAllocatedUnfairLock<Int>? in
-                let lock = current
-                current = nil
-                return lock
+            let released = state.withLock { current -> (Int, OSAllocatedUnfairLock<Int>)? in
+                guard let lock = current.ingress else { return nil }
+                current.ingress = nil
+                return (current.bytes, lock)
             }
-            let bytes = self.bytes
-            ingress?.withLock { $0 -= bytes }
+            if let (bytes, ingress) = released {
+                ingress.withLock { $0 -= bytes }
+            }
         }
 
         deinit {
             release()
         }
+    }
+
+    fileprivate final class MessageQueue: Sendable {
+        struct Batch: Sendable {
+            let entries: [MessageStream.Entry]
+            let hasMore: Bool
+            let didSuspend: Bool
+        }
+
+        private enum CachedKey {
+            case unchecked
+            case none
+            case key(String)
+        }
+
+        private struct QueuedEntry {
+            var value: JSONValue
+            var bytes: Int
+            let hold: BacklogHold
+            var cachedKey: CachedKey
+        }
+
+        private enum Waiter: Sendable {
+            case single(CheckedContinuation<MessageStream.Entry?, Never>)
+            case batch(CheckedContinuation<Batch?, Never>)
+
+            func resumeNil() {
+                switch self {
+                case .single(let continuation):
+                    continuation.resume(returning: nil)
+                case .batch(let continuation):
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+
+        private enum ImmediateSingle: Sendable {
+            case entry(MessageStream.Entry)
+            case finished
+            case empty
+        }
+
+        private enum ImmediateBatch: Sendable {
+            case batch(Batch)
+            case finished
+            case empty
+        }
+
+        private enum EnqueueOutcome: Sendable {
+            case queued
+            case rejected(Int)
+            case resumeSingle(CheckedContinuation<MessageStream.Entry?, Never>, MessageStream.Entry)
+            case resumeBatch(CheckedContinuation<Batch?, Never>, Batch)
+        }
+
+        private struct QueueState {
+            var buffer: [QueuedEntry?] = []
+            var head = 0
+            var finished = false
+            var cancelled = false
+            var waiter: Waiter?
+        }
+
+        private let state = Mutex(QueueState())
+        private let coalescing: StreamCoalescing?
+
+        init(coalescing: StreamCoalescing?) {
+            self.coalescing = coalescing
+        }
+
+        deinit {
+            let holds = state.withLock { state -> [BacklogHold] in
+                var holds: [BacklogHold] = []
+                if state.head < state.buffer.count {
+                    holds.reserveCapacity(state.buffer.count - state.head)
+                    for index in state.head..<state.buffer.count {
+                        if let entry = state.buffer[index] {
+                            holds.append(entry.hold)
+                        }
+                    }
+                }
+                state.buffer.removeAll(keepingCapacity: false)
+                state.head = 0
+                return holds
+            }
+            for hold in holds { hold.release() }
+        }
+
+        func enqueue(value: JSONValue, bytes: Int, ingress: OSAllocatedUnfairLock<Int>) {
+            let rule = coalescing
+            let outcome = state.withLock { state -> EnqueueOutcome in
+                if state.finished || state.cancelled {
+                    return .rejected(bytes)
+                }
+                if let waiter = state.waiter {
+                    state.waiter = nil
+                    let hold = BacklogHold(bytes: bytes, ingress: ingress)
+                    let entry = MessageStream.Entry(value: value, bytes: bytes, hold: hold)
+                    switch waiter {
+                    case .single(let continuation):
+                        return .resumeSingle(continuation, entry)
+                    case .batch(let continuation):
+                        return .resumeBatch(
+                            continuation,
+                            Batch(entries: [entry], hasMore: false, didSuspend: true)
+                        )
+                    }
+                }
+                var incomingCachedKey: CachedKey = .unchecked
+                if let rule, state.head < state.buffer.count {
+                    let tailIndex = state.buffer.count - 1
+                    if var tail = state.buffer[tailIndex] {
+                        let tailKey: String?
+                        switch tail.cachedKey {
+                        case .unchecked:
+                            let computed = rule.key(tail.value)
+                            tail.cachedKey = computed.map { .key($0) } ?? .none
+                            state.buffer[tailIndex] = tail
+                            tailKey = computed
+                        case .none:
+                            tailKey = nil
+                        case .key(let existingKey):
+                            tailKey = existingKey
+                        }
+                        if let tailKey {
+                            let incomingKey = rule.key(value)
+                            incomingCachedKey = incomingKey.map { .key($0) } ?? .none
+                            if incomingKey == tailKey {
+                                // Move the tail out while merging so its JSONValue storage stays
+                                // uniquely referenced for amortized O(delta) string append.
+                                state.buffer[tailIndex] = nil
+                                if rule.mergeInto(&tail.value, appending: value) {
+                                    tail.bytes += bytes
+                                    tail.hold.absorb(bytes)
+                                    state.buffer[tailIndex] = tail
+                                    return .queued
+                                }
+                                state.buffer[tailIndex] = tail
+                            }
+                        }
+                    }
+                }
+                let hold = BacklogHold(bytes: bytes, ingress: ingress)
+                state.buffer.append(QueuedEntry(value: value, bytes: bytes, hold: hold, cachedKey: incomingCachedKey))
+                return .queued
+            }
+            switch outcome {
+            case .queued:
+                break
+            case .rejected(let rejectedBytes):
+                ingress.withLock { $0 -= rejectedBytes }
+            case .resumeSingle(let continuation, let entry):
+                continuation.resume(returning: entry)
+            case .resumeBatch(let continuation, let batch):
+                continuation.resume(returning: batch)
+            }
+        }
+
+        func finish() {
+            let waiter = state.withLock { state -> Waiter? in
+                guard !state.finished else { return nil }
+                state.finished = true
+                guard state.head == state.buffer.count else { return nil }
+                let waiter = state.waiter
+                state.waiter = nil
+                return waiter
+            }
+            waiter?.resumeNil()
+        }
+
+        func cancel() {
+            let (waiter, holds) = state.withLock { state -> (Waiter?, [BacklogHold]) in
+                state.cancelled = true
+                let waiter = state.waiter
+                state.waiter = nil
+                var holds: [BacklogHold] = []
+                if state.head < state.buffer.count {
+                    holds.reserveCapacity(state.buffer.count - state.head)
+                    for index in state.head..<state.buffer.count {
+                        if let entry = state.buffer[index] {
+                            holds.append(entry.hold)
+                        }
+                    }
+                }
+                state.buffer.removeAll(keepingCapacity: false)
+                state.head = 0
+                return (waiter, holds)
+            }
+            for hold in holds { hold.release() }
+            waiter?.resumeNil()
+        }
+
+        func next(isolation: isolated (any Actor)? = #isolation) async -> MessageStream.Entry? {
+            if Task.isCancelled {
+                cancel()
+                return nil
+            }
+            switch tryTakeOne() {
+            case .entry(let entry):
+                return entry
+            case .finished:
+                return nil
+            case .empty:
+                break
+            }
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    self.takeOneOrWait(continuation)
+                }
+            } onCancel: {
+                self.cancel()
+            }
+        }
+
+        func nextBatch(maxCount: Int, isolation: isolated (any Actor)? = #isolation) async -> Batch? {
+            let limit = max(1, maxCount)
+            if Task.isCancelled {
+                cancel()
+                return nil
+            }
+            switch tryTakeBatch(maxCount: limit) {
+            case .batch(let result):
+                return result
+            case .finished:
+                return nil
+            case .empty:
+                break
+            }
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    self.takeBatchOrWait(maxCount: limit, continuation: continuation)
+                }
+            } onCancel: {
+                self.cancel()
+            }
+        }
+
+        private func tryTakeOne() -> ImmediateSingle {
+            state.withLock { state in
+                if state.cancelled { return .finished }
+                if state.head < state.buffer.count {
+                    return .entry(Self.popOne(from: &state))
+                }
+                return state.finished ? .finished : .empty
+            }
+        }
+
+        private func takeOneOrWait(_ continuation: CheckedContinuation<MessageStream.Entry?, Never>) {
+            let immediate: ImmediateSingle = state.withLock { state in
+                if state.cancelled { return .finished }
+                if state.head < state.buffer.count {
+                    return .entry(Self.popOne(from: &state))
+                }
+                if state.finished { return .finished }
+                state.waiter = .single(continuation)
+                return .empty
+            }
+            switch immediate {
+            case .entry(let entry):
+                continuation.resume(returning: entry)
+            case .finished:
+                continuation.resume(returning: nil)
+            case .empty:
+                break
+            }
+        }
+
+        private func tryTakeBatch(maxCount: Int) -> ImmediateBatch {
+            state.withLock { state in
+                if state.cancelled { return .finished }
+                if state.head < state.buffer.count {
+                    let entries = Self.popEntries(from: &state, maxCount: maxCount)
+                    let hasMore = state.head < state.buffer.count
+                    return .batch(Batch(entries: entries, hasMore: hasMore, didSuspend: false))
+                }
+                return state.finished ? .finished : .empty
+            }
+        }
+
+        private func takeBatchOrWait(maxCount: Int, continuation: CheckedContinuation<Batch?, Never>) {
+            let immediate: ImmediateBatch = state.withLock { state in
+                if state.cancelled { return .finished }
+                if state.head < state.buffer.count {
+                    let entries = Self.popEntries(from: &state, maxCount: maxCount)
+                    let hasMore = state.head < state.buffer.count
+                    return .batch(Batch(entries: entries, hasMore: hasMore, didSuspend: false))
+                }
+                if state.finished { return .finished }
+                state.waiter = .batch(continuation)
+                return .empty
+            }
+            switch immediate {
+            case .batch(let batch):
+                continuation.resume(returning: batch)
+            case .finished:
+                continuation.resume(returning: nil)
+            case .empty:
+                break
+            }
+        }
+
+        private static func popOne(from state: inout QueueState) -> MessageStream.Entry {
+            let queued = state.buffer[state.head]!
+            state.buffer[state.head] = nil
+            state.head += 1
+            compactIfNeeded(&state)
+            return MessageStream.Entry(value: queued.value, bytes: queued.bytes, hold: queued.hold)
+        }
+
+        private static func popEntries(from state: inout QueueState, maxCount: Int) -> [MessageStream.Entry] {
+            let available = state.buffer.count - state.head
+            let count = min(maxCount, available)
+            var entries: [MessageStream.Entry] = []
+            entries.reserveCapacity(count)
+            for _ in 0..<count {
+                let queued = state.buffer[state.head]!
+                state.buffer[state.head] = nil
+                state.head += 1
+                entries.append(MessageStream.Entry(value: queued.value, bytes: queued.bytes, hold: queued.hold))
+            }
+            compactIfNeeded(&state)
+            return entries
+        }
+
+        private static func compactIfNeeded(_ state: inout QueueState) {
+            if state.head == state.buffer.count {
+                state.buffer.removeAll(keepingCapacity: state.buffer.capacity <= 256)
+                state.head = 0
+            } else if state.head >= 64, state.head * 2 >= state.buffer.count {
+                state.buffer.removeFirst(state.head)
+                state.head = 0
+            }
+        }
+    }
+
+    fileprivate final class ConsumerLease: Sendable {
+        let queue: MessageQueue
+        init(queue: MessageQueue) { self.queue = queue }
+        deinit { queue.cancel() }
     }
 
     struct MessageStream: AsyncSequence, Sendable {
@@ -50,19 +407,39 @@ final class StdioProcess: @unchecked Sendable {
             }
         }
 
+        struct FrameBatch: Sendable {
+            let frames: [Frame]
+            let hasMore: Bool
+            let didSuspend: Bool
+        }
+
         struct Frames: AsyncSequence, Sendable {
             typealias Element = Frame
             struct AsyncIterator: AsyncIteratorProtocol {
-                fileprivate var base: AsyncStream<Entry>.Iterator
+                fileprivate let lease: ConsumerLease
                 mutating func next(isolation actor: isolated (any Actor)?) async -> Frame? {
-                    guard let entry = await base.next(isolation: actor) else { return nil }
+                    guard let entry = await lease.queue.next(isolation: actor) else { return nil }
                     return Frame(value: entry.value, bytes: entry.bytes, hold: entry.hold)
                 }
                 mutating func next() async -> Frame? { await next(isolation: #isolation) }
+
+                mutating func nextBatch(
+                    maxCount: Int,
+                    isolation actor: isolated (any Actor)? = #isolation
+                ) async -> FrameBatch? {
+                    guard let batch = await lease.queue.nextBatch(maxCount: maxCount, isolation: actor) else {
+                        return nil
+                    }
+                    return FrameBatch(
+                        frames: batch.entries.map { Frame(value: $0.value, bytes: $0.bytes, hold: $0.hold) },
+                        hasMore: batch.hasMore,
+                        didSuspend: batch.didSuspend
+                    )
+                }
             }
-            fileprivate let stream: AsyncStream<Entry>
+            fileprivate let queue: MessageQueue
             func makeAsyncIterator() -> AsyncIterator {
-                AsyncIterator(base: stream.makeAsyncIterator())
+                AsyncIterator(lease: ConsumerLease(queue: queue))
             }
         }
 
@@ -73,23 +450,39 @@ final class StdioProcess: @unchecked Sendable {
         }
 
         struct AsyncIterator: AsyncIteratorProtocol {
-            fileprivate var base: AsyncStream<Entry>.Iterator
+            fileprivate let lease: ConsumerLease
             mutating func next(isolation actor: isolated (any Actor)?) async -> JSONValue? {
-                guard let entry = await base.next(isolation: actor) else { return nil }
+                guard let entry = await lease.queue.next(isolation: actor) else { return nil }
                 entry.hold.release()
                 return entry.value
             }
             mutating func next() async -> JSONValue? { await next(isolation: #isolation) }
+
+            mutating func nextBatch(
+                maxCount: Int,
+                isolation actor: isolated (any Actor)? = #isolation
+            ) async -> [JSONValue]? {
+                guard let batch = await lease.queue.nextBatch(maxCount: maxCount, isolation: actor) else {
+                    return nil
+                }
+                var values: [JSONValue] = []
+                values.reserveCapacity(batch.entries.count)
+                for entry in batch.entries {
+                    entry.hold.release()
+                    values.append(entry.value)
+                }
+                return values
+            }
         }
 
-        fileprivate let stream: AsyncStream<Entry>
+        fileprivate let queue: MessageQueue
 
         var frames: Frames {
-            Frames(stream: stream)
+            Frames(queue: queue)
         }
 
         func makeAsyncIterator() -> AsyncIterator {
-            AsyncIterator(base: stream.makeAsyncIterator())
+            AsyncIterator(lease: ConsumerLease(queue: queue))
         }
     }
 
@@ -98,7 +491,7 @@ final class StdioProcess: @unchecked Sendable {
     private let framing: Framing
     private let rejectsInvalidJSON: Bool
     private let outputBacklogLimit: Int
-    private let continuation: AsyncStream<MessageStream.Entry>.Continuation
+    private let queue: MessageQueue
     private let process = Process()
     private let stdin = Pipe()
     private let stdout = Pipe()
@@ -131,13 +524,14 @@ final class StdioProcess: @unchecked Sendable {
         environment: [String: String],
         framing: Framing = .lines,
         rejectsInvalidJSON: Bool = false,
-        outputBacklogLimit: Int = 256 * 1024 * 1024
+        outputBacklogLimit: Int = 256 * 1024 * 1024,
+        coalescing: StreamCoalescing? = nil
     ) {
-        let stream = AsyncStream.makeStream(of: MessageStream.Entry.self)
+        let queue = MessageQueue(coalescing: coalescing)
         state = Mutex(State(framer: StdioFramer(framing: framing)))
         ingressBytes = OSAllocatedUnfairLock(initialState: 0)
-        messages = MessageStream(stream: stream.stream)
-        continuation = stream.continuation
+        messages = MessageStream(queue: queue)
+        self.queue = queue
         self.framing = framing
         self.rejectsInvalidJSON = rejectsInvalidJSON
         self.outputBacklogLimit = max(0, outputBacklogLimit)
@@ -148,6 +542,10 @@ final class StdioProcess: @unchecked Sendable {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
+    }
+
+    deinit {
+        queue.finish()
     }
 
     var isRunning: Bool { process.isRunning }
@@ -200,7 +598,7 @@ final class StdioProcess: @unchecked Sendable {
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
-            continuation.finish()
+            queue.finish()
             throw error
         }
     }
@@ -573,13 +971,11 @@ final class StdioProcess: @unchecked Sendable {
         }
         guard !state.withLock({ $0.outputFinished }) else { return }
         let size = line.count
-        guard let hold = reserveOutputBacklog(size) else { return }
-        if case .terminated = continuation.yield(MessageStream.Entry(value: message, bytes: size, hold: hold)) {
-            hold.release()
-        }
+        guard reserveOutputBacklogBytes(size) else { return }
+        queue.enqueue(value: message, bytes: size, ingress: ingressBytes)
     }
 
-    private func reserveOutputBacklog(_ size: Int) -> BacklogHold? {
+    private func reserveOutputBacklogBytes(_ size: Int) -> Bool {
         let limit = outputBacklogLimit
         let accepted = ingressBytes.withLock { queued in
             guard queued <= limit - size else { return false }
@@ -590,9 +986,9 @@ final class StdioProcess: @unchecked Sendable {
             if !state.withLock({ $0.outputFinished }) {
                 fail(AppText.localized("The agent output backlog exceeded 256 MB."))
             }
-            return nil
+            return false
         }
-        return BacklogHold(bytes: size, ingress: ingressBytes)
+        return true
     }
 
     private func finishOutput() {
@@ -602,7 +998,7 @@ final class StdioProcess: @unchecked Sendable {
         }
         if failureReason == nil, let remainder { deliver(remainder) }
         state.withLock { $0.outputFinished = true }
-        continuation.finish()
+        queue.finish()
     }
 
     private func appendError(_ data: Data) {

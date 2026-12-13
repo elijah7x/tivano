@@ -73779,6 +73779,41 @@
         }
       }
     },
+    "Some sub-agent reports are unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certains rapports de sous-agents sont indisponibles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のサブエージェントレポートを利用できません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 하위 에이전트 보고서를 사용할 수 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分子智能体报告暂时无法读取"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分子代理報告暫時無法讀取"
+          }
+        }
+      }
+    },
     "Something else": {
       "extractionState": "manual",
       "localizations": {
@@ -76965,6 +77000,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "子代理：列出的檔案 %1$@ 位於 %2$@ 之外，因此 %3$@ 未啟動。"
+          }
+        }
+      }
+    },
+    "Sub-agents: %d waiting for capacity (%d running across all chats)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : %d en attente de place (%d en cours dans toutes les conversations)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：%d 個が空きを待っています（全スレッドで %d 個が実行中）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: %d개가 자리를 기다리는 중 (모든 대화에서 %d개 실행 중)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：%d 个在排队等空位（所有对话中共 %d 个在运行）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：%d 個在排隊等空位（所有對話中共 %d 個在執行）"
           }
         }
       }
@@ -87900,6 +87970,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano 無法持久儲存此本機控制操作。"
+          }
+        }
+      }
+    },
+    "Tivano couldn't load %lld sub-agent reports. Their references are saved. Restore the report database and restart Tivano to try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano n’a pas pu charger %lld rapports de sous-agents. Leurs références sont conservées. Restaurez la base de données des rapports et relancez Tivano pour réessayer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano は %lld 件のサブエージェントレポートを読み込めませんでした。参照は保存されています。レポートデータベースを復元して Tivano を再起動し、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano가 하위 에이전트 보고서 %lld개를 불러오지 못했습니다. 참조는 저장되어 있습니다. 보고서 데이터베이스를 복원한 뒤 Tivano를 다시 시작하여 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano 未能读取 %lld 份子智能体报告。报告引用已保留。恢复报告数据库后，重新启动 Tivano 即可重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano 無法載入 %lld 份子代理報告。報告引用已保留。還原報告資料庫後，重新啟動 Tivano 即可重試。"
           }
         }
       }

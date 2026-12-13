@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline fast regression checks for the settings UX overhaul.
 
-Covers three self-contained suites (no real network, Keychain, or user HOME access):
+Covers four self-contained suites (no real network, Keychain, or user HOME access):
 - Case A (Codex voice settings & preview fake-peer check):
   Compiles production StdioProcess, StdioFramer, JSONValue, JSONRPC, Voice,
   SessionSupport (SessionDeadlineError/withDeadline), CodexSession voice methods,
@@ -20,11 +20,18 @@ Covers three self-contained suites (no real network, Keychain, or user HOME acce
   `HydraConcurrencyTier.fromLegacyMaxHeads`, legacy `HydraPair` JSON migration,
   `stricter(_:_:)`, uncapped `hasRoom(running:)` behavior, and `HydraPrompts.v2Policy`
   guidance across all three tiers without removed auto-commit/auto-merge text.
-- Case C (Settings & design-contract static assertions):
+- Case C (Settings, design-contract, saved binary paths, applyPair, & MCPProxy static assertions):
   Verifies `Chrome.swift` spacing & `.ui(.title3, weight: .semibold)` section headers,
   `ShortcutsSettingsPage.swift` `ShortcutSectionHeader`, removal of retired properties
-  from `AppSettings.swift` and settings views, `CONTRACT.md` 44pt spacing sync, plus
-  in-memory negative controls.
+  from `AppSettings.swift` and settings views, `CONTRACT.md` 44pt spacing sync,
+  `AppSettings` preservation of `Key.binaryPaths`, `ProviderRegistry` saved-path fallback
+  structure, `AppModel.applyPair` respecting `settings.hydraDefaultEnabled`, and
+  `MCPProxy.connectionLimit >= 1024`, plus in-memory negative controls.
+- Case D (ProviderRegistry saved binaryPath fallback runtime check):
+  Compiles the real extracted `ProviderRegistry.executable(for:)` with
+  `xcrun swiftc -swift-version 6` inside a TemporaryDirectory and verifies that normal
+  runs prefer PATH and built-in fallback directories, fall back to a saved path only
+  after discovery fails and only when executable, and capture runs keep override-first.
 """
 from __future__ import annotations
 
@@ -45,6 +52,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Case A sources
 STDIO_PROCESS = ROOT / "Tivano/Core/Support/StdioProcess.swift"
+STREAM_COALESCING = ROOT / "Tivano/Core/Support/StreamCoalescing.swift"
 STDIO_FRAMER = ROOT / "Tivano/Core/Support/StdioFramer.swift"
 JSON_VALUE = ROOT / "Tivano/Core/Support/JSONValue.swift"
 JSON_RPC = ROOT / "Tivano/Core/Support/JSONRPC.swift"
@@ -77,6 +85,9 @@ HYDRA_PAGE = ROOT / "Tivano/App/Views/Settings/HydraSettingsPage.swift"
 COMBO_SECTION = ROOT / "Tivano/App/Views/Settings/ComboSettingsSection.swift"
 APP_SETTINGS = ROOT / "Tivano/App/AppSettings.swift"
 DESIGN_CONTRACT = ROOT / "docs/design/CONTRACT.md"
+PROVIDER_REGISTRY = ROOT / "Tivano/Services/Providers/ProviderRegistry.swift"
+APP_MODEL = ROOT / "Tivano/App/AppModel.swift"
+MCP_PROXY = ROOT / "Tivano/Services/MCP/MCPProxy.swift"
 
 RETIRED_APP_SETTINGS_PROPERTIES = (
     "showReasoning",
@@ -749,7 +760,7 @@ def verify_case_a_wire_logs(work_dir: Path) -> None:
 
 
 def run_case_a(compiler: str, sdk: str, arch: str, temp_dir: Path) -> None:
-    for path in (STDIO_PROCESS, STDIO_FRAMER, JSON_VALUE, JSON_RPC, VOICE_MODEL):
+    for path in (STDIO_PROCESS, STREAM_COALESCING, STDIO_FRAMER, JSON_VALUE, JSON_RPC, VOICE_MODEL):
         if not path.is_file():
             fail(f"Case A missing required source: {path.relative_to(ROOT)}")
 
@@ -783,7 +794,7 @@ def run_case_a(compiler: str, sdk: str, arch: str, temp_dir: Path) -> None:
         arch,
         temp_dir,
         "SettingsOverhaulCaseA",
-        [STDIO_PROCESS, STDIO_FRAMER, JSON_VALUE, JSON_RPC, VOICE_MODEL, extracted_swift, main_swift],
+        [STDIO_PROCESS, STREAM_COALESCING, STDIO_FRAMER, JSON_VALUE, JSON_RPC, VOICE_MODEL, extracted_swift, main_swift],
         binary,
         "Case A",
     )
@@ -1195,16 +1206,162 @@ def check_settings_pages_hygiene() -> list[str]:
     return failures
 
 
+def check_app_settings_binary_paths(settings_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(settings_text, mask_strings=False)
+    masked = mask_swift_comments_and_strings(settings_text, mask_strings=True)
+
+    if re.search(
+        r'\bremoveObject\s*\(\s*forKey\s*:\s*(?:Key\.binaryPaths|"providerBinaryPaths")\s*\)',
+        no_comments,
+    ):
+        failures.append("AppSettings.swift: must never remove Key.binaryPaths from UserDefaults")
+
+    init_matches = list(re.finditer(r"^[ \t]*init\(\)(?=[ \t]*\{)", masked, re.MULTILINE))
+    if len(init_matches) != 1:
+        failures.append(f"AppSettings.swift: expected 1 init() declaration, found {len(init_matches)}")
+    else:
+        open_idx = masked.find("{", init_matches[0].end())
+        close_idx = find_matching_delim(masked, open_idx, "{", "}", "AppSettings.swift init()") if open_idx >= 0 else -1
+        init_code = no_comments[open_idx : close_idx + 1] if close_idx >= 0 else ""
+        if not re.search(r"\bbinaryPaths\s*=\s*defaults\.dictionary\s*\(\s*forKey\s*:\s*Key\.binaryPaths\s*\)", init_code):
+            failures.append("AppSettings.swift: init() must load binaryPaths from defaults for Key.binaryPaths")
+        if re.search(r"\bbinaryPaths\s*=\s*\[\s*:\s*\]", init_code):
+            failures.append("AppSettings.swift: init() must not clear binaryPaths outside capture runs")
+
+    getter_matches = list(re.finditer(r"^[ \t]*func[ \t]+binaryPath\(", masked, re.MULTILINE))
+    if len(getter_matches) != 1:
+        failures.append(f"AppSettings.swift: expected 1 func binaryPath( declaration, found {len(getter_matches)}")
+    else:
+        close_paren = find_matching_delim(
+            masked, getter_matches[0].end() - 1, "(", ")", "AppSettings.swift binaryPath signature"
+        )
+        open_idx = masked.find("{", close_paren + 1)
+        close_idx = find_matching_delim(masked, open_idx, "{", "}", "AppSettings.swift binaryPath") if open_idx >= 0 else -1
+        getter_code = no_comments[open_idx : close_idx + 1] if close_idx >= 0 else ""
+        if re.search(r"\bCaptureRun\b", getter_code):
+            failures.append("AppSettings.swift: binaryPath(for:) must return saved paths in normal runs, not only capture/replay")
+        if not re.search(r"\bbinaryPaths\s*\[\s*provider\.rawValue\s*\]", getter_code):
+            failures.append("AppSettings.swift: binaryPath(for:) must read binaryPaths[provider.rawValue]")
+
+    prop_matches = list(re.finditer(r"^[ \t]*private\(set\)[ \t]+var[ \t]+binaryPaths\s*:", masked, re.MULTILINE))
+    if len(prop_matches) != 1:
+        failures.append(f"AppSettings.swift: expected 1 binaryPaths property declaration, found {len(prop_matches)}")
+    else:
+        open_idx = masked.find("{", prop_matches[0].end())
+        close_idx = find_matching_delim(masked, open_idx, "{", "}", "AppSettings.swift binaryPaths") if open_idx >= 0 else -1
+        prop_code = no_comments[open_idx : close_idx + 1] if close_idx >= 0 else ""
+        if not re.search(r"\bguard\s+CaptureRun\.isControlReplay\s*\|\|\s*CaptureRun\.isEnabled\b", prop_code):
+            failures.append("AppSettings.swift: binaryPaths didSet must keep capture/replay persistence guard")
+
+    return failures
+
+
+def check_provider_registry_saved_fallback(registry_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(registry_text, mask_strings=False)
+    masked = mask_swift_comments_and_strings(registry_text, mask_strings=True)
+
+    matches = list(re.finditer(r"^[ \t]*func[ \t]+executable\(", masked, re.MULTILINE))
+    if len(matches) != 1:
+        failures.append(f"ProviderRegistry.swift: expected 1 func executable( declaration, found {len(matches)}")
+        return failures
+    close_paren = find_matching_delim(
+        masked, matches[0].end() - 1, "(", ")", "ProviderRegistry.swift executable signature"
+    )
+    open_idx = masked.find("{", close_paren + 1)
+    if open_idx < 0:
+        failures.append("ProviderRegistry.swift: missing opening brace for executable(for:)")
+        return failures
+    close_idx = find_matching_delim(masked, open_idx, "{", "}", "ProviderRegistry.swift executable(for:)")
+    body = no_comments[open_idx : close_idx + 1]
+
+    if re.search(
+        r"CaptureRun\.isControlReplay\s*\|\|\s*CaptureRun\.isEnabled\s*\)\s*\?\s*settings\.binaryPath\(",
+        body,
+    ):
+        failures.append(
+            "ProviderRegistry.swift: executable(for:) must read settings.binaryPath(for: provider) for normal-run fallback"
+        )
+    if not re.search(r"\bsettings\.binaryPath\s*\(\s*for\s*:\s*provider\s*\)", body):
+        failures.append("ProviderRegistry.swift: executable(for:) missing settings.binaryPath(for: provider)")
+
+    fallback_matches = list(re.finditer(r"\bSelf\.fallbackExecutables\s*\(\s*for\s*:\s*provider\s*\)", body))
+    if not fallback_matches:
+        failures.append("ProviderRegistry.swift: executable(for:) missing Self.fallbackExecutables(for: provider)")
+        return failures
+    tail = body[fallback_matches[-1].end() :]
+    exec_checks = re.findall(r"\bFileManager\.default\.isExecutableFile\s*\(\s*atPath\s*:", tail)
+    if len(exec_checks) < 2:
+        failures.append(
+            "ProviderRegistry.swift: executable(for:) must fall back to saved path with FileManager.default.isExecutableFile(atPath:) after fallbackExecutables"
+        )
+    return failures
+
+
+def check_app_model_apply_pair(app_model_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(app_model_text, mask_strings=False)
+    masked = mask_swift_comments_and_strings(app_model_text, mask_strings=True)
+
+    matches = list(re.finditer(r"^[ \t]*(?:private[ \t]+)?func[ \t]+applyPair\(", masked, re.MULTILINE))
+    if len(matches) != 1:
+        failures.append(f"AppModel.swift: expected 1 func applyPair( declaration, found {len(matches)}")
+        return failures
+    close_paren = find_matching_delim(
+        masked, matches[0].end() - 1, "(", ")", "AppModel.swift applyPair signature"
+    )
+    open_idx = masked.find("{", close_paren + 1)
+    if open_idx < 0:
+        failures.append("AppModel.swift: missing opening brace for applyPair")
+        return failures
+    close_idx = find_matching_delim(masked, open_idx, "{", "}", "AppModel.swift applyPair")
+    body = no_comments[open_idx : close_idx + 1]
+
+    if not re.search(r"\bthread\.hydraEnabled\s*=\s*settings\.hydraDefaultEnabled\b", body):
+        failures.append("AppModel.swift: applyPair must set thread.hydraEnabled = settings.hydraDefaultEnabled")
+    if re.search(r"\bthread\.hydraEnabled\s*=\s*true\b", body):
+        failures.append("AppModel.swift: applyPair must not hardcode thread.hydraEnabled = true")
+    return failures
+
+
+def check_mcp_proxy_connection_limit(proxy_text: str) -> list[str]:
+    failures: list[str] = []
+    no_comments = mask_swift_comments_and_strings(proxy_text, mask_strings=False)
+    matches = list(
+        re.finditer(
+            r"\b(?:private\s+)?static\s+let\s+connectionLimit(?:\s*:\s*Int)?\s*=\s*([0-9][0-9_]*)\b",
+            no_comments,
+        )
+    )
+    if len(matches) != 1:
+        failures.append(f"MCPProxy.swift: expected 1 static let connectionLimit integer literal, found {len(matches)}")
+        return failures
+    limit = int(matches[0].group(1).replace("_", ""))
+    if limit < 1024:
+        failures.append(f"MCPProxy.swift: connectionLimit must be at least 1024, found {limit}")
+    return failures
+
+
 def run_case_c_negative_controls(
     chrome_text: str,
     shortcuts_text: str,
     settings_text: str,
     contract_text: str,
+    registry_text: str,
+    app_model_text: str,
+    proxy_text: str,
 ) -> None:
     def mutate_once(text: str, old: str, new: str, label: str) -> str:
         mutated = text.replace(old, new, 1)
         if mutated == text:
             fail(f"Case C negative control setup failed ({label}): missing {old!r}")
+        return mutated
+
+    def mutate_regex_once(text: str, pattern: str, replacement: str, label: str) -> str:
+        mutated, count = re.subn(pattern, replacement, text, count=1)
+        if count != 1 or mutated == text:
+            fail(f"Case C negative control setup failed ({label}): pattern {pattern!r} did not match")
         return mutated
 
     if not check_chrome_tokens_and_section(
@@ -1223,6 +1380,60 @@ def run_case_c_negative_controls(
         fail("Case C negative control failed: did not catch re-introduced AppSettings.showReasoning")
     if not check_design_contract(mutate_once(contract_text, "44pt", "36pt", "CONTRACT.md spacing")):
         fail("Case C negative control failed: did not catch stale CONTRACT.md spacing")
+    if not check_app_settings_binary_paths(
+        mutate_once(
+            settings_text,
+            "binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]",
+            "if CaptureRun.isControlReplay || CaptureRun.isEnabled { binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:] } else { defaults.removeObject(forKey: Key.binaryPaths); binaryPaths = [:] }",
+            "AppSettings Key.binaryPaths removal",
+        )
+    ):
+        fail("Case C negative control failed: did not catch AppSettings removing Key.binaryPaths outside capture runs")
+    if not check_app_settings_binary_paths(
+        mutate_once(
+            settings_text,
+            'binaryPaths[provider.rawValue] ?? ""',
+            'guard CaptureRun.isControlReplay || CaptureRun.isEnabled else { return "" }\n        return binaryPaths[provider.rawValue] ?? ""',
+            "AppSettings binaryPath capture guard",
+        )
+    ):
+        fail("Case C negative control failed: did not catch AppSettings.binaryPath(for:) gating on CaptureRun")
+    if not check_provider_registry_saved_fallback(
+        mutate_once(
+            registry_text,
+            'let saved = settings.binaryPath(for: provider)\n        let custom = (CaptureRun.isControlReplay || CaptureRun.isEnabled) ? saved : ""',
+            'let custom = (CaptureRun.isControlReplay || CaptureRun.isEnabled) ? settings.binaryPath(for: provider) : ""',
+            "ProviderRegistry capture-gated binaryPath",
+        )
+    ):
+        fail("Case C negative control failed: did not catch ProviderRegistry capture-gated binaryPath regression")
+    if not check_provider_registry_saved_fallback(
+        mutate_once(
+            registry_text,
+            "return FileManager.default.isExecutableFile(atPath: expanded) ? URL(fileURLWithPath: expanded) : nil",
+            "return nil",
+            "ProviderRegistry missing saved-path executable check",
+        )
+    ):
+        fail("Case C negative control failed: did not catch ProviderRegistry dropping saved-path fallback executable check")
+    if not check_app_model_apply_pair(
+        mutate_regex_once(
+            app_model_text,
+            r"\bthread\.hydraEnabled\s*=\s*settings\.hydraDefaultEnabled\b",
+            "thread.hydraEnabled = true",
+            "AppModel applyPair hydraEnabled",
+        )
+    ):
+        fail("Case C negative control failed: did not catch AppModel.applyPair forcing thread.hydraEnabled = true")
+    if not check_mcp_proxy_connection_limit(
+        mutate_regex_once(
+            proxy_text,
+            r"(\b(?:private\s+)?static\s+let\s+connectionLimit(?:\s*:\s*Int)?\s*=\s*)[0-9][0-9_]*",
+            r"\g<1>128",
+            "MCPProxy connectionLimit",
+        )
+    ):
+        fail("Case C negative control failed: did not catch MCPProxy.connectionLimit regression to 128")
 
 
 def run_case_c() -> None:
@@ -1230,6 +1441,9 @@ def run_case_c() -> None:
     shortcuts_text = read_required(SHORTCUTS_PAGE)
     settings_text = read_required(APP_SETTINGS)
     contract_text = read_required(DESIGN_CONTRACT)
+    registry_text = read_required(PROVIDER_REGISTRY)
+    app_model_text = read_required(APP_MODEL)
+    proxy_text = read_required(MCP_PROXY)
 
     failures: list[str] = []
     failures.extend(check_chrome_tokens_and_section(chrome_text))
@@ -1237,14 +1451,300 @@ def run_case_c() -> None:
     failures.extend(check_app_settings_surface(settings_text))
     failures.extend(check_design_contract(contract_text))
     failures.extend(check_settings_pages_hygiene())
+    failures.extend(check_app_settings_binary_paths(settings_text))
+    failures.extend(check_provider_registry_saved_fallback(registry_text))
+    failures.extend(check_app_model_apply_pair(app_model_text))
+    failures.extend(check_mcp_proxy_connection_limit(proxy_text))
 
     if failures:
         for item in failures:
             print(f"FAIL: {item}", file=sys.stderr)
         raise SystemExit(1)
 
-    run_case_c_negative_controls(chrome_text, shortcuts_text, settings_text, contract_text)
-    print("PASS Case C: Chrome spacing/title3 tokens, retired AppSettings removal, settings pages hygiene, and CONTRACT.md 44pt sync")
+    run_case_c_negative_controls(
+        chrome_text,
+        shortcuts_text,
+        settings_text,
+        contract_text,
+        registry_text,
+        app_model_text,
+        proxy_text,
+    )
+    print(
+        "PASS Case C: Chrome spacing/title3 tokens, retired AppSettings removal, settings pages hygiene, "
+        "CONTRACT.md 44pt sync, saved binaryPaths preservation, ProviderRegistry fallback, applyPair, and MCPProxy cap"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case D: ProviderRegistry saved binaryPath fallback & override-first checks
+# ---------------------------------------------------------------------------
+
+CASE_D_MAIN_SWIFT = r'''
+@main
+struct ProviderExecutableFallbackChecks {
+    @MainActor
+    static func main() async {
+        do {
+            try run()
+        } catch {
+            fputs("FAIL: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    @MainActor
+    static func run() throws {
+        let args = CommandLine.arguments
+        try require(args.count == 2, "usage: provider-executable-checks <workDir>")
+        let workDir = URL(fileURLWithPath: args[1], isDirectory: true)
+
+        @MainActor
+        func makeFile(_ relativePath: String, permissions: Int) throws -> URL {
+            let url = workDir.appendingPathComponent(relativePath)
+            let fileManager = FileManager.default
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = Data("#!/bin/sh\nexit 0\n".utf8)
+            try data.write(to: url)
+            try fileManager.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+            return url
+        }
+
+        let pathBin = try makeFile("path-bin/codex", permissions: 0o700)
+        let fallbackBin = try makeFile("fallback-bin/codex", permissions: 0o700)
+        let savedExec = try makeFile("saved-exec/codex", permissions: 0o700)
+        let savedNonExec = try makeFile("saved-nonexec/codex", permissions: 0o600)
+        let savedMissing = workDir.appendingPathComponent("saved-missing/codex")
+
+        let settings = StubProviderSettings()
+        let probe = ProviderRegistryProbe(settings: settings)
+        LoginEnvironment.homeDirectory = workDir.appendingPathComponent("empty-home").path
+
+        // 1. Normal run: PATH discovery beats saved executable override.
+        CaptureRun.isControlReplay = false
+        CaptureRun.isEnabled = false
+        LoginEnvironment.whichMap = ["codex": pathBin]
+        ProviderRegistryProbe.stubFallbacks = [.codex: [fallbackBin]]
+        settings.paths = [.codex: savedExec.path]
+        let fromPath = probe.executable(for: .codex)
+        try require(
+            fromPath?.path == pathBin.path,
+            "normal run must prefer PATH discovery over saved override, got \(String(describing: fromPath?.path))"
+        )
+
+        // 2. Normal run: built-in fallback directory beats saved executable override.
+        LoginEnvironment.whichMap = [:]
+        ProviderRegistryProbe.stubFallbacks = [.codex: [fallbackBin]]
+        settings.paths = [.codex: savedExec.path]
+        let fromBuiltinFallback = probe.executable(for: .codex)
+        try require(
+            fromBuiltinFallback?.path == fallbackBin.path,
+            "normal run must prefer built-in fallback directories over saved override, got \(String(describing: fromBuiltinFallback?.path))"
+        )
+
+        // 3. Normal run: falls back to saved executable path only after discovery finds nothing.
+        LoginEnvironment.whichMap = [:]
+        ProviderRegistryProbe.stubFallbacks = [:]
+        settings.paths = [.codex: savedExec.path]
+        let fromSavedFallback = probe.executable(for: .codex)
+        try require(
+            fromSavedFallback?.path == savedExec.path,
+            "normal run must fall back to saved executable path when discovery fails, got \(String(describing: fromSavedFallback?.path))"
+        )
+
+        // 4. Normal run: non-executable saved path is rejected.
+        settings.paths = [.codex: savedNonExec.path]
+        let rejectedNonExec = probe.executable(for: .codex)
+        try require(
+            rejectedNonExec == nil,
+            "normal run must ignore non-executable saved path, got \(String(describing: rejectedNonExec?.path))"
+        )
+
+        // 5. Normal run: missing saved path is rejected.
+        settings.paths = [.codex: savedMissing.path]
+        let rejectedMissing = probe.executable(for: .codex)
+        try require(
+            rejectedMissing == nil,
+            "normal run must ignore missing saved path, got \(String(describing: rejectedMissing?.path))"
+        )
+
+        // 6. Normal run: whitespace-only saved path returns nil.
+        settings.paths = [.codex: "   "]
+        let rejectedBlank = probe.executable(for: .codex)
+        try require(
+            rejectedBlank == nil,
+            "normal run must return nil for blank saved path, got \(String(describing: rejectedBlank?.path))"
+        )
+
+        // 7. Capture run: override-first wins even when PATH has a binary.
+        CaptureRun.isEnabled = true
+        CaptureRun.isControlReplay = false
+        LoginEnvironment.whichMap = ["codex": pathBin]
+        ProviderRegistryProbe.stubFallbacks = [.codex: [fallbackBin]]
+        settings.paths = [.codex: savedExec.path]
+        let captureOverride = probe.executable(for: .codex)
+        try require(
+            captureOverride?.path == savedExec.path,
+            "capture run must keep override-first behavior, got \(String(describing: captureOverride?.path))"
+        )
+
+        // 8. Capture run: non-executable override returns nil instead of falling back to built-in discovery.
+        LoginEnvironment.whichMap = [:]
+        ProviderRegistryProbe.stubFallbacks = [.codex: [fallbackBin]]
+        settings.paths = [.codex: savedNonExec.path]
+        let captureRejected = probe.executable(for: .codex)
+        try require(
+            captureRejected == nil,
+            "capture run must not fall back to discovery when override is non-executable, got \(String(describing: captureRejected?.path))"
+        )
+
+        print("PASS Case D: ProviderRegistry saved binaryPath fallback & capture override-first checks")
+    }
+}
+'''
+
+
+def build_case_d_swift() -> str:
+    registry_text = read_required(PROVIDER_REGISTRY)
+    registry_masked = mask_swift_comments_and_strings(registry_text)
+    executable_fn = extract_braced_declaration(
+        registry_text,
+        registry_masked,
+        r"^[ \t]*func[ \t]+executable\(",
+        "ProviderRegistry.swift executable(for:)",
+    )
+
+    return "\n\n".join([
+        "import Darwin\nimport Foundation",
+        (
+            "struct CheckFailure: Error, CustomStringConvertible {\n"
+            "    let description: String\n"
+            "    init(_ message: String) { description = message }\n"
+            "}\n\n"
+            "func require(_ condition: @autoclosure () -> Bool, _ message: @autoclosure () -> String) throws {\n"
+            "    if !condition() { throw CheckFailure(message()) }\n"
+            "}"
+        ),
+        (
+            "enum ProviderKind: String, Hashable, Sendable {\n"
+            "    case codex\n"
+            "    case zcode\n"
+            "    case dsh\n"
+            "    case commandcode\n"
+            "    case tivanoCode\n\n"
+            "    var isAPIKeyBased: Bool { self == .tivanoCode }\n\n"
+            "    var executableName: String {\n"
+            "        switch self {\n"
+            '        case .codex: "codex"\n'
+            '        case .zcode: "zcode"\n'
+            '        case .dsh: "dsh"\n'
+            '        case .commandcode: "command-code"\n'
+            '        case .tivanoCode: ""\n'
+            "        }\n"
+            "    }\n"
+            "}"
+        ),
+        (
+            "@MainActor\n"
+            "enum CaptureRun {\n"
+            "    static var isControlReplay = false\n"
+            "    static var isEnabled = false\n"
+            "}"
+        ),
+        (
+            "@MainActor\n"
+            "enum ZCodeCLI {\n"
+            "    static var validEntries: Set<String> = []\n"
+            "    static func isValidEntry(_ entry: URL) -> Bool {\n"
+            "        validEntries.contains(entry.path)\n"
+            "    }\n"
+            "}"
+        ),
+        (
+            "@MainActor\n"
+            "enum LoginEnvironment {\n"
+            '    static var homeDirectory = "/nonexistent-home"\n'
+            "    static var whichMap: [String: URL] = [:]\n\n"
+            "    static func which(_ name: String) -> URL? {\n"
+            "        if let mapped = whichMap[name] { return mapped }\n"
+            '        if name.contains("/") {\n'
+            "            let expanded = (name as NSString).expandingTildeInPath\n"
+            "            return FileManager.default.isExecutableFile(atPath: expanded) ? URL(fileURLWithPath: expanded) : nil\n"
+            "        }\n"
+            "        return nil\n"
+            "    }\n"
+            "}"
+        ),
+        (
+            "@MainActor\n"
+            "final class StubProviderSettings {\n"
+            "    var paths: [ProviderKind: String] = [:]\n"
+            "    func binaryPath(for provider: ProviderKind) -> String {\n"
+            '        paths[provider] ?? ""\n'
+            "    }\n"
+            "}"
+        ),
+        (
+            "@MainActor\n"
+            "final class ProviderRegistryProbe {\n"
+            "    let settings: StubProviderSettings\n"
+            "    static var stubFallbacks: [ProviderKind: [URL]] = [:]\n\n"
+            "    init(settings: StubProviderSettings) {\n"
+            "        self.settings = settings\n"
+            "    }\n\n"
+            "    private static func fallbackExecutables(for provider: ProviderKind) -> [URL] {\n"
+            "        stubFallbacks[provider] ?? []\n"
+            "    }\n\n"
+            f"{executable_fn}\n"
+            "}"
+        ),
+        CASE_D_MAIN_SWIFT,
+    ]) + "\n"
+
+
+def run_case_d(compiler: str, sdk: str, arch: str, temp_dir: Path) -> None:
+    case_dir = temp_dir / "case-d"
+    work_dir = case_dir / "work"
+    home_dir = case_dir / "home"
+    tmp_dir = case_dir / "tmp"
+    work_dir.mkdir(parents=True, mode=0o700)
+    home_dir.mkdir(parents=True, mode=0o700)
+    tmp_dir.mkdir(parents=True, mode=0o700)
+
+    source_swift = case_dir / "CaseDMain.swift"
+    binary = case_dir / "provider-executable-checks"
+    source_swift.write_text(build_case_d_swift(), encoding="utf-8")
+
+    compile_swift6(
+        compiler,
+        sdk,
+        arch,
+        temp_dir,
+        "SettingsOverhaulCaseD",
+        [source_swift],
+        binary,
+        "Case D",
+    )
+
+    run_env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(home_dir),
+        "TMPDIR": str(tmp_dir) + "/",
+        "LANG": "en_US.UTF-8",
+    }
+    ran = subprocess.run(
+        [str(binary), str(work_dir)],
+        cwd=case_dir,
+        env=run_env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if ran.stdout:
+        print(ran.stdout, end="")
+    if ran.returncode != 0:
+        detail = (ran.stderr or ran.stdout).strip()
+        fail(f"Case D binary failed (exit {ran.returncode}):\n{detail[-4000:]}")
 
 
 def main() -> int:
@@ -1257,8 +1757,9 @@ def main() -> int:
         temp_dir = Path(temp).resolve()
         run_case_a(compiler, sdk, arch, temp_dir)
         run_case_b(compiler, sdk, arch, temp_dir)
+        run_case_d(compiler, sdk, arch, temp_dir)
 
-    print("OK: settings_ux_overhaul_checks passed (Cases A, B, C)")
+    print("OK: settings_ux_overhaul_checks passed (Cases A, B, C, D)")
     return 0
 
 

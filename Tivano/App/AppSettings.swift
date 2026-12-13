@@ -1419,12 +1419,7 @@ final class AppSettings {
                 defaults.set(data, forKey: Key.byokEndpoints)
             }
         }
-        if CaptureRun.isControlReplay || CaptureRun.isEnabled {
-            binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
-        } else {
-            defaults.removeObject(forKey: Key.binaryPaths)
-            binaryPaths = [:]
-        }
+        binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
         let rawDefaultProvider = defaults.string(forKey: Key.defaultProvider)
         let rawLastModels = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
         let rawLastEfforts = defaults.dictionary(forKey: Key.efforts) as? [String: String] ?? [:]
@@ -1983,8 +1978,7 @@ final class AppSettings {
     }
 
     func binaryPath(for provider: ProviderKind) -> String {
-        guard CaptureRun.isControlReplay || CaptureRun.isEnabled else { return "" }
-        return binaryPaths[provider.rawValue] ?? ""
+        binaryPaths[provider.rawValue] ?? ""
     }
 
     func setBinaryPath(_ path: String, for provider: ProviderKind) {

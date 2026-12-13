@@ -324,4 +324,36 @@ extension ThreadRuntime {
         guard case .assistant(let message) = entry.item.content else { return false }
         return HydraPrompts.hasDelegationBlock(in: message.text)
     }
+
+    /// Resolves the provider a queued Hydra head will run on so global admission applies the
+    /// right per-provider budget class and memory estimate before spawning or continuing it.
+    func hydraAdmissionProvider(
+        continueHeadID: UUID?,
+        hasContinuePacket: Bool,
+        castProfile: HydraHeadProfile?,
+        launch: HydraLaunch?,
+        thread: ChatThread,
+        app: AppModel
+    ) -> ProviderKind {
+        if let headID = continueHeadID, hasContinuePacket {
+            return app.thread(headID)?.provider ?? launch?.headsProvider ?? thread.provider
+        }
+        return castProfile?.provider ?? launch?.headsProvider ?? thread.provider
+    }
+
+    /// Notes once per job in the lead's timeline that delegated heads are waiting for global
+    /// sub-agent capacity.
+    func noteHydraCapacityWaitIfNeeded(jobID: UUID?, batchID: UUID, waitingCount: Int) {
+        let key = jobID ?? batchID
+        guard HydraAdmission.shared.claimCapacityNote(lead: threadID, key: key) else { return }
+        let running = HydraAdmission.shared.snapshot().running
+        appendHydraNote(
+            String(
+                format: Chrome.localized("Sub-agents: %d waiting for capacity (%d running across all chats)"),
+                waitingCount,
+                running
+            ),
+            endsStreaming: false
+        )
+    }
 }

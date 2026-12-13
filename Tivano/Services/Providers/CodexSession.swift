@@ -869,7 +869,7 @@ final class CodexSession: ProviderSession {
         oneShot: Bool = false,
         configure: (JSONRPCConnection) -> Void
     ) async throws -> JSONRPCConnection {
-        let process = StdioProcess(executable: executable, arguments: oneShot ? ["app-server"] + oneShotConfigArguments : ["app-server"], directory: directory, environment: environment)
+        let process = StdioProcess(executable: executable, arguments: oneShot ? ["app-server"] + oneShotConfigArguments : ["app-server"], directory: directory, environment: environment, coalescing: .codexAppServer)
         let connection = JSONRPCConnection(process: process, sendsVersion: false)
         configure(connection)
         try connection.start()

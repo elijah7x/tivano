@@ -1,25 +1,5 @@
 import Foundation
 
-/// Spaces out the starts of ACP agent processes. An agent keeps a store of its own on this
-/// Mac (OpenCode's is SQLite), and several starting in the same instant, as a team of heads
-/// does, trip over its lock: "database is locked", and a head's first turn is over before
-/// it began. A lone start never waits; a batch starts one every `spacing` seconds.
-private actor ACPLaunchGate {
-    private let spacing: TimeInterval
-    private var nextSlot = Date.distantPast
-
-    init(spacing: TimeInterval) {
-        self.spacing = spacing
-    }
-
-    func wait() async {
-        let now = Date.now
-        let slot = max(now, nextSlot)
-        nextSlot = slot.addingTimeInterval(spacing)
-        if slot > now { try? await Task.sleep(for: .seconds(slot.timeIntervalSince(now))) }
-    }
-}
-
 struct ACPSelectionError: LocalizedError {
     let underlying: Error
     var errorDescription: String? { underlying.localizedDescription }
@@ -35,8 +15,6 @@ struct ACPSessionLostError: LocalizedError {
 /// Drives Agent Client Protocol agents, including MiniMax Code's independent `mcode acp` CLI.
 @MainActor
 final class ACPSession: ProviderSession {
-    private static let launchGate = ACPLaunchGate(spacing: 1.5)
-
     var onEvent: ((ProviderEvent) -> Void)?
 
     let configuration: SessionConfiguration
@@ -225,7 +203,7 @@ final class ACPSession: ProviderSession {
             arguments = plan.arguments
             environment = plan.environment
         }
-        await Self.launchGate.wait()
+        await ACPLaunchGates.wait(for: configuration.provider)
         try Task.checkCancellation()
         guard !isStopping else { throw ProviderError.notRunning }
         let process = StdioProcess(
@@ -233,7 +211,8 @@ final class ACPSession: ProviderSession {
             arguments: arguments,
             directory: configuration.workingDirectory,
             environment: environment,
-            rejectsInvalidJSON: configuration.provider.acpCapabilities.usesStrictJSONRPC
+            rejectsInvalidJSON: configuration.provider.acpCapabilities.usesStrictJSONRPC,
+            coalescing: .acpSessionUpdate
         )
         let connection = JSONRPCConnection(process: process, sendsVersion: true, strictResponses: configuration.provider.acpCapabilities.usesStrictJSONRPC)
         connection.onNotification = { [weak self, weak connection] method, params in

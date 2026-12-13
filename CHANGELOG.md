@@ -23,6 +23,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
+- Large sub-agent teams across multiple chats now pace starts automatically by available memory—prioritizing the conversation in view and noting when tasks wait for a slot—while starting independent agent CLIs and isolated worktrees in parallel. Finished sub-agents release their memory promptly, and sidebar indicators pause while hidden or covered.
+- Sub-agent reports now live in a dedicated database alongside your chat library, keeping routine saves small and fast even across thousands of sub-agent runs. If that database is unavailable at launch, Tivano still opens your conversations, preserves every report reference, and lets you know how to restore them.
 - Settings › Lead Model & Sub-agents (formerly Sub-agents & Combos) removes redundant global enable switches so sub-agents, combos, and adaptive roles are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
 - Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, and streamlined Chat and Provider management cards automatically check installed CLIs for updates, keep the card working indicator by default, and trim verbose descriptions and rarely needed toggles.
 - Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
@@ -40,6 +42,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
+- 在多个对话中同时拉起大批量子代理时，Tivano 会根据可用内存自动调度并发容量，优先放行当前查看的对话并在时间线提示排队状态，同时并行启动独立 CLI 与工作副本。已结束的子代理会及时释放内存，侧栏被收起或遮盖时状态动画也会自动暂停。
+- 子代理报告现已独立存放于旁路数据库中，即便累计上千次子代理运行，日常保存依然轻快。若启动时未能读取报告数据库，对话仍会照常打开并保留全部报告引用，同时提示恢复方式。
 - 「设置 › 主模型和子代理」（原「子代理与组合」）移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
 - 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏并自动检查已安装 CLI 的更新。
 - 已移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
