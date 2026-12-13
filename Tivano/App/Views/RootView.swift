@@ -1194,12 +1194,6 @@ struct NoThreadView: View {
             }
             .themedGlassButton(prominent: true)
             .controlSize(.large)
-            // The chord as the store has it now, so a remap never leaves a stale key here.
-            if let chord = ShortcutStore.label(for: .newThread) {
-                Text(verbatim: chord)
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

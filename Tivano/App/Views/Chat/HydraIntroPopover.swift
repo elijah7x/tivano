@@ -63,7 +63,7 @@ struct HydraIntroPopover: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Combos")
                 .font(.ui(.body, weight: .semibold))
-            Text("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Lead Model & Sub-agents.")
+            Text("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agent Modes.")
                 .font(.ui(.callout))
                 .foregroundStyle(Chrome.secondaryText)
         }

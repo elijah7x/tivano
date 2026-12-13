@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline fast regression checks for the settings UX overhaul.
 
-Covers four self-contained suites (no real network, Keychain, or user HOME access):
+Covers five self-contained suites (no real network, Keychain, or user HOME access):
 - Case A (Codex voice settings & preview fake-peer check):
   Compiles production StdioProcess, StdioFramer, JSONValue, JSONRPC, Voice,
   SessionSupport (SessionDeadlineError/withDeadline), CodexSession voice methods,
@@ -20,28 +20,42 @@ Covers four self-contained suites (no real network, Keychain, or user HOME acces
   `HydraConcurrencyTier.fromLegacyMaxHeads`, legacy `HydraPair` JSON migration,
   `stricter(_:_:)`, uncapped `hasRoom(running:)` behavior, and `HydraPrompts.v2Policy`
   guidance across all three tiers without removed auto-commit/auto-merge text.
-- Case C (Settings, design-contract, saved binary paths, applyPair, & MCPProxy static assertions):
+- Case C (Settings, design-contract, Shortcuts dismantling, Connections polish, Sub-agent Modes rename, Extensions page, saved binary paths, applyPair, & MCPProxy static assertions):
   Verifies `Chrome.swift` spacing & `.ui(.title3, weight: .semibold)` section headers,
-  `ShortcutsSettingsPage.swift` `ShortcutSectionHeader`, removal of retired properties
-  from `AppSettings.swift` and settings views, `CONTRACT.md` 44pt spacing sync,
-  `SubagentModesIntroCard.swift` 4 trade-off stat labels + concrete cross-provider model
-  names and `HydraSettingsPage.swift` wiring, `ComboSettingsSection.swift` consolidated
-  `HydraCookbookButton` + `HydraAddPairButton` header without `"Another combo"`,
-  `AppSettings.swift` `chimeraPinnedColumns`, `chimeraRoleOtherPicks`, and
+  removal of `ShortcutsSettingsPage.swift` & `AppShortcut`/`ShortcutStore`, Quick Chat
+  relocation above Realtime voice in `ConversationSettingsPage.swift`, `Haptics.swift`
+  layer hygiene, Connections polish (`MCPLeadCard` full text without truncation,
+  collapsible Tivano CLI / Tivano MCP cards, avatar removal in `CodeHostsSection.swift`),
+  Sub-agent Modes rename across `SettingsView.swift`, `HydraIntroPopover.swift`,
+  `EffortSlider.swift`, `ThreadRuntime.swift`, and `CONTRACT.md`, the `Extensions`
+  settings page and sidebar gating, removal of retired properties from `AppSettings.swift`
+  and settings views, `CONTRACT.md` 44pt spacing sync, `SubagentModesIntroCard.swift`
+  4 trade-off stat labels + concrete cross-provider model names and `HydraSettingsPage.swift`
+  wiring, `ComboSettingsSection.swift` consolidated `HydraCookbookButton` +
+  `HydraAddPairButton` header without `"Another combo"`, `AppSettings.swift`
+  `chimeraPinnedColumns`, `chimeraRoleOtherPicks`, and
   `createCustomChimeraRole(name:specialty:pick:)` guard, `ChimeraPresetsSection.swift`
   flat 3+1 routing-desk markers without `ChimeraDifficulty.allCases` tier group headers,
   `"Pin to column"`, separate `followLeadHeader`, separate gray `followLeadColor` /
   `otherSlotColor`, or silent empty `ChimeraPreset(specialty: "", pick: nil)` direct
   append, with `onClearOther` wired for clearing the Other slot, `Localizable.xcstrings`
-  non-empty `zh-Hans` translations for those keys,
-  `AppSettings` preservation of `Key.binaryPaths`, `ProviderRegistry` saved-path fallback
-  structure, `AppModel.applyPair` respecting `settings.hydraDefaultEnabled`, and
+  non-empty `zh-Hans` translations for all required keys, `AppSettings` preservation of
+  `Key.binaryPaths`, `ProviderRegistry` saved-path fallback structure,
+  `AppModel.applyPair` respecting `settings.hydraDefaultEnabled`, and
   `MCPProxy.connectionLimit >= 1024`, plus in-memory negative controls.
 - Case D (ProviderRegistry saved binaryPath fallback runtime check):
   Compiles the real extracted `ProviderRegistry.executable(for:)` with
   `xcrun swiftc -swift-version 6` inside a TemporaryDirectory and verifies that normal
   runs prefer PATH and built-in fallback directories, fall back to a saved path only
   after discovery fails and only when executable, and capture runs keep override-first.
+- Case E (Extensions migration runtime check):
+  Compiles the real extracted `ExtensionsUsageSignals`, `AppSettings.detectExtensionsUsageSignals`,
+  `AppSettings.resolveInitialExtensionsState`, `mcpConnectionsHaveUsage`,
+  `customMCPServersHaveUsage`, and `remoteMCPStateHasUsage` with real `MCP.swift`,
+  `MCPCustom.swift`, `RemoteMCP.swift`, `Coding.swift`, `JSONValue.swift`, `Text.swift`,
+  and `CaptureRun.swift` under `xcrun swiftc -swift-version 6` in an isolated
+  TemporaryDirectory and verifies all 7 fresh-install, existing-usage, passive-GitHub,
+  idempotency, and capture-run migration scenarios without touching real HOME or Keychain.
 """
 from __future__ import annotations
 
@@ -88,19 +102,40 @@ HYDRA_B_SOURCES = (
 
 # Case C sources
 CHROME_SWIFT = ROOT / "Tivano/UI/Chrome/Chrome.swift"
-SHORTCUTS_PAGE = ROOT / "Tivano/App/Views/Settings/ShortcutsSettingsPage.swift"
+HAPTICS_SWIFT = ROOT / "Tivano/UI/Chrome/Haptics.swift"
+REMOVED_SHORTCUTS_PAGE = ROOT / "Tivano/App/Views/Settings/ShortcutsSettingsPage.swift"
+SHORTCUTS_MODEL = ROOT / "Tivano/Core/Models/Shortcuts.swift"
+APP_COMMANDS = ROOT / "Tivano/App/AppCommands.swift"
+THREAD_WINDOW = ROOT / "Tivano/App/Window/ThreadWindow.swift"
+SETTINGS_VIEW = ROOT / "Tivano/App/Views/Settings/SettingsView.swift"
+EXTENSIONS_PAGE = ROOT / "Tivano/App/Views/Settings/ExtensionsSettingsPage.swift"
+QUICK_CHAT_SECTION = ROOT / "Tivano/App/Views/Settings/QuickChatSettingsSection.swift"
 CONVERSATION_PAGE = ROOT / "Tivano/App/Views/Settings/ConversationSettingsPage.swift"
+CONNECTIONS_PAGE = ROOT / "Tivano/App/Views/Settings/ConnectionsSettingsPage.swift"
+MCP_SETTINGS_PAGE = ROOT / "Tivano/App/Views/Settings/MCPSettingsPage.swift"
+CODE_HOSTS_SECTION = ROOT / "Tivano/App/Views/Settings/CodeHostsSection.swift"
 PROVIDER_SELECTION = ROOT / "Tivano/App/Views/Settings/ProviderSelectionSection.swift"
 HYDRA_PAGE = ROOT / "Tivano/App/Views/Settings/HydraSettingsPage.swift"
 SUBAGENT_MODES_INTRO_CARD = ROOT / "Tivano/App/Views/Settings/SubagentModesIntroCard.swift"
 CHIMERA_PRESETS_SECTION = ROOT / "Tivano/App/Views/Settings/ChimeraPresetsSection.swift"
 COMBO_SECTION = ROOT / "Tivano/App/Views/Settings/ComboSettingsSection.swift"
+HYDRA_INTRO_POPOVER = ROOT / "Tivano/App/Views/Chat/HydraIntroPopover.swift"
+EFFORT_SLIDER = ROOT / "Tivano/App/Views/Composer/EffortSlider.swift"
+THREAD_RUNTIME = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
 APP_SETTINGS = ROOT / "Tivano/App/AppSettings.swift"
 DESIGN_CONTRACT = ROOT / "docs/design/CONTRACT.md"
 PROVIDER_REGISTRY = ROOT / "Tivano/Services/Providers/ProviderRegistry.swift"
 APP_MODEL = ROOT / "Tivano/App/AppModel.swift"
 MCP_PROXY = ROOT / "Tivano/Services/MCP/MCPProxy.swift"
 LOCALIZABLE_XCSTRINGS = ROOT / "Tivano/Resources/Localizable.xcstrings"
+
+# Case E sources
+MCP_MODEL = ROOT / "Tivano/Core/Models/MCP.swift"
+MCP_CUSTOM_MODEL = ROOT / "Tivano/Core/Models/MCPCustom.swift"
+REMOTE_MCP_MODEL = ROOT / "Tivano/Core/Models/RemoteMCP.swift"
+CODING_SUPPORT = ROOT / "Tivano/Core/Support/Coding.swift"
+TEXT_SUPPORT = ROOT / "Tivano/Core/Support/Text.swift"
+CAPTURE_RUN = ROOT / "Tivano/Core/Support/CaptureRun.swift"
 
 INTRO_CARD_REQUIRED_STRINGS = (
     "How the three sub-agent modes differ",
@@ -137,6 +172,19 @@ REQUIRED_ZH_HANS_KEYS = (
     *CHIMERA_ROUTING_DESK_REQUIRED_STRINGS,
     "Pair a lead and sub-agent model (even across providers), then pick it from the top of the model picker—or right-click a project in the sidebar to set it as default.",
     "Click a column header to set up to 3 common models, or use Other models on the right (Follow the lead by default). Click a role name to edit its prompt.",
+    "Sub-agent Modes",
+    "Extensions",
+    "Keep Settings focused, expand when you need more",
+    "Optional capabilities stay off by default so the sidebar stays clean. Turn on any extension here to add its page to Settings; turning it off hides the page without deleting your data.",
+    "MCP servers, Tivano CLI, Tivano MCP, and code hosts such as GitHub, GitLab, and Gitea.",
+    "Daily token consumption, cost breakdowns, and provider statistics.",
+    "Control Tivano",
+    "Tivano CLI",
+    "Tivano MCP",
+    "Control this edition of Tivano from the terminal or local scripts.",
+    "Let cloud agents control this edition of Tivano over MCP.",
+    "Listening",
+    "Quick chat",
 )
 
 SILENT_EMPTY_CHIMERA_PRESET_RE = re.compile(
@@ -1271,31 +1319,6 @@ def check_chrome_tokens_and_section(chrome_text: str) -> list[str]:
     return failures
 
 
-def check_shortcut_section_header(shortcuts_text: str) -> list[str]:
-    failures: list[str] = []
-    no_comments = mask_swift_comments_and_strings(shortcuts_text, mask_strings=False)
-    masked = mask_swift_comments_and_strings(shortcuts_text, mask_strings=True)
-
-    matches = list(
-        re.finditer(r"^[ \t]*(?:private[ \t]+)?struct[ \t]+ShortcutSectionHeader<[^>]+>:[ \t]*View\b", masked, re.MULTILINE)
-    )
-    if len(matches) != 1:
-        failures.append(f"ShortcutsSettingsPage.swift: expected 1 ShortcutSectionHeader declaration, found {len(matches)}")
-    else:
-        open_idx = masked.find("{", matches[0].end())
-        close_idx = (
-            find_matching_delim(masked, open_idx, "{", "}", "ShortcutsSettingsPage.swift ShortcutSectionHeader")
-            if open_idx >= 0
-            else -1
-        )
-        header_code = no_comments[matches[0].start() : close_idx + 1] if close_idx >= 0 else ""
-        if not re.search(r"\.font\(\s*\.ui\(\s*\.title3\s*,\s*weight:\s*\.semibold\s*\)\s*\)", header_code):
-            failures.append(
-                "ShortcutsSettingsPage.swift: ShortcutSectionHeader title must use .font(.ui(.title3, weight: .semibold))"
-            )
-    return failures
-
-
 def check_app_settings_surface(settings_text: str) -> list[str]:
     failures: list[str] = []
     masked = mask_swift_comments_and_strings(settings_text, mask_strings=True)
@@ -1317,6 +1340,10 @@ def check_design_contract(contract_text: str) -> list[str]:
         failures.append("docs/design/CONTRACT.md: must record '设置页功能板块之间的间距为 44pt'")
     if "设置页功能板块之间的间距为 36pt" in contract_text:
         failures.append("docs/design/CONTRACT.md: still contains retired 36pt section spacing")
+    if "子代理模式（设置分类）" not in contract_text:
+        failures.append("docs/design/CONTRACT.md: must record '子代理模式（设置分类）'")
+    if "主模型和子代理（设置分类）" in contract_text:
+        failures.append("docs/design/CONTRACT.md: still contains retired '主模型和子代理（设置分类）'")
     return failures
 
 
@@ -1765,9 +1792,247 @@ def check_mcp_proxy_connection_limit(proxy_text: str) -> list[str]:
     return failures
 
 
+def check_shortcuts_dismantling_and_quick_chat(
+    *,
+    shortcuts_page_exists: bool,
+    shortcuts_model_text: str,
+    app_commands_text: str,
+    thread_window_text: str,
+    haptics_text: str,
+    quick_chat_section_text: str,
+    conversation_page_text: str,
+) -> list[str]:
+    failures: list[str] = []
+
+    if shortcuts_page_exists:
+        failures.append(
+            "Tivano/App/Views/Settings/ShortcutsSettingsPage.swift: deleted Shortcuts settings page must not exist"
+        )
+
+    shortcuts_masked = mask_swift_comments_and_strings(shortcuts_model_text, mask_strings=True)
+    if not re.search(r"\bstruct\s+KeyChord\b", shortcuts_masked):
+        failures.append("Shortcuts.swift: must define struct KeyChord")
+    if not re.search(r"\benum\s+KeyNames\b", shortcuts_masked):
+        failures.append("Shortcuts.swift: must define enum KeyNames")
+    for forbidden in ("AppShortcut", "ShortcutStore"):
+        if re.search(rf"\b{forbidden}\b", shortcuts_masked):
+            failures.append(f"Shortcuts.swift: must not declare or reference removed {forbidden}")
+
+    commands_masked = mask_swift_comments_and_strings(app_commands_text, mask_strings=True)
+    if re.search(r"\bShortcutStore\b", commands_masked):
+        failures.append("AppCommands.swift: must not reference removed ShortcutStore")
+    if re.search(r"\bselectThread\s*\(\s*number\s*:", commands_masked):
+        failures.append("AppCommands.swift: must not reference removed selectThread(number:)")
+
+    window_masked = mask_swift_comments_and_strings(thread_window_text, mask_strings=True)
+    if not re.search(r"\bvar\s+escapeSettings\b", window_masked):
+        failures.append("ThreadWindow.swift: must keep var escapeSettings")
+    for forbidden in ("selectThreadNumber", "digitMonitor", "performKeyEquivalent"):
+        if re.search(rf"\b{forbidden}\b", window_masked):
+            failures.append(f"ThreadWindow.swift: must not declare or reference removed {forbidden}")
+
+    haptics_masked = mask_swift_comments_and_strings(haptics_text, mask_strings=True)
+    if not re.search(r"\benum\s+Haptics\b", haptics_masked):
+        failures.append("Haptics.swift: must define enum Haptics")
+    if re.search(r"^[ \t]*import[ \t]+SwiftUI\b", haptics_masked, re.MULTILINE):
+        failures.append("Haptics.swift: must not import SwiftUI")
+    if re.search(
+        r"\b(?:AppModel|AppSettings|WindowManager|SettingsNavigation|ThreadRuntime|ProviderRegistry|Storage|MCPStore|ShortcutStore|CodeHostRegistry|GitHubConnection)\b",
+        haptics_masked,
+    ):
+        failures.append("Haptics.swift: must not reference App or Services layer types")
+
+    qc_no_comments = mask_swift_comments_and_strings(quick_chat_section_text, mask_strings=False)
+    qc_masked = mask_swift_comments_and_strings(quick_chat_section_text, mask_strings=True)
+    if not re.search(r"\bstruct\s+QuickChatSettingsSection\b", qc_masked):
+        failures.append("QuickChatSettingsSection.swift: must define struct QuickChatSettingsSection")
+    if not re.search(r'\bChromeSection\s*\(\s*title\s*:\s*"Quick chat"\s*\)', qc_no_comments):
+        failures.append('QuickChatSettingsSection.swift: must render ChromeSection(title: "Quick chat")')
+    if '"Global shortcut"' not in qc_no_comments:
+        failures.append('QuickChatSettingsSection.swift: missing "Global shortcut" label')
+    if '"Shortcut"' not in qc_no_comments:
+        failures.append('QuickChatSettingsSection.swift: missing "Shortcut" label')
+    if not (
+        re.search(r"\bstruct\s+QuickChatShortcutRecorder\b", qc_masked)
+        and re.search(r"\bQuickChatShortcutRecorder\s*\(", qc_masked)
+    ):
+        failures.append("QuickChatSettingsSection.swift: must define and render QuickChatShortcutRecorder")
+    for forbidden in ("AppShortcut", "ShortcutStore"):
+        if re.search(rf"\b{forbidden}\b", qc_masked):
+            failures.append(f"QuickChatSettingsSection.swift: must not reference removed {forbidden}")
+
+    conv_no_comments = mask_swift_comments_and_strings(conversation_page_text, mask_strings=False)
+    qc_match = re.search(r"\bQuickChatSettingsSection\s*\(\s*\)", conv_no_comments)
+    voice_match = re.search(r'\bChromeSection\s*\(\s*title\s*:\s*"Realtime voice"\s*\)', conv_no_comments)
+    if qc_match is None:
+        failures.append("ConversationSettingsPage.swift: must render QuickChatSettingsSection()")
+    elif voice_match is None:
+        failures.append('ConversationSettingsPage.swift: missing ChromeSection(title: "Realtime voice")')
+    elif qc_match.start() >= voice_match.start():
+        failures.append(
+            'ConversationSettingsPage.swift: QuickChatSettingsSection() must appear strictly before ChromeSection(title: "Realtime voice")'
+        )
+
+    return failures
+
+
+def check_connections_polish(
+    *,
+    mcp_page_text: str,
+    connections_page_text: str,
+    code_hosts_text: str,
+) -> list[str]:
+    failures: list[str] = []
+
+    mcp_no_comments = mask_swift_comments_and_strings(mcp_page_text, mask_strings=False)
+    mcp_masked = mask_swift_comments_and_strings(mcp_page_text, mask_strings=True)
+    lead_matches = list(
+        re.finditer(r"^[ \t]*(?:private[ \t]+)?struct[ \t]+MCPLeadCard\s*:[ \t]*View\b", mcp_masked, re.MULTILINE)
+    )
+    if len(lead_matches) != 1:
+        failures.append(f"MCPSettingsPage.swift: expected 1 struct MCPLeadCard declaration, found {len(lead_matches)}")
+    else:
+        open_idx = mcp_masked.find("{", lead_matches[0].end())
+        close_idx = (
+            find_matching_delim(mcp_masked, open_idx, "{", "}", "MCPSettingsPage.swift MCPLeadCard")
+            if open_idx >= 0
+            else -1
+        )
+        card_code = mcp_no_comments[lead_matches[0].start() : close_idx + 1] if close_idx >= 0 else ""
+        if '"Connected servers take priority"' not in card_code:
+            failures.append('MCPSettingsPage.swift: MCPLeadCard must render "Connected servers take priority"')
+        if (
+            '"Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is."'
+            not in card_code
+        ):
+            failures.append("MCPSettingsPage.swift: MCPLeadCard must render full body copy without abbreviation")
+        if re.search(r"\.lineLimit\s*\(\s*1\s*\)", card_code):
+            failures.append("MCPSettingsPage.swift: MCPLeadCard must not apply .lineLimit(1)")
+        if re.search(r"\.truncationMode\s*\(\s*\.tail\s*\)", card_code):
+            failures.append("MCPSettingsPage.swift: MCPLeadCard must not apply .truncationMode(.tail)")
+
+    conn_no_comments = mask_swift_comments_and_strings(connections_page_text, mask_strings=False)
+    conn_masked = mask_swift_comments_and_strings(connections_page_text, mask_strings=True)
+    for label in ("Control Tivano", "Tivano CLI", "Tivano MCP"):
+        if f'"{label}"' not in conn_no_comments:
+            failures.append(f"ConnectionsSettingsPage.swift: must render {label!r}")
+    if not re.search(r"\bChromeReveal\s*\(\s*isExpanded\s*:", conn_masked):
+        failures.append("ConnectionsSettingsPage.swift: must use ChromeReveal(isExpanded:) for collapsible control cards")
+    if not re.search(r"\bvar\s+isCLIExpanded(?:\s*:\s*Bool)?\s*=\s*false\b", conn_masked):
+        failures.append("ConnectionsSettingsPage.swift: isCLIExpanded must default to false")
+    if not re.search(r"\bvar\s+isMCPExpanded(?:\s*:\s*Bool)?\s*=\s*false\b", conn_masked):
+        failures.append("ConnectionsSettingsPage.swift: isMCPExpanded must default to false")
+    if not re.search(r"\bCodeHostsSection\s*\(\s*\)", conn_masked):
+        failures.append("ConnectionsSettingsPage.swift: must render CodeHostsSection()")
+
+    code_hosts_masked = mask_swift_comments_and_strings(code_hosts_text, mask_strings=True)
+    if re.search(r"\bAsyncImage\b", code_hosts_masked):
+        failures.append("CodeHostsSection.swift: must not render AsyncImage")
+    if re.search(r"\bavatarURL\b", code_hosts_masked):
+        failures.append("CodeHostsSection.swift: must not reference avatarURL")
+
+    return failures
+
+
+def check_subagent_modes_rename_and_extensions(
+    *,
+    settings_view_text: str,
+    extensions_page_text: str,
+    hydra_intro_text: str,
+    effort_slider_text: str,
+    thread_runtime_text: str,
+) -> list[str]:
+    failures: list[str] = []
+
+    sv_no_comments = mask_swift_comments_and_strings(settings_view_text, mask_strings=False)
+    sv_masked = mask_swift_comments_and_strings(settings_view_text, mask_strings=True)
+
+    page_matches = list(re.finditer(r"^[ \t]*enum[ \t]+SettingsPage\b", sv_masked, re.MULTILINE))
+    if len(page_matches) != 1:
+        failures.append(f"SettingsView.swift: expected 1 enum SettingsPage declaration, found {len(page_matches)}")
+    else:
+        open_idx = sv_masked.find("{", page_matches[0].end())
+        close_idx = (
+            find_matching_delim(sv_masked, open_idx, "{", "}", "SettingsView.swift SettingsPage")
+            if open_idx >= 0
+            else -1
+        )
+        page_no_comments = sv_no_comments[page_matches[0].start() : close_idx + 1] if close_idx >= 0 else ""
+        page_masked = sv_masked[page_matches[0].start() : close_idx + 1] if close_idx >= 0 else ""
+        if re.search(r"\bcase\s+shortcuts\b", page_masked):
+            failures.append("SettingsView.swift: SettingsPage must remove case shortcuts")
+        if not re.search(r'case\s+\.hydra\s*:\s*(?:return\s+)?"Sub-agent Modes"', page_no_comments):
+            failures.append('SettingsView.swift: case .hydra title must be "Sub-agent Modes"')
+        if "Lead Model & Sub-agents" in sv_no_comments:
+            failures.append('SettingsView.swift: must not use retired "Lead Model & Sub-agents" title')
+        if not re.search(r"\bcase\s+extensions\s+case\s+about\b", page_masked):
+            failures.append("SettingsView.swift: SettingsPage must declare case extensions directly before case about")
+        if not re.search(r'case\s+\.extensions\s*:\s*(?:return\s+)?"Extensions"', page_no_comments):
+            failures.append('SettingsView.swift: case .extensions title must be "Extensions"')
+
+    sidebar_matches = list(re.finditer(r"^[ \t]*struct[ \t]+SettingsSidebar\b", sv_masked, re.MULTILINE))
+    if len(sidebar_matches) != 1:
+        failures.append(f"SettingsView.swift: expected 1 struct SettingsSidebar declaration, found {len(sidebar_matches)}")
+    else:
+        sb_open = sv_masked.find("{", sidebar_matches[0].end())
+        sb_close = (
+            find_matching_delim(sv_masked, sb_open, "{", "}", "SettingsView.swift SettingsSidebar")
+            if sb_open >= 0
+            else -1
+        )
+        sidebar_masked = sv_masked[sidebar_matches[0].start() : sb_close + 1] if sb_close >= 0 else ""
+        vp_matches = list(re.finditer(r"\bvar\s+visiblePages\s*:\s*\[\s*SettingsPage\s*\]\s*\{", sidebar_masked))
+        if len(vp_matches) != 1:
+            failures.append(
+                f"SettingsView.swift: expected 1 SettingsSidebar.visiblePages definition, found {len(vp_matches)}"
+            )
+        else:
+            vp_open = vp_matches[0].end() - 1
+            vp_close = find_matching_delim(sidebar_masked, vp_open, "{", "}", "SettingsSidebar.visiblePages")
+            vp_body = sidebar_masked[vp_open : vp_close + 1]
+            if not re.search(r"\bcase\s+\.connections\s*:[^\n]*\bextensionsConnectionsEnabled\b", vp_body):
+                failures.append(
+                    "SettingsView.swift: SettingsSidebar.visiblePages must filter .connections on extensionsConnectionsEnabled"
+                )
+            if not re.search(r"\bcase\s+\.tokenUsage\s*:[^\n]*\bextensionsTokenUsageEnabled\b", vp_body):
+                failures.append(
+                    "SettingsView.swift: SettingsSidebar.visiblePages must filter .tokenUsage on extensionsTokenUsageEnabled"
+                )
+
+    if not re.search(r"\bcase\s+\.extensions\s*:\s*ExtensionsSettingsPage\s*\(\s*\)", sv_masked):
+        failures.append("SettingsView.swift: must render ExtensionsSettingsPage() for case .extensions")
+
+    ext_no_comments = mask_swift_comments_and_strings(extensions_page_text, mask_strings=False)
+    ext_masked = mask_swift_comments_and_strings(extensions_page_text, mask_strings=True)
+    if not (
+        re.search(r"\bstruct\s+ExtensionsLeadCard\b", ext_masked)
+        and re.search(r"\bExtensionsLeadCard\s*\(\s*\)", ext_masked)
+    ):
+        failures.append("ExtensionsSettingsPage.swift: must define and render ExtensionsLeadCard")
+    for label in ("Keep Settings focused, expand when you need more", "Connections", "Token usage"):
+        if f'"{label}"' not in ext_no_comments:
+            failures.append(f"ExtensionsSettingsPage.swift: must render {label!r}")
+    if not re.search(r"\$settings\.extensionsConnectionsEnabled\b", ext_masked):
+        failures.append("ExtensionsSettingsPage.swift: must bind $settings.extensionsConnectionsEnabled")
+    if not re.search(r"\$settings\.extensionsTokenUsageEnabled\b", ext_masked):
+        failures.append("ExtensionsSettingsPage.swift: must bind $settings.extensionsTokenUsageEnabled")
+
+    for filename, source_text in (
+        ("HydraIntroPopover.swift", hydra_intro_text),
+        ("EffortSlider.swift", effort_slider_text),
+        ("ThreadRuntime.swift", thread_runtime_text),
+    ):
+        no_comments = mask_swift_comments_and_strings(source_text, mask_strings=False)
+        if "Settings › Sub-agent Modes" not in no_comments:
+            failures.append(f"{filename}: must reference 'Settings › Sub-agent Modes'")
+        if "Settings › Lead Model & Sub-agents" in no_comments:
+            failures.append(f"{filename}: must not reference retired 'Settings › Lead Model & Sub-agents'")
+
+    return failures
+
+
 def run_case_c_negative_controls(
     chrome_text: str,
-    shortcuts_text: str,
     settings_text: str,
     contract_text: str,
     registry_text: str,
@@ -1778,6 +2043,21 @@ def run_case_c_negative_controls(
     combo_section_text: str,
     chimera_presets_text: str,
     catalog_strings: dict[str, Any],
+    *,
+    shortcuts_model_text: str,
+    app_commands_text: str,
+    thread_window_text: str,
+    haptics_text: str,
+    quick_chat_section_text: str,
+    conversation_page_text: str,
+    mcp_page_text: str,
+    connections_page_text: str,
+    code_hosts_text: str,
+    settings_view_text: str,
+    extensions_page_text: str,
+    hydra_intro_text: str,
+    effort_slider_text: str,
+    thread_runtime_text: str,
 ) -> None:
     def mutate_once(text: str, old: str, new: str, label: str) -> str:
         mutated = text.replace(old, new, 1)
@@ -1811,10 +2091,6 @@ def run_case_c_negative_controls(
         mutate_once(chrome_text, ".font(.ui(.title3, weight: .semibold))", ".font(.ui(.headline, weight: .semibold))", "ChromeSection font")
     ):
         fail("Case C negative control failed: did not catch ChromeSection title font regression")
-    if not check_shortcut_section_header(
-        mutate_once(shortcuts_text, ".font(.ui(.title3, weight: .semibold))", ".font(.ui(.headline, weight: .semibold))", "ShortcutSectionHeader font")
-    ):
-        fail("Case C negative control failed: did not catch ShortcutSectionHeader title font regression")
     if not check_app_settings_surface(settings_text + "\n    var showReasoning: Bool = false\n"):
         fail("Case C negative control failed: did not catch re-introduced AppSettings.showReasoning")
     if not check_app_settings_surface(settings_text + "\n    var hydraArchivesCodexHeads: Bool = false\n"):
@@ -1823,6 +2099,10 @@ def run_case_c_negative_controls(
         fail("Case C negative control failed: did not catch re-introduced 'Codex sub-agent history' section")
     if not check_design_contract(mutate_once(contract_text, "44pt", "36pt", "CONTRACT.md spacing")):
         fail("Case C negative control failed: did not catch stale CONTRACT.md spacing")
+    if not check_design_contract(
+        mutate_once(contract_text, "子代理模式（设置分类）", "主模型和子代理（设置分类）", "CONTRACT.md sub-agent modes rename")
+    ):
+        fail("Case C negative control failed: did not catch stale CONTRACT.md sub-agent modes rename")
     if not check_app_settings_binary_paths(
         mutate_once(
             settings_text,
@@ -2130,6 +2410,11 @@ def run_case_c_negative_controls(
     if not check_localizable_zh_hans(missing_key_catalog):
         fail("Case C negative control failed: did not catch missing Localizable.xcstrings key")
 
+    missing_ext_key_catalog = dict(catalog_strings)
+    missing_ext_key_catalog.pop("Extensions", None)
+    if not check_localizable_zh_hans(missing_ext_key_catalog):
+        fail("Case C negative control failed: did not catch missing Extensions zh-Hans key")
+
     empty_zh_catalog = dict(catalog_strings)
     empty_zh_catalog["Other models"] = {
         "extractionState": "manual",
@@ -2145,10 +2430,360 @@ def run_case_c_negative_controls(
     if not check_localizable_zh_hans(empty_zh_catalog):
         fail("Case C negative control failed: did not catch blank zh-Hans translation in Localizable.xcstrings")
 
+    # Shortcuts dismantling & Quick Chat relocation negative controls
+    def run_shortcuts_qc_check(**overrides: Any) -> list[str]:
+        params: dict[str, Any] = {
+            "shortcuts_page_exists": False,
+            "shortcuts_model_text": shortcuts_model_text,
+            "app_commands_text": app_commands_text,
+            "thread_window_text": thread_window_text,
+            "haptics_text": haptics_text,
+            "quick_chat_section_text": quick_chat_section_text,
+            "conversation_page_text": conversation_page_text,
+        }
+        params.update(overrides)
+        return check_shortcuts_dismantling_and_quick_chat(**params)
+
+    if not run_shortcuts_qc_check(shortcuts_page_exists=True):
+        fail("Case C negative control failed: did not catch re-introduced ShortcutsSettingsPage.swift")
+    if not run_shortcuts_qc_check(
+        shortcuts_model_text=mutate_once(shortcuts_model_text, "struct KeyChord", "struct RemovedKeyChord", "Shortcuts KeyChord")
+    ):
+        fail("Case C negative control failed: did not catch missing KeyChord in Shortcuts.swift")
+    if not run_shortcuts_qc_check(
+        shortcuts_model_text=mutate_once(shortcuts_model_text, "enum KeyNames", "enum RemovedKeyNames", "Shortcuts KeyNames")
+    ):
+        fail("Case C negative control failed: did not catch missing KeyNames in Shortcuts.swift")
+    if not run_shortcuts_qc_check(
+        shortcuts_model_text=shortcuts_model_text + "\nenum AppShortcut: String { case newThread }\n"
+    ):
+        fail("Case C negative control failed: did not catch re-introduced AppShortcut in Shortcuts.swift")
+    if not run_shortcuts_qc_check(
+        shortcuts_model_text=shortcuts_model_text + "\nfinal class ShortcutStore {}\n"
+    ):
+        fail("Case C negative control failed: did not catch re-introduced ShortcutStore in Shortcuts.swift")
+    if not run_shortcuts_qc_check(
+        app_commands_text=app_commands_text + "\nprivate let regressedStore = ShortcutStore.shared\n"
+    ):
+        fail("Case C negative control failed: did not catch ShortcutStore reference in AppCommands.swift")
+    if not run_shortcuts_qc_check(
+        app_commands_text=app_commands_text + "\nprivate func regressedJump(_ m: AppModel) { m.selectThread(number: 1) }\n"
+    ):
+        fail("Case C negative control failed: did not catch selectThread(number:) reference in AppCommands.swift")
+    if not run_shortcuts_qc_check(
+        thread_window_text=mutate_all(thread_window_text, "escapeSettings", "removedEscapeSettings", "ThreadWindow escapeSettings")
+    ):
+        fail("Case C negative control failed: did not catch missing escapeSettings in ThreadWindow.swift")
+    if not run_shortcuts_qc_check(
+        thread_window_text=thread_window_text + "\nvar selectThreadNumber: ((Int) -> Void)?\n"
+    ):
+        fail("Case C negative control failed: did not catch re-introduced selectThreadNumber in ThreadWindow.swift")
+    if not run_shortcuts_qc_check(
+        thread_window_text=thread_window_text + "\nprivate var digitMonitor: Any?\n"
+    ):
+        fail("Case C negative control failed: did not catch re-introduced digitMonitor in ThreadWindow.swift")
+    if not run_shortcuts_qc_check(
+        thread_window_text=thread_window_text + "\noverride func performKeyEquivalent(with event: NSEvent) -> Bool { false }\n"
+    ):
+        fail("Case C negative control failed: did not catch re-introduced performKeyEquivalent in ThreadWindow.swift")
+    if not run_shortcuts_qc_check(
+        haptics_text=mutate_once(haptics_text, "enum Haptics", "enum RemovedHaptics", "Haptics enum")
+    ):
+        fail("Case C negative control failed: did not catch missing enum Haptics in Haptics.swift")
+    if not run_shortcuts_qc_check(haptics_text="import SwiftUI\n" + haptics_text):
+        fail("Case C negative control failed: did not catch SwiftUI import in Haptics.swift")
+    if not run_shortcuts_qc_check(
+        haptics_text=haptics_text + "\nprivate func leaked(_ settings: AppSettings) {}\n"
+    ):
+        fail("Case C negative control failed: did not catch App/Services type reference in Haptics.swift")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=mutate_once(
+            quick_chat_section_text,
+            "struct QuickChatSettingsSection",
+            "struct RemovedQuickChatSection",
+            "QuickChatSettingsSection struct",
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing QuickChatSettingsSection")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=mutate_once(
+            quick_chat_section_text,
+            'ChromeSection(title: "Quick chat")',
+            'ChromeSection(title: "Removed")',
+            "QuickChatSettingsSection section title",
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Quick chat section title")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=mutate_all(
+            quick_chat_section_text, '"Global shortcut"', '"Removed label"', "QuickChatSettingsSection Global shortcut"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Global shortcut label")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=mutate_all(
+            quick_chat_section_text, '"Shortcut"', '"Removed label"', "QuickChatSettingsSection Shortcut"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Shortcut label")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=mutate_all(
+            quick_chat_section_text, "QuickChatShortcutRecorder", "RemovedRecorder", "QuickChatShortcutRecorder"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing QuickChatShortcutRecorder")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=quick_chat_section_text + "\nprivate let leaked = AppShortcut.self\n"
+    ):
+        fail("Case C negative control failed: did not catch AppShortcut in QuickChatSettingsSection.swift")
+    if not run_shortcuts_qc_check(
+        quick_chat_section_text=quick_chat_section_text + "\nprivate let leaked = ShortcutStore.self\n"
+    ):
+        fail("Case C negative control failed: did not catch ShortcutStore in QuickChatSettingsSection.swift")
+    if not run_shortcuts_qc_check(
+        conversation_page_text=mutate_once(
+            conversation_page_text, "QuickChatSettingsSection()", "", "ConversationSettingsPage QuickChat removal"
+        )
+    ):
+        fail("Case C negative control failed: did not catch removed QuickChatSettingsSection() in ConversationSettingsPage")
+    if not run_shortcuts_qc_check(
+        conversation_page_text=mutate_regex_once(
+            conversation_page_text,
+            r'QuickChatSettingsSection\s*\(\s*\)\s+ChromeSection\s*\(\s*title\s*:\s*"Realtime voice"\s*\)\s*\{',
+            'ChromeSection(title: "Realtime voice") {\n            QuickChatSettingsSection()',
+            "ConversationSettingsPage QuickChat order",
+        )
+    ):
+        fail("Case C negative control failed: did not catch QuickChatSettingsSection() placed after Realtime voice")
+
+    # Connections polish negative controls
+    def run_connections_check(**overrides: Any) -> list[str]:
+        params: dict[str, Any] = {
+            "mcp_page_text": mcp_page_text,
+            "connections_page_text": connections_page_text,
+            "code_hosts_text": code_hosts_text,
+        }
+        params.update(overrides)
+        return check_connections_polish(**params)
+
+    if not run_connections_check(
+        mcp_page_text=mutate_once(
+            mcp_page_text, '"Connected servers take priority"', '"Removed headline"', "MCPLeadCard headline"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing MCPLeadCard headline")
+    if not run_connections_check(
+        mcp_page_text=mutate_once(
+            mcp_page_text,
+            '"Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is."',
+            '"Shortened copy"',
+            "MCPLeadCard body",
+        )
+    ):
+        fail("Case C negative control failed: did not catch truncated MCPLeadCard body copy")
+    if not run_connections_check(
+        mcp_page_text=mutate_once(
+            mcp_page_text,
+            'Text("Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is.")',
+            'Text("Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is.").lineLimit(1)',
+            "MCPLeadCard lineLimit(1)",
+        )
+    ):
+        fail("Case C negative control failed: did not catch .lineLimit(1) inside MCPLeadCard")
+    if not run_connections_check(
+        mcp_page_text=mutate_once(
+            mcp_page_text,
+            'Text("Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is.")',
+            'Text("Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is.").truncationMode(.tail)',
+            "MCPLeadCard truncationMode(.tail)",
+        )
+    ):
+        fail("Case C negative control failed: did not catch .truncationMode(.tail) inside MCPLeadCard")
+    if not run_connections_check(
+        connections_page_text=mutate_all(
+            connections_page_text, '"Control Tivano"', '"Removed Control"', "Connections Control Tivano"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Control Tivano section")
+    if not run_connections_check(
+        connections_page_text=mutate_all(
+            connections_page_text, '"Tivano CLI"', '"Removed CLI"', "Connections Tivano CLI"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Tivano CLI card")
+    if not run_connections_check(
+        connections_page_text=mutate_all(
+            connections_page_text, '"Tivano MCP"', '"Removed MCP"', "Connections Tivano MCP"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Tivano MCP card")
+    if not run_connections_check(
+        connections_page_text=mutate_all(
+            connections_page_text, "ChromeReveal(isExpanded:", "RemovedReveal(isExpanded:", "Connections ChromeReveal"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing ChromeReveal(isExpanded:) in ConnectionsSettingsPage")
+    if not run_connections_check(
+        connections_page_text=mutate_once(
+            connections_page_text, "isCLIExpanded = false", "isCLIExpanded = true", "Connections isCLIExpanded default"
+        )
+    ):
+        fail("Case C negative control failed: did not catch isCLIExpanded defaulting to true")
+    if not run_connections_check(
+        connections_page_text=mutate_once(
+            connections_page_text, "isMCPExpanded = false", "isMCPExpanded = true", "Connections isMCPExpanded default"
+        )
+    ):
+        fail("Case C negative control failed: did not catch isMCPExpanded defaulting to true")
+    if not run_connections_check(
+        connections_page_text=mutate_all(
+            connections_page_text, "CodeHostsSection()", "RemovedCodeHostsSection()", "Connections CodeHostsSection"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing CodeHostsSection() in ConnectionsSettingsPage")
+    if not run_connections_check(
+        code_hosts_text=code_hosts_text + "\nprivate var regressedAvatar: some View { AsyncImage(url: nil) { EmptyView() } }\n"
+    ):
+        fail("Case C negative control failed: did not catch AsyncImage in CodeHostsSection.swift")
+    if not run_connections_check(
+        code_hosts_text=code_hosts_text + "\nprivate let regressedURL = GitHubConnection.shared.user?.avatarURL\n"
+    ):
+        fail("Case C negative control failed: did not catch avatarURL in CodeHostsSection.swift")
+
+    # Sub-agent Modes rename & Extensions page negative controls
+    def run_rename_extensions_check(**overrides: Any) -> list[str]:
+        params: dict[str, Any] = {
+            "settings_view_text": settings_view_text,
+            "extensions_page_text": extensions_page_text,
+            "hydra_intro_text": hydra_intro_text,
+            "effort_slider_text": effort_slider_text,
+            "thread_runtime_text": thread_runtime_text,
+        }
+        params.update(overrides)
+        return check_subagent_modes_rename_and_extensions(**params)
+
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text, "    case appearance", "    case appearance\n    case shortcuts", "SettingsView case shortcuts"
+        )
+    ):
+        fail("Case C negative control failed: did not catch re-introduced case shortcuts in SettingsView.swift")
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text, 'case .hydra: "Sub-agent Modes"', 'case .hydra: "Lead Model & Sub-agents"', "SettingsView hydra title"
+        )
+    ):
+        fail("Case C negative control failed: did not catch reverted Lead Model & Sub-agents title in SettingsView.swift")
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text, "    case extensions\n    case about", "    case about\n    case extensions", "SettingsView extensions order"
+        )
+    ):
+        fail("Case C negative control failed: did not catch case extensions moved away from directly before case about")
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text, 'case .extensions: "Extensions"', 'case .extensions: "Extras"', "SettingsView extensions title"
+        )
+    ):
+        fail("Case C negative control failed: did not catch changed case .extensions title")
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text,
+            "case .connections: settings.extensionsConnectionsEnabled",
+            "case .connections: true",
+            "SettingsView visiblePages connections",
+        )
+    ):
+        fail("Case C negative control failed: did not catch SettingsSidebar.visiblePages dropping extensionsConnectionsEnabled gate")
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text,
+            "case .tokenUsage: settings.extensionsTokenUsageEnabled",
+            "case .tokenUsage: true",
+            "SettingsView visiblePages tokenUsage",
+        )
+    ):
+        fail("Case C negative control failed: did not catch SettingsSidebar.visiblePages dropping extensionsTokenUsageEnabled gate")
+    if not run_rename_extensions_check(
+        settings_view_text=mutate_once(
+            settings_view_text,
+            "case .extensions: ExtensionsSettingsPage()",
+            "case .extensions: EmptyView()",
+            "SettingsView ExtensionsSettingsPage routing",
+        )
+    ):
+        fail("Case C negative control failed: did not catch broken case .extensions page routing")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_all(
+            extensions_page_text, "ExtensionsLeadCard", "RemovedLeadCard", "ExtensionsLeadCard"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing ExtensionsLeadCard")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_once(
+            extensions_page_text,
+            '"Keep Settings focused, expand when you need more"',
+            '"Removed headline"',
+            "ExtensionsLeadCard headline",
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing ExtensionsLeadCard headline")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_all(
+            extensions_page_text, '"Connections"', '"Removed"', "Extensions Connections label"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Connections row in ExtensionsSettingsPage")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_all(
+            extensions_page_text, '"Token usage"', '"Removed"', "Extensions Token usage label"
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing Token usage row in ExtensionsSettingsPage")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_once(
+            extensions_page_text,
+            "$settings.extensionsConnectionsEnabled",
+            "$settings.removedConnectionsEnabled",
+            "Extensions connections binding",
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing $settings.extensionsConnectionsEnabled binding")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_once(
+            extensions_page_text,
+            "$settings.extensionsTokenUsageEnabled",
+            "$settings.removedTokenUsageEnabled",
+            "Extensions tokenUsage binding",
+        )
+    ):
+        fail("Case C negative control failed: did not catch missing $settings.extensionsTokenUsageEnabled binding")
+    if not run_rename_extensions_check(
+        hydra_intro_text=mutate_all(
+            hydra_intro_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "HydraIntroPopover rename"
+        )
+    ):
+        fail("Case C negative control failed: did not catch reverted label in HydraIntroPopover.swift")
+    if not run_rename_extensions_check(
+        effort_slider_text=mutate_all(
+            effort_slider_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "EffortSlider rename"
+        )
+    ):
+        fail("Case C negative control failed: did not catch reverted label in EffortSlider.swift")
+    if not run_rename_extensions_check(
+        thread_runtime_text=mutate_all(
+            thread_runtime_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "ThreadRuntime rename"
+        )
+    ):
+        fail("Case C negative control failed: did not catch reverted label in ThreadRuntime.swift")
+    if not run_rename_extensions_check(
+        hydra_intro_text=hydra_intro_text + '\nprivate let leakedPath = "Settings › Lead Model & Sub-agents"\n'
+    ):
+        fail("Case C negative control failed: did not catch leaked retired path in HydraIntroPopover.swift")
+
 
 def run_case_c() -> None:
     chrome_text = read_required(CHROME_SWIFT)
-    shortcuts_text = read_required(SHORTCUTS_PAGE)
     settings_text = read_required(APP_SETTINGS)
     contract_text = read_required(DESIGN_CONTRACT)
     registry_text = read_required(PROVIDER_REGISTRY)
@@ -2159,10 +2794,23 @@ def run_case_c() -> None:
     combo_section_text = read_required(COMBO_SECTION)
     chimera_presets_text = read_required(CHIMERA_PRESETS_SECTION)
     catalog_strings = load_localizable_strings(LOCALIZABLE_XCSTRINGS)
+    shortcuts_model_text = read_required(SHORTCUTS_MODEL)
+    app_commands_text = read_required(APP_COMMANDS)
+    thread_window_text = read_required(THREAD_WINDOW)
+    haptics_text = read_required(HAPTICS_SWIFT)
+    quick_chat_section_text = read_required(QUICK_CHAT_SECTION)
+    conversation_page_text = read_required(CONVERSATION_PAGE)
+    mcp_page_text = read_required(MCP_SETTINGS_PAGE)
+    connections_page_text = read_required(CONNECTIONS_PAGE)
+    code_hosts_text = read_required(CODE_HOSTS_SECTION)
+    settings_view_text = read_required(SETTINGS_VIEW)
+    extensions_page_text = read_required(EXTENSIONS_PAGE)
+    hydra_intro_text = read_required(HYDRA_INTRO_POPOVER)
+    effort_slider_text = read_required(EFFORT_SLIDER)
+    thread_runtime_text = read_required(THREAD_RUNTIME)
 
     failures: list[str] = []
     failures.extend(check_chrome_tokens_and_section(chrome_text))
-    failures.extend(check_shortcut_section_header(shortcuts_text))
     failures.extend(check_app_settings_surface(settings_text))
     failures.extend(check_chimera_app_settings(settings_text))
     failures.extend(check_design_contract(contract_text))
@@ -2175,6 +2823,33 @@ def run_case_c() -> None:
     failures.extend(check_provider_registry_saved_fallback(registry_text))
     failures.extend(check_app_model_apply_pair(app_model_text))
     failures.extend(check_mcp_proxy_connection_limit(proxy_text))
+    failures.extend(
+        check_shortcuts_dismantling_and_quick_chat(
+            shortcuts_page_exists=REMOVED_SHORTCUTS_PAGE.exists(),
+            shortcuts_model_text=shortcuts_model_text,
+            app_commands_text=app_commands_text,
+            thread_window_text=thread_window_text,
+            haptics_text=haptics_text,
+            quick_chat_section_text=quick_chat_section_text,
+            conversation_page_text=conversation_page_text,
+        )
+    )
+    failures.extend(
+        check_connections_polish(
+            mcp_page_text=mcp_page_text,
+            connections_page_text=connections_page_text,
+            code_hosts_text=code_hosts_text,
+        )
+    )
+    failures.extend(
+        check_subagent_modes_rename_and_extensions(
+            settings_view_text=settings_view_text,
+            extensions_page_text=extensions_page_text,
+            hydra_intro_text=hydra_intro_text,
+            effort_slider_text=effort_slider_text,
+            thread_runtime_text=thread_runtime_text,
+        )
+    )
 
     if failures:
         for item in failures:
@@ -2183,7 +2858,6 @@ def run_case_c() -> None:
 
     run_case_c_negative_controls(
         chrome_text,
-        shortcuts_text,
         settings_text,
         contract_text,
         registry_text,
@@ -2194,10 +2868,25 @@ def run_case_c() -> None:
         combo_section_text,
         chimera_presets_text,
         catalog_strings,
+        shortcuts_model_text=shortcuts_model_text,
+        app_commands_text=app_commands_text,
+        thread_window_text=thread_window_text,
+        haptics_text=haptics_text,
+        quick_chat_section_text=quick_chat_section_text,
+        conversation_page_text=conversation_page_text,
+        mcp_page_text=mcp_page_text,
+        connections_page_text=connections_page_text,
+        code_hosts_text=code_hosts_text,
+        settings_view_text=settings_view_text,
+        extensions_page_text=extensions_page_text,
+        hydra_intro_text=hydra_intro_text,
+        effort_slider_text=effort_slider_text,
+        thread_runtime_text=thread_runtime_text,
     )
     print(
-        "PASS Case C: Chrome spacing/title3 tokens, retired AppSettings removal, settings pages hygiene, "
-        "CONTRACT.md 44pt sync, SubagentModesIntroCard, ComboSettingsSection, "
+        "PASS Case C: Chrome spacing/title3 tokens, Shortcuts dismantling & Quick Chat relocation, "
+        "Connections polish, Sub-agent Modes rename & Extensions page, retired AppSettings removal, "
+        "settings pages hygiene, CONTRACT.md sync, SubagentModesIntroCard, ComboSettingsSection, "
         "Chimera 3+1 routing desk & custom role guard, zh-Hans localization, "
         "saved binaryPaths preservation, ProviderRegistry fallback, applyPair, and MCPProxy cap"
     )
@@ -2474,6 +3163,517 @@ def run_case_d(compiler: str, sdk: str, arch: str, temp_dir: Path) -> None:
         fail(f"Case D binary failed (exit {ran.returncode}):\n{detail[-4000:]}")
 
 
+# ---------------------------------------------------------------------------
+# Case E: Extensions migration runtime checks
+# ---------------------------------------------------------------------------
+
+CASE_E_MAIN_SWIFT = r'''import Darwin
+import Foundation
+
+struct CheckFailure: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
+func require(_ condition: @autoclosure () -> Bool, _ message: @autoclosure () -> String) throws {
+    if !condition() { throw CheckFailure(message()) }
+}
+
+private struct ScenarioEnv {
+    let dir: URL
+    let storageRoot: URL
+    let snapshotURL: URL
+    let suitePath: String
+    let defaults: UserDefaults
+
+    init(workDir: URL, name: String) throws {
+        let dir = workDir.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+        let storageRoot = dir.appendingPathComponent("storage", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageRoot, withIntermediateDirectories: true)
+        let snapshotURL = dir.appendingPathComponent("token-usage/snapshot.json")
+        let suitePath = dir.standardizedFileURL.appendingPathComponent("defaults").path
+        guard let defaults = UserDefaults(suiteName: suitePath) else {
+            throw CheckFailure("failed to create isolated UserDefaults suite for \(name)")
+        }
+        defaults.removePersistentDomain(forName: suitePath)
+        self.dir = dir
+        self.storageRoot = storageRoot
+        self.snapshotURL = snapshotURL
+        self.suitePath = suitePath
+        self.defaults = defaults
+    }
+
+    func cleanup() {
+        defaults.removePersistentDomain(forName: suitePath)
+    }
+
+    func writeMCPConnections(_ connections: [MCPConnection]) throws {
+        let data = try JSONEncoder.storage.encode(connections)
+        try data.write(to: storageRoot.appendingPathComponent("mcp.json"), options: .atomic)
+    }
+
+    func writeCustomMCPServers(_ servers: [MCPCustomServer]) throws {
+        let data = try JSONEncoder.storage.encode(servers)
+        try data.write(to: storageRoot.appendingPathComponent("custom-mcp.json"), options: .atomic)
+    }
+
+    func writeRemoteMCPState(_ state: RemoteMCPState) throws {
+        let data = try JSONEncoder.storage.encode(state)
+        try data.write(to: storageRoot.appendingPathComponent("remote-mcp.json"), options: .atomic)
+    }
+
+    func writeSnapshotFile() throws {
+        try FileManager.default.createDirectory(at: snapshotURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: snapshotURL, options: .atomic)
+    }
+}
+
+@main
+struct ExtensionsMigrationChecks {
+    @MainActor
+    static func main() async {
+        do {
+            try run()
+        } catch {
+            fputs("FAIL: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    @MainActor
+    static func run() throws {
+        let args = CommandLine.arguments
+        try require(args.count == 2, "usage: extensions-migration-checks <workDir>")
+        let workDir = URL(fileURLWithPath: args[1], isDirectory: true)
+
+        let sampleConnection = MCPConnection(
+            catalogID: "github",
+            isEnabled: true,
+            values: [:],
+            connectedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            serverVersion: "1.0.0",
+            tools: [MCPToolSummary(name: "list_issues", summary: "List issues")]
+        )
+
+        // 1. Fresh install: empty temp dir, clean defaults, isCaptureRun: false -> (false, false) + didMigrateExtensionsV1 = true.
+        do {
+            let env = try ScenarioEnv(workDir: workDir, name: "s1-fresh")
+            defer { env.cleanup() }
+            let resolved = AppSettings.resolveInitialExtensionsState(defaults: env.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: env.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: env.storageRoot,
+                    tokenUsageSnapshotURL: env.snapshotURL
+                )
+            }
+            try require(resolved.connections == false, "Scenario 1: fresh install must keep Connections off")
+            try require(resolved.tokenUsage == false, "Scenario 1: fresh install must keep Token usage off")
+            try require(env.defaults.bool(forKey: "didMigrateExtensionsV1") == true, "Scenario 1: must set didMigrateExtensionsV1 = true")
+            try require(env.defaults.object(forKey: "extensionsConnectionsEnabled") as? Bool == false, "Scenario 1: must persist extensionsConnectionsEnabled = false")
+            try require(env.defaults.object(forKey: "extensionsTokenUsageEnabled") as? Bool == false, "Scenario 1: must persist extensionsTokenUsageEnabled = false")
+        }
+
+        // 2. Existing user with non-empty mcp.json (real MCPConnection JSON) and no snapshot.json -> (true, false).
+        do {
+            let env = try ScenarioEnv(workDir: workDir, name: "s2-mcp")
+            defer { env.cleanup() }
+            try env.writeMCPConnections([])
+            let emptySignals = AppSettings.detectExtensionsUsageSignals(
+                defaults: env.defaults,
+                externalControlEnabled: false,
+                remoteMCPEnabled: false,
+                storageRoot: env.storageRoot,
+                tokenUsageSnapshotURL: env.snapshotURL
+            )
+            try require(!emptySignals.hasMCPConnections, "Scenario 2: empty mcp.json array must not count as Connections usage")
+
+            try env.writeMCPConnections([sampleConnection])
+            let resolved = AppSettings.resolveInitialExtensionsState(defaults: env.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: env.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: env.storageRoot,
+                    tokenUsageSnapshotURL: env.snapshotURL
+                )
+            }
+            try require(resolved.connections == true, "Scenario 2: non-empty mcp.json must enable Connections")
+            try require(resolved.tokenUsage == false, "Scenario 2: missing snapshot.json must keep Token usage off")
+            try require(env.defaults.bool(forKey: "didMigrateExtensionsV1") == true, "Scenario 2: must set didMigrateExtensionsV1 = true")
+
+            // Also verify custom-mcp.json and remote-mcp.json real Codable detection helpers.
+            let extraEnv = try ScenarioEnv(workDir: workDir, name: "s2-custom-remote")
+            defer { extraEnv.cleanup() }
+            try extraEnv.writeCustomMCPServers([MCPCustomServer(id: "custom-local", name: "Local", kind: .stdio)])
+            let remoteClient = RemoteMCPClient(
+                id: "client-1",
+                name: "Cloud Agent",
+                redirectURIs: ["https://example.invalid/callback"],
+                source: .registered,
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+            try extraEnv.writeRemoteMCPState(RemoteMCPState(clients: [remoteClient], grants: []))
+            let extraSignals = AppSettings.detectExtensionsUsageSignals(
+                defaults: extraEnv.defaults,
+                externalControlEnabled: false,
+                remoteMCPEnabled: false,
+                storageRoot: extraEnv.storageRoot,
+                tokenUsageSnapshotURL: extraEnv.snapshotURL
+            )
+            try require(extraSignals.hasCustomMCPServers, "Scenario 2: non-empty custom-mcp.json must set hasCustomMCPServers")
+            try require(extraSignals.hasRemoteMCP, "Scenario 2: non-empty remote-mcp.json must set hasRemoteMCP")
+            try require(extraSignals.usedConnections, "Scenario 2: custom/remote MCP state must imply usedConnections")
+        }
+
+        // 3. Existing user with snapshot.json and no Connections signals -> (false, true).
+        do {
+            let env = try ScenarioEnv(workDir: workDir, name: "s3-snapshot")
+            defer { env.cleanup() }
+            try env.writeSnapshotFile()
+            let resolved = AppSettings.resolveInitialExtensionsState(defaults: env.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: env.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: env.storageRoot,
+                    tokenUsageSnapshotURL: env.snapshotURL
+                )
+            }
+            try require(resolved.connections == false, "Scenario 3: snapshot.json alone must keep Connections off")
+            try require(resolved.tokenUsage == true, "Scenario 3: snapshot.json must enable Token usage")
+            try require(env.defaults.bool(forKey: "didMigrateExtensionsV1") == true, "Scenario 3: must set didMigrateExtensionsV1 = true")
+        }
+
+        // 4. Existing user with both cliInstallationTarget (or remoteMCPEnabled) and snapshot.json -> (true, true).
+        do {
+            let cliEnv = try ScenarioEnv(workDir: workDir, name: "s4a-cli-snapshot")
+            defer { cliEnv.cleanup() }
+            cliEnv.defaults.set("/usr/local/bin/tivano", forKey: "cliInstallationTarget")
+            try cliEnv.writeSnapshotFile()
+            let cliResolved = AppSettings.resolveInitialExtensionsState(defaults: cliEnv.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: cliEnv.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: cliEnv.storageRoot,
+                    tokenUsageSnapshotURL: cliEnv.snapshotURL
+                )
+            }
+            try require(cliResolved.connections == true, "Scenario 4a: cliInstallationTarget must enable Connections")
+            try require(cliResolved.tokenUsage == true, "Scenario 4a: snapshot.json must enable Token usage")
+
+            let remoteEnv = try ScenarioEnv(workDir: workDir, name: "s4b-remote-snapshot")
+            defer { remoteEnv.cleanup() }
+            try remoteEnv.writeSnapshotFile()
+            let remoteResolved = AppSettings.resolveInitialExtensionsState(defaults: remoteEnv.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: remoteEnv.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: true,
+                    storageRoot: remoteEnv.storageRoot,
+                    tokenUsageSnapshotURL: remoteEnv.snapshotURL
+                )
+            }
+            try require(remoteResolved.connections == true, "Scenario 4b: remoteMCPEnabled must enable Connections")
+            try require(remoteResolved.tokenUsage == true, "Scenario 4b: snapshot.json must enable Token usage")
+        }
+
+        // 5. Passive GitHubUser in defaults alone -> (false, false), while GitHubCLIDeclined = true -> (true, false).
+        do {
+            let passiveEnv = try ScenarioEnv(workDir: workDir, name: "s5a-passive-github")
+            defer { passiveEnv.cleanup() }
+            passiveEnv.defaults.set(Data(#"{"login":"octocat"}"#.utf8), forKey: "GitHubUser")
+            let passiveResolved = AppSettings.resolveInitialExtensionsState(defaults: passiveEnv.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: passiveEnv.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: passiveEnv.storageRoot,
+                    tokenUsageSnapshotURL: passiveEnv.snapshotURL
+                )
+            }
+            try require(
+                passiveResolved.connections == false,
+                "Scenario 5a: passive GitHubUser alone must not force-enable Connections"
+            )
+            try require(passiveResolved.tokenUsage == false, "Scenario 5a: Token usage must remain off")
+
+            let declinedEnv = try ScenarioEnv(workDir: workDir, name: "s5b-github-declined")
+            defer { declinedEnv.cleanup() }
+            declinedEnv.defaults.set(true, forKey: "GitHubCLIDeclined")
+            let declinedResolved = AppSettings.resolveInitialExtensionsState(defaults: declinedEnv.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: declinedEnv.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: declinedEnv.storageRoot,
+                    tokenUsageSnapshotURL: declinedEnv.snapshotURL
+                )
+            }
+            try require(
+                declinedResolved.connections == true,
+                "Scenario 5b: GitHubCLIDeclined = true must enable Connections"
+            )
+            try require(declinedResolved.tokenUsage == false, "Scenario 5b: Token usage must remain off")
+        }
+
+        // 6. Post-migration idempotency: once didMigrateExtensionsV1 = true and user disables Connections,
+        //    re-running resolveInitialExtensionsState keeps connections = false even when mcp.json still exists.
+        do {
+            let env = try ScenarioEnv(workDir: workDir, name: "s6-idempotent")
+            defer { env.cleanup() }
+            try env.writeMCPConnections([sampleConnection])
+            let initial = AppSettings.resolveInitialExtensionsState(defaults: env.defaults, isCaptureRun: false) {
+                AppSettings.detectExtensionsUsageSignals(
+                    defaults: env.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: env.storageRoot,
+                    tokenUsageSnapshotURL: env.snapshotURL
+                )
+            }
+            try require(initial.connections == true, "Scenario 6: initial migration with mcp.json must enable Connections")
+            try require(env.defaults.bool(forKey: "didMigrateExtensionsV1") == true, "Scenario 6: didMigrateExtensionsV1 must be true")
+
+            env.defaults.set(false, forKey: "extensionsConnectionsEnabled")
+            var signalsInvoked = false
+            let rerun = AppSettings.resolveInitialExtensionsState(defaults: env.defaults, isCaptureRun: false) {
+                signalsInvoked = true
+                return AppSettings.detectExtensionsUsageSignals(
+                    defaults: env.defaults,
+                    externalControlEnabled: false,
+                    remoteMCPEnabled: false,
+                    storageRoot: env.storageRoot,
+                    tokenUsageSnapshotURL: env.snapshotURL
+                )
+            }
+            try require(!signalsInvoked, "Scenario 6: post-migration run must not re-evaluate usage signals")
+            try require(
+                rerun.connections == false,
+                "Scenario 6: user turning off Connections must stay off even when mcp.json still exists"
+            )
+            try require(rerun.tokenUsage == false, "Scenario 6: Token usage must stay off")
+        }
+
+        // 7. Capture run (isCaptureRun: true): defaults to (false, false) without invoking the signals closure,
+        //    and respects pre-populated capture defaults.
+        do {
+            let cleanCapture = try ScenarioEnv(workDir: workDir, name: "s7a-capture-default")
+            defer { cleanCapture.cleanup() }
+            try cleanCapture.writeMCPConnections([sampleConnection])
+            try cleanCapture.writeSnapshotFile()
+            var signalsInvoked = false
+            let resolved = AppSettings.resolveInitialExtensionsState(defaults: cleanCapture.defaults, isCaptureRun: true) {
+                signalsInvoked = true
+                return ExtensionsUsageSignals(hasMCPConnections: true, hasTokenUsageSnapshot: true)
+            }
+            try require(!signalsInvoked, "Scenario 7a: capture run must not invoke signals closure")
+            try require(resolved.connections == false, "Scenario 7a: capture run must default Connections to false")
+            try require(resolved.tokenUsage == false, "Scenario 7a: capture run must default Token usage to false")
+            try require(cleanCapture.defaults.bool(forKey: "didMigrateExtensionsV1") == true, "Scenario 7a: capture run must mark didMigrateExtensionsV1 = true")
+
+            let prepopulatedCapture = try ScenarioEnv(workDir: workDir, name: "s7b-capture-prepopulated")
+            defer { prepopulatedCapture.cleanup() }
+            prepopulatedCapture.defaults.set(true, forKey: "extensionsConnectionsEnabled")
+            prepopulatedCapture.defaults.set(true, forKey: "extensionsTokenUsageEnabled")
+            var prepopulatedSignalsInvoked = false
+            let prepopulatedResolved = AppSettings.resolveInitialExtensionsState(
+                defaults: prepopulatedCapture.defaults,
+                isCaptureRun: true
+            ) {
+                prepopulatedSignalsInvoked = true
+                return ExtensionsUsageSignals()
+            }
+            try require(!prepopulatedSignalsInvoked, "Scenario 7b: capture run with pre-populated defaults must not invoke signals closure")
+            try require(prepopulatedResolved.connections == true, "Scenario 7b: capture run must respect pre-populated Connections = true")
+            try require(prepopulatedResolved.tokenUsage == true, "Scenario 7b: capture run must respect pre-populated Token usage = true")
+
+            let partialCapture = try ScenarioEnv(workDir: workDir, name: "s7c-capture-partial")
+            defer { partialCapture.cleanup() }
+            partialCapture.defaults.set(true, forKey: "extensionsConnectionsEnabled")
+            var partialSignalsInvoked = false
+            let partialResolved = AppSettings.resolveInitialExtensionsState(
+                defaults: partialCapture.defaults,
+                isCaptureRun: true
+            ) {
+                partialSignalsInvoked = true
+                return ExtensionsUsageSignals()
+            }
+            try require(!partialSignalsInvoked, "Scenario 7c: partial capture run must not invoke signals closure")
+            try require(partialResolved.connections == true, "Scenario 7c: partial capture run must keep Connections = true")
+            try require(partialResolved.tokenUsage == false, "Scenario 7c: partial capture run must default unset Token usage to false")
+        }
+
+        print("PASS Case E: Extensions migration runtime checks (7 scenarios)")
+    }
+}
+'''
+
+
+def build_case_e_extracted_swift() -> str:
+    settings_text = read_required(APP_SETTINGS)
+    settings_masked = mask_swift_comments_and_strings(settings_text)
+
+    signals_struct = extract_braced_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*struct[ \t]+ExtensionsUsageSignals:[ \t]*Equatable,[ \t]*Sendable\b",
+        "AppSettings.swift ExtensionsUsageSignals",
+    )
+    key_cli_target = extract_single_line_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+let[ \t]+cliInstallationTarget[ \t]*=[^\n]+",
+        "AppSettings.swift Key.cliInstallationTarget",
+    )
+    key_remote_url = extract_single_line_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+let[ \t]+remoteMCPPublicURL[ \t]*=[^\n]+",
+        "AppSettings.swift Key.remoteMCPPublicURL",
+    )
+    key_ext_connections = extract_single_line_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+let[ \t]+extensionsConnectionsEnabled[ \t]*=[^\n]+",
+        "AppSettings.swift Key.extensionsConnectionsEnabled",
+    )
+    key_ext_token_usage = extract_single_line_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+let[ \t]+extensionsTokenUsageEnabled[ \t]*=[^\n]+",
+        "AppSettings.swift Key.extensionsTokenUsageEnabled",
+    )
+    key_did_migrate = extract_single_line_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+let[ \t]+didMigrateExtensionsV1[ \t]*=[^\n]+",
+        "AppSettings.swift Key.didMigrateExtensionsV1",
+    )
+    detect_fn = extract_braced_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+func[ \t]+detectExtensionsUsageSignals\(",
+        "AppSettings.swift detectExtensionsUsageSignals",
+    )
+    resolve_fn = extract_braced_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*static[ \t]+func[ \t]+resolveInitialExtensionsState\(",
+        "AppSettings.swift resolveInitialExtensionsState",
+    )
+    mcp_usage_fn = extract_braced_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*private[ \t]+static[ \t]+func[ \t]+mcpConnectionsHaveUsage\(",
+        "AppSettings.swift mcpConnectionsHaveUsage",
+    )
+    custom_mcp_usage_fn = extract_braced_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*private[ \t]+static[ \t]+func[ \t]+customMCPServersHaveUsage\(",
+        "AppSettings.swift customMCPServersHaveUsage",
+    )
+    remote_mcp_usage_fn = extract_braced_declaration(
+        settings_text,
+        settings_masked,
+        r"^[ \t]*private[ \t]+static[ \t]+func[ \t]+remoteMCPStateHasUsage\(",
+        "AppSettings.swift remoteMCPStateHasUsage",
+    )
+
+    return "\n\n".join([
+        "import Foundation",
+        (
+            "struct FileEdit: Codable, Hashable, Sendable {\n"
+            "    var path: String\n"
+            "    var diff: String?\n"
+            "    var additions = 0\n"
+            "    var deletions = 0\n"
+            "}"
+        ),
+        signals_struct,
+        (
+            "@MainActor\n"
+            "final class AppSettings {\n"
+            "    private enum Key {\n"
+            f"{key_cli_target}\n"
+            f"{key_remote_url}\n"
+            f"{key_ext_connections}\n"
+            f"{key_ext_token_usage}\n"
+            f"{key_did_migrate}\n"
+            "    }\n\n"
+            f"{detect_fn}\n\n"
+            f"{resolve_fn}\n\n"
+            f"{mcp_usage_fn}\n\n"
+            f"{custom_mcp_usage_fn}\n\n"
+            f"{remote_mcp_usage_fn}\n"
+            "}"
+        ),
+    ]) + "\n"
+
+
+def run_case_e(compiler: str, sdk: str, arch: str, temp_dir: Path) -> None:
+    case_e_sources = (
+        MCP_MODEL,
+        MCP_CUSTOM_MODEL,
+        REMOTE_MCP_MODEL,
+        CODING_SUPPORT,
+        JSON_VALUE,
+        TEXT_SUPPORT,
+        CAPTURE_RUN,
+    )
+    for path in case_e_sources:
+        if not path.is_file():
+            fail(f"Case E missing required source: {path.relative_to(ROOT)}")
+
+    case_dir = temp_dir / "case-e"
+    work_dir = case_dir / "work"
+    home_dir = case_dir / "home"
+    tmp_dir = case_dir / "tmp"
+    work_dir.mkdir(parents=True, mode=0o700)
+    home_dir.mkdir(parents=True, mode=0o700)
+    tmp_dir.mkdir(parents=True, mode=0o700)
+
+    extracted_swift = case_dir / "CaseEExtracted.swift"
+    main_swift = case_dir / "CaseEMain.swift"
+    binary = case_dir / "extensions-migration-checks"
+    extracted_swift.write_text(build_case_e_extracted_swift(), encoding="utf-8")
+    main_swift.write_text(CASE_E_MAIN_SWIFT, encoding="utf-8")
+
+    compile_swift6(
+        compiler,
+        sdk,
+        arch,
+        temp_dir,
+        "SettingsOverhaulCaseE",
+        [*case_e_sources, extracted_swift, main_swift],
+        binary,
+        "Case E",
+    )
+
+    run_env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(home_dir),
+        "TMPDIR": str(tmp_dir) + "/",
+        "LANG": "en_US.UTF-8",
+    }
+    ran = subprocess.run(
+        [str(binary), str(work_dir)],
+        cwd=case_dir,
+        env=run_env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if ran.stdout:
+        print(ran.stdout, end="")
+    if ran.returncode != 0:
+        detail = (ran.stderr or ran.stdout).strip()
+        fail(f"Case E binary failed (exit {ran.returncode}):\n{detail[-4000:]}")
+
+
 def main() -> int:
     if sys.flags.optimize:
         fail("run without -O or PYTHONOPTIMIZE; assertions must remain enabled")
@@ -2485,8 +3685,9 @@ def main() -> int:
         run_case_a(compiler, sdk, arch, temp_dir)
         run_case_b(compiler, sdk, arch, temp_dir)
         run_case_d(compiler, sdk, arch, temp_dir)
+        run_case_e(compiler, sdk, arch, temp_dir)
 
-    print("OK: settings_ux_overhaul_checks passed (Cases A, B, C, D)")
+    print("OK: settings_ux_overhaul_checks passed (Cases A, B, C, D, E)")
     return 0
 
 

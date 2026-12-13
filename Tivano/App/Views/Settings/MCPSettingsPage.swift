@@ -250,21 +250,20 @@ struct MCPSettingsPage: View {
 
 private struct MCPLeadCard: View {
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "checkmark.shield.fill")
                 .font(.ui(.body))
                 .foregroundStyle(Chrome.accent)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
                 Text("Connected servers take priority")
                     .font(.ui(.body, weight: .semibold))
                     .foregroundStyle(Chrome.primaryText)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Connect a server here and every chat can use it. Anything set up in a terminal or another app stays just as it is.")
                     .font(.ui(.callout))
                     .foregroundStyle(Chrome.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
             // The facts live behind the `i`: stacked in the card they took

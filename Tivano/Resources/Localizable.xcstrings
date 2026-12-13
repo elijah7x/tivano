@@ -8309,6 +8309,17 @@
         }
       }
     },
+    "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agent Modes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型搭配指定由哪个主模型统筹、哪个模型或服务商运行子代理，例如 Opus 带领 Sonnet，或 Claude 带领 Gemini 子代理。不选搭配时，子代理沿用当前对话模型并以常规推理强度运行。模型搭配可在模型选择器以及「设置 › 子代理模式」中管理。"
+          }
+        }
+      }
+    },
     "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": {
       "extractionState": "manual",
       "localizations": {
@@ -25858,6 +25869,28 @@
         }
       }
     },
+    "Control Tivano": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制 Tivano"
+          }
+        }
+      }
+    },
+    "Control this edition of Tivano from the terminal or local scripts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过终端或本地脚本控制当前版本的 Tivano。"
+          }
+        }
+      }
+    },
     "Conversation": {
       "extractionState": "manual",
       "localizations": {
@@ -28998,6 +29031,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "适合日常编码与前端主力模型"
+          }
+        }
+      }
+    },
+    "Daily token consumption, cost breakdowns, and provider statistics.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日词元消耗、费用拆分与各服务商统计。"
           }
         }
       }
@@ -36109,6 +36153,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "探路"
+          }
+        }
+      }
+    },
+    "Extensions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延展"
           }
         }
       }
@@ -43732,6 +43787,17 @@
         }
       }
     },
+    "Keep Settings focused, expand when you need more": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持设置简洁，按需开启更多功能"
+          }
+        }
+      }
+    },
     "Keep it working": {
       "extractionState": "manual",
       "localizations": {
@@ -45279,6 +45345,17 @@
         }
       }
     },
+    "Let cloud agents control this edition of Tivano over MCP.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许云端智能体通过 MCP 控制当前版本的 Tivano。"
+          }
+        }
+      }
+    },
     "Let cloud agents such as Muse or Grok Bot control this edition of Tivano over MCP, through a tunnel you run. Each agent needs your approval here once. Approvals and questions in chats still wait in Tivano.": {
       "extractionState": "manual",
       "localizations": {
@@ -45658,6 +45735,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "列出子代理"
+          }
+        }
+      }
+    },
+    "Listening": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "监听中"
           }
         }
       }
@@ -46822,6 +46910,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "由於在 PATH 中找不到指令，本次工作階段已略過以下 MCP 伺服器：%@"
+          }
+        }
+      }
+    },
+    "MCP servers, Tivano CLI, Tivano MCP, and code hosts such as GitHub, GitLab, and Gitea.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP 服务器、Tivano CLI、Tivano MCP，以及 GitHub、GitLab、Gitea 等代码托管连接。"
           }
         }
       }
@@ -57071,6 +57170,17 @@
         }
       }
     },
+    "Optional capabilities stay off by default so the sidebar stays clean. Turn on any extension here to add its page to Settings; turning it off hides the page without deleting your data.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选功能默认关闭，避免侧边栏菜单不断堆叠。在这里开启任意延展后，对应页面会出现在设置侧边栏；关闭仅隐藏菜单，不会删除已有配置与数据。"
+          }
+        }
+      }
+    },
     "Optional. Raises the limits": {
       "extractionState": "manual",
       "localizations": {
@@ -60974,6 +61084,17 @@
         }
       }
     },
+    "Queued %d sub-agent tasks (up to %d run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已排队 %d 个子代理任务（按「设置 › 子代理模式」最多同时运行 %d 个；运行中的任务完成后会自动开始）。"
+          }
+        }
+      }
+    },
     "Queued 1 sub-agent task (up to %d run in parallel per Settings › Lead Model & Sub-agents; it starts automatically as a running one finishes).": {
       "extractionState": "manual",
       "localizations": {
@@ -60981,6 +61102,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已排队 1 个子代理任务（按「设置 › 主模型和子代理」最多同时运行 %d 个；运行中的任务完成后会自动开始）。"
+          }
+        }
+      }
+    },
+    "Queued 1 sub-agent task (up to %d run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已排队 1 个子代理任务（按「设置 › 子代理模式」最多同时运行 %d 个；运行中的任务完成后会自动开始）。"
           }
         }
       }
@@ -69731,6 +69863,17 @@
         }
       }
     },
+    "Set up combos in Settings › Sub-agent Modes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「设置 › 子代理模式」中配置模型搭配。"
+          }
+        }
+      }
+    },
     "Set up combos in Settings › Sub-agents & Combos.": {
       "extractionState": "manual",
       "localizations": {
@@ -76160,6 +76303,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "子代理"
+          }
+        }
+      }
+    },
+    "Sub-agent Modes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理模式"
           }
         }
       }
@@ -88206,6 +88360,17 @@
         }
       }
     },
+    "Tivano CLI": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano CLI"
+          }
+        }
+      }
+    },
     "Tivano Code": {
       "extractionState": "manual",
       "localizations": {
@@ -88237,6 +88402,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code"
+          }
+        }
+      }
+    },
+    "Tivano MCP": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano MCP"
           }
         }
       }
@@ -93079,6 +93255,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅用于当前对话，不会保存到「设置 › 主模型和子代理」。"
+          }
+        }
+      }
+    },
+    "Used by this chat only, not saved to Settings › Sub-agent Modes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅用于当前对话，不会保存到「设置 › 子代理模式」。"
           }
         }
       }

@@ -6,7 +6,7 @@
    clock-skew future timestamps, excluded categories, retainedIDs exemptions,
    deterministic sorting, nextExpiry computation, hasExpired, and sleepInterval.
 2. Part B (static source & localization guards): verifies SidebarView,
-   FocusExpiryScheduler, AppModel, AppSettings, Shortcuts, AppCommands, and
+   FocusExpiryScheduler, AppModel, AppSettings, AppCommands, and
    Localizable.xcstrings invariants.
 """
 from __future__ import annotations
@@ -29,7 +29,6 @@ SCHEDULER_PATH = "Tivano/App/Views/Sidebar/FocusExpiryScheduler.swift"
 SIDEBAR_VIEW_PATH = "Tivano/App/Views/Sidebar/SidebarView.swift"
 APP_MODEL_PATH = "Tivano/App/AppModel.swift"
 APP_SETTINGS_PATH = "Tivano/App/AppSettings.swift"
-SHORTCUTS_PATH = "Tivano/Core/Models/Shortcuts.swift"
 APP_COMMANDS_PATH = "Tivano/App/AppCommands.swift"
 CATALOG_PATH = "Tivano/Resources/Localizable.xcstrings"
 
@@ -954,33 +953,13 @@ def check_settings_shortcuts_commands(failures: list[str]) -> None:
         if not re.search(r"\bvar\s+sidebarActivityView\s*:\s*Bool\b", settings_code):
             failures.append(f"{APP_SETTINGS_PATH}: must keep sidebarActivityView property")
 
-    shortcuts_src = read_required(SHORTCUTS_PATH, failures)
-    if shortcuts_src is not None:
-        shortcuts_code, _ = strip_comments_and_mask_strings(shortcuts_src)
-        case_match = re.search(r"\bcase\s+toggleActivityView\b([ \t]*=[ \t]*[^\n,}]+)?", shortcuts_code)
-        if not case_match:
-            failures.append(f"{SHORTCUTS_PATH}: must keep case toggleActivityView")
-        elif case_match.group(1) is not None and case_match.group(1).strip() != '= "toggleActivityView"':
-            failures.append(
-                f"{SHORTCUTS_PATH}: case toggleActivityView must not change its raw value "
-                f"(found {case_match.group(0)!r})"
-            )
-        if not re.search(r'case\s+\.toggleActivityView\s*:\s*(?:return\s+)?"Current focus"', shortcuts_code):
-            failures.append(f'{SHORTCUTS_PATH}: .toggleActivityView title must be "Current focus"')
-        if not re.search(
-            r'case\s+\.toggleActivityView\s*:\s*(?:return\s+)?"Shows threads active in the last 24 hours, newest first\."',
-            shortcuts_code,
-        ):
-            failures.append(
-                f'{SHORTCUTS_PATH}: .toggleActivityView detail must be '
-                f'"Shows threads active in the last 24 hours, newest first."'
-            )
-
     commands_src = read_required(APP_COMMANDS_PATH, failures)
     if commands_src is not None:
-        commands_code, _ = strip_comments_and_mask_strings(commands_src)
+        commands_code, commands_masked = strip_comments_and_mask_strings(commands_src)
         if '"Toggle current focus"' not in commands_code:
             failures.append(f'{APP_COMMANDS_PATH}: must use "Toggle current focus"')
+        if re.search(r"\bShortcutStore\b", commands_masked):
+            failures.append(f"{APP_COMMANDS_PATH}: must not reference removed ShortcutStore")
 
 
 def check_localization(failures: list[str]) -> None:
@@ -1030,7 +1009,7 @@ def check_static_guards(failures: list[str]) -> None:
     if len(failures) == before:
         print(
             f"PASS: static source & localization guards "
-            f"(SidebarView, FocusExpiryScheduler, AppModel, AppSettings, Shortcuts, AppCommands, "
+            f"(SidebarView, FocusExpiryScheduler, AppModel, AppSettings, AppCommands, "
             f"{len(REQUIRED_LOCALIZATION_KEYS)} zh-Hans keys)"
         )
 

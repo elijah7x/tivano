@@ -102,6 +102,8 @@ struct ConversationSettingsPage: View {
             }
         }
 
+        QuickChatSettingsSection()
+
         ChromeSection(title: "Realtime voice") {
             ChromeCard {
                 ChromeRow(

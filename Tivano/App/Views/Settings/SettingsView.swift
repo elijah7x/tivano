@@ -8,9 +8,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case models
     case hydra
     case connections
-    case shortcuts
     case archive
     case tokenUsage
+    case extensions
     case about
     case credits
 
@@ -22,11 +22,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .conversation: "Conversation"
         case .providers: "Provider management"
         case .models: "Model selection"
-        case .hydra: "Lead Model & Sub-agents"
+        case .hydra: "Sub-agent Modes"
         case .connections: "Connections"
-        case .shortcuts: "Shortcuts"
         case .archive: "Storage"
         case .tokenUsage: "Token usage"
+        case .extensions: "Extensions"
         case .about: "Version"
         case .credits: "Credits"
         }
@@ -40,9 +40,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: "slider.horizontal.3"
         case .hydra: "point.3.connected.trianglepath.dotted"
         case .connections: "puzzlepiece.extension"
-        case .shortcuts: "command"
         case .archive: "internaldrive"
         case .tokenUsage: "chart.bar.xaxis"
+        case .extensions: "square.grid.2x2"
         case .about: "info.circle"
         case .credits: "tag"
         }
@@ -56,9 +56,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: Color(red: 0.686, green: 0.322, blue: 0.871)
         case .hydra: Color(red: 0.188, green: 0.690, blue: 0.780)
         case .connections: Color(red: 0.95, green: 0.55, blue: 0.20)
-        case .shortcuts: Color(red: 0.32, green: 0.48, blue: 0.93)
         case .archive: Chrome.orange
         case .tokenUsage: Color(red: 0.36, green: 0.55, blue: 0.95)
+        case .extensions: Color(red: 0.45, green: 0.47, blue: 0.88)
         case .about: Color(red: 0.204, green: 0.780, blue: 0.349)
         case .credits: Color(red: 0.204, green: 0.780, blue: 0.349)
         }
@@ -75,8 +75,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "apparence", "langue", "langues", "thème", "style", "verre liquide", "texture", "création", "empattements", "transparence", "opacité", "sombre", "clair", "couleur d'accentuation", "vert avocat", "matcha", "émeraude", "glacier", "bleu mer", "bleu ciel", "lavande", "rose", "framboise", "corail", "miel", "fond d'écran", "douceur", "fenêtre météo", "taille du texte", "police",
         ]
         case .conversation: [
-            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
-            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "语音", "麦克风", "通话",
+            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "quick chat", "global shortcut", "shortcut", "hotkey", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
+            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "快速对话", "全局快捷键", "快捷键", "语音", "麦克风", "通话",
             "對話", "一般", "位置", "權限", "工作區", "最近下載", "提示音", "預測", "睡眠", "標題", "刪除", "封存", "暫存", "語音", "麥克風", "通話",
             "一般", "会話", "場所", "権限", "ワークスペース", "最近のダウンロード", "チャイム", "予測", "スリープ", "タイトル", "削除", "一時退避", "音声", "マイク", "通話",
             "대화", "일반", "위치", "권한", "작업 공간", "최근 다운로드", "알림음", "예측", "잠자기", "제목", "삭제", "보관", "보류", "음성", "마이크", "통화",
@@ -99,8 +99,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "modèle", "modèles", "modèle en arrière-plan", "génération de texte", "commit", "groupe", "effort", "raisonnement", "rapide", "repère", "repères", "repères de conversation",
         ]
         case .hydra: [
-            "hydra", "chimera", "heads", "lead", "lead model", "lead model & sub-agents", "subagents", "sub-agents", "subagent", "agents", "team", "orchestrator", "worker", "casting", "presets", "roles", "parallel", "delegate", "delegation", "review", "queue", "combo", "combos", "pair", "pairs", "same-model", "preset", "adaptive", "strengths", "suggested",
-            "主模型", "主模型和子代理", "组合", "同模型", "预设子代理", "自适应", "启发式", "模型特长", "推荐组合", "主代理", "子代理", "子智能体", "选角", "预设", "角色", "委派", "审查",
+            "hydra", "chimera", "heads", "lead", "lead model", "lead model & sub-agents", "sub-agent modes", "subagents", "sub-agents", "subagent", "agents", "team", "orchestrator", "worker", "casting", "presets", "roles", "parallel", "delegate", "delegation", "review", "queue", "combo", "combos", "pair", "pairs", "same-model", "preset", "adaptive", "strengths", "suggested",
+            "主模型", "主模型和子代理", "子代理模式", "组合", "同模型", "预设子代理", "自适应", "启发式", "模型特长", "推荐组合", "主代理", "子代理", "子智能体", "选角", "预设", "角色", "委派", "审查",
             "主模型", "主模型與子代理", "組合", "同模型", "預設子代理", "自適應", "模型專長", "推薦組合", "主代理", "子代理", "指派", "預設", "角色", "委派", "審查", "佇列",
             "リードモデル", "コンボ", "同一モデル", "プリセット", "アダプティブ", "得意分野", "おすすめコンボ", "リード", "サブエージェント", "チーム", "割り当て", "役割", "委譲", "レビュー", "キュー",
             "리드 모델", "콤보", "동일 모델", "프리셋", "적응형", "모델 강점", "추천 콤보", "리드", "하위 에이전트", "서브에이전트", "팀", "배정", "역할", "위임", "검토", "대기열",
@@ -113,14 +113,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "接続", "ローカル制御", "リモート", "コードホスト", "サーバー", "リポジトリ",
             "연결", "로컬 제어", "원격", "코드 호스트", "서버", "저장소",
             "connexions", "contrôle local", "distant", "hébergeurs de code", "serveur", "serveurs", "dépôt",
-        ]
-        case .shortcuts: [
-            "shortcuts", "keyboard", "keys", "hotkey",
-            "快捷键",
-            "快速鍵", "鍵盤", "按鍵",
-            "ショートカット", "キーボード", "キー",
-            "단축키", "키보드", "키",
-            "raccourcis", "clavier", "touches",
         ]
         case .archive: [
             "storage", "space", "disk", "worktree", "worktrees", "reveal", "finder", "build", "cache", "clean", "archive", "archived", "restore",
@@ -137,6 +129,14 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "使用量", "統計", "コスト", "費用",
             "사용량", "통계", "비용",
             "utilisation", "statistiques", "jeton", "jetons", "coût",
+        ]
+        case .extensions: [
+            "extensions", "extension", "optional", "optional features", "features", "sidebar", "connections", "mcp", "token usage", "tokens",
+            "延展", "扩展", "可选功能", "连接", "词元用量",
+            "延展", "擴充", "可選功能", "連線", "詞元用量",
+            "拡張", "拡張機能", "オプション機能", "接続", "トークン使用量",
+            "확장", "확장 기능", "선택 기능", "연결", "토큰 사용량",
+            "extensions", "extension", "fonctionnalités optionnelles", "connexions", "utilisation des jetons",
         ]
         case .about: [
             "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
@@ -235,7 +235,14 @@ struct SettingsSidebar: View {
     private var page: SettingsPage { navigation.page }
 
     private var visiblePages: [SettingsPage] {
-        SettingsPage.filtered(matching: "")
+        let settings = model.settings
+        return SettingsPage.filtered(matching: "").filter { page in
+            switch page {
+            case .connections: settings.extensionsConnectionsEnabled
+            case .tokenUsage: settings.extensionsTokenUsageEnabled
+            default: true
+            }
+        }
     }
 
     var body: some View {
@@ -268,6 +275,12 @@ struct SettingsSidebar: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background { WindowDragArea() }
+        .onAppear {
+            let pages = self.visiblePages
+            if !pages.contains(navigation.page), let first = pages.first {
+                navigation.page = first
+            }
+        }
         .onDisappear { scrollTracker.end() }
         .onChange(of: visiblePages) { _, pages in
             guard !pages.isEmpty, !pages.contains(page), let first = pages.first else { return }
@@ -699,9 +712,9 @@ private struct SettingsPageScroll: View {
         case .models: ModelsSettingsPage(query: "")
         case .hydra: HydraSettingsPage(query: "")
         case .connections: ConnectionsSettingsPage(query: "")
-        case .shortcuts: ShortcutsSettingsPage()
         case .archive: StorageSettingsPage(filter: $archiveFilter)
         case .tokenUsage: TokenUsageSettingsPage()
+        case .extensions: ExtensionsSettingsPage()
         case .about: VersionSettingsPage()
         case .credits: CreditsSettingsPage()
         }

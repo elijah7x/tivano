@@ -310,7 +310,7 @@ private struct ModelEffortPanel: View {
                 }
             })
 
-            Text("Used by this chat only, not saved to Settings › Lead Model & Sub-agents.")
+            Text("Used by this chat only, not saved to Settings › Sub-agent Modes.")
                 .font(.ui(size: 11))
                 .foregroundStyle(Chrome.secondaryText)
                 .lineLimit(nil)
@@ -2295,7 +2295,7 @@ private struct SubagentsCardSection: View {
                             }
 
                             let comboDetail: String = if !hasAnyCombo {
-                                Chrome.localized("Set up combos in Settings › Lead Model & Sub-agents.")
+                                Chrome.localized("Set up combos in Settings › Sub-agent Modes.")
                             } else if selectablePairs.isEmpty && temporaryPair == nil, let switchBlocker {
                                 switchBlocker
                             } else {
