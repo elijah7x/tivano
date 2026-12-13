@@ -337,8 +337,8 @@ struct ThreadTimeline: View, Equatable {
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 40)
-        .frame(maxWidth: 520)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: 520)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// What a branched thread with no copied turns shows before its first message:
@@ -348,11 +348,11 @@ struct ThreadTimeline: View, Equatable {
             Spacer(minLength: 0)
             BranchOriginDivider(sourceID: origin.sourceID, sourceTitle: origin.sourceTitle)
         }
-        .frame(maxWidth: 820, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: 820, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, Chrome.contentTopInset)
         .padding(.bottom, 18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
     private func timeline(_ blocks: [DisplayBlock], outline: [MinimapOutlineBlock], outlineIDs: [String], thread: ChatThread?, branchOrigin: ThreadBranchOrigin?, branchDivider: BranchDividerPlacement?, turnsWithMultipleEntries: Set<UUID>, hydraMentionPersonas: [HydraPersona], hydraMentionTargets: [String: HydraMentionTarget]) -> some View {
@@ -1289,7 +1289,7 @@ struct ThreadTimeline: View, Equatable {
             .coordinateSpace(name: "timelineContent")
             .environment(\.revealTimelineEnd, revealBox)
             // The same column as the composer, so messages line up with its edges.
-            .frame(maxWidth: 820, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: 820, alignment: .leading)
             .padding(.horizontal, 20)
             // Release the fixed width at rest so a smaller proposal can reach the
             // geometry reader; retaining it would keep the old width feeding itself.
@@ -1297,7 +1297,7 @@ struct ThreadTimeline: View, Equatable {
             .padding(.top, Chrome.contentTopInset)
             .padding(.bottom, 18)
             // A short conversation still fills the pane, with its messages resting at the bottom.
-            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .top)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: viewportHeight, alignment: .top)
             // Inside the content, so the scroll view hosting it can be found for the nudge
             // that tells the lazy stack where the viewport is (`refreshViewport`).
             .background(alignment: .top) {
@@ -1312,6 +1312,7 @@ struct ThreadTimeline: View, Equatable {
                     .frame(width: 0, height: 0)
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .id(runtime.threadID)
 
 
