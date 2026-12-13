@@ -118,9 +118,9 @@ INTRO_CARD_REQUIRED_STRINGS = (
 
 INTRO_CARD_REQUIRED_MODEL_NAMES = (
     "Opus",
-    "Gemini Flash",
-    "Sonnet",
-    "Codex",
+    "DeepSeek",
+    "Neon",
+    "Astra",
 )
 
 CHIMERA_ROUTING_DESK_REQUIRED_STRINGS = (

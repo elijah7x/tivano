@@ -221,14 +221,14 @@ struct SubagentModesIntroCard: View {
             .stroke(Chrome.overlay(0.14), lineWidth: 1)
 
             RoundedRectangle(cornerRadius: 17)
-                .fill(mode == .same ? Ink.blue.gradient : Ink.slate.gradient)
+                .fill(Ink.coral.gradient)
                 .frame(width: 58, height: 58)
                 .overlay {
                     RoundedRectangle(cornerRadius: 9)
-                        .stroke(.white.opacity(mode == .same ? 0 : 0.6), lineWidth: 1.3)
+                        .stroke(.white.opacity(mode == .same ? 0 : 0.55), lineWidth: 1.3)
                         .padding(13)
                 }
-                .shadow(color: (mode == .same ? Ink.blue.end : Ink.slate.end).opacity(0.22), radius: 6, y: 4)
+                .shadow(color: Ink.coral.end.opacity(0.20), radius: 6, y: 4)
                 .position(x: leadX, y: midY)
 
             VStack(spacing: 1) {
@@ -274,7 +274,7 @@ struct SubagentModesIntroCard: View {
                     .stroke(Chrome.overlay(0.24), lineWidth: 1)
                     .frame(width: 5, height: 106)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: "Gemini Flash")
+                        Text(verbatim: "Neon")
                             .font(.ui(size: 11.5, weight: .semibold))
                             .foregroundStyle(Chrome.primaryText)
                         Text(verbatim: Chrome.localized("1 lead + 1 executor"))
@@ -303,18 +303,18 @@ struct SubagentModesIntroCard: View {
 
     private func roleModel(_ row: Int) -> String {
         switch row {
-        case 0: "Gemini Flash"
-        case 1: "Sonnet"
-        default: "Codex"
+        case 0: "DeepSeek"
+        case 1: "Neon"
+        default: "Astra"
         }
     }
 
     private func child(_ row: Int) -> some View {
         let adaptive = mode == .adaptive
         let ink: Ink = switch mode {
-        case .same: .blue
-        case .combos: .teal
-        case .adaptive: [Ink.sky, Ink.coral, Ink.violet][row]
+        case .same: .coral
+        case .combos: .violet
+        case .adaptive: [Ink.blue, Ink.violet, Ink.sage][row]
         }
         let size: CGFloat = adaptive && row == 2 ? 27 : 32
         let radius: CGFloat = adaptive ? [16, 5, 8][row] : 10
@@ -326,7 +326,7 @@ struct SubagentModesIntroCard: View {
         .fill(ink.gradient)
         .frame(width: size, height: size)
         .rotationEffect(.degrees(adaptive && row == 2 ? 45 : 0))
-        .shadow(color: ink.end.opacity(0.22), radius: 4, y: 3)
+        .shadow(color: ink.end.opacity(0.20), radius: 4, y: 3)
     }
 
     private struct Ink {
@@ -337,11 +337,10 @@ struct SubagentModesIntroCard: View {
             LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
 
-        static let blue = Ink(start: Color(red: 0.38, green: 0.72, blue: 1), end: Color(red: 0.08, green: 0.45, blue: 0.93))
-        static let slate = Ink(start: Color(red: 0.41, green: 0.49, blue: 0.64), end: Color(red: 0.16, green: 0.24, blue: 0.39))
-        static let teal = Ink(start: Color(red: 0.45, green: 0.86, blue: 0.77), end: Color(red: 0.11, green: 0.62, blue: 0.54))
-        static let sky = Ink(start: Color(red: 0.56, green: 0.81, blue: 1), end: Color(red: 0.23, green: 0.56, blue: 0.95))
-        static let coral = Ink(start: Color(red: 1, green: 0.73, blue: 0.58), end: Color(red: 0.91, green: 0.44, blue: 0.29))
-        static let violet = Ink(start: Color(red: 0.78, green: 0.73, blue: 1), end: Color(red: 0.52, green: 0.4, blue: 0.93))
+        /// Soft Monet palette locked to model identities: Opus coral, DeepSeek blue, Neon violet, Astra sage.
+        static let coral = Ink(start: Color(red: 0.94, green: 0.68, blue: 0.59), end: Color(red: 0.81, green: 0.46, blue: 0.38))
+        static let blue = Ink(start: Color(red: 0.64, green: 0.79, blue: 0.95), end: Color(red: 0.39, green: 0.58, blue: 0.84))
+        static let violet = Ink(start: Color(red: 0.79, green: 0.72, blue: 0.94), end: Color(red: 0.56, green: 0.46, blue: 0.79))
+        static let sage = Ink(start: Color(red: 0.64, green: 0.84, blue: 0.75), end: Color(red: 0.38, green: 0.64, blue: 0.54))
     }
 }
