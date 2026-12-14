@@ -27,7 +27,7 @@ Covers five self-contained suites (no real network, Keychain, or user HOME acces
   layer hygiene, Connections polish (`MCPLeadCard` full text without truncation,
   collapsible Tivano CLI / Tivano MCP cards, avatar removal in `CodeHostsSection.swift`),
   Sub-agent Modes rename across `SettingsView.swift`, `HydraIntroPopover.swift`,
-  `EffortSlider.swift`, `ThreadRuntime+Hydra.swift`, and `CONTRACT.md`, the `Extensions`
+  `EffortSlider.swift`, `ThreadRuntime.swift`, and `CONTRACT.md`, the `Extensions`
   settings page and sidebar gating, removal of retired properties from `AppSettings.swift`
   and settings views, `CONTRACT.md` 44pt spacing sync, `SubagentModesIntroCard.swift`
   4 trade-off stat labels + concrete cross-provider model names and `HydraSettingsPage.swift`
@@ -121,7 +121,7 @@ CHIMERA_PRESETS_SECTION = ROOT / "Tivano/App/Views/Settings/ChimeraPresetsSectio
 COMBO_SECTION = ROOT / "Tivano/App/Views/Settings/ComboSettingsSection.swift"
 HYDRA_INTRO_POPOVER = ROOT / "Tivano/App/Views/Chat/HydraIntroPopover.swift"
 EFFORT_SLIDER = ROOT / "Tivano/App/Views/Composer/EffortSlider.swift"
-THREAD_RUNTIME = ROOT / "Tivano/App/Runtime/ThreadRuntime+Hydra.swift"
+THREAD_RUNTIME = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
 APP_SETTINGS = ROOT / "Tivano/App/AppSettings.swift"
 DESIGN_CONTRACT = ROOT / "docs/design/CONTRACT.md"
 PROVIDER_REGISTRY = ROOT / "Tivano/Services/Providers/ProviderRegistry.swift"
@@ -2020,7 +2020,7 @@ def check_subagent_modes_rename_and_extensions(
     for filename, source_text in (
         ("HydraIntroPopover.swift", hydra_intro_text),
         ("EffortSlider.swift", effort_slider_text),
-        ("ThreadRuntime+Hydra.swift", thread_runtime_text),
+        ("ThreadRuntime.swift", thread_runtime_text),
     ):
         no_comments = mask_swift_comments_and_strings(source_text, mask_strings=False)
         if "Settings › Sub-agent Modes" not in no_comments:
@@ -2775,7 +2775,7 @@ def run_case_c_negative_controls(
             thread_runtime_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "ThreadRuntime rename"
         )
     ):
-        fail("Case C negative control failed: did not catch reverted label in ThreadRuntime+Hydra.swift")
+        fail("Case C negative control failed: did not catch reverted label in ThreadRuntime.swift")
     if not run_rename_extensions_check(
         hydra_intro_text=hydra_intro_text + '\nprivate let leakedPath = "Settings › Lead Model & Sub-agents"\n'
     ):

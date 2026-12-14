@@ -680,7 +680,7 @@ CHECKS = (
            'Tivano/App/Views/Composer/EffortSlider.swift',
            'Tivano/App/AppSettings.swift',
            'Tivano/App/AppModel.swift',
-           'Tivano/App/Runtime/ThreadRuntime+Hydra.swift',
+           'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/App/Runtime/CodexVoicePreview.swift',
            'Tivano/Services/MCP/MCPProxy.swift',
            'docs/design/CONTRACT.md',
