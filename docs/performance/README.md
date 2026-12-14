@@ -35,6 +35,7 @@
 7. **整机性能开关不能当实验变量。** 旧 Performance Mode 一次改动背景、玻璃和多处动画，还会持久改写 `clearerBackdrop`，用它做 A/B 无法归因。
 8. **复现里的 0 只有在对照组先复现出现场签名时才算证据。** 11-28 前两阶段 `CursorRepro` / `FoldReplyRepro` 全程 `reentrantly = 0`，负对照里重入也是 0，同期现场仍约每进程每天 50 条；第三阶段的夹具先让对照组产生 8 条同签名故障，再看修复后归零。
 9. **CPU 不满不代表不卡，压测复现不了的代价要回现场看。** 12-14 Thor 切换剖析里约 18% 的主线程忙碌时间是同步等待输入法进程的 XPC（嵌套 run loop），不计入任何进程的 CPU；活动监视器按秒平均，单次 100–600 ms 的阻塞几乎不动 CPU 列。同一轮的整段重建修复在压测里测不出耗时差（压测 lead 时间线只有 3 行，重建本就便宜），只能靠 owner 主机 `SwitchLatency` 的长时间线数据确认。
+10. **`VStack` 里子项上的 `.id()` 是整个列表项的身份。** 12-14 时间线的 `.id(runtime.threadID)` 之后挂的 `safeAreaInset`（输入框）与 `overlay`（标题行、面板）在回收列换线程时随之整体重建，离线 SwiftUI 测试可复现，包进 `ZStack` 则不会。重建时 SwiftUI 还会先把新输入交给将被移除的旧视图，所以按线程判断“是不是旧视图”不可靠，要按实例判断。
 
 ## 2. 热区地图
 
@@ -247,6 +248,7 @@
 | `settings_performance_checks` | fast | Codex 语音目录进程内复用并延后首载、子代理模式路由表用卡片级宽度与悬停叶子、仅待滚动的行挂几何探针 |
 | `composer_warm_checks` | fast | 按键预热的工作区延后判定 1 秒内复用、`isLocalCheckoutBusy` 只看使用工作区的运行时、`accentNSColor` 缓存随主题与外观失效 |
 | `stream_parse_checks` | fast | 缩略图按文本指纹缓存条目、`HydraReportRow` 摘要与结果按全文缓存、`HydraReportNotes` 精确键解析缓存、大报告在主线程外预解析 |
+| `column_focus_checks` | fast | 回收列显示时只把键盘交给最新建的输入框：`ChatColumnVisibility` 弱引用、不观察的键盘归属，只在 `ComposerTextView.makeNSView` 认领，显示反应只聚焦归属者 |
 | `runtime_storage_checks` | slow | HangWatchdog 报告保留与诊断清理 |
 | `data_safety_audit_checks` | slow | 保存规模、缺失轮次拒绝 |
 
@@ -335,7 +337,7 @@ slow 和 gui 检查在构建主机上跑（`docs/operations/build-host-ci.md`）
 | 11-29 | 3.0.41 现场验证 | 文字显示、窗口、输入法 | 在 owner 主机日常使用下验收嵌套宿主自报尺寸与输入上下文隔离修复，收拢渲染路径三条不变量与历史兜底清单 | owner 主机约 9 小时、99 次切换，哨兵、`Cycle detected`、`reentrantly` 均为 0，空白回复确认修复 | [render-path-invariants.md](render-path-invariants.md) |
 | 12-05 | 工作区（基于 `ec219278b`） | 输入框、启动 | 输入框按键只序列化一次（按文本存储缓存、编辑通知同步失效），附件按属性段计数；归档库并行解码试验撤回 | 每键：10k 字 10 提及 399.5 → 159.7 µs，50k 字 1982.6 → 781.5 µs，10k 纯文本 526.1 → 26.8 µs；启动并行解码 6 轮比值均值约 1.0（见第 4 节） | [composer-and-library-startup-2026-12-05.md](composer-and-library-startup-2026-12-05.md) |
 | 12-05 | 工作区（基于 `ec219278b`） | 智能体输出流 | 输出积压上限让每帧多一个计数对象和两次加锁，用 `scripts/perf/stdio_stream_bench.py` 对比改动前后吞吐 | 共 3 次：前两次负载 3–10，结果互相矛盾；安静时段 7 轮 A/B 逐轮比值中位数 1.023（小帧）/ 1.005（大帧），14 轮全部变慢，约每帧 0.2–0.3 µs，按实际输出速率远低于单核 0.1%，保留 | [output-stream-backlog-2026-12-05.md](output-stream-backlog-2026-12-05.md) |
-| 12-14 | 工作区（基于 `867501ddb`） | 切换、侧栏、输入框、设置、Hydra 报告 | 现场 owner 主机：缓存列切换 78/215 次触发整段重建（阻塞中位数 192–222 ms，不重建约 90 ms），追到 `15e03374f` 漏掉隐藏列 `outlineIDs` 路径的 `hasBeenShown` 守卫并修复（仅宽度或字体变化才重建）；侧栏头像卡片改 `Equatable` 叶子、按侧栏宽度预置宽度；`hasWorkingHelpers` 只走 `childIDs(of:)`；按键预热的工作区判定 1 秒内复用；设置页语音目录进程内复用、路由表卡片级宽度；Hydra 报告/缩略图/报告笔记解析缓存，大报告主线程外预解析；`FrontMonitor` 按窗口投递；打包保留 dSYM | Thor 窗口化规模压测（12 lead × 10 head，`-O -wmo`，交替 A/B）：重建 6–7 次 → 0；流式期后台 ≥100 ms 卡顿 A 14/14/18 → D 9/8；切换归因卡顿与缓存切换中位数在噪声内（压测时间线过短，重建本就便宜）；切换期主线程约 18% 忙碌时间为同步等待输入法 XPC，诊断构建确认每次焦点转移固有一次激活（现场 cached/made 切换各 1 次，回收列 2 次） | [interaction-regression-2026-12-14.md](interaction-regression-2026-12-14.md) |
+| 12-14 | 工作区（基于 `867501ddb`） | 切换、侧栏、输入框、设置、Hydra 报告 | 现场 owner 主机：缓存列切换 78/215 次触发整段重建（阻塞中位数 192–222 ms，不重建约 90 ms），追到 `15e03374f` 漏掉隐藏列 `outlineIDs` 路径的 `hasBeenShown` 守卫并修复（仅宽度或字体变化才重建）；侧栏头像卡片改 `Equatable` 叶子、按侧栏宽度预置宽度；`hasWorkingHelpers` 只走 `childIDs(of:)`；按键预热的工作区判定 1 秒内复用；设置页语音目录进程内复用、路由表卡片级宽度；Hydra 报告/缩略图/报告笔记解析缓存，大报告主线程外预解析；`FrontMonitor` 按窗口投递；打包保留 dSYM | Thor 窗口化规模压测（12 lead × 10 head，`-O -wmo`，交替 A/B）：重建 6–7 次 → 0；流式期后台 ≥100 ms 卡顿 A 14/14/18 → D 9/8；切换归因卡顿与缓存切换中位数在噪声内（压测时间线过短，重建本就便宜）；切换期主线程约 18% 忙碌时间为同步等待输入法 XPC，诊断构建确认每次焦点转移固有一次激活（现场 cached/made 切换各 1 次，回收列 2 次）。轮后修复回收列双重聚焦：`VStack` 内时间线的 `.id` 让整项（含输入框）随线程重建，且 SwiftUI 先把新线程交给将被移除的旧输入框再移除，改为键盘只交给最新建的输入框；回收列激活 2 → 1 次（56/56），阻塞中位数 192–227 → 135–154 ms | [interaction-regression-2026-12-14.md](interaction-regression-2026-12-14.md) |
 
 ## 10. 维护
 

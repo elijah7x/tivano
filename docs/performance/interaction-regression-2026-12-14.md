@@ -82,7 +82,7 @@ Diagnostic build C removed `LinkTextView`'s deferred `isEditable = false`, for m
 
 The system log shows the activations directly (`TUINSCursorUIController activate:` → "Create CursorUIViewService"):
 - A cached-column switch activates the input method once.
-- A recycled-column switch activates it twice, 40–130 ms apart.
+- A recycled-column switch activated it twice, 40–130 ms apart (fixed below, see [Recycled-column focus](#recycled-column-focus-fixed-after-the-round)).
 
 Each activation is a synchronous XPC round trip to the input method process. The wait spins a nested run loop on the main thread, and also creates the text-cursor indicator's remote view service. On Thor, with the same third-party pinyin input method as the owner host, this came to about 25–35 ms per switch.
 
@@ -118,9 +118,30 @@ Full windowed runs, alternating A, D, A, D (5 s rotation, all heads streaming), 
 - Background stalls of 100 ms or more, the ones a reader feels while sub-agents stream, fell from 14–18 per run (A) to 8–9 (D). The ranges do not overlap. With only two or three runs a side, read this as a likely reduction of about 40%, not a precise number. B, which lacks the round-2 parse caches, stayed at 12–16.
 - Switch-attributed stalls and cached-switch medians stayed within noise, as in round 1.
 
+### Recycled-column focus (fixed after the round)
+
+A recycled column (`ThreadColumns.Coordinator.recycle`) is the oldest hidden column, reused for a chat that has none once eight are kept. It took the keyboard twice per switch, paying the input-method activation twice. Diagnostic builds that log the composer's controller, text view and thread at `makeNSView`, appear, disappear and the reveal reaction showed why (12 leads, 1 s rotation, about 56 recycles per run):
+
+1. **The whole column item is rebuilt, not only the timeline.** In `ChatView`'s `VStack`, the timeline's `.id(runtime.threadID)` becomes the identity of the whole stack item, so the modifiers applied after it (the chat box inset, the chrome row and panel overlays) are rebuilt for the new thread. An offline SwiftUI test reproduced it: `.id` inside a `VStack` rebuilds `safeAreaInset` and `overlay` content; the same `.id` outside a `VStack`, or wrapped in a `ZStack`, does not. Only a recycled column's runtime ever changes, so cached switches never hit this. The identity was left as it is: keeping the chat box across threads would carry its undo stack and view state into another chat.
+2. **The outgoing box is updated with the new thread before it goes.** In the update that shows the column, SwiftUI builds the new composer (`makeNSView`, new controller), then hands the old composer the new thread, runs its reveal reaction (which took the keyboard), and only then removes it. Then the new composer's `makeNSView` task took the keyboard again, 70–120 ms later. The new composer was always built before the outgoing reaction ran (56 of 56).
+
+A first fix keyed the reveal focus to the column's thread. It did not hold, because of point 2: the outgoing box already had the new thread. The kept fix keys it to the newest box instead. `ChatColumnVisibility` keeps a weak, unobserved keyboard owner. `ComposerTextView.makeNSView` claims it for boxes that take focus on appear (never `updateNSView`, which runs once more on the outgoing box, and never the shared `alwaysShown`), and the reveal reaction focuses only the owner. Guarded by `column_focus_checks`.
+
+Same diagnostic tree on Thor, three runs without the owner fix (the thread-keyed attempt behaves like none) against two with it:
+
+| Run | Recycled switches with one activation | Recycled: blocked / busy median | Cached: blocked median | Made: blocked median | Stalls ≥100 ms, whole run |
+| --- | --- | --- | --- | --- | --- |
+| No fix | 3 of 56 | 226.5 / 322.5 ms | 85 ms | 153 ms | 61 |
+| Thread-keyed | 4 of 56 | 222.5 / 303.5 ms | 94.5 ms | 162 ms | 60 |
+| Thread-keyed, identity logging | 2 of 55 | 192 / 273 ms | 80.5 ms | 150 ms | 62 |
+| Owner r1 | 56 of 56 | 135 / 231 ms | 79 ms | 146 ms | 26 |
+| Owner r2 | 56 of 56 | 153.5 / 246.5 ms | 92 ms | 147 ms | 32 |
+
+Recycled switches went from two focus changes to one, and their blocked median fell by about 40–90 ms. Cached and made switches stayed within noise. That is more than one activation's 25–35 ms, and the whole-run stall count roughly halved as well; the rest of the difference was not profiled. With two runs a side, read the size as indicative. On the owner host recycled switches were 9 of 306 in 18 hours, so the field effect is small; it grows with more chats in rotation than the eight kept columns.
+
 ## What is left, and what was not done
 
-- **Input method activation per focus change** is a system cost: an XPC round trip to the input method on the main thread. Only fewer focus changes would avoid it. The one avoidable case is the recycled column. A diagnostic build that logs composer first-responder changes (12 leads, 1 s rotation, 113 recycled switches) showed the sequence. First the recycled column's *previous* composer takes focus from `ColumnVisibilityReaction` (an `onChange` dispatched inside the SwiftUI update). Then, 70–120 ms later, SwiftUI builds the composer for the new thread, and its `makeNSView` task takes focus again. Each focus pays one activation. A fix would defer or re-target the reveal focus so that only the new thread's composer takes it. That changes focus timing in an area `render-path-invariants.md` flags, and on the owner host recycled switches were 9 of 306 in 18 hours (6 of them doubled), so it was left for an owner decision rather than changed overnight.
+- **Input method activation per focus change** is a system cost: an XPC round trip to the input method on the main thread. Only fewer focus changes avoid it. After the recycled-column fix above, every switch kind pays one.
 - **SwiftUI graph update and render on reveal** (`FrameHostingView.layout`, about 16–18% of busy time while switching) is generic. The profile gives no single Tivano frame under it to fix.
 - **Field confirmation of the reveal fix** needs the owner's own long timelines. After installing a build with this change, compare `SwitchLatency` lines with `stack rebuilds` against this round's field table.
 - Not visually checked in a running app: the Sub-agent Modes routing table (card-level width) and the sidebar head cards (seeded width). Both were reviewed in code only.
