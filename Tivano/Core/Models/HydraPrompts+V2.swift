@@ -20,7 +20,7 @@ extension HydraPrompts {
     /// short on purpose: rules that only matter in some turns (refusals, reports) arrive
     /// with those turns instead of standing here.
     static func v2Policy(_ launch: HydraLaunch) -> String {
-        if launch.isChimera { return ChimeraPrompts.policy(launch) }
+        if launch.isChimera { return ChimeraPrompts.policy(launch, disabledRoles: launch.chimeraDisabledRoles) }
         let team: String
         if let cap = launch.maxHeads, cap != launch.concurrencyTier.maxConcurrentHeads {
             team = "up to \(cap) helper agents"

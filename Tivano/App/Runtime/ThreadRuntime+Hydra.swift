@@ -341,6 +341,22 @@ extension ThreadRuntime {
         return castProfile?.provider ?? launch?.headsProvider ?? thread.provider
     }
 
+    /// Tells the user, once per dispatch, that tasks of these batches are batched and
+    /// queued automatically rather than having failed to go out.
+    func noteQueuedHeads(batches: Set<UUID>, launch: HydraLaunch?) {
+        guard let launch, let cap = launch.maxHeads else { return }
+        let fresh = batches.subtracting(hydraQueueNoted).filter { id in hydraWaiting.contains { $0.batchID == id } }
+        guard !fresh.isEmpty else { return }
+        hydraQueueNoted.formUnion(fresh)
+        let queuedCount = hydraWaiting.count { fresh.contains($0.batchID) }
+        let note = queuedCount == 1
+            ? String(format: Chrome.localized("Queued 1 sub-agent task (up to %d run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes)."), cap)
+            : String(format: Chrome.localized("Queued %d sub-agent tasks (up to %d run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish)."), queuedCount, cap)
+        // A follow-up reply may be streaming while a casting is confirmed: the note
+        // must not end it.
+        appendHydraNote(note, endsStreaming: false)
+    }
+
     /// Notes once per job in the lead's timeline that delegated heads are waiting for global
     /// sub-agent capacity.
     func noteHydraCapacityWaitIfNeeded(jobID: UUID?, batchID: UUID, waitingCount: Int) {
@@ -394,5 +410,127 @@ extension ThreadRuntime {
             }
         }
         return (models.isEmpty ? nil : models, threadIDs.isEmpty ? nil : threadIDs)
+    }
+
+    func prepareChimeraCastingRows(
+        batchID: UUID,
+        sessionLaunch: HydraLaunch,
+        thread: ChatThread,
+        app: AppModel
+    ) -> (rows: [ChimeraCastingRow], refusals: [String], rejectedNames: [String]) {
+        // The numbers the lead wrote came from the presets its session launched with;
+        // live Settings decide whether those presets are still enabled.
+        let sessionPresets = sessionLaunch.chimeraPresetList
+        let livePresets = app.settings.chimeraPresets
+        let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
+        let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
+        let localizedBuiltinTitle: (ChimeraBuiltin) -> String = { Chrome.localized($0.title) }
+        var rows: [ChimeraCastingRow] = []
+        var refusals: [String] = []
+        var rejectedNames: [String] = []
+        var rejectedIndices: [Int] = []
+        for index in hydraWaiting.indices where hydraWaiting[index].batchID == batchID {
+            let item = hydraWaiting[index]
+            guard let id = item.castID else { continue }
+            let role = item.delegation.role?.trimmed.nilIfEmpty ?? item.delegation.task
+            switch ChimeraPrompts.resolveDelegation(
+                identityNumber: item.delegation.preset,
+                role: role,
+                sessionPresets: sessionPresets,
+                livePresets: livePresets,
+                localizedBuiltinTitle: localizedBuiltinTitle
+            ) {
+            case .disabled(let disabledName):
+                rejectedIndices.append(index)
+                rejectedNames.append(item.delegation.name ?? item.delegation.task)
+                refusals.append("[Hydra] Refused sub-agent role \"\(disabledName)\": this role is disabled in Settings. Choose an enabled identity from your current list, omit identity with a different role to run on your own model, or do the work yourself.")
+            case .enabled(let livePreset):
+                hydraWaiting[index].rolePrompt = livePreset.effectivePrompt
+                hydraWaiting[index].chimeraPresetID = livePreset.id
+                let remembered: ChimeraPick? = ChimeraPrompts.isDisabledRole(
+                    role,
+                    presetID: livePreset.id,
+                    livePresets: livePresets,
+                    localizedBuiltinTitle: localizedBuiltinTitle
+                ) ? nil : thread.chimeraLastPicks[ChimeraPrompts.roleKey(role)]
+                    .flatMap { app.chimeraCanRun($0) ? $0 : nil }
+                let presetPick = livePreset.pick.flatMap { app.chimeraCanRun($0) ? $0 : nil }
+                rows.append(ChimeraCastingRow(
+                    id: id,
+                    role: role,
+                    task: item.delegation.task,
+                    prefill: remembered ?? presetPick ?? leadPick,
+                    presetID: livePreset.id
+                ))
+            case .adHoc:
+                hydraWaiting[index].rolePrompt = nil
+                hydraWaiting[index].chimeraPresetID = nil
+                let remembered = thread.chimeraLastPicks[ChimeraPrompts.roleKey(role)]
+                    .flatMap { app.chimeraCanRun($0) ? $0 : nil }
+                rows.append(ChimeraCastingRow(
+                    id: id,
+                    role: role,
+                    task: item.delegation.task,
+                    prefill: remembered ?? leadPick,
+                    presetID: nil
+                ))
+            }
+        }
+        for index in rejectedIndices.reversed() {
+            hydraWaiting.remove(at: index)
+        }
+        return (rows, refusals, rejectedNames)
+    }
+
+    func isChimeraCastingRowDisabled(_ row: ChimeraCastingRow, app: AppModel) -> Bool {
+        ChimeraPrompts.isDisabledRole(
+            row.role,
+            presetID: row.presetID,
+            livePresets: app.settings.chimeraPresets,
+            localizedBuiltinTitle: { Chrome.localized($0.title) }
+        )
+    }
+
+    func queuedChimeraDisabledRefusal(
+        delegation: HydraDelegation,
+        continueHeadID: UUID?,
+        castProfile: HydraHeadProfile?,
+        presetID: UUID?,
+        launch: HydraLaunch?,
+        app: AppModel
+    ) -> String? {
+        guard launch?.isChimera == true else { return nil }
+        if let headID = continueHeadID, let name = delegation.continueHead {
+            guard let info = app.thread(headID)?.hydra,
+                  let reason = app.disabledChimeraHeadReason(info) else {
+                return nil
+            }
+            return HydraPrompts.v2ContinueRefusal(name: name, reason: reason)
+        }
+        let role = castProfile?.name ?? delegation.role?.trimmed.nilIfEmpty ?? ""
+        guard presetID != nil || !role.isEmpty else { return nil }
+        guard ChimeraPrompts.isDisabledRole(
+            role,
+            presetID: presetID,
+            livePresets: app.settings.chimeraPresets,
+            localizedBuiltinTitle: { Chrome.localized($0.title) }
+        ) else {
+            return nil
+        }
+        let display = presetID.flatMap { id in
+            app.settings.chimeraPresets.first(where: { $0.id == id })?.briefName.nilIfEmpty
+        } ?? role.nilIfEmpty ?? delegation.task
+        return "[Hydra] Refused sub-agent role \"\(display)\": this role is disabled in Settings. Choose an enabled identity from your current list, omit identity with a different role to run on your own model, or do the work yourself."
+    }
+
+    func chimeraEmptyCastingRefusalMessage(disabledRoles: [String], deferred: [String]) -> String {
+        var parts = deferred
+        if disabledRoles.isEmpty {
+            parts.append("[Hydra] The user skipped every helper in that Chimera casting. Do the work yourself or ask again.")
+        } else {
+            let names = disabledRoles.joined(separator: ", ")
+            parts.append("[Hydra] No helpers were sent from that Chimera casting because disabled sub-agent role(s) (\(names)) are turned off in Settings or were skipped. Choose only enabled identities from your current list, or do the work yourself.")
+        }
+        return parts.joined(separator: "\n\n")
     }
 }

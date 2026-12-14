@@ -191,6 +191,9 @@ extension AppModel {
         let headRuntime = runtime(for: head.id)
         guard headRuntime.phase == .idle else { return "it is still at work" }
         guard !hydraCopiesReleasing.contains(head.id) else { return "its copy is being released" }
+        if let lead = thread(leadID), chimeraIsOn(lead), let disabled = disabledChimeraHeadReason(info) {
+            return disabled
+        }
         // A shared-checkout head never had a copy to release. A landed report with no
         // remaining copy is the durable trace of one that was released.
         if info.landing != nil, !info.hasOwnCopy || head.worktreePath == nil {
