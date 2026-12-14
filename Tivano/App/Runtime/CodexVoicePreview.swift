@@ -9,9 +9,15 @@ import OSLog
 @MainActor
 @Observable
 final class CodexVoicePreviewController {
+    /// Process-lifetime holder so closing Settings or switching pages keeps the loaded
+    /// voice catalog and preview clip cache across visits while the fingerprint is unchanged.
+    static let shared = CodexVoicePreviewController()
+
     private static let log = Logger(subsystem: "dev.tivano.Tivano", category: "voice-preview")
     private static let maxCachedClips = 16
     private static let maxPreviewBytes = 10_000_000
+    /// Lets Settings finish its 0.14 s fade-in before spawning `codex app-server` on first open.
+    private static let deferredLoadDelay: Duration = .milliseconds(180)
 
     private(set) var catalog: [CodexVoiceOption] = []
     private(set) var accountSelectedVoice: String?
@@ -27,6 +33,7 @@ final class CodexVoicePreviewController {
     @ObservationIgnored private var loadedFingerprint: String?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var loadGeneration: UInt64 = 0
+    @ObservationIgnored private var isDeferredLoadPending = false
     @ObservationIgnored private var writeTask: Task<Void, Never>?
     @ObservationIgnored private var writeGeneration: UInt64 = 0
     @ObservationIgnored private var pendingVoiceWrite: String?
@@ -39,6 +46,7 @@ final class CodexVoicePreviewController {
     @ObservationIgnored private var audioCacheOrder: [URL] = []
     @ObservationIgnored private var callStartObserver: NSObjectProtocol?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+    @ObservationIgnored private var memoryPressureObserver: NSObjectProtocol?
 
     init() {
         callStartObserver = NotificationCenter.default.addObserver(
@@ -55,6 +63,16 @@ final class CodexVoicePreviewController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
         }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.audioCache.removeAll()
+                self?.audioCacheOrder.removeAll()
+            }
+        }
     }
 
     isolated deinit {
@@ -67,6 +85,7 @@ final class CodexVoicePreviewController {
         playerDelegate = nil
         if let callStartObserver { NotificationCenter.default.removeObserver(callStartObserver) }
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+        if let memoryPressureObserver { NotificationCenter.default.removeObserver(memoryPressureObserver) }
     }
 
     /// Shows the preview pill button unless the installed Codex is known to lack preview support (< 0.176).
@@ -96,22 +115,45 @@ final class CodexVoicePreviewController {
     }
 
     /// Loads the account voice catalog once per Codex executable, active account and spoken language.
-    func loadCatalogIfNeeded(model: AppModel) {
+    /// Pass `deferred: true` on page appear so the first probe starts after Settings finishes fading in.
+    func loadCatalogIfNeeded(model: AppModel, deferred: Bool = false) {
         guard !CaptureRun.isEnabled else { return }
-        if let executable = model.providers.executable(for: .codex) {
+        if loadedFingerprint != nil,
+           let executable = model.providers.executable(for: .codex) {
             let environment = model.providers.environment(for: .codex, includesMCP: false)
             let language = Self.preferredSpokenLanguage(for: model.settings.appLanguage)
             let fingerprint = Self.catalogFingerprint(executable: executable, environment: environment, spokenLanguage: language)
-            if loadedFingerprint == fingerprint && !isLoadingCatalog {
+            if loadedFingerprint == fingerprint && !isLoadingCatalog && !isDeferredLoadPending {
+                if statusMessage != nil {
+                    statusMessage = nil
+                }
                 return
             }
         }
-        guard !isLoadingCatalog else { return }
+        if isLoadingCatalog {
+            return
+        }
+        if isDeferredLoadPending {
+            guard !deferred else { return }
+            loadTask?.cancel()
+            loadTask = nil
+            isDeferredLoadPending = false
+        }
         loadGeneration &+= 1
         let generation = loadGeneration
         loadTask?.cancel()
-        loadTask = Task { [weak self] in
-            await self?.performCatalogLoad(model: model, generation: generation)
+        if deferred {
+            isDeferredLoadPending = true
+            loadTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.deferredLoadDelay)
+                guard let self, !Task.isCancelled, self.loadGeneration == generation else { return }
+                self.isDeferredLoadPending = false
+                await self.performCatalogLoad(model: model, generation: generation)
+            }
+        } else {
+            loadTask = Task { [weak self] in
+                await self?.performCatalogLoad(model: model, generation: generation)
+            }
         }
     }
 
@@ -182,11 +224,12 @@ final class CodexVoicePreviewController {
         playingVoiceID = nil
     }
 
-    /// Cancels any in-flight catalog probe when the settings row disappears.
+    /// Cancels any in-flight or deferred catalog probe when the settings row disappears.
     func cancelPendingLoad() {
         loadGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
+        isDeferredLoadPending = false
         isLoadingCatalog = false
     }
 
@@ -222,6 +265,9 @@ final class CodexVoicePreviewController {
         let environment = model.providers.environment(for: .codex, includesMCP: false)
         let language = Self.preferredSpokenLanguage(for: model.settings.appLanguage)
         let fingerprint = Self.catalogFingerprint(executable: executable, environment: environment, spokenLanguage: language)
+        if loadedFingerprint == fingerprint {
+            return
+        }
 
         do {
             let voiceSettings = try await CodexSession.readVoiceSettings(
@@ -329,7 +375,13 @@ final class CodexVoicePreviewController {
     // MARK: - Preview Playback
 
     private func runPreview(for voiceID: String?, model: AppModel, generation: UInt64) async {
-        if catalog.isEmpty && !isUnsupported {
+        if isDeferredLoadPending {
+            cancelPendingLoad()
+            loadGeneration &+= 1
+            let loadGen = loadGeneration
+            await performCatalogLoad(model: model, generation: loadGen)
+            guard !Task.isCancelled, playbackGeneration == generation else { return }
+        } else if catalog.isEmpty && !isUnsupported {
             if let existing = loadTask {
                 await existing.value
             }

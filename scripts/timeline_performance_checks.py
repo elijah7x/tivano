@@ -332,6 +332,110 @@ require_source(
 )
 print("PASS: buildTail guards kept prefix against .headsWorking and unfinished .turn")
 
+# Cached-column reveal without width or font changes must reconcile from recorded
+# hidden-state frames instead of tearing down and rebuilding the entire row stack;
+# never-shown prebuilt columns must not schedule a reveal remeasure on outlineIDs updates.
+invalidate_measurements = declaration("    private func invalidateMeasurements(")
+remeasure_only_branch = declaration(
+    "        if !widthChanged, !fontsChanged, widthLayout.needsRemeasure, !remeasurePending {"
+)
+outline_ids_handler = declaration("        .onChange(of: outlineIDs) {")
+
+require_source(
+    remeasure_only_branch in invalidate_measurements,
+    "invalidateMeasurements must contain a lightweight remeasure-only path when width and fonts are unchanged",
+)
+for marker in (
+    "widthLayout.needsRemeasure = false",
+    "if !tracking.isPinnedToBottom, let readerAnchor",
+    "keepAnchor(readerAnchor.0, offset: readerAnchor.1, scrollFirst: false)",
+    "updateMountedWindow(in: blocks, offset: tracking.offset, height: viewportHeight)",
+    "tracking.requestMeasurementPass()",
+    "return",
+):
+    require_source(
+        marker in remeasure_only_branch,
+        f"remeasure-only reveal path must reconcile in place ({marker!r})",
+    )
+for forbidden in (
+    "measurements.invalidate(",
+    "TableBlock.forgetMeasuredWidths()",
+    "bumpStackGeneration()",
+    "remeasurePending = true",
+    "SwitchLatency.noteStackRebuild(",
+):
+    require_source(
+        forbidden not in remeasure_only_branch,
+        f"remeasure-only reveal path must not trigger a full stack rebuild ({forbidden!r})",
+    )
+require_source(
+    invalidate_measurements.index(remeasure_only_branch)
+    < invalidate_measurements.index("measurements.invalidate(width: width)")
+    and invalidate_measurements.index(remeasure_only_branch)
+    < invalidate_measurements.index("bumpStackGeneration()")
+    and invalidate_measurements.index(remeasure_only_branch)
+    < invalidate_measurements.index("SwitchLatency.noteStackRebuild("),
+    "remeasure-only path must return before measurements.invalidate, bumpStackGeneration and SwitchLatency.noteStackRebuild",
+)
+require_source(
+    "widthLayout.hasBeenShown" in outline_ids_handler
+    and "!columnVisibility.isShown" in outline_ids_handler
+    and "widthLayout.needsRemeasure = true" in outline_ids_handler,
+    "outlineIDs handler must guard needsRemeasure with widthLayout.hasBeenShown",
+)
+print("PASS: cached-column reveal skips full stack rebuild on remeasure-only and guards outlineIDs with hasBeenShown")
+
+# Window-occlusion changes (popovers, tooltips, menus, unrelated windows) must not
+# invalidate every mounted ThreadTimeline via a global FrontMonitor revision counter.
+# Return-to-front signals route per window through weak subscribers instead.
+timeline_body = declaration("    var body: some View {")
+timeline_scroll = declaration("    private func timelineScroll(")
+FRONT_MONITOR_SOURCE = (ROOT / "Tivano/App/Views/Chat/FrontMonitor.swift").read_text()
+require_source(
+    "final class FrontMonitor" not in SOURCE,
+    "FrontMonitor lives in FrontMonitor.swift, not the ThreadTimeline hotspot",
+)
+try:
+    _front_start = FRONT_MONITOR_SOURCE.index("final class FrontMonitor {")
+except ValueError:
+    raise SystemExit("FAIL: missing extraction marker 'final class FrontMonitor {' in FrontMonitor.swift") from None
+front_monitor = FRONT_MONITOR_SOURCE[_front_start:]
+dismantle_probe = declaration("    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {")
+
+require_source(
+    "FrontMonitor.shared.revision" not in SOURCE
+    and "FrontMonitor.shared.revision" not in FRONT_MONITOR_SOURCE
+    and "FrontMonitor.shared.revision" not in timeline_body
+    and "FrontMonitor.shared.revision" not in timeline_scroll,
+    "ThreadTimeline must not observe FrontMonitor.shared.revision in body or .onChange",
+)
+require_source(
+    "var revision" not in front_monitor,
+    "FrontMonitor must not expose a global observed revision counter",
+)
+for marker in (
+    "ObjectIdentifier(window)",
+    "func register(",
+    "func unregister(",
+    "hasSubscribers(for: window)",
+    "deliverReturnToFront(",
+    "tracking.noteReturnToFront(",
+):
+    require_source(
+        marker in front_monitor,
+        f"FrontMonitor must filter and route occlusion notifications per window ({marker!r})",
+    )
+for marker in ("syncFrontSubscription()", "removeFrontSubscription()"):
+    require_source(
+        marker in probe_view,
+        f"ProbeView must manage per-window FrontMonitor subscriptions ({marker!r})",
+    )
+require_source(
+    "removeFrontSubscription()" in dismantle_probe,
+    "ScrollViewProbe.dismantleNSView must remove the FrontMonitor subscription",
+)
+print("PASS: return-to-front routes per window without observing a global FrontMonitor revision")
+
 
 # Only unrelated dependencies are stubbed. The measured-height implementation and
 # asynchronous visibility/repair methods below are the actual production code.

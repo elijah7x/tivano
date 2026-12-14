@@ -80,20 +80,18 @@ struct SidebarView: View {
     @State private var shelfRevealThreadID: UUID?
     /// While the list scrolls its rows take no hover and no clicks, the way the timeline's
     /// do: a click cannot land on a moving row anyway, and skipping the hover states keeps
-    /// a scroll at one layout pass per frame.
-    @State private var isListScrolling = false
-    /// Settles `isListScrolling` back to false 150 ms after the last scroll movement, so
-    /// wheel ticks (which report no scroll phase) re-arm the freeze instead of flickering it.
-    @State private var scrollSettle: Task<Void, Never>?
+    /// a scroll at one layout pass per frame. Kept in an `ObservedValue<Bool>` cell inside
+    /// `SidebarScrollState` and read only by `SidebarScrollHitTesting`, so starting or
+    /// settling a scroll never invalidates `SidebarView.body`.
+    @State private var scrollState = SidebarScrollState()
     @State private var magnifier = SidebarMagnifier()
 
     private var query: String {
         search.trimmed
     }
 
-    private var isMagnifierDisabled: Bool {
-        isListScrolling
-            || drag.id != nil
+    private var isMagnifierBlockedOutsideScroll: Bool {
+        drag.id != nil
             || projectDrag.id != nil
             || reduceMotion
             || liveResize?.isActive == true
@@ -106,8 +104,8 @@ struct SidebarView: View {
 
     var body: some View {
         // Where every thread sits, worked out once per pass: the grouping and the list below
-        // are rebuilt only when this changes, not on every field change of every thread.
-        let placements: [ThreadPlacement] = threadPlacements
+        // are rebuilt only when this generation advances, not on every field change of every thread.
+        let placements: UInt64 = threadPlacements
         let helpers: [UUID: [ChatThread]] = helpersByParent(placements: placements)
         let shelved: [Project] = model.projects.filter(\.isShelved)
         let trafficLightTopPadding: CGFloat = Chrome.trafficLightTop - (Chrome.capsuleHeight - Chrome.trafficLightDiameter) / 2
@@ -193,7 +191,7 @@ struct SidebarView: View {
                             searchList(helpers: helpers)
                         }
                     }
-                    .allowsHitTesting(!isListScrolling)
+                    .modifier(SidebarScrollHitTesting(isScrolling: scrollState.isScrolling))
                     // Adding or deleting a thread opens and closes its space with the same motion as every other row.
                     .animation(Chrome.panelSlide, value: model.threadCount)
                     .animation(Chrome.panelSlide, value: itemCache.expandedProjectsRevision(for: model))
@@ -238,8 +236,7 @@ struct SidebarView: View {
                 .scrollIndicators(.never)
                 .onScrollPhaseChange { (_: ScrollPhase, phase: ScrollPhase) in
                     if phase == .idle {
-                        scrollSettle?.cancel()
-                        isListScrolling = false
+                        scrollState.finishScroll(magnifier: magnifier)
                     } else {
                         noteListScroll()
                     }
@@ -305,8 +302,8 @@ struct SidebarView: View {
         .animation(Chrome.panelSlide, value: model.settings.showsPortholeNow)
         .frame(maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self, of: { (proxy: GeometryProxy) -> CGFloat in proxy.size.height }) { (height: CGFloat) in sidebarHeight.value = height }
-        .onChange(of: isMagnifierDisabled, initial: true) { (_: Bool, disabled: Bool) in
-            magnifier.setDisabled(disabled)
+        .onChange(of: isMagnifierBlockedOutsideScroll, initial: true) { (_: Bool, blocked: Bool) in
+            scrollState.setBlockedOutsideScroll(blocked, magnifier: magnifier)
         }
         .onChange(of: query.isEmpty) { (_: Bool, isEmpty: Bool) in
             if !isEmpty { magnifier.reset() }
@@ -457,7 +454,7 @@ struct SidebarView: View {
 
     private func archiveQuestionRowID(
         for thread: ChatThread,
-        placements: [ThreadPlacement],
+        placements: UInt64,
         helpers: [UUID: [ChatThread]]
     ) -> AnyHashable? {
         if query.isEmpty {
@@ -543,9 +540,10 @@ struct SidebarView: View {
         }
     }
 
-    private func headCards(parent: ChatThread, heads: [ChatThread]) -> some View {
+    private func headCards(parent: ChatThread, heads: [ChatThread], isNested: Bool) -> some View {
         let ids = Set(heads.map(\.id))
-        return HeadCardsRow(parentSnapshot: parent, headSnapshots: heads, menuRequests: menuRequests, onFold: { fold(parent.id) })
+        return HeadCardsRow(parentSnapshot: parent, headSnapshots: heads, isNested: isNested, menuRequests: menuRequests, onFold: { fold(parent.id) })
+            .equatable()
             .popover(isPresented: Binding(
                 get: { renaming.map { ids.contains($0.id) } ?? false },
                 set: { if !$0 { renaming = nil } }
@@ -605,7 +603,7 @@ struct SidebarView: View {
                 .padding(.vertical, 4)
         case .project(let project, let count):
             let isDragged = projectDrag.id == project.id
-            projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: count, isDragged: isDragged, isShelved: project.isShelved, magnifier: project.isShelved ? nil : magnifier))
+            projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: count, isDragged: isDragged, isShelved: project.isShelved, magnifier: project.isShelved ? nil : magnifier).equatable())
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.listSpace)) }) { frame in
                     rowHeights.note(item.id, frame.height)
@@ -658,12 +656,13 @@ struct SidebarView: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
             .modifier(RidesWithDraggedParent(parentID: thread.parentThreadID, drag: drag))
         case .headCards(let parent, let heads):
-            headCards(parent: parent, heads: heads)
+            headCards(parent: parent, heads: heads, isNested: item.isNested)
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
                 .modifier(RidesWithDraggedParent(parentID: parent.id, drag: drag))
         case .helperStub(let parent, let helpers):
             HelperStubRow(parentSnapshot: parent, helperSnapshots: helpers) { fold(parent.id) }
+                .equatable()
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
                 .modifier(RidesWithDraggedParent(parentID: parent.id, drag: drag))
@@ -696,35 +695,24 @@ struct SidebarView: View {
         }
     }
 
-    /// Where every thread sits in the list (see `ThreadPlacement`): the key the grouping and
-    /// the list below are kept under. Kept while a cheap fingerprint of the threads stands,
-    /// so an unrelated re-render (selection, hover) does not rebuild placements for
-    /// hundreds of threads.
+    /// Where every thread sits in the list (see `ThreadPlacement`): the generation the
+    /// grouping and the list below are kept under. Kept while a cheap fingerprint of the
+    /// threads stands, so an unrelated re-render (selection, hover) neither rebuilds
+    /// placements nor compares placement arrays for hundreds of threads.
     @State private var placementCache = PlacementCache()
-    private var threadPlacements: [ThreadPlacement] {
-        placementCache.placements(for: model)
+    private var threadPlacements: UInt64 {
+        placementCache.generation(for: model)
     }
 
     /// A scroll movement (re)arms the list's scroll freeze: rows take no hover or clicks
     /// for 150 ms after the last movement, covering wheel ticks, which report no phase.
     private func noteListScroll() {
-        // The list's whole body -- placements, grouping, the row diff -- is what a write to
-        // this flag re-evaluates, and scroll geometry reports every wheel tick: set it once
-        // per scroll, not once per frame of one. The settle task still re-arms on every
-        // movement, so the freeze lifts 150 ms after the last one, as before.
         SidebarCuePeekController.shared.interruptAndHide()
-        magnifier.setDisabled(true)
-        if !isListScrolling { isListScrolling = true }
-        scrollSettle?.cancel()
-        scrollSettle = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled, isListScrolling else { return }
-            isListScrolling = false
-        }
+        scrollState.noteScroll(magnifier: magnifier)
     }
 
     private func updateMagnifier(at location: CGPoint) {
-        guard !isMagnifierDisabled else {
+        guard !scrollState.isMagnifierDisabled else {
             magnifier.setDisabled(true)
             return
         }
@@ -767,7 +755,7 @@ struct SidebarView: View {
     /// the model per row walked the library once per row, so a long list did that work for
     /// every row in it; the rows are handed their own helpers instead. Kept while the
     /// placements stand: a render that moved no thread reuses the last grouping.
-    private func helpersByParent(placements: [ThreadPlacement]) -> [UUID: [ChatThread]] {
+    private func helpersByParent(placements: UInt64) -> [UUID: [ChatThread]] {
         itemCache.helpers(for: placements) {
             var grouped: [UUID: [ChatThread]] = [:]
             // Heads count while they are still in the lead's panel too (see
@@ -804,7 +792,7 @@ struct SidebarView: View {
     /// The two sections, built only when placements, projects or task attention change. A
     /// title or a head's progress note reaches its row through the model's per-thread cell
     /// (see `SidebarThreadRow.thread`) without the list being built again.
-    private func listItems(placements: [ThreadPlacement], helpers: [UUID: [ChatThread]]) -> [SidebarItem] {
+    private func listItems(placements: UInt64, helpers: [UUID: [ChatThread]]) -> [SidebarItem] {
         let currentFocus = model.settings.sidebarActivityView
         let (tasks, taskIDs): ([ChatThread], Set<UUID>) = currentFocus
             ? ([], [])
@@ -1004,7 +992,7 @@ struct SidebarView: View {
         }
         .popover(isPresented: $isShelfPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
             ShelfPopover(maxHeight: max(240, sidebarHeight.value * 0.8), revealThreadID: $shelfRevealThreadID) { project, count in
-                projectDeletePopover(for: project.id, inShelf: true, on: ProjectRow(snapshot: project, count: count, isShelved: true))
+                projectDeletePopover(for: project.id, inShelf: true, on: ProjectRow(snapshot: project, count: count, isShelved: true).equatable())
             } threadRow: { thread in
                 threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: false, isNested: true)
             }
@@ -1128,7 +1116,7 @@ struct SidebarView: View {
                     Color.clear.frame(height: Chrome.groupGap)
                 }
                 if let project = result.project {
-                    projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: result.count, togglesExpansion: false))
+                    projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: result.count, togglesExpansion: false).equatable())
                     ForEach(result.threads, id: \.id) { thread in
                         threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: !visibleHelpers(under: thread.id, helpers[thread.id] ?? [], parentsShowingHeads: parentsShowingHeads).isEmpty, isNested: true)
                     }
@@ -1754,7 +1742,7 @@ private struct ShelfRow: View {
     }
 }
 
-private struct ProjectRow: View {
+private struct ProjectRow: View, Equatable {
     @Environment(AppModel.self) private var model
     /// The project as the list last built it; `project` below is the live record.
     let snapshot: Project
@@ -1956,6 +1944,15 @@ private struct ProjectRow: View {
             get: { [weak model] in model?.project(projectID)?.icon },
             set: { [weak model] icon in model?.updateProject(projectID) { $0.icon = icon } }
         )
+    }
+
+    static func == (lhs: ProjectRow, rhs: ProjectRow) -> Bool {
+        lhs.snapshot == rhs.snapshot
+            && lhs.count == rhs.count
+            && lhs.togglesExpansion == rhs.togglesExpansion
+            && lhs.isDragged == rhs.isDragged
+            && lhs.isShelved == rhs.isShelved
+            && lhs.magnifier === rhs.magnifier
     }
 
     private static func changeIconAction(projectID: UUID, model: AppModel, iconEditor: ProjectIconEditorRequest) -> RowAction {
@@ -2172,17 +2169,41 @@ private struct SidebarHelperInteraction<Label: View>: View {
     }
 }
 
-private struct HeadCardsRow: View {
+@MainActor
+private final class HeadCardsWidthState {
+    var hasMeasured = false
+}
+
+private struct HeadCardsRow: View, Equatable {
     @Environment(AppModel.self) private var model
     let parentSnapshot: ChatThread
     let headSnapshots: [ChatThread]
+    let isNested: Bool
     let menuRequests: SidebarMenuRequests
     let onFold: () -> Void
 
-    @State private var width: CGFloat = 0
+    @State private var measuredWidth: CGFloat?
+    @State private var widthState = HeadCardsWidthState()
     /// The card shows the first twelve faces and keeps the rest behind the chevron: a
     /// long-running chat's team must not push the card half the sidebar tall.
     @State private var showsAllHeads = false
+
+    /// Value inputs only: `onFold` is excluded, and live per-head updates reach each
+    /// avatar through `HeadAvatarTile`.
+    static func == (lhs: HeadCardsRow, rhs: HeadCardsRow) -> Bool {
+        lhs.parentSnapshot.id == rhs.parentSnapshot.id
+            && lhs.isNested == rhs.isNested
+            && lhs.menuRequests === rhs.menuRequests
+            && lhs.headSnapshots.elementsEqual(rhs.headSnapshots) {
+                $0.id == $1.id && $0.createdAt == $1.createdAt && $0.hydra?.status == $1.hydra?.status
+            }
+    }
+
+    /// Expected row width from the sidebar's known width and horizontal insets, so the
+    /// first pass computes the same `perRow` as `.onGeometryChange`.
+    private static func seededWidth(sidebarWidth: CGFloat, isNested: Bool) -> CGFloat {
+        max(0, sidebarWidth - 2 * Chrome.listInset - (isNested ? ThreadRowMetrics.folderIndent : 0))
+    }
 
     var body: some View {
         let mappedHeads: [ChatThread] = headSnapshots.map { (snapshot: ChatThread) -> ChatThread in
@@ -2191,12 +2212,13 @@ private struct HeadCardsRow: View {
         let heads: [ChatThread] = SidebarView.orderedHeads(mappedHeads)
         let capped: Bool = heads.count > 12
         let visible: [ChatThread] = showsAllHeads ? heads : Array(heads.prefix(12))
+        let width: CGFloat = measuredWidth ?? Self.seededWidth(sidebarWidth: model.sidebar.width, isNested: isNested)
         // The glyphs' room: the row's width less the connector's column and the card's
         // own padding, which is the same on both sides, less the room the last mark's
         // badge needs. The last glyph of a row needs its own 14 pt, not a whole 22 pt
         // pitch, so seven glyphs (7 x 14 + 6 x 8 = 146) and the badge's 3 pt fit the
-        // 170 pt the card has at the sidebar's 210 pt minimum. Seven to a row until
-        // the row has been measured.
+        // 170 pt the card has at the sidebar's 210 pt minimum. Seven to a row when no
+        // positive width is known yet.
         let cardInner: CGFloat = width - ThreadRowMetrics.connectorWidth - 2 * ThreadRowMetrics.headCardPadding
         let usable: CGFloat = cardInner - ThreadRowMetrics.headBadgeOverhang
         let perRow: Int = width == 0
@@ -2222,50 +2244,11 @@ private struct HeadCardsRow: View {
                     height: cardHeight
                 )
             VStack(alignment: .leading, spacing: ThreadRowMetrics.headRowGap) {
-                ForEach(rows, id: \.first?.id) { (row: [ChatThread]) in
+                ForEach(rows.indices, id: \.self) { (rowIndex: Int) in
                     HStack(spacing: rowGap) {
-                        ForEach(row, id: \.id) { (head: ChatThread) in
-                            if let info = head.hydra {
-                                let waiting: ThreadActivityStatus? = hydraWaitingStatus(info.status, runtime: model.existingRuntime(for: head.id))
-                                let helpText: String = waiting.map { "\(info.displayName) · \(Chrome.localized($0.title))" }
-                                    ?? "\(info.persona.name) · \(info.task)"
-                                let accessibilityText: String = waiting.map { "\(info.displayName), \(Chrome.localized($0.title))" }
-                                    ?? "\(info.persona.name), \(info.task)"
-                                Button {
-                                    model.openThread(head.id)
-                                } label: {
-                                    Group {
-                                        if let waiting {
-                                            ThreadStatusMark(status: waiting)
-                                                .frame(width: ThreadRowMetrics.headGlyphSize, height: ThreadRowMetrics.headGlyphSize)
-                                        } else {
-                                            HydraGlyph(persona: info.persona, size: ThreadRowMetrics.headGlyphSize, isRunning: info.status == .running, status: info.status)
-                                        }
-                                    }
-                                    .background {
-                                        if model.isSelected(head.id) {
-                                            Circle().fill(Chrome.overlay(0.14)).padding(-3)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .modifier(HeadGlyphHover(onWarm: { model.warmDocuments([head.id], urgent: true) }))
-                                .help(Text(verbatim: helpText))
-                                // Snapshots only: the menu builder must not capture the row, so the AppKit menu
-                                // it builds cannot pin the row's state storage (and its responder with it).
-                                .contextMenu { [head, model, menuRequests] in
-                                    let threadSnapshot: ChatThread = head
-                                    let modelSnapshot: AppModel = model
-                                    let requestsSnapshot: SidebarMenuRequests = menuRequests
-                                    RowActionMenuButtons(actions: ThreadActions.makeContextMenu(
-                                        model: modelSnapshot,
-                                        thread: threadSnapshot,
-                                        requests: requestsSnapshot
-                                    ))
-                                }
-                                .accessibilityLabel(Text(verbatim: accessibilityText))
-                                .accessibilityAddTraits(.isButton)
-                            }
+                        ForEach(rows[rowIndex], id: \.id) { (head: ChatThread) in
+                            HeadAvatarTile(headID: head.id, fallback: head, menuRequests: menuRequests)
+                                .equatable()
                         }
                     }
                     // The last mark's badge rides past its frame: the row trails it so the
@@ -2296,15 +2279,99 @@ private struct HeadCardsRow: View {
                 cardShape.fill(Chrome.overlay(0.04))
             }
             .clipShape(cardShape)
-            .animation(.snappy(duration: 0.18), value: cardRows)
+            .animation(widthState.hasMeasured ? .snappy(duration: 0.18) : nil, value: cardRows)
         }
-        .onGeometryChange(for: CGFloat.self, of: { (proxy: GeometryProxy) -> CGFloat in proxy.size.width }) { (newWidth: CGFloat) in width = newWidth }
+        .onGeometryChange(for: CGFloat.self, of: { (proxy: GeometryProxy) -> CGFloat in proxy.size.width }) { (newWidth: CGFloat) in
+            guard newWidth > 0 else { return }
+            let seeded = Self.seededWidth(sidebarWidth: model.sidebar.width, isNested: isNested)
+            if !widthState.hasMeasured {
+                if abs(newWidth - seeded) >= 0.5 {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        measuredWidth = newWidth
+                    }
+                    let state = widthState
+                    Task { @MainActor in
+                        state.hasMeasured = true
+                    }
+                } else {
+                    widthState.hasMeasured = true
+                }
+                return
+            }
+            if measuredWidth != nil || abs(newWidth - seeded) >= 0.5 {
+                if measuredWidth != newWidth {
+                    measuredWidth = newWidth
+                }
+            }
+        }
         .animation(Chrome.panelSlide, value: headIDs)
     }
 
     /// The heads in rows of `size`, in the order given; the last row takes the rest.
     private static func chunk(_ heads: [ChatThread], by size: Int) -> [[ChatThread]] {
         stride(from: 0, to: heads.count, by: size).map { Array(heads[$0 ..< min($0 + size, heads.count)]) }
+    }
+}
+
+/// Leaf avatar tile inside `HeadCardsRow`: observes only this head's thread cell, selection
+/// cell and runtime so a selection, approval, question or field change on one head never
+/// rebuilds its siblings.
+private struct HeadAvatarTile: View, Equatable {
+    @Environment(AppModel.self) private var model
+    let headID: UUID
+    let fallback: ChatThread
+    let menuRequests: SidebarMenuRequests
+
+    static func == (lhs: HeadAvatarTile, rhs: HeadAvatarTile) -> Bool {
+        lhs.headID == rhs.headID && lhs.menuRequests === rhs.menuRequests
+    }
+
+    var body: some View {
+        let head = model.thread(headID) ?? fallback
+        if let info = head.hydra {
+            let waiting: ThreadActivityStatus? = hydraWaitingStatus(info.status, runtime: model.existingRuntime(for: headID))
+            let isSelected: Bool = model.isSelected(headID)
+            let helpText: String = waiting.map { "\(info.displayName) · \(Chrome.localized($0.title))" }
+                ?? "\(info.persona.name) · \(info.task)"
+            let accessibilityText: String = waiting.map { "\(info.displayName), \(Chrome.localized($0.title))" }
+                ?? "\(info.persona.name), \(info.task)"
+            Button {
+                model.openThread(headID)
+            } label: {
+                Group {
+                    if let waiting {
+                        ThreadStatusMark(status: waiting)
+                            .frame(width: ThreadRowMetrics.headGlyphSize, height: ThreadRowMetrics.headGlyphSize)
+                    } else {
+                        HydraGlyph(persona: info.persona, size: ThreadRowMetrics.headGlyphSize, isRunning: info.status == .running, status: info.status)
+                    }
+                }
+                .background {
+                    if isSelected {
+                        Circle().fill(Chrome.overlay(0.14)).padding(-3)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .modifier(HeadGlyphHover(onWarm: { model.warmDocuments([headID], urgent: true) }))
+            .help(Text(verbatim: helpText))
+            // Snapshots only: the menu builder must not capture the row, so the AppKit menu
+            // it builds cannot pin the row's state storage (and its responder with it).
+            .contextMenu { [head, model, menuRequests] in
+                let threadSnapshot: ChatThread = head
+                let modelSnapshot: AppModel = model
+                let requestsSnapshot: SidebarMenuRequests = menuRequests
+                RowActionMenuButtons(actions: ThreadActions.makeContextMenu(
+                    model: modelSnapshot,
+                    thread: threadSnapshot,
+                    requests: requestsSnapshot
+                ))
+            }
+            .accessibilityLabel(Text(verbatim: accessibilityText))
+            .accessibilityAddTraits(.isButton)
+        }
     }
 }
 
@@ -2356,7 +2423,7 @@ private extension View {
 
 /// A parent's folded helpers as one small line: the connector's stub, a chevron and their
 /// count, with a pulse when any of them is still working. Clicking it unfolds them.
-private struct HelperStubRow: View {
+private struct HelperStubRow: View, Equatable {
     @Environment(AppModel.self) private var model
     /// The parent as the list last built it; `parent` below is the live record.
     let parentSnapshot: ChatThread
@@ -2364,6 +2431,13 @@ private struct HelperStubRow: View {
     /// one's live record through the model's per-thread cell.
     let helperSnapshots: [ChatThread]
     let action: () -> Void
+
+    static func == (lhs: HelperStubRow, rhs: HelperStubRow) -> Bool {
+        lhs.parentSnapshot.id == rhs.parentSnapshot.id
+            && lhs.helperSnapshots.elementsEqual(rhs.helperSnapshots) {
+                $0.id == $1.id && $0.isHydraHead == $1.isHydraHead && $0.hydra?.status == $1.hydra?.status
+            }
+    }
 
     /// The row reads its parent through the model's per-thread cell, so a change to it
     /// re-renders this row alone and a change to any other thread does not reach it. The
@@ -3086,24 +3160,75 @@ private struct SidebarSearchResult: Identifiable {
     var id: String { project.map { "project-\($0.id)" } ?? "tasks" }
 }
 
+/// Owns scroll-freeze state outside `SidebarView`'s `@State` value fields so starting or
+/// settling a scroll never invalidates `SidebarView.body`, and tracks non-scroll magnifier
+/// disables so the 150 ms settle task always sees the latest state.
+@MainActor
+private final class SidebarScrollState {
+    let isScrolling = ObservedValue(false)
+    private var settleTask: Task<Void, Never>?
+    private var isMagnifierBlockedOutsideScroll = false
+
+    var isMagnifierDisabled: Bool {
+        isScrolling.value || isMagnifierBlockedOutsideScroll
+    }
+
+    func setBlockedOutsideScroll(_ blocked: Bool, magnifier: SidebarMagnifier) {
+        isMagnifierBlockedOutsideScroll = blocked
+        magnifier.setDisabled(isMagnifierDisabled)
+    }
+
+    func noteScroll(magnifier: SidebarMagnifier) {
+        if !isScrolling.value { isScrolling.value = true }
+        magnifier.setDisabled(true)
+        settleTask?.cancel()
+        settleTask = Task { @MainActor [weak self, weak magnifier] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, let magnifier else { return }
+            self.finishScroll(magnifier: magnifier)
+        }
+    }
+
+    func finishScroll(magnifier: SidebarMagnifier) {
+        settleTask?.cancel()
+        settleTask = nil
+        if isScrolling.value { isScrolling.value = false }
+        magnifier.setDisabled(isMagnifierDisabled)
+    }
+}
+
+/// Leaf scroll-freeze modifier: observes only `isScrolling` so toggling hit testing on
+/// scroll start and settle never re-evaluates `SidebarView.body`.
+private struct SidebarScrollHitTesting: ViewModifier {
+    let isScrolling: ObservedValue<Bool>
+
+    func body(content: Content) -> some View {
+        content.allowsHitTesting(!isScrolling.value)
+    }
+}
+
 /// An unchanged placement revision skips building placements altogether. On a placement
 /// revision bump, comparing the new `ThreadPlacement` array directly against the cache avoids
-/// allocating a second duplicate fingerprint array.
+/// false-positive rebuilds; a monotonically increasing generation lets `SidebarItemCache`
+/// compare a single `UInt64` instead of walking the full `[ThreadPlacement]` array on every body.
 private final class PlacementCache {
     private weak var source: AppModel?
     private var revision: UInt64?
     private var cached: [ThreadPlacement] = []
+    private var currentGeneration: UInt64 = 0
 
     @MainActor
-    func placements(for model: AppModel) -> [ThreadPlacement] {
+    func generation(for model: AppModel) -> UInt64 {
         let nextRevision = model.sidebarPlacementRevision
-        if source === model, revision == nextRevision { return cached }
+        if source === model, revision == nextRevision { return currentGeneration }
+        let modelChanged = source !== model
         source = model
         revision = nextRevision
         let next = model.threadsUnobserved.map(ThreadPlacement.init)
-        if next == cached { return cached }
+        if !modelChanged, next == cached { return currentGeneration }
         cached = next
-        return cached
+        currentGeneration &+= 1
+        return currentGeneration
     }
 }
 
@@ -3154,7 +3279,7 @@ private struct ThreadPlacement: Equatable {
 /// did rebuilds exactly once. Owned by the list's @State, main thread only.
 private final class SidebarItemCache {
     struct Key: Equatable {
-        var placements: [ThreadPlacement]
+        var placements: UInt64
         var projects: [Project]
         var reordersProjects: Bool
         var currentFocus: Bool
@@ -3178,9 +3303,9 @@ private final class SidebarItemCache {
     private var key: Key?
     private var built: [SidebarItem] = []
     private(set) var nextFocusExpiry: Date?
-    private var helpersFor: [ThreadPlacement]?
+    private var helpersFor: UInt64?
     private var helpers: [UUID: [ChatThread]] = [:]
-    private var tasksFor: [ThreadPlacement]?
+    private var tasksFor: UInt64?
     private var standaloneTasks: [ChatThread] = []
     private var standaloneTaskIDs: Set<UUID> = []
     private var searchKey: SearchKey?
@@ -3215,7 +3340,7 @@ private final class SidebarItemCache {
         return built
     }
 
-    func tasks(for placements: [ThreadPlacement], find: () -> [ChatThread]) -> ([ChatThread], Set<UUID>) {
+    func tasks(for placements: UInt64, find: () -> [ChatThread]) -> ([ChatThread], Set<UUID>) {
         if placements == tasksFor { return (standaloneTasks, standaloneTaskIDs) }
         let found = find()
         standaloneTasks = found
@@ -3225,7 +3350,7 @@ private final class SidebarItemCache {
     }
 
     /// The helper grouping, kept while the placements stand; `group` runs only when they changed.
-    func helpers(for placements: [ThreadPlacement], group: () -> [UUID: [ChatThread]]) -> [UUID: [ChatThread]] {
+    func helpers(for placements: UInt64, group: () -> [UUID: [ChatThread]]) -> [UUID: [ChatThread]] {
         if placements == helpersFor { return helpers }
         helpers = group()
         helpersFor = placements

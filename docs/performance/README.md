@@ -34,6 +34,7 @@
 6. **静态审计会高估，也会错判。** 10-11 大审计经复核撤回了多条缺陷判断；10-18 的“后台 delta 扇出到侧栏”假说查下来不成立（高频 delta 不触发 `threadsRevision`）。审计结论要么实测，要么标明未验证。
 7. **整机性能开关不能当实验变量。** 旧 Performance Mode 一次改动背景、玻璃和多处动画，还会持久改写 `clearerBackdrop`，用它做 A/B 无法归因。
 8. **复现里的 0 只有在对照组先复现出现场签名时才算证据。** 11-28 前两阶段 `CursorRepro` / `FoldReplyRepro` 全程 `reentrantly = 0`，负对照里重入也是 0，同期现场仍约每进程每天 50 条；第三阶段的夹具先让对照组产生 8 条同签名故障，再看修复后归零。
+9. **CPU 不满不代表不卡，压测复现不了的代价要回现场看。** 12-14 Thor 切换剖析里约 18% 的主线程忙碌时间是同步等待输入法进程的 XPC（嵌套 run loop），不计入任何进程的 CPU；活动监视器按秒平均，单次 100–600 ms 的阻塞几乎不动 CPU 列。同一轮的整段重建修复在压测里测不出耗时差（压测 lead 时间线只有 3 行，重建本就便宜），只能靠 owner 主机 `SwitchLatency` 的长时间线数据确认。
 
 ## 2. 热区地图
 
@@ -46,8 +47,8 @@
 | 流式渲染（Markdown、淡入、选择） | 高（约 10 轮） | `UI/Markdown/MarkdownView.swift`、`StreamVeil.swift`、`LinkParagraphView.swift`、`ProseRunView.swift` | 每个 token 对整段做全量工作；Representable 测量与更新时序错位 | `ui_audit_checks`，`markdown_typography_checks`，`selection_redraw_checks`，`text_height_heal_checks` | 主要热点已修；新增渲染路径要重新检查 |
 | 切会话与冷打开 | 中高 | `RootView.swift`、`ThreadTimeline.swift`（`TimelineWindow`）、`AppModel.swift` | 首帧构建块数、焦点链遍历、整段重建 | `first_send_checks`、`switch_latency_checks`；`SwitchLatency` 打点（全版本） | 没有自动化延迟回归检查 |
 | 隐藏/遮盖列与后台空转 | 高（打地鼠式） | `RootView.swift`、`ChatView.swift`、各动画视图、`RenderBudget.swift` | 每个新动画或轮询功能都带来一份空转成本 | `weather_window_checks`（仅 Weather） | 新功能最容易在这里回归（§6） |
-| 设置页 | 中高 | `App/Views/Settings/*` | 大页面整体构建、窗口级动画、长列表 | 无（`SettingsInteractionProbe` 已退役） | 页面构建 30–130 ms 未解决 |
-| 侧栏 | 中 | `App/Views/Sidebar/SidebarView.swift` | 悬停与未读重建整列表、O(N) 扫描 | 无 | 数百会话规模从未测过 |
+| 设置页 | 中高 | `App/Views/Settings/*` | 大页面整体构建、窗口级动画、长列表、每次打开重新加载目录 | `settings_performance_checks`（`SettingsInteractionProbe` 已退役） | 页面构建 30–130 ms 未解决 |
+| 侧栏 | 中 | `App/Views/Sidebar/SidebarView.swift` | 悬停与未读重建整列表、O(N) 扫描；子代理头像卡片随任一 head 变化整行重算 | `sidebar_performance_checks` | 12-14 头像卡片改为 `Equatable` 叶子；数百会话规模从未测过 |
 | 主题、玻璃、Creation | 中 | `UI/Chrome/Chrome.swift`、`ChromeMaterial.swift`、`AppTheme.swift`、`AppIconManager.swift` | 切换主题时视图身份改变；全局通知 × 保留的列 | `weather_window_checks`（部分） | 玻璃的 GPU 成本只测过一次 |
 | 存储与持久化 | 中高 | `Services/Store/Storage.swift`、`ThreadRuntime.swift`（`snapshotForSave`）、`TokenLedger.swift` | 主线程同步写、整库编码、O(N) 扫描 | `data_safety_audit_checks`（slow），`runtime_storage_checks`（slow） | 有欠账（§7） |
 | Provider 子进程与网络 | 中 | `Services/Providers/*`、`Services/MCP/*` | 每条消息拉起 CLI、无界缓冲、取消后不清理 | `codex_one_shot_checks`，`runtime_audit_checks` | 新接入的 Provider 需要逐个检查 |
@@ -242,6 +243,10 @@
 | `python_compat_checks` | fast | 每个 `scripts/*.py` 须能按 Python 3.9 语法解析，且未启用 `from __future__ import annotations` 时签名与模块级注解不得用 `X \| Y`：构建机用系统 Python 3.9 跑检查，新版 Python 下通过的写法会让检查在导入时就失败 |
 | `host_nesting_harness_checks` | gui（不可见） | 聊天列渲染中途发生窗口布局时不下探进聊天列：对照组复现重入故障，生产实现零故障且框架不变；生产哨兵记录可符号化到触发调用 |
 | `input_context_sync_checks` | gui（不可见） | 离屏且不激活应用，编入生产 `inputContext` / `isSelectable` / `isEditable` / `pendingSelectable` 声明：普通可编辑对照组先复现输入法同步，生产实现在渲染期文本写入、选区调整、选择开关与挂入窗口均零次同步，且输入框仅在第一响应者时持有输入上下文 |
+| `sidebar_performance_checks` | fast | 侧栏子代理头像卡片为 `Equatable` 叶子并按侧栏宽度预置宽度、滚动标志走 `ObservedValue`、呼吸环无变化不开事务、`hasWorkingHelpers` 只走 `childIDs(of:)` |
+| `settings_performance_checks` | fast | Codex 语音目录进程内复用并延后首载、子代理模式路由表用卡片级宽度与悬停叶子、仅待滚动的行挂几何探针 |
+| `composer_warm_checks` | fast | 按键预热的工作区延后判定 1 秒内复用、`isLocalCheckoutBusy` 只看使用工作区的运行时、`accentNSColor` 缓存随主题与外观失效 |
+| `stream_parse_checks` | fast | 缩略图按文本指纹缓存条目、`HydraReportRow` 摘要与结果按全文缓存、`HydraReportNotes` 精确键解析缓存、大报告在主线程外预解析 |
 | `runtime_storage_checks` | slow | HangWatchdog 报告保留与诊断清理 |
 | `data_safety_audit_checks` | slow | 保存规模、缺失轮次拒绝 |
 
@@ -330,6 +335,7 @@ slow 和 gui 检查在构建主机上跑（`docs/operations/build-host-ci.md`）
 | 11-29 | 3.0.41 现场验证 | 文字显示、窗口、输入法 | 在 owner 主机日常使用下验收嵌套宿主自报尺寸与输入上下文隔离修复，收拢渲染路径三条不变量与历史兜底清单 | owner 主机约 9 小时、99 次切换，哨兵、`Cycle detected`、`reentrantly` 均为 0，空白回复确认修复 | [render-path-invariants.md](render-path-invariants.md) |
 | 12-05 | 工作区（基于 `ec219278b`） | 输入框、启动 | 输入框按键只序列化一次（按文本存储缓存、编辑通知同步失效），附件按属性段计数；归档库并行解码试验撤回 | 每键：10k 字 10 提及 399.5 → 159.7 µs，50k 字 1982.6 → 781.5 µs，10k 纯文本 526.1 → 26.8 µs；启动并行解码 6 轮比值均值约 1.0（见第 4 节） | [composer-and-library-startup-2026-12-05.md](composer-and-library-startup-2026-12-05.md) |
 | 12-05 | 工作区（基于 `ec219278b`） | 智能体输出流 | 输出积压上限让每帧多一个计数对象和两次加锁，用 `scripts/perf/stdio_stream_bench.py` 对比改动前后吞吐 | 共 3 次：前两次负载 3–10，结果互相矛盾；安静时段 7 轮 A/B 逐轮比值中位数 1.023（小帧）/ 1.005（大帧），14 轮全部变慢，约每帧 0.2–0.3 µs，按实际输出速率远低于单核 0.1%，保留 | [output-stream-backlog-2026-12-05.md](output-stream-backlog-2026-12-05.md) |
+| 12-14 | 工作区（基于 `867501ddb`） | 切换、侧栏、输入框、设置、Hydra 报告 | 现场 owner 主机：缓存列切换 78/215 次触发整段重建（阻塞中位数 192–222 ms，不重建约 90 ms），追到 `15e03374f` 漏掉隐藏列 `outlineIDs` 路径的 `hasBeenShown` 守卫并修复（仅宽度或字体变化才重建）；侧栏头像卡片改 `Equatable` 叶子、按侧栏宽度预置宽度；`hasWorkingHelpers` 只走 `childIDs(of:)`；按键预热的工作区判定 1 秒内复用；设置页语音目录进程内复用、路由表卡片级宽度；Hydra 报告/缩略图/报告笔记解析缓存，大报告主线程外预解析；`FrontMonitor` 按窗口投递；打包保留 dSYM | Thor 窗口化规模压测（12 lead × 10 head，`-O -wmo`，交替 A/B）：重建 6–7 次 → 0；流式期后台 ≥100 ms 卡顿 A 14/14/18 → D 9/8；切换归因卡顿与缓存切换中位数在噪声内（压测时间线过短，重建本就便宜）；切换期主线程约 18% 忙碌时间为同步等待输入法 XPC，诊断构建确认每次焦点转移固有一次激活（现场 cached/made 切换各 1 次，回收列 2 次） | [interaction-regression-2026-12-14.md](interaction-regression-2026-12-14.md) |
 
 ## 10. 维护
 

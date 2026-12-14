@@ -691,7 +691,9 @@ final class AppModel {
     /// The ids under a thread, observed on their own. A thread with nothing under it yet
     /// gets its cell here, on the first read, so the caller hears about the first child
     /// that arrives; the cell is not observed state, so making it re-renders nothing.
-    private func childIDs(of parentID: UUID) -> [UUID] {
+    /// A caller that needs only the ids (not each child's fields) reads this, so it does
+    /// not depend on every child's thread cell.
+    func childIDs(of parentID: UUID) -> [UUID] {
         if let cell = childCells[parentID] { return cell.value }
         let cell = ObservedValue<[UUID]>([])
         childCells[parentID] = cell
@@ -2832,23 +2834,50 @@ final class AppModel {
     }
 
     func isLocalCheckoutBusy(projectPath: String, excluding threadID: UUID) -> Bool {
-        let canonicalProject = Self.canonicalWorkspacePath(projectPath)
-        if pendingLocalTurnStarts.contains(where: { id, reservedPath in
-            id != threadID && Self.workspacePathsOverlap(reservedPath, canonicalProject)
-        }) {
-            return true
+        var resolvedCanonicalProject: String?
+        var resolvedPaths: [String: String] = [:]
+        func canonicalProject() -> String {
+            if let resolvedCanonicalProject { return resolvedCanonicalProject }
+            let resolved = Self.canonicalWorkspacePath(projectPath)
+            resolvedCanonicalProject = resolved
+            resolvedPaths[projectPath] = resolved
+            resolvedPaths[resolved] = resolved
+            return resolved
         }
-        return threads.contains { other in
-            guard !other.isArchived, other.id != threadID,
-                  existingRuntime(for: other.id)?.isUsingWorkspace == true,
-                  let directory = try? executionDirectory(for: other) else { return false }
-            return Self.workspacePathsOverlap(Self.canonicalWorkspacePath(directory), canonicalProject)
+        func overlapsCanonicalProject(_ path: String) -> Bool {
+            let target = canonicalProject()
+            let canonical: String
+            if let cached = resolvedPaths[path] {
+                canonical = cached
+            } else {
+                let resolved = Self.canonicalWorkspacePath(path)
+                resolvedPaths[path] = resolved
+                resolvedPaths[resolved] = resolved
+                canonical = resolved
+            }
+            return PathIdentity.isInside(canonical, target) || PathIdentity.isInside(target, canonical)
         }
+        for (id, reservedPath) in pendingLocalTurnStarts where id != threadID {
+            if overlapsCanonicalProject(reservedPath) {
+                return true
+            }
+        }
+        for (otherID, runtime) in runtimes where otherID != threadID && runtime.isUsingWorkspace {
+            guard let other = thread(otherID), !other.isArchived,
+                  let directory = try? executionDirectory(for: other) else { continue }
+            if overlapsCanonicalProject(directory) {
+                return true
+            }
+        }
+        return false
     }
 
     func releasePendingLocalTurnStart(_ threadID: UUID) {
         pendingLocalTurnStarts.removeValue(forKey: threadID)
     }
+
+    /// The last "wait" `warmupWaitsForWorkspace` answered (`AppModel+WarmupDeferral.swift`).
+    @ObservationIgnored var lastWarmupDeferral: WarmupDeferral?
 
     func shouldDeferWarmupForWorkspace(_ thread: ChatThread, turnsEmpty: Bool) -> Bool {
         if creatingWorktrees.contains(thread.id) || worktreeTasks[thread.id] != nil {

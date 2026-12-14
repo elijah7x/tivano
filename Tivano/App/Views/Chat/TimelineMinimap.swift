@@ -13,6 +13,85 @@ struct TimelineMinimapEntry: Identifiable, Hashable {
 }
 
 enum TimelineMinimap {
+    /// Cheap fingerprint of everything a minimap tick reads from a `UserMessage`
+    /// (leading words/snippet, capped character weight, and fallback attachment label).
+    /// Large messages (such as multi-head Hydra reports) hash a bounded head/tail window
+    /// plus UTF-8 length so cache checks stay O(1).
+    struct UserMessageFingerprint: Hashable {
+        let textUTF8Count: Int
+        let textHash: UInt64
+        let attachmentCount: Int
+        let imageAttachmentCount: Int
+        let firstAttachmentName: String?
+
+        init(_ message: UserMessage) {
+            let utf8 = message.text.utf8
+            textUTF8Count = utf8.count
+            textHash = Self.hashText(utf8)
+            let attachments = message.attachments
+            attachmentCount = attachments.count
+            if attachments.isEmpty {
+                imageAttachmentCount = 0
+                firstAttachmentName = nil
+            } else {
+                imageAttachmentCount = attachments.reduce(0) { $0 + ($1.isImage ? 1 : 0) }
+                firstAttachmentName = attachments.first?.name
+            }
+        }
+
+        private static func hashText(_ utf8: String.UTF8View) -> UInt64 {
+            var hash: UInt64 = 14_695_981_039_346_656_037
+            let prime: UInt64 = 1_099_511_628_211
+            let count = utf8.count
+            if count <= 2048 {
+                for byte in utf8 {
+                    hash ^= UInt64(byte)
+                    hash &*= prime
+                }
+            } else {
+                let headEnd = utf8.index(utf8.startIndex, offsetBy: 1024)
+                for byte in utf8[..<headEnd] {
+                    hash ^= UInt64(byte)
+                    hash &*= prime
+                }
+                hash ^= UInt64(truncatingIfNeeded: count)
+                hash &*= prime
+                let tailStart = utf8.index(utf8.endIndex, offsetBy: -256)
+                for byte in utf8[tailStart...] {
+                    hash ^= UInt64(byte)
+                    hash &*= prime
+                }
+            }
+            return hash
+        }
+    }
+
+    struct EntryCacheKey: Hashable {
+        let id: String
+        let fingerprint: UserMessageFingerprint
+    }
+
+    struct UserBlockKey: Equatable {
+        let id: String
+        let entryIdentity: ObjectIdentifier
+        let fingerprint: UserMessageFingerprint
+    }
+
+    /// Finds the user-message slot a block contributes to the minimap without touching
+    /// `entry.item` on streaming assistant or tool entries.
+    nonisolated static func userBlockSlot(in block: DisplayBlock) -> (id: String, entry: TimelineEntry)? {
+        switch block {
+        case .turn(let id, _, let entries, _, _):
+            guard let entry = entries.first(where: { $0.kind == .user }) else { return nil }
+            return (id: id, entry: entry)
+        case .group(.single(let entry), _, _):
+            guard entry.kind == .user else { return nil }
+            return (id: entry.id, entry: entry)
+        case .group(.work, _, _), .group(.heads, _, _), .working, .headsWorking, .backgroundTasks, .helpersWorking:
+            return nil
+        }
+    }
+
     @MainActor
     static func entries(for blocks: [DisplayBlock]) -> [TimelineMinimapEntry] {
         blocks.compactMap(entry(for:))
@@ -22,25 +101,39 @@ enum TimelineMinimap {
     /// Replies, tool runs, notices and summaries never get ticks.
     @MainActor
     private static func entry(for block: DisplayBlock) -> TimelineMinimapEntry? {
-        switch block {
-        case .turn(let id, _, let entries, _, _):
-            guard let message = entries.compactMap({ userMessage(of: $0) }).first else { return nil }
-            return userEntry(id: id, message: message)
-        case .group(.single(let entry), _, _):
-            guard case .user(let message) = entry.item.content else { return nil }
-            return userEntry(id: entry.id, message: message)
-        case .group(.work, _, _), .group(.heads, _, _), .working, .headsWorking, .backgroundTasks, .helpersWorking:
-            return nil
+        guard let slot = userBlockSlot(in: block),
+              case .user(let message) = slot.entry.item.content else { return nil }
+        return userEntry(id: slot.id, message: message)
+    }
+
+    private static let entryCacheLimit = 800
+
+    /// Titles by block id and message fingerprint. Each distinct user message is cut once
+    /// across passes and threads, while edited messages produce a new fingerprint.
+    @MainActor private static var entryCache = RecentCache<EntryCacheKey, TimelineMinimapEntry>(limit: entryCacheLimit)
+    @MainActor private static var memoryPressureObserver: (any NSObjectProtocol)?
+
+    @MainActor
+    private static func armMemoryPressureIfNeeded() {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                entryCache = RecentCache(limit: entryCacheLimit)
+            }
         }
     }
 
-    /// Titles by block id. A sent message never changes, so its title and snippet are cut
-    /// once per thread rather than on every pass over the outline.
-    @MainActor private static var entryCache = RecentCache<String, TimelineMinimapEntry>(limit: 400)
-
     @MainActor
-    private static func userEntry(id: String, message: UserMessage) -> TimelineMinimapEntry {
-        if let cached = entryCache.value(for: id) { return cached }
+    fileprivate static func userEntry(
+        id: String,
+        message: UserMessage,
+        fingerprint: UserMessageFingerprint? = nil
+    ) -> TimelineMinimapEntry {
+        armMemoryPressureIfNeeded()
+        let key = EntryCacheKey(id: id, fingerprint: fingerprint ?? UserMessageFingerprint(message))
+        if let cached = entryCache.value(for: key) { return cached }
         let title = userTitle(for: message)
         let snippet = preview(message.text)
         let entry = TimelineMinimapEntry(
@@ -49,7 +142,7 @@ enum TimelineMinimap {
             snippet: snippet.isEmpty || snippet == title ? "" : snippet,
             weight: weight(of: message.text)
         )
-        entryCache.insert(entry, for: id)
+        entryCache.insert(entry, for: key)
         return entry
     }
 
@@ -62,34 +155,85 @@ enum TimelineMinimap {
         return message.attachments.first?.name ?? Chrome.localized("Message")
     }
 
-    @MainActor
-    private static func userMessage(of entry: TimelineEntry) -> UserMessage? {
-        guard case .user(let message) = entry.item.content else { return nil }
-        return message
-    }
-
     private static func firstWords(_ text: String, limit: Int) -> String {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return "" }
-        let head = words.prefix(limit).joined(separator: " ")
-        return words.count > limit ? head + "…" : head
+        guard limit > 0 else {
+            return text.contains(where: { !$0.isWhitespace }) ? "…" : ""
+        }
+        var result = ""
+        var wordCount = 0
+        var index = text.startIndex
+        let end = text.endIndex
+        while index < end {
+            while index < end, text[index].isWhitespace {
+                text.formIndex(after: &index)
+            }
+            guard index < end else { break }
+            if wordCount == limit {
+                result.append("…")
+                return result
+            }
+            let wordStart = index
+            while index < end, !text[index].isWhitespace {
+                text.formIndex(after: &index)
+            }
+            if wordCount > 0 { result.append(" ") }
+            result.append(contentsOf: text[wordStart..<index])
+            wordCount += 1
+        }
+        return result
     }
 
     private static func preview(_ text: String, limit: Int = 160) -> String {
-        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard flat.count > limit else { return flat }
-        return String(flat.prefix(limit)) + "…"
+        var result = ""
+        result.reserveCapacity(min(limit + 3, text.utf8.count))
+        var count = 0
+        var pendingSpace = false
+        var index = text.startIndex
+        let end = text.endIndex
+        while index < end {
+            while index < end, text[index].isWhitespace {
+                text.formIndex(after: &index)
+            }
+            guard index < end else { break }
+            if pendingSpace {
+                if count == limit {
+                    result.append("…")
+                    return result
+                }
+                result.append(" ")
+                count += 1
+                pendingSpace = false
+            }
+            while index < end, !text[index].isWhitespace {
+                if count == limit {
+                    result.append("…")
+                    return result
+                }
+                result.append(text[index])
+                count += 1
+                text.formIndex(after: &index)
+            }
+            pendingSpace = true
+        }
+        return result
     }
 
     private static func weight(of text: String) -> Double {
-        min(1, max(0.15, Double(text.count) / 420))
+        var count = 0
+        var index = text.startIndex
+        let end = text.endIndex
+        while index < end, count < 420 {
+            text.formIndex(after: &index)
+            count += 1
+        }
+        return min(1, max(0.15, Double(count) / 420))
     }
 }
 
 /// Builds the outline in its own body. The titles read message text, so building them in the
 /// timeline's body made the whole conversation re-render on every streamed token; here only
-/// the rail does. Equal blocks build an equal outline, so a timeline pass that changed no
-/// block skips this entirely.
+/// the rail does. Equal user blocks build an equal outline, so a timeline pass that changed
+/// only streaming replies, tools or pills skips this entirely.
 struct TimelineMinimapColumn: View, Equatable {
     let blocks: [DisplayBlock]
     let outline: [MinimapOutlineBlock]
@@ -102,32 +246,105 @@ struct TimelineMinimapColumn: View, Equatable {
     var onNavigate: (String, Bool) -> Void
 
     nonisolated static func == (lhs: TimelineMinimapColumn, rhs: TimelineMinimapColumn) -> Bool {
-        lhs.blocks == rhs.blocks && lhs.outline == rhs.outline && lhs.tracking === rhs.tracking && lhs.centerHeight == rhs.centerHeight
+        lhs.tracking === rhs.tracking
+            && lhs.centerHeight == rhs.centerHeight
+            && lhs.outline == rhs.outline
+            && Self.sameUserBlocks(lhs.blocks, rhs.blocks)
+    }
+
+    /// Compares only the user-message block slots that feed the minimap, avoiding full
+    /// `[DisplayBlock]` array equality across streaming tool/reply entries and summaries.
+    nonisolated private static func sameUserBlocks(_ lhs: [DisplayBlock], _ rhs: [DisplayBlock]) -> Bool {
+        var lhsIndex = lhs.startIndex
+        var rhsIndex = rhs.startIndex
+        while true {
+            var lhsSlot: (id: String, entry: TimelineEntry)?
+            while lhsIndex < lhs.endIndex {
+                if let slot = TimelineMinimap.userBlockSlot(in: lhs[lhsIndex]) {
+                    lhsSlot = slot
+                    lhs.formIndex(after: &lhsIndex)
+                    break
+                }
+                lhs.formIndex(after: &lhsIndex)
+            }
+            var rhsSlot: (id: String, entry: TimelineEntry)?
+            while rhsIndex < rhs.endIndex {
+                if let slot = TimelineMinimap.userBlockSlot(in: rhs[rhsIndex]) {
+                    rhsSlot = slot
+                    rhs.formIndex(after: &rhsIndex)
+                    break
+                }
+                rhs.formIndex(after: &rhsIndex)
+            }
+            switch (lhsSlot, rhsSlot) {
+            case (nil, nil):
+                return true
+            case let (l?, r?):
+                guard l.id == r.id, l.entry === r.entry else { return false }
+            default:
+                return false
+            }
+        }
     }
 
     @MainActor
     private final class EntriesMemo {
-        private var sourceBlocks: [DisplayBlock]?
+        private var cachedKeys: [TimelineMinimap.UserBlockKey] = []
+        private var hasCached = false
         private var cachedEntries: [TimelineMinimapEntry] = []
         private var frozenEntries: [TimelineMinimapEntry]?
 
         func entries(for blocks: [DisplayBlock], resizing: Bool) -> [TimelineMinimapEntry] {
             if resizing {
                 if let frozenEntries { return frozenEntries }
-                if sourceBlocks == nil {
-                    sourceBlocks = blocks
-                    cachedEntries = TimelineMinimap.entries(for: blocks)
+                if !hasCached {
+                    rebuild(for: blocks)
                 }
                 let frozenEntries = cachedEntries
                 self.frozenEntries = frozenEntries
                 return frozenEntries
             }
             frozenEntries = nil
-            if sourceBlocks != blocks {
-                sourceBlocks = blocks
-                cachedEntries = TimelineMinimap.entries(for: blocks)
+            if !hasCached || !matchesCachedKeys(blocks) {
+                rebuild(for: blocks)
             }
             return cachedEntries
+        }
+
+        private func matchesCachedKeys(_ blocks: [DisplayBlock]) -> Bool {
+            var cursor = 0
+            for block in blocks {
+                guard let slot = TimelineMinimap.userBlockSlot(in: block),
+                      case .user(let message) = slot.entry.item.content else { continue }
+                guard cursor < cachedKeys.count else { return false }
+                let expected = cachedKeys[cursor]
+                guard expected.id == slot.id,
+                      expected.entryIdentity == ObjectIdentifier(slot.entry),
+                      expected.fingerprint == TimelineMinimap.UserMessageFingerprint(message) else {
+                    return false
+                }
+                cursor += 1
+            }
+            return cursor == cachedKeys.count
+        }
+
+        private func rebuild(for blocks: [DisplayBlock]) {
+            var keys: [TimelineMinimap.UserBlockKey] = []
+            var entries: [TimelineMinimapEntry] = []
+            for block in blocks {
+                guard let slot = TimelineMinimap.userBlockSlot(in: block),
+                      case .user(let message) = slot.entry.item.content else { continue }
+                let fingerprint = TimelineMinimap.UserMessageFingerprint(message)
+                keys.append(TimelineMinimap.UserBlockKey(
+                    id: slot.id,
+                    entryIdentity: ObjectIdentifier(slot.entry),
+                    fingerprint: fingerprint
+                ))
+                entries.append(TimelineMinimap.userEntry(id: slot.id, message: message, fingerprint: fingerprint))
+            }
+            cachedKeys = keys
+            cachedEntries = entries
+            hasCached = true
         }
     }
 

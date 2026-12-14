@@ -1003,7 +1003,7 @@ extension AppModel {
 
     /// A head is done: its status and report land on it, and its lead hears about it. The
     /// report is relayed by the lead's runtime, which waits for the rest of a batch.
-    func finishHydraHead(_ id: UUID, status: TurnStatus, summary: String?, landing: HydraLanding? = nil, startupFailure: Bool = false, changedInPlace: Bool = false) {
+    func finishHydraHead(_ id: UUID, status: TurnStatus, summary: String?, landing: HydraLanding? = nil, startupFailure: Bool = false, changedInPlace: Bool = false, preparsedNotes: HydraReportNotes?? = nil) {
         guard let head = thread(id), let info = head.hydra, !info.isFinished else { return }
         HydraSharedBaselines.baselines[id] = nil
         // A head the watchdog stopped tells its lead why, ahead of whatever it had said.
@@ -1033,7 +1033,16 @@ extension AppModel {
             live.hydraActivity = nil
             live.hydraThinkingLabel = nil
         }
-        let reportNotes = info.jobID != nil && status == .completed ? HydraReportNotes.parse(summary ?? "") : nil
+        let reportNotes: HydraReportNotes?
+        if info.jobID != nil && status == .completed {
+            if let preparsedNotes {
+                reportNotes = preparsedNotes
+            } else {
+                reportNotes = HydraReportNotes.parse(summary ?? "")
+            }
+        } else {
+            reportNotes = nil
+        }
         // The progress the head reported while it ran lands on the record now, once.
         updateHydraHead(id) {
             $0.status = outcome
@@ -1144,7 +1153,7 @@ extension AppModel {
         let spoken = headRuntime?.entries.last(where: { entry in
             guard case .assistant(let message) = entry.item.content else { return false }
             if status == .failed || (info.jobID != nil && status == .completed) {
-                return turnID != nil && entry.turnID == turnID && !message.text.trimmed.isEmpty
+                return turnID != nil && entry.turnID == turnID && message.text.contains(where: { !$0.isWhitespace })
             }
             return true
         })
@@ -1156,10 +1165,10 @@ extension AppModel {
         // Failed with an error of its own before a tool ran or a word was said, in this turn
         // or a retried one: nothing about the brief was reached, so the provider is at fault.
         let startupFailure = status == .failed && error != nil && !Self.isTransientFailure(error ?? "")
-            && spoken.trimmed.isEmpty && headRuntime?.entries.contains(where: { entry in
+            && !spoken.contains(where: { !$0.isWhitespace }) && headRuntime?.entries.contains(where: { entry in
                 if entry.kind == .tool { return true }
                 guard case .assistant(let message) = entry.item.content else { return false }
-                return !message.text.trimmed.isEmpty
+                return message.text.contains(where: { !$0.isWhitespace })
             }) == false
         if let headRuntime {
             let tools = headRuntime.entries.count { $0.kind == .tool }
@@ -1337,6 +1346,18 @@ extension AppModel {
             } else if status == .completed {
                 changedInPlace = await sharedHydraChangedInPlace(head.id)
             }
+            var preparsedNotes: HydraReportNotes?? = nil
+            if status == .completed, info.jobID != nil, !Task.isCancelled {
+                let parsed: HydraReportNotes?
+                if report.utf8.count > 4096 {
+                    parsed = await Task.detached(priority: .utility) {
+                        HydraReportNotes.parse(report)
+                    }.value
+                } else {
+                    parsed = HydraReportNotes.parse(report)
+                }
+                preparsedNotes = .some(parsed)
+            }
             // Landing takes seconds, and minutes behind a queue or a lead mid-turn. The
             // user may have steered the head on from the panel in that time: it is at work
             // again, so it is not finished. Marking it so would hand the lead a report for
@@ -1346,7 +1367,7 @@ extension AppModel {
             // The head reported; a report arriving on an already-finished head (the user
             // steered it on from the panel) goes to the lead as a fresh one.
             if thread(head.id)?.hydra?.isFinished == true { updateHydraHead(head.id) { $0.status = .running } }
-            finishHydraHead(head.id, status: status, summary: report, landing: landing, startupFailure: startupFailure, changedInPlace: changedInPlace)
+            finishHydraHead(head.id, status: status, summary: report, landing: landing, startupFailure: startupFailure, changedInPlace: changedInPlace, preparsedNotes: preparsedNotes)
             if let headRuntime, let historySession {
                 headRuntime.archiveCodexHeadHistory(completion: historySession)
             }

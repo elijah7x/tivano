@@ -111,7 +111,78 @@ enum Chrome {
     /// buttons, toggles and progress indicators follow the theme.
     static var accent: Color { ThemeManager.spec.accent ?? systemAccent }
     /// The same accent for AppKit: text view link attributes and layer colours.
-    static var accentNSColor: NSColor { ThemeManager.spec.accent.map { NSColor($0) } ?? .controlAccentColor }
+    /// Cached across calls and invalidated on theme or appearance changes so
+    /// per-keystroke composer lookups reuse the same `NSColor` instance.
+    @MainActor static var accentNSColor: NSColor { AccentNSColorCache.shared.color }
+
+    @MainActor
+    private final class AccentNSColorCache {
+        static let shared = AccentNSColorCache()
+
+        private struct Entry {
+            let theme: AppTheme
+            let style: ThemeStyle
+            let appearanceName: NSAppearance.Name
+            let color: NSColor
+        }
+
+        private var cached: Entry?
+        private var themeObserver: NSObjectProtocol?
+        private var appearanceObservation: NSKeyValueObservation?
+
+        private init() {
+            themeObserver = NotificationCenter.default.addObserver(
+                forName: ThemeManager.didChange,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.invalidate() }
+                } else {
+                    Task { @MainActor [weak self] in self?.invalidate() }
+                }
+            }
+            attachAppearanceObserverIfNeeded()
+        }
+
+        isolated deinit {
+            if let themeObserver {
+                NotificationCenter.default.removeObserver(themeObserver)
+            }
+            appearanceObservation?.invalidate()
+        }
+
+        private func attachAppearanceObserverIfNeeded() {
+            guard appearanceObservation == nil, let app = NSApp else { return }
+            appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.invalidate() }
+                } else {
+                    Task { @MainActor [weak self] in self?.invalidate() }
+                }
+            }
+        }
+
+        private func invalidate() {
+            cached = nil
+        }
+
+        var color: NSColor {
+            attachAppearanceObserverIfNeeded()
+            let theme = ThemeManager.current
+            let style = ThemeManager.style
+            let appearanceName = NSApp?.effectiveAppearance.name ?? NSAppearance.currentDrawing().name
+            if let cached,
+               cached.theme == theme,
+               cached.style == style,
+               cached.appearanceName == appearanceName {
+                return cached.color
+            }
+            let resolved = ThemeManager.spec.accent.map { NSColor($0) } ?? .controlAccentColor
+            cached = Entry(theme: theme, style: style, appearanceName: appearanceName, color: resolved)
+            return resolved
+        }
+    }
 
     /// Status hues: system green/orange/red for System/Light/Dark, the
     /// palette's own hues for every named theme.

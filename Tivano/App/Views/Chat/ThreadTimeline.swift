@@ -775,31 +775,55 @@ struct ThreadTimeline: View, Equatable {
                 return
             }
         }
+        let widthChanged = measurements.width != width
+        let fontsChanged = widthLayout.fontSizes != fontSizes
+        let start = windowStartIndex(in: blocks)
+        let current = mountedWindow?.range(in: blocks, start: start) ?? start..<blocks.count
+        let readerAnchor = blocks[current].first { block in
+            measurements.viewportFrame(block.id, offset: tracking.offset).map { $0.maxY > 0 && $0.minY < viewportHeight } ?? false
+        }.flatMap { block in measurements.viewportFrame(block.id, offset: tracking.offset).map { (block.id, $0.minY) } }
+        // Width and font sizes are unchanged, so frames recorded while hidden remain valid.
+        // Reconcile the mounted window and reader anchor in place instead of rebuilding the
+        // stack; fall back to the full rebuild only when an earlier remeasure is still pending,
+        // the anchor row lacks a recorded frame, or any mounted frame is non-finite.
+        if !widthChanged, !fontsChanged, widthLayout.needsRemeasure, !remeasurePending {
+            let hasValidAnchor = !current.isEmpty
+                && current.lowerBound < blocks.count
+                && measurements.frames[blocks[current.lowerBound].id].map { $0.height.isFinite && $0.minY.isFinite } == true
+            let framesFinite = blocks[current].allSatisfy { block in
+                measurements.frames[block.id].map { $0.height.isFinite && $0.minY.isFinite } ?? true
+            }
+            if hasValidAnchor, framesFinite {
+                widthLayout.needsRemeasure = false
+                if !tracking.isPinnedToBottom, let readerAnchor {
+                    if historyRequest != nil { cancelHistoryRequest() }
+                    keepAnchor(readerAnchor.0, offset: readerAnchor.1, scrollFirst: false)
+                }
+                updateMountedWindow(in: blocks, offset: tracking.offset, height: viewportHeight)
+                tracking.requestMeasurementPass()
+                return
+            }
+        }
         let rebuildReason: String?
-        if widthLayout.needsRemeasure {
-            rebuildReason = "remeasure"
-        } else if measurements.width != width {
+        if widthChanged {
             rebuildReason = "width"
-        } else if widthLayout.fontSizes != fontSizes {
+        } else if fontsChanged {
             rebuildReason = "font"
+        } else if widthLayout.needsRemeasure {
+            rebuildReason = "remeasure"
         } else {
             rebuildReason = nil
         }
         widthLayout.fontSizes = fontSizes
         widthLayout.needsRemeasure = false
         cancelHistoryRequest()
-        let start = windowStartIndex(in: blocks)
-        let current = mountedWindow?.range(in: blocks, start: start) ?? start..<blocks.count
-        let readerAnchor = blocks[current].first { block in
-            measurements.viewportFrame(block.id, offset: tracking.offset).map { $0.maxY > 0 && $0.minY < viewportHeight } ?? false
-        }.flatMap { block in measurements.viewportFrame(block.id, offset: tracking.offset).map { (block.id, $0.minY) } }
         if mountedWindow == nil {
             let index = readerAnchor.flatMap { anchor in blocks.firstIndex { $0.id == anchor.0 } }
             mountedWindow = MountedWindow(index.map { measurements.window(around: $0, in: blocks, start: start, viewport: viewportHeight) }
                 ?? measurements.tail(of: blocks, start: start, viewport: viewportHeight), in: blocks)
         }
         // Tables remembered at another width would wrap at it on their next mount.
-        if measurements.width != width { TableBlock.forgetMeasuredWidths() }
+        if widthChanged { TableBlock.forgetMeasuredWidths() }
         measurements.invalidate(width: width)
         remeasurePending = true
         // Recreating the finite stack guarantees a callback even if a row's frame stays identical.
@@ -1367,7 +1391,7 @@ struct ThreadTimeline: View, Equatable {
             if stepped != viewportHeight { viewportHeight = stepped }
         }
         .onChange(of: outlineIDs) {
-            if !columnVisibility.isShown, measurements.width > 0 { widthLayout.needsRemeasure = true }
+            if !columnVisibility.isShown, measurements.width > 0, widthLayout.hasBeenShown { widthLayout.needsRemeasure = true }
         }
         .modifier(PaneGeometryModifier(visibility: columnVisibility, widthLayout: widthLayout))
         .modifier(MeasurementLayoutModifier(visibility: columnVisibility, liveResize: liveResize, runtime: runtime, widthLayout: widthLayout) { old, layout in
@@ -1591,18 +1615,6 @@ struct ThreadTimeline: View, Equatable {
             tracking.trace("check.run", "onChange")
             tracking.reportActivity(timeline: runtime.threadID)
             repairLayout()
-        }
-        .onChange(of: FrontMonitor.shared.revision) {
-            // The reader is back: the app came to the front or this timeline's window was
-            // uncovered. Whatever the conversation did unseen, the timeline checks itself
-            // now. Another window coming on screen, a popover or a tooltip opening over the
-            // chat included, is not the reader coming back to this one.
-            guard FrontMonitor.shared.concerns(tracking.probe?.window) else { return }
-            #if DEBUG
-            tracking.noteReturnToFront(FrontMonitor.shared.traceCause)
-            #else
-            tracking.noteReturnToFront()
-            #endif
         }
         .onChange(of: runtime.isRunning) { _, running in
             // Sending a message always brings the reader back to the conversation's end.
@@ -3884,6 +3896,7 @@ private struct ScrollViewProbe: NSViewRepresentable {
         let probe = nsView as? ProbeView
         probe?.removeWheelMonitor()
         probe?.removeDocumentObserver()
+        probe?.removeFrontSubscription()
         coordinator.fade?.detach()
         probe?.fade = nil
     }
@@ -3902,6 +3915,9 @@ private struct ScrollViewProbe: NSViewRepresentable {
         if probe.window != nil {
             probe.syncTopFade()
             probe.syncDocumentObserver()
+            probe.syncFrontSubscription()
+        } else {
+            probe.removeFrontSubscription()
         }
     }
 
@@ -3936,6 +3952,18 @@ private struct ScrollViewProbe: NSViewRepresentable {
         func removeWheelMonitor() {
             if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
             wheelMonitor = nil
+        }
+
+        func removeFrontSubscription() {
+            FrontMonitor.shared.unregister(token: ObjectIdentifier(self))
+        }
+
+        func syncFrontSubscription() {
+            guard let window, let tracking else {
+                removeFrontSubscription()
+                return
+            }
+            FrontMonitor.shared.register(tracking, for: window, token: ObjectIdentifier(self))
         }
 
         func removeDocumentObserver() {
@@ -4231,6 +4259,7 @@ private struct ScrollViewProbe: NSViewRepresentable {
             super.viewDidMoveToWindow()
             removeWheelMonitor()
             removeDocumentObserver()
+            removeFrontSubscription()
             guard window != nil else {
                 let fade = self.fade
                 MainActor.assumeIsolated { fade?.detach() }
@@ -4240,6 +4269,7 @@ private struct ScrollViewProbe: NSViewRepresentable {
             let fade = self.fade
             MainActor.assumeIsolated { fade?.relayout() }
             syncDocumentObserver()
+            syncFrontSubscription()
             // AppKit local monitors observe input before dispatch and return it unchanged.
             // https://developer.apple.com/documentation/appkit/nsevent/addlocalmonitorforevents(matching:handler:)
             wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
@@ -4461,135 +4491,6 @@ private final class TimelineTopFadeMask: CALayer {
     private static var bandLocations: [NSNumber] {
         let midline = Chrome.chromeTopPadding + Chrome.capsuleHeight / 2
         return [0, midline / Chrome.veilHeight, 0.74, 1].map { NSNumber(value: Double($0)) }
-    }
-}
-
-/// Bumps when the app comes to the front or one of its windows is uncovered: the moments
-/// a reader comes back to a timeline that has been changing unseen. Which window it was
-/// is kept with the bump: the app coming to the front concerns every timeline, a window
-/// being uncovered only the timelines in it. Every window ordered in posts the same
-/// occlusion change, a popover's or a tooltip's included, and a timeline that took those
-/// for its own window being uncovered checked itself each time one opened over the chat:
-/// a snap to the end, and its scroll view moved a point and back, under a reader who had
-/// not gone anywhere.
-///
-/// Nothing lands while the reader holds the left mouse button in the active app. An
-/// overlay of another app ordering in mid-drag (a notch drop zone, a screenshot
-/// thumbnail) posts the same activation and occlusion changes as a reader coming back,
-/// and the check the timeline runs on a bump rebuilt the rows under a selection being
-/// dragged. What arrives meanwhile waits for the button to come up and lands as one
-/// bump and one visibility read; a release the app never sees (outside it, or after it
-/// deactivated) is caught by the next activation change.
-@MainActor
-@Observable
-final class FrontMonitor {
-    static let shared = FrontMonitor()
-    private(set) var revision = 0
-    /// Whether anyone can see the app: it is frontmost and one of its windows is on screen.
-    /// What the decorations that run without end follow, so a hidden or backgrounded
-    /// window animates nothing.
-    private(set) var isVisible = true
-    /// The window the last bump was for, or none when the app itself came to the front.
-    @ObservationIgnored private weak var uncovered: NSWindow?
-    @ObservationIgnored private var isAppWide = false
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
-    /// The bump held back until the button comes up. The app coming to the front concerns
-    /// every timeline, so it outranks a window being uncovered.
-    @ObservationIgnored private var pendingBump = false
-    @ObservationIgnored private var pendingAppWide = false
-    @ObservationIgnored private weak var pendingWindow: NSWindow?
-    @ObservationIgnored private var releaseMonitor: Any?
-
-    private init() {
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.arrive(bumpFor: nil, bumps: true) }
-        })
-        observers.append(center.addObserver(
-            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.arrive(bumpFor: nil, bumps: false) }
-        })
-        observers.append(center.addObserver(
-            forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            // Delivered on the main queue; the window is read on the main actor it belongs to.
-            nonisolated(unsafe) let object = note.object
-            MainActor.assumeIsolated {
-                let window = (object as? NSWindow).flatMap { $0.occlusionState.contains(.visible) ? $0 : nil }
-                self?.arrive(bumpFor: window, bumps: window != nil)
-            }
-        })
-    }
-
-    /// Whether the reader holds the left mouse button in the active app: a selection being
-    /// dragged, a scroller held. What the timeline's own repairs wait out too, since a
-    /// rebuilt row or a snap to the end under the pointer ends the drag.
-    static var isHeld: Bool {
-        NSApp.isActive && NSEvent.pressedMouseButtons & 1 != 0
-    }
-
-    /// An activation or occlusion change: `bumps` when it brings the reader back, for
-    /// `window` or, with none, for the app. Applied now unless the button is held.
-    private func arrive(bumpFor window: NSWindow?, bumps: Bool) {
-        // A window "uncovered" under a held button is one the reader is dragging in: they
-        // never left it, and a bump landed on release would rebuild the rows under the
-        // selection just made.
-        if bumps, window == nil || !Self.isHeld {
-            pendingBump = true
-            if window == nil { pendingAppWide = true } else if !pendingAppWide { pendingWindow = window }
-        }
-        guard Self.isHeld else {
-            land()
-            return
-        }
-        guard releaseMonitor == nil else { return }
-        releaseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
-            self?.land()
-            return event
-        }
-    }
-
-    /// Applies what has arrived: the bump, then the visibility as it is now.
-    private func land() {
-        if let releaseMonitor { NSEvent.removeMonitor(releaseMonitor) }
-        releaseMonitor = nil
-        let window = pendingWindow
-        let bumps = pendingBump
-        let appWide = pendingAppWide
-        pendingBump = false
-        pendingAppWide = false
-        pendingWindow = nil
-        if bumps {
-            if appWide { bump(for: nil) } else if let window { bump(for: window) }
-        }
-        refreshVisibility()
-    }
-
-    /// Whether the last bump brought the reader back to a timeline in `window`. A timeline
-    /// in no window yet has nothing to check.
-    func concerns(_ window: NSWindow?) -> Bool {
-        if isAppWide { return true }
-        guard let uncovered, let window else { return false }
-        return uncovered === window
-    }
-
-    #if DEBUG
-    /// Which bump just landed: the app becoming active, or this window being uncovered.
-    var traceCause: StaticString { isAppWide ? "appActive" : "windowUncovered" }
-    #endif
-
-    private func bump(for window: NSWindow?) {
-        uncovered = window
-        isAppWide = window == nil
-        revision += 1
-    }
-
-    private func refreshVisibility() {
-        let visible = NSApp.isActive && NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
-        if visible != isVisible { isVisible = visible }
     }
 }
 

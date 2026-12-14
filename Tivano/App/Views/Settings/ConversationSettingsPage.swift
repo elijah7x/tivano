@@ -3,7 +3,7 @@ import SwiftUI
 /// New-thread defaults, conversation interface controls, thread list rules and realtime voice.
 struct ConversationSettingsPage: View {
     @Environment(AppModel.self) private var model
-    @State private var previewController = CodexVoicePreviewController()
+    private var previewController: CodexVoicePreviewController { .shared }
 
     private static let workspaceOptions = WorkspaceMode.allCases.map { ($0, $0.title) }
     private static let autoShelveOptions: [(Int, String)] = [
@@ -696,7 +696,7 @@ private struct VoiceStyleRow: View {
             }
         }
         .onAppear {
-            previewController.loadCatalogIfNeeded(model: model)
+            previewController.loadCatalogIfNeeded(model: model, deferred: true)
         }
         .onDisappear {
             previewController.stop()

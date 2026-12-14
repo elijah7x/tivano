@@ -31,6 +31,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Settings › Connections shows the full connected-servers note without truncation, folds Tivano CLI and Tivano MCP into collapsible cards, and removes the signed-in GitHub avatar for a cleaner list.
 - Quick chat global shortcut settings now live in Settings › Conversation directly above Realtime voice, while the standalone Shortcuts page and app-level chat, window, and jump-to-chat shortcuts have been retired (built-in composer keys remain).
 - Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, streamlined Chat and Provider management cards automatically check installed CLIs for updates and keep the card working indicator by default, and completed Codex sub-agent sessions now archive automatically.
+- Switching chats, scrolling a sidebar full of sub-agents, typing in a new chat, and opening Settings stay responsive with large sub-agent teams. A chat you come back to no longer rebuilds its whole conversation, sidebar sub-agent cards redraw only what changed, and sub-agent reports are read once instead of on every redraw.
 - Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
 
 ### 简体中文
@@ -54,6 +55,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 「设置 › 连接」现完整展示已连接服务器的优先级说明而不再截断，将 Tivano CLI 与 Tivano MCP 收拢为可折叠卡片，并移除了 GitHub 登录后的头像。
 - 「快速对话」全局快捷键设置移至「设置 › 对话」中「实时语音」上方，同时移除了独立的「快捷键」菜单以及对话、窗口与数字跳转快捷键（保留输入框内置按键）。
 - 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏、自动检查已安装 CLI 的更新，并默认自动归档已完成的 Codex 子代理会话。
+- 大批子代理同时运行时，切换对话、滚动侧栏、在新对话中打字和打开设置都更跟手：切回的对话不再整段重建，侧栏子代理卡片只重绘有变化的部分，子代理报告也不再在每次刷新时重复读取。
 - 已移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
 
 ## [3.2.2] - 2026-12-07

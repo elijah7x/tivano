@@ -98,6 +98,7 @@ struct HydraBreathRing: View {
 
 final class HydraBreathRingView: NSView {
     private let ring = CAShapeLayer()
+    private var strokeColor: CGColor?
     private var lineWidth: CGFloat = 0
     private var animated = true
     private weak var observedWindow: NSWindow?
@@ -149,15 +150,20 @@ final class HydraBreathRingView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func configure(color: CGColor, lineWidth: CGFloat, animated: Bool = true) {
+        let colorChanged = self.strokeColor != color
         let resized = lineWidth != self.lineWidth
         let animatedChanged = animated != self.animated
+        guard colorChanged || resized || animatedChanged else { return }
+        self.strokeColor = color
         self.lineWidth = lineWidth
         self.animated = animated
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        ring.strokeColor = color
-        ring.lineWidth = lineWidth
-        CATransaction.commit()
+        if colorChanged || resized {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ring.strokeColor = color
+            ring.lineWidth = lineWidth
+            CATransaction.commit()
+        }
         if resized { placeRing() }
         if animatedChanged { syncAnimation() }
     }

@@ -40,30 +40,206 @@ struct HydraReportNotes: Codable, Hashable, Sendable {
 
     static let labels = ["Deviations", "Unfinished", "Uncertain"]
 
+    private static let trailingDotsAndSpaces = CharacterSet(charactersIn: ". ")
+    private static let noneValues: Set<String> = ["none", "n/a", "无", "没有"]
+
+    /// Bounded two-generation cache keyed by exact reply text, cleared on memory
+    /// pressure so repeated lookups (finish callbacks, popover rendering) parse once.
+    /// Self-contained on `Foundation` so standalone Core model checks compile without
+    /// `RecentCache.swift` or `MemoryPressure.swift`.
+    private final class ParseCache: @unchecked Sendable {
+        static let shared = ParseCache()
+
+        private struct Entry {
+            var value: HydraReportNotes?
+            var cost: Int
+        }
+
+        private let lock = NSLock()
+        private let limit = 256
+        private let costLimit = 16 * 1_024 * 1_024
+        private let entryCostLimit = 4 * 1_024 * 1_024
+        private var current: [String: Entry] = [:]
+        private var previous: [String: Entry] = [:]
+        private var currentCost = 0
+        private var previousCost = 0
+        private var memoryPressureObserver: (any NSObjectProtocol)?
+
+        private init() {}
+
+        func parse(_ reply: String) -> HydraReportNotes? {
+            lock.lock()
+            armMemoryPressureLocked()
+            if let hit = current[reply] {
+                lock.unlock()
+                return hit.value
+            }
+            if let hit = previous.removeValue(forKey: reply) {
+                previousCost -= hit.cost
+                insertLocked(hit.value, for: reply, cost: hit.cost)
+                lock.unlock()
+                return hit.value
+            }
+            lock.unlock()
+
+            let parsed = HydraReportNotes.parseUncached(reply)
+            let cost = max(64, reply.utf8.count)
+            lock.lock()
+            insertLocked(parsed, for: reply, cost: cost)
+            lock.unlock()
+            return parsed
+        }
+
+        private func armMemoryPressureLocked() {
+            guard memoryPressureObserver == nil else { return }
+            memoryPressureObserver = NotificationCenter.default.addObserver(
+                forName: Notification.Name("TivanoMemoryPressure"),
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.clear()
+            }
+        }
+
+        private func clear() {
+            lock.lock()
+            current.removeAll()
+            previous.removeAll()
+            currentCost = 0
+            previousCost = 0
+            lock.unlock()
+        }
+
+        private func insertLocked(_ value: HydraReportNotes?, for key: String, cost: Int) {
+            if let removed = current.removeValue(forKey: key) { currentCost -= removed.cost }
+            if let removed = previous.removeValue(forKey: key) { previousCost -= removed.cost }
+            let cost = max(0, cost)
+            guard cost <= min(costLimit, entryCostLimit) else { return }
+            if current.count >= limit || currentCost > costLimit - cost {
+                previous = current
+                previousCost = currentCost
+                current = [:]
+                current.reserveCapacity(limit)
+                currentCost = 0
+            }
+            if previousCost > costLimit - currentCost - cost {
+                previous.removeAll(keepingCapacity: true)
+                previousCost = 0
+            }
+            current[key] = Entry(value: value, cost: cost)
+            currentCost += cost
+        }
+    }
+
     /// Reads the `Deviations:` / `Unfinished:` / `Uncertain:` lines anywhere in a reply,
     /// case-insensitive, markdown bullets and bold allowed; a value runs until the next
     /// label or the end. Nil unless all three labels are present.
     static func parse(_ reply: String) -> HydraReportNotes? {
+        guard !reply.isEmpty else { return nil }
+        return ParseCache.shared.parse(reply)
+    }
+
+    private static func parseUncached(_ reply: String) -> HydraReportNotes? {
         var found: [String: [String]] = [:]
         var current: String?
-        for raw in reply.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-*• "))
-                .replacingOccurrences(of: "**", with: "")
-            if let label = labels.first(where: { line.lowercased().hasPrefix($0.lowercased() + ":") }) {
+        var index = reply.startIndex
+        let end = reply.endIndex
+        while index < end {
+            var lineEnd = index
+            while lineEnd < end, !reply[lineEnd].isNewline {
+                reply.formIndex(after: &lineEnd)
+            }
+            let raw = reply[index..<lineEnd]
+            if lineEnd < end {
+                reply.formIndex(after: &lineEnd)
+            }
+            index = lineEnd
+
+            let trimmed = trimWhitespaceAndBullets(raw)
+            if current == nil {
+                guard let first = trimmed.utf8.first,
+                      first == UInt8(ascii: "d") || first == UInt8(ascii: "D")
+                        || first == UInt8(ascii: "u") || first == UInt8(ascii: "U") else {
+                    continue
+                }
+            } else if trimmed.isEmpty {
+                current = nil
+                continue
+            }
+
+            let hasStar = trimmed.contains("*")
+            if hasStar {
+                let line = trimmed.replacingOccurrences(of: "**", with: "")
+                if let label = matchedLabel(in: line) {
+                    current = label
+                    found[label] = [String(line.dropFirst(label.count + 1)).trimmed]
+                } else if let label = current {
+                    if line.isEmpty { current = nil } else { found[label, default: []].append(line) }
+                }
+            } else if let label = matchedLabel(in: trimmed) {
                 current = label
-                found[label] = [String(line.dropFirst(label.count + 1)).trimmed]
+                found[label] = [String(trimmed.dropFirst(label.count + 1)).trimmed]
             } else if let label = current {
-                if line.isEmpty { current = nil } else { found[label, default: []].append(line) }
+                found[label, default: []].append(String(trimmed))
             }
         }
         guard labels.allSatisfy({ found[$0] != nil }) else { return nil }
         func value(_ label: String) -> String? {
             let text = (found[label] ?? []).joined(separator: "\n").trimmed
-            let lowered = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-            return text.isEmpty || ["none", "n/a", "无", "没有"].contains(lowered) ? nil : text
+            let lowered = text.lowercased().trimmingCharacters(in: trailingDotsAndSpaces)
+            return text.isEmpty || noneValues.contains(lowered) ? nil : text
         }
         return HydraReportNotes(deviations: value("Deviations"), unfinished: value("Unfinished"), uncertain: value("Uncertain"))
+    }
+
+    private static func trimWhitespaceAndBullets(_ raw: Substring) -> Substring {
+        var start = raw.startIndex
+        var end = raw.endIndex
+        while start < end, raw[start].isWhitespace {
+            raw.formIndex(after: &start)
+        }
+        while end > start {
+            let prev = raw.index(before: end)
+            guard raw[prev].isWhitespace else { break }
+            end = prev
+        }
+        while start < end, isBulletOrSpace(raw[start]) {
+            raw.formIndex(after: &start)
+        }
+        while end > start {
+            let prev = raw.index(before: end)
+            guard isBulletOrSpace(raw[prev]) else { break }
+            end = prev
+        }
+        return raw[start..<end]
+    }
+
+    private static func isBulletOrSpace(_ ch: Character) -> Bool {
+        ch == "-" || ch == "*" || ch == "•" || ch == " "
+    }
+
+    private static func matchedLabel<S: StringProtocol>(in line: S) -> String? {
+        guard let first = line.utf8.first else { return nil }
+        switch first {
+        case UInt8(ascii: "d"), UInt8(ascii: "D"):
+            return hasASCIIPrefix(line, "deviations:") ? "Deviations" : nil
+        case UInt8(ascii: "u"), UInt8(ascii: "U"):
+            if hasASCIIPrefix(line, "unfinished:") { return "Unfinished" }
+            if hasASCIIPrefix(line, "uncertain:") { return "Uncertain" }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private static func hasASCIIPrefix<S: StringProtocol>(_ text: S, _ loweredASCIIPrefix: String) -> Bool {
+        var iter = text.utf8.makeIterator()
+        for expected in loweredASCIIPrefix.utf8 {
+            guard let byte = iter.next() else { return false }
+            let lowered = (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")) ? (byte | 0x20) : byte
+            if lowered != expected { return false }
+        }
+        return true
     }
 }
 

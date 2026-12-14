@@ -365,20 +365,78 @@ struct HydraReportRow: View {
     @State private var headIDs: [String: UUID] = [:]
     @State private var digestCache = DigestCache()
 
-    /// Caches the parsed digest by source text so `body` and the pre-warm `.task`
-    /// never parse the same report twice.
+    /// Caches the parsed digest and head outcomes by exact source text across both
+    /// repeated `body` passes (1-slot fast path) and row remounts (bounded shared
+    /// `RecentCache`, cleared on memory pressure), so each distinct report is parsed once.
     @MainActor
     private final class DigestCache {
-        private var text: String?
-        private var digest: HydraReportDigest?
+        struct Parsed {
+            let digest: HydraReportDigest
+            let outcomes: [String: String]
+        }
+
+        private static let cacheLimit = 128
+        private static let cacheCostLimit = 32 * 1_024 * 1_024
+        private static let cacheEntryCostLimit = 8 * 1_024 * 1_024
+        private static var sharedCache = RecentCache<String, Parsed>(
+            limit: cacheLimit, costLimit: cacheCostLimit, entryCostLimit: cacheEntryCostLimit
+        )
+        private static var memoryPressureObserver: (any NSObjectProtocol)?
+
+        private var lastText: String?
+        private var lastParsed: Parsed?
+
+        private static func armMemoryPressureIfNeeded() {
+            guard memoryPressureObserver == nil else { return }
+            memoryPressureObserver = NotificationCenter.default.addObserver(
+                forName: .memoryPressure, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    sharedCache = RecentCache(
+                        limit: cacheLimit, costLimit: cacheCostLimit, entryCostLimit: cacheEntryCostLimit
+                    )
+                }
+            }
+        }
+
+        func parsed(for text: String) -> Parsed {
+            if let lastText, lastText == text, let lastParsed { return lastParsed }
+            Self.armMemoryPressureIfNeeded()
+            if let cached = Self.sharedCache.value(for: text) {
+                lastText = text
+                lastParsed = cached
+                return cached
+            }
+            let built = Parsed(
+                digest: HydraReportDigest.parse(text),
+                outcomes: HydraReportRow.reportOutcomes(in: text)
+            )
+            Self.sharedCache.insert(built, for: text, cost: max(64, text.utf8.count))
+            lastText = text
+            lastParsed = built
+            return built
+        }
 
         func parse(_ text: String) -> HydraReportDigest {
-            if self.text == text, let digest { return digest }
-            let parsed = HydraReportDigest.parse(text)
-            self.text = text
-            self.digest = parsed
-            return parsed
+            parsed(for: text).digest
         }
+    }
+
+    /// The pill's label and the popover's text. Only a heads' report reads the digest and
+    /// outcomes, from the cache; the other notes never split the text past their first line.
+    private func titleAndBody(personasIsEmpty: Bool, names: [String]) -> (title: String, body: String) {
+        if let review = Self.review(in: message.text) {
+            return (String(format: Chrome.localized("Independent review by %@"), review.reviewer), review.findings)
+        }
+        if personasIsEmpty {
+            let parts = message.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+            return (
+                Self.withoutTrailingStop(parts.first.map(String.init) ?? Chrome.localized("Sub-agents")),
+                String(parts.count > 1 ? parts[1] : "").trimmed
+            )
+        }
+        let parsed = digestCache.parsed(for: message.text)
+        return (Self.reportSummary(names: names, digest: parsed.digest, outcomes: parsed.outcomes), message.text)
     }
 
     var body: some View {
@@ -388,10 +446,7 @@ struct HydraReportRow: View {
         // That line ends like a sentence, and the pill reads it as a label.
         // A heads' report keeps its full text for the popover, but the pill reads a
         // short human summary with the heads first, never the file-heavy detail.
-        let parts = message.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
-        let review = Self.review(in: message.text)
-        let title = review.map { String(format: Chrome.localized("Independent review by %@"), $0.reviewer) } ?? (personas.isEmpty ? Self.withoutTrailingStop(parts.first.map(String.init) ?? Chrome.localized("Sub-agents")) : Self.reportSummary(names: names, text: message.text, digest: digestCache.parse(message.text)))
-        let body = review?.findings ?? (personas.isEmpty ? String(parts.count > 1 ? parts[1] : "").trimmed : message.text)
+        let (title, body) = titleAndBody(personasIsEmpty: personas.isEmpty, names: names)
         // A merge note puts the merge request's address on the body's first line: that becomes
         // a link on the pill, and the chevron stays only for what the note says after it.
         let link = personas.isEmpty ? Self.leadingURL(in: body) : nil
@@ -519,7 +574,7 @@ struct HydraReportRow: View {
     /// one tap away in the popover. "Hank is done", "Hank and Walter are done"; a head
     /// whose `## Name: task (failed)` section says otherwise is named with its outcome
     /// instead, so a failure never hides behind "done".
-    private static func reportSummary(names: [String], text: String, digest: HydraReportDigest) -> String {
+    private static func reportSummary(names: [String], digest: HydraReportDigest, outcomes: [String: String]) -> String {
         let flagged = digest.heads.filter { $0.flags.flagsSomething }
         if let head = flagged.first {
             return flagged.count == 1
@@ -527,7 +582,6 @@ struct HydraReportRow: View {
                 : String(format: Chrome.localized("%d sub-agents reported open points"), flagged.count)
         }
         if digest.heads.contains(where: \.reportFormatMissing) { return Chrome.localized("Report format not followed.") }
-        let outcomes = reportOutcomes(in: text)
         let done = names.filter { outcomes[$0] == nil }
         let others = names.filter { outcomes[$0] != nil }
         var parts: [String] = []
@@ -552,10 +606,10 @@ struct HydraReportRow: View {
     private static func reportOutcomes(in text: String) -> [String: String] {
         var outcomes: [String: String] = [:]
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard line.hasPrefix("## "), let colon = line.firstIndex(of: ":") else { continue }
-            let name = String(line[line.index(line.startIndex, offsetBy: 3)..<colon]).trimmingCharacters(in: .whitespaces)
-            let lower = line[colon...].lowercased()
+            let trimmed = rawLine.drop(while: \.isWhitespace)
+            guard trimmed.hasPrefix("## "), let colon = trimmed.firstIndex(of: ":") else { continue }
+            let name = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 3)..<colon]).trimmingCharacters(in: .whitespaces)
+            let lower = trimmed[colon...].lowercased()
             if lower.contains("(failed") { outcomes[name] = "failed" }
             else if lower.contains("(stopped") { outcomes[name] = "stopped" }
         }

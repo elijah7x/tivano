@@ -1239,8 +1239,8 @@ final class ThreadRuntime {
     /// its badge and the line under it never disagree.
     var hasWorkingHelpers: Bool {
         guard let app else { return false }
-        for helper in app.children(of: threadID) {
-            if let runtime = app.existingRuntime(for: helper.id), runtime.isRunning || !runtime.backgroundTasks.isEmpty {
+        for helperID in app.childIDs(of: threadID) {
+            if let runtime = app.existingRuntime(for: helperID), runtime.isRunning || !runtime.backgroundTasks.isEmpty {
                 return true
             }
         }
@@ -2433,7 +2433,7 @@ final class ThreadRuntime {
               thread.pendingProviderSwitch == nil,
               thread.hydra?.pendingProjectReference == nil,
               !app.providers.cliUpdateBlocksWarmup(thread.provider),
-              !app.shouldDeferWarmupForWorkspace(thread, turnsEmpty: turns.isEmpty) else { return }
+              !app.warmupWaitsForWorkspace(thread, turnsEmpty: turns.isEmpty) else { return }
         let generation = UUID()
         warmupGeneration = generation
         warmup = Task { [weak self] in
