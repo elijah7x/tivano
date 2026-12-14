@@ -34,6 +34,23 @@ extension AppModel {
             && pick.model.map { providers.model($0, for: pick.provider) != nil } ?? true
     }
 
+    func disabledChimeraHeadReason(_ info: HydraHeadInfo) -> String? {
+        let role = info.profile?.trimmed ?? ""
+        guard info.chimeraPresetID != nil || !role.isEmpty else { return nil }
+        guard ChimeraPrompts.isDisabledRole(
+            role,
+            presetID: info.chimeraPresetID,
+            livePresets: settings.chimeraPresets,
+            localizedBuiltinTitle: { Chrome.localized($0.title) }
+        ) else {
+            return nil
+        }
+        let display = info.chimeraPresetID.flatMap { id in
+            settings.chimeraPresets.first(where: { $0.id == id })?.briefName.nilIfEmpty
+        } ?? role.nilIfEmpty ?? info.persona.name
+        return "its sub-agent role \"\(display)\" is disabled in Settings; choose an enabled identity or send a new head"
+    }
+
     func canSwitchChimeraMode(_ id: UUID) -> Bool {
         guard thread(id) != nil else { return false }
         let runtime = existingRuntime(for: id)

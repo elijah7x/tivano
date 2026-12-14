@@ -19,7 +19,9 @@ SETTINGS_SOURCE = ROOT / "Tivano/App/AppSettings.swift"
 SETUP_SOURCE = ROOT / "Tivano/App/AppModel+ChimeraSetup.swift"
 HYDRA_SOURCE = ROOT / "Tivano/Core/Models/Hydra.swift"
 HYDRA_PROMPTS_V2_SOURCE = ROOT / "Tivano/Core/Models/HydraPrompts+V2.swift"
+APP_MODEL_CHIMERA_SOURCE = ROOT / "Tivano/App/AppModel+Chimera.swift"
 APP_MODEL_HYDRA_SOURCE = ROOT / "Tivano/App/AppModel+Hydra.swift"
+APP_MODEL_HYDRA2_SOURCE = ROOT / "Tivano/App/AppModel+Hydra2.swift"
 THREAD_RUNTIME_HYDRA_SOURCE = ROOT / "Tivano/App/Runtime/ThreadRuntime+Hydra.swift"
 THREAD_RUNTIME_SOURCE = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
 
@@ -832,7 +834,9 @@ def main() -> int:
         SETUP_SOURCE,
         HYDRA_SOURCE,
         HYDRA_PROMPTS_V2_SOURCE,
+        APP_MODEL_CHIMERA_SOURCE,
         APP_MODEL_HYDRA_SOURCE,
+        APP_MODEL_HYDRA2_SOURCE,
         THREAD_RUNTIME_HYDRA_SOURCE,
         THREAD_RUNTIME_SOURCE,
     ):
@@ -866,6 +870,7 @@ def main() -> int:
             HYDRA_SOURCE,
             (
                 "var chimeraDisabledRoles: [String] = []",
+                "var chimeraPresetID: UUID? = nil",
             ),
         ),
         (
@@ -875,11 +880,25 @@ def main() -> int:
             ),
         ),
         (
+            APP_MODEL_CHIMERA_SOURCE,
+            (
+                "func disabledChimeraHeadReason(_ info: HydraHeadInfo) -> String?",
+                "ChimeraPrompts.isDisabledRole(",
+            ),
+        ),
+        (
             APP_MODEL_HYDRA_SOURCE,
             (
                 "ChimeraPrompts.usablePresets(from: settings.chimeraPresets)",
                 "ChimeraPrompts.identityLines(from: settings.chimeraPresets)",
                 "ChimeraPrompts.disabledRoleNames(from: settings.chimeraPresets)",
+                "info.chimeraPresetID = chimeraPresetID",
+            ),
+        ),
+        (
+            APP_MODEL_HYDRA2_SOURCE,
+            (
+                "disabledChimeraHeadReason(info)",
             ),
         ),
         (
@@ -889,6 +908,7 @@ def main() -> int:
                 "ChimeraPrompts.resolveDelegation(",
                 "func isChimeraCastingRowDisabled(",
                 "ChimeraPrompts.isDisabledRole(",
+                "func queuedChimeraDisabledRefusal(",
                 "func chimeraEmptyCastingRefusalMessage(",
             ),
         ),
@@ -897,6 +917,9 @@ def main() -> int:
             (
                 "prepareChimeraCastingRows(batchID: batchID, sessionLaunch: sessionSignature?.hydra ?? launch, thread: thread, app: app)",
                 "isChimeraCastingRowDisabled(row, app: app)",
+                "queuedChimeraDisabledRefusal(delegation: delegation, continueHeadID: next.continueHeadID, castProfile: next.profile, presetID: next.chimeraPresetID, launch: launch, app: app)",
+                "chimeraPresetID: next.chimeraPresetID",
+                "app.disabledChimeraHeadReason(info)",
                 "chimeraEmptyCastingRefusalMessage(disabledRoles: disabledRoles, deferred: deferred)",
             ),
         ),

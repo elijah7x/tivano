@@ -706,10 +706,11 @@ extension AppModel {
         project: String? = nil,
         profile: String? = nil,
         castProfile: HydraHeadProfile? = nil,
+        chimeraPresetID: UUID? = nil,
         job: HydraJobStamp? = nil,
         brief: @escaping @Sendable (HydraPersona, HydraPrompts.Workplace) -> String
     ) -> ChatThread? {
-        guard let head = insertHydraHead(from: parentID, task: task, origin: origin, batchID: batchID, preferredIndex: preferredIndex, project: project, profile: profile, castProfile: castProfile, job: job) else { return nil }
+        guard let head = insertHydraHead(from: parentID, task: task, origin: origin, batchID: batchID, preferredIndex: preferredIndex, project: project, profile: profile, castProfile: castProfile, chimeraPresetID: chimeraPresetID, job: job) else { return nil }
         startHydraWatchdog()
         let route = hydraRouteReference(project)
         Task { await startTivanoHead(head.id, route: route, attachments: attachments, brief: brief) }
@@ -725,6 +726,7 @@ extension AppModel {
         project: String? = nil,
         profile: String? = nil,
         castProfile: HydraHeadProfile? = nil,
+        chimeraPresetID: UUID? = nil,
         job: HydraJobStamp? = nil
     ) -> ChatThread? {
         guard let parent = thread(parentID), beginThreadTurn(parentID) else { return nil }
@@ -818,6 +820,7 @@ extension AppModel {
         var info = HydraHeadInfo(index: index, task: task, kind: .tivano, origin: origin)
         info.tracksProviderHistory = true
         info.profile = routed?.name
+        info.chimeraPresetID = chimeraPresetID
         info.batchID = batchID
         info.pendingProjectReference = needsRoute ? project : nil
         info.canStop = true

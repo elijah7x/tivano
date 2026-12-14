@@ -558,6 +558,8 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
     var reportNotes: HydraReportNotes?
     /// Hydra 2: the job in the lead's `hydraJobs` this head belongs to.
     var jobID: UUID?
+    /// Chimera preset identity that spawned this head, checked before continuations.
+    var chimeraPresetID: UUID? = nil
 
     /// Explicit provenance for heads created by this version. Older/imported heads
     /// decode false; persona names or prompt text never establish ownership.
@@ -631,6 +633,7 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
         landing = container.value(.landing, default: nil)
         reportNotes = container.value(.reportNotes, default: nil)
         jobID = container.value(.jobID, default: nil)
+        chimeraPresetID = container.value(.chimeraPresetID, default: nil)
         tracksProviderHistory = container.value(.tracksProviderHistory, default: false)
         ownedCodexSessionID = container.value(.ownedCodexSessionID, default: nil)
         ownedCodexWorkingDirectory = container.value(.ownedCodexWorkingDirectory, default: nil)
@@ -648,7 +651,7 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
         case baseTree, targetCheckout, filesBase, isNonGitCheckout
         case backupPath, backupOwnedPaths, backedUpFiles, newFiles
         case notBackedUpFiles, pendingProjectReference, landing, reportNotes
-        case jobID, tracksProviderHistory, ownedCodexSessionID, ownedCodexWorkingDirectory
+        case jobID, chimeraPresetID, tracksProviderHistory, ownedCodexSessionID, ownedCodexWorkingDirectory
         case codexHistoryArchived, providerHistoryIssue
     }
 
@@ -692,6 +695,7 @@ struct HydraHeadInfo: Codable, Hashable, Sendable {
         try container.encodeIfPresent(landing, forKey: .landing)
         try container.encodeIfPresent(reportNotes, forKey: .reportNotes)
         try container.encodeIfPresent(jobID, forKey: .jobID)
+        try container.encodeIfPresent(chimeraPresetID, forKey: .chimeraPresetID)
         try container.encode(tracksProviderHistory, forKey: .tracksProviderHistory)
         try container.encodeIfPresent(ownedCodexSessionID, forKey: .ownedCodexSessionID)
         try container.encodeIfPresent(ownedCodexWorkingDirectory, forKey: .ownedCodexWorkingDirectory)

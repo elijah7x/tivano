@@ -597,7 +597,7 @@ final class ThreadRuntime {
     /// Delegations still in flight: the heads of each batch report together.
     @ObservationIgnored private var hydraBatches: [UUID: HydraBatch] = [:]
     /// Delegated tasks past the pair's limit, sent out as heads finish.
-    @ObservationIgnored var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?)] = [] {
+    @ObservationIgnored var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?, chimeraPresetID: UUID?)] = [] {
         didSet { hydraWaitingCount = hydraWaiting.count }
     }
     /// How many delegated tasks wait for a head to finish before they go out, for the
@@ -830,7 +830,7 @@ final class ThreadRuntime {
     /// The pair whose heads-provider fallback was already noted in this timeline.
     @ObservationIgnored private var hydraFallbackNoted: UUID?
     /// The batches whose cap-queued tasks the user has been told about, so a batch is noted once.
-    @ObservationIgnored private var hydraQueueNoted: Set<UUID> = []
+    @ObservationIgnored var hydraQueueNoted: Set<UUID> = []
     /// The turn a new row is filed under.
     private var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
     /// The provider's latest diff and resume anchor for the running turn. Codex re-sends its
@@ -4678,7 +4678,7 @@ final class ThreadRuntime {
                 reason = "its copy was already released"
             } else if continued.contains(head.id) || hydraWaiting.contains(where: { $0.continueHeadID == head.id }) {
                 reason = "it is already queued for continuation"
-            } else {
+            } else if launch.isChimera, let disabled = app.disabledChimeraHeadReason(info) { reason = disabled } else {
                 reason = nil
             }
             if let reason {
@@ -4720,7 +4720,7 @@ final class ThreadRuntime {
         saveRevision += 1
         let batchID = UUID()
         hydraBatches[batchID] = HydraBatch(pending: [], job: HydraJobStamp(jobID: job.id), packet: packet, budgetGeneration: budgetGeneration)
-        hydraWaiting += admitted.map { (delegation: $0.delegation, batchID: batchID, queuedAt: Date.now, continueHeadID: $0.continueHeadID, castID: launch.isChimera && $0.continueHeadID == nil ? UUID() : nil, profile: nil, rolePrompt: nil) }
+        hydraWaiting += admitted.map { (delegation: $0.delegation, batchID: batchID, queuedAt: Date.now, continueHeadID: $0.continueHeadID, castID: launch.isChimera && $0.continueHeadID == nil ? UUID() : nil, profile: nil, rolePrompt: nil, chimeraPresetID: nil) }
         if delegations.count > Self.maxDelegatedTasks {
             let dropped = delegations.count - Self.maxDelegatedTasks
             appendHydraNote(String(format: Chrome.localized("Not every task went out\n%d of the %d tasks in that block went to sub-agents. The last %d did not: ask for them again once these report back."), Self.maxDelegatedTasks, delegations.count, dropped))
@@ -4942,22 +4942,6 @@ final class ThreadRuntime {
         return outcome
     }
 
-    /// Tells the user, once per dispatch, that tasks of these batches are batched and
-    /// queued automatically rather than having failed to go out.
-    private func noteQueuedHeads(batches: Set<UUID>, launch: HydraLaunch?) {
-        guard let launch, let cap = launch.maxHeads else { return }
-        let fresh = batches.subtracting(hydraQueueNoted).filter { id in hydraWaiting.contains { $0.batchID == id } }
-        guard !fresh.isEmpty else { return }
-        hydraQueueNoted.formUnion(fresh)
-        let queuedCount = hydraWaiting.count { fresh.contains($0.batchID) }
-        let note = queuedCount == 1
-            ? String(format: Chrome.localized("Queued 1 sub-agent task (up to %d run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes)."), cap)
-            : String(format: Chrome.localized("Queued %d sub-agent tasks (up to %d run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish)."), queuedCount, cap)
-        // A follow-up reply may be streaming while a casting is confirmed: the note
-        // must not end it.
-        appendHydraNote(note, endsStreaming: false)
-    }
-
     /// Sends out delegated tasks still waiting, as far as the pair's cap and global admission
     /// budget allow; without a pair, or an uncapped one, all of them up to global capacity.
     @discardableResult
@@ -4986,6 +4970,12 @@ final class ThreadRuntime {
                 continue
             }
             let packet = batch.packet
+            if let disabledRefusal = queuedChimeraDisabledRefusal(delegation: delegation, continueHeadID: next.continueHeadID, castProfile: next.profile, presetID: next.chimeraPresetID, launch: launch, app: app) {
+                hydraWaiting.removeFirst()
+                hydraBatches[next.batchID]?.packet?.team.removeAll { $0.name.caseInsensitiveCompare(delegation.continueHead ?? delegation.name ?? delegation.task) == .orderedSame }
+                batchRefusals.append(disabledRefusal)
+                continue
+            }
             let provider = hydraAdmissionProvider(
                 continueHeadID: next.continueHeadID,
                 hasContinuePacket: delegation.continueHead != nil && packet != nil,
@@ -5036,7 +5026,7 @@ final class ThreadRuntime {
             // resolve to nil and the head goes out next in order, as before.
             let preferredIndex = delegation.name.flatMap(HydraRoster.index(named:))
             let headPacket = packet ?? hydraJobPacketRequest ?? HydraHandoffPacket(request: delegation.task)
-            guard let head = app.spawnTivanoHead(from: threadID, task: delegation.task, origin: .delegated, batchID: next.batchID, preferredIndex: preferredIndex, project: delegation.project, profile: nil, castProfile: next.profile, job: batch.job, brief: { persona, workplace in
+            guard let head = app.spawnTivanoHead(from: threadID, task: delegation.task, origin: .delegated, batchID: next.batchID, preferredIndex: preferredIndex, project: delegation.project, profile: nil, castProfile: next.profile, chimeraPresetID: next.chimeraPresetID, job: batch.job, brief: { persona, workplace in
                 let packet = headPacket
                 return HydraPrompts.v2HeadPrompt(persona: persona, delegation: delegation, workplace: workplace, packet: packet, rolePrompt: next.rolePrompt)
             }) else {
