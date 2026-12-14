@@ -75,8 +75,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "apparence", "langue", "langues", "thème", "style", "verre liquide", "texture", "création", "empattements", "transparence", "opacité", "sombre", "clair", "couleur d'accentuation", "vert avocat", "matcha", "émeraude", "glacier", "bleu mer", "bleu ciel", "lavande", "rose", "framboise", "corail", "miel", "fond d'écran", "douceur", "fenêtre météo", "taille du texte", "police",
         ]
         case .conversation: [
-            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "quick chat", "global shortcut", "shortcut", "hotkey", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
-            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "快速对话", "全局快捷键", "快捷键", "语音", "麦克风", "通话",
+            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "lid", "clamshell", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "quick chat", "global shortcut", "shortcut", "hotkey", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
+            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "合盖", "标题", "删除", "搁置", "快速对话", "全局快捷键", "快捷键", "语音", "麦克风", "通话",
             "對話", "一般", "位置", "權限", "工作區", "最近下載", "提示音", "預測", "睡眠", "標題", "刪除", "封存", "暫存", "語音", "麥克風", "通話",
             "一般", "会話", "場所", "権限", "ワークスペース", "最近のダウンロード", "チャイム", "予測", "スリープ", "タイトル", "削除", "一時退避", "音声", "マイク", "通話",
             "대화", "일반", "위치", "권한", "작업 공간", "최근 다운로드", "알림음", "예측", "잠자기", "제목", "삭제", "보관", "보류", "음성", "마이크", "통화",
@@ -443,6 +443,7 @@ private struct SettingsPageList: View {
                                 page: item,
                                 isSelected: selected == item,
                                 hoverDistance: hoveredIndex.map { abs($0 - index) },
+                                showsDangerDot: item == .conversation && LidSleepController.shared.isSleepDisabled,
                                 showsUpdateDot: item == .about && UpdateChecker.shared.updateAvailable,
                                 showsKeepsakeDot: item == .credits && hasUnseenKeepsakes
                             ) {
@@ -528,6 +529,7 @@ private struct SettingsPlainSidebarRow: View {
     let page: SettingsPage
     let isSelected: Bool
     let hoverDistance: Int?
+    var showsDangerDot: Bool = false
     let showsUpdateDot: Bool
     let showsKeepsakeDot: Bool
     let action: () -> Void
@@ -564,7 +566,9 @@ private struct SettingsPlainSidebarRow: View {
                     .scaleEffect(textScale, anchor: .leading)
                     .offset(x: textOffset)
                 Spacer(minLength: 4)
-                if showsUpdateDot {
+                if showsDangerDot {
+                    LidSleepDisabledDot(inline: true)
+                } else if showsUpdateDot {
                     UpdateAvailableDot(inline: true)
                 } else if showsKeepsakeDot {
                     Circle()

@@ -15,6 +15,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### New features
 
 - Settings › Conversation now lets you turn on Adaptive sub-agents right from the New thread defaults card—paired with either Last selection or a fixed lead model—and Quick chat supports the same toggle.
+- Settings › Conversation on MacBooks now lets you temporarily turn off lid-close sleep with administrator authentication so tasks can finish while closed, even unplugged, and dims the screen when you close the lid. A red indicator on the Settings button and Conversation tab stays visible until you restore normal sleep.
 
 ### Bug fixes
 
@@ -25,6 +26,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 新功能
 
 - 「设置 › 对话」的新对话默认配置卡片现已支持直接开启自适应子代理，既可搭配「上一次选择」，也可搭配指定的固定主模型；快捷对话的模型选择器也同步支持。
+- MacBook 现可在「设置 › 对话」中经管理员授权临时关闭合盖休眠，不插电也能合盖跑完任务并在合盖时自动熄屏；开启期间设置按钮与「对话」标签会持续亮红点提醒及时恢复。
 
 ### 问题修复
 

@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
         UpdateChecker.shared.startBackgroundChecks()
+        LidSleepController.shared.start()
         #if DEBUG
         BlankWatch.startIfEnabled(model: windows.model)
         #endif

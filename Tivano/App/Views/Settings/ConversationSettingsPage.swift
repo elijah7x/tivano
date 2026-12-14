@@ -16,6 +16,7 @@ struct ConversationSettingsPage: View {
     var body: some View {
         @Bindable var settings = model.settings
         let textGenOff = settings.textGeneration == .off
+        let lidSleep = LidSleepController.shared
 
         ChromeSection(title: "New thread defaults") {
             Text("This is how a new thread opens. Click any control to change its default.")
@@ -71,12 +72,19 @@ struct ConversationSettingsPage: View {
                 ChromeRowDivider()
                 ChromeRow(
                     title: "Prevent sleep while tasks are running",
-                    detail: "While tasks run, your Mac won't doze off. Keep Mac awake lets the screen turn off on its own; Keep Mac and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work."
+                    detail: lidSleep.isSleepDisabled
+                        ? "Prevents idle sleep while tasks run. System lid-close sleep is currently turned off below."
+                        : "Prevents idle sleep while tasks run; “Keep Mac and screen awake” also keeps the display lit. Closing the lid still sleeps unless on power with an external display."
                 ) {
                     GlassPickerButton(options: TaskSleepMode.allCases.map { ($0, $0.title) }, selection: $settings.taskSleepMode)
                 }
+                if lidSleep.hasClamshell || lidSleep.isSleepDisabled {
+                    ChromeRowDivider()
+                    LidSleepSettingsRow()
+                }
             }
         }
+        .onAppear { lidSleep.refresh() }
 
         ChromeSection(title: "Thread list") {
             ChromeCard {
