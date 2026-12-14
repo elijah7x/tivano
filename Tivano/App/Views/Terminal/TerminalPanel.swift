@@ -102,7 +102,7 @@ struct TerminalPanel: View {
         sessions: [TerminalSession],
         selected: TerminalSession?
     ) -> some View {
-        let hideHelp: String = Chrome.localized("Hide terminal") + ShortcutStore.hint(for: .toggleTerminal)
+        let hideHelp: String = Chrome.localized("Hide terminal")
         return HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {

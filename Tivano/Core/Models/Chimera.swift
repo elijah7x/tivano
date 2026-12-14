@@ -452,6 +452,7 @@ struct ChimeraCastingRow: Identifiable, Hashable, Sendable {
     var role: String
     var task: String
     var prefill: ChimeraPick?
+    var presetID: ChimeraPreset.ID? = nil
 }
 
 struct ChimeraCasting: Hashable, Sendable {
@@ -459,8 +460,135 @@ struct ChimeraCasting: Hashable, Sendable {
     var rows: [ChimeraCastingRow]
 }
 
+enum ChimeraDelegationResolution: Equatable, Sendable {
+    case enabled(ChimeraPreset)
+    case disabled(roleName: String)
+    case adHoc
+}
+
 enum ChimeraPrompts {
     static func roleKey(_ role: String) -> String { role.trimmed.lowercased() }
+
+    static func usablePresets(from presets: [ChimeraPreset]) -> [ChimeraPreset] {
+        ChimeraPreset.ordered(presets).filter(\.isUsable)
+    }
+
+    static func disabledRoleNames(from presets: [ChimeraPreset]) -> [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        for preset in ChimeraPreset.ordered(presets) where !preset.enabled {
+            let name = preset.briefName.trimmed
+            guard !name.isEmpty else { continue }
+            if seen.insert(roleKey(name)).inserted {
+                names.append(name)
+            }
+        }
+        return names
+    }
+
+    static func identityLines(from presets: [ChimeraPreset]) -> [String] {
+        usablePresets(from: presets).enumerated().compactMap {
+            identityLine(number: $0.offset + 1, preset: $0.element)
+        }
+    }
+
+    static func matchesRole(
+        _ role: String,
+        preset: ChimeraPreset,
+        localizedBuiltinTitle: ((ChimeraBuiltin) -> String)? = nil
+    ) -> Bool {
+        let target = roleKey(role)
+        guard !target.isEmpty else { return false }
+        if roleKey(preset.briefName) == target || roleKey(preset.name) == target {
+            return true
+        }
+        if let builtin = preset.builtin {
+            if roleKey(builtin.title) == target { return true }
+            if let localized = localizedBuiltinTitle?(builtin), roleKey(localized) == target {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func resolveDelegation(
+        identityNumber: Int?,
+        role: String,
+        sessionPresets: [ChimeraPreset],
+        livePresets: [ChimeraPreset],
+        localizedBuiltinTitle: ((ChimeraBuiltin) -> String)? = nil
+    ) -> ChimeraDelegationResolution {
+        let enabledLive = livePresets.filter(\.isUsable)
+        let disabledLive = livePresets.filter { !$0.enabled }
+        if let number = identityNumber {
+            let sessionPreset = (number > 0 && number <= sessionPresets.count) ? sessionPresets[number - 1] : nil
+            if let sessionPreset {
+                let live = livePresets.first(where: { $0.id == sessionPreset.id })
+                    ?? sessionPreset.builtin.flatMap { builtin in livePresets.first(where: { $0.builtin == builtin }) }
+                if let live {
+                    if let disabledMatch = disabledLive.first(where: {
+                        matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+                    }), !matchesRole(role, preset: live, localizedBuiltinTitle: localizedBuiltinTitle) {
+                        return .disabled(roleName: disabledMatch.briefName.nilIfEmpty ?? role)
+                    }
+                    if live.isUsable {
+                        return .enabled(live)
+                    } else {
+                        return .disabled(roleName: live.briefName.nilIfEmpty ?? role)
+                    }
+                } else {
+                    return .disabled(roleName: sessionPreset.briefName.nilIfEmpty ?? role)
+                }
+            } else {
+                if let disabledMatch = disabledLive.first(where: {
+                    matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+                }) {
+                    return .disabled(roleName: disabledMatch.briefName.nilIfEmpty ?? role)
+                }
+                return .disabled(roleName: role)
+            }
+        } else {
+            if enabledLive.contains(where: {
+                matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+            }) {
+                return .adHoc
+            }
+            if let disabledMatch = disabledLive.first(where: {
+                matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+            }) {
+                return .disabled(roleName: disabledMatch.briefName.nilIfEmpty ?? role)
+            }
+            return .adHoc
+        }
+    }
+
+    static func isDisabledRole(
+        _ role: String,
+        presetID: ChimeraPreset.ID?,
+        livePresets: [ChimeraPreset],
+        localizedBuiltinTitle: ((ChimeraBuiltin) -> String)? = nil
+    ) -> Bool {
+        if let presetID {
+            guard let live = livePresets.first(where: { $0.id == presetID }) else { return true }
+            if !live.isUsable { return true }
+            if !matchesRole(role, preset: live, localizedBuiltinTitle: localizedBuiltinTitle),
+               livePresets.contains(where: {
+                   !$0.enabled && matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+               }) {
+                return true
+            }
+            return false
+        }
+        let enabledLive = livePresets.filter(\.isUsable)
+        if enabledLive.contains(where: {
+            matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+        }) {
+            return false
+        }
+        return livePresets.contains(where: {
+            !$0.enabled && matchesRole(role, preset: $0, localizedBuiltinTitle: localizedBuiltinTitle)
+        })
+    }
 
     static func identityLine(number: Int, preset: ChimeraPreset) -> String? {
         guard preset.isUsable else { return nil }
@@ -474,10 +602,11 @@ enum ChimeraPrompts {
         return "\(number). \(name): \(prompt), \(model)"
     }
 
-    static func policy(_ launch: HydraLaunch) -> String {
+    static func policy(_ launch: HydraLaunch, disabledRoles: [String] = []) -> String {
         var hydra = launch
         hydra.isChimera = false
         let presets = launch.chimeraPresets.isEmpty ? "" : "\nThe user's sub-agent identities (number. name: what it does, model):\n" + launch.chimeraPresets.joined(separator: "\n")
+        let disabled = disabledRoles.isEmpty ? "" : "\nDisabled identities (turned off by the user - do not invoke or recreate them): " + disabledRoles.joined(separator: ", ") + "."
         let suggestions = " Give every entry a short role title. When one of the user's identities fits that role, add \"identity\": <its number> and use the identity's name as the role title; combine different identities across roles as the job needs. Omit identity when none fits; that role runs on your own model. Never name models elsewhere."
         let dispatch = launch.chimeraAutoDispatch
             ? "\nHeads go out at once without the user's confirmation, so pick identities carefully."
@@ -486,7 +615,7 @@ enum ChimeraPrompts {
             .replacingOccurrences(of: "[Hydra 2]", with: "[Chimera]")
             .replacingOccurrences(of: "```hydra", with: "```chimera")
             .replacingOccurrences(of: "[{\"task\":", with: "[{\"role\": \"short clear job title\", \"task\":")
-            + "\nEvery new entry needs a short clear job title in \"role\"; never include model or profile fields. A continue entry keeps the head's earlier model." + suggestions + dispatch + presets
+            + "\nEvery new entry needs a short clear job title in \"role\"; never include model or profile fields. A continue entry keeps the head's earlier model." + suggestions + dispatch + presets + disabled
             + "\nThis Chimera policy replaces any Hydra delegation rules given earlier in this conversation."
     }
 }

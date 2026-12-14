@@ -5,8 +5,7 @@ import Foundation
 // partitioned save encode, and ThreadSearchIndex.syncLibrary stat pass.
 //
 // Compiled with `swiftc -O -wmo` alongside real Tivano/Core and Tivano/Services/Store sources.
-// Never accesses Storage.root / StoragePaths.root / ThreadSearchIndex.shared and never writes,
-// renames, creates, or deletes anything inside `--library-dir`.
+// The --library-dir mode never writes to the input. --synthetic uses isolated capture storage.
 
 private struct BenchError: Error, CustomStringConvertible, Sendable {
     let message: String
@@ -124,6 +123,10 @@ struct LibraryCodecBench {
     static func main() {
         setbuf(stdout, nil)
         do {
+            if CommandLine.arguments.dropFirst().first == "--synthetic" {
+                try synthetic(CommandLine.arguments)
+                return
+            }
             let options = try parseArguments(CommandLine.arguments)
             try runBenchmark(options: options)
         } catch {
@@ -628,6 +631,79 @@ struct LibraryCodecBench {
         return result
     }
 
+    private static func synthetic(_ args: [String]) throws {
+        let manager = FileManager.default
+        guard args.count == 7, let count = Int(args[2]), [2000, 5000].contains(count),
+              args[3] == "--runs", let runs = Int(args[4]), runs > 0,
+              args[5] == "--website-captures", CaptureRun.isEnabled, let root = CaptureRun.storageRoot,
+              root == Storage.root, !manager.fileExists(atPath: root.path),
+              root.deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath().path ==
+                URL(fileURLWithPath: manager.currentDirectoryPath).resolvingSymlinksInPath().path,
+              manager.currentDirectoryPath.contains("tivano-library-codec-bench-") else {
+            throw BenchError(message: "synthetic run requires a fresh isolated capture root")
+        }
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        let heads = count * 85 / 100
+        var library = Library()
+        for i in 0..<count {
+            var thread = ChatThread(projectID: nil, provider: .claude, model: "test", effort: "medium", runtimeMode: .supervised)
+            thread.title = "thread \(i)"
+            if i < heads {
+                var head = HydraHeadInfo(index: i % 10, task: "fixture \(i)", kind: .tivano, origin: .delegated)
+                let prefix = "report \(i) "
+                head.summary = prefix + String(repeating: "x", count: 6144 - prefix.utf8.count)
+                head.status = .completed
+                thread.hydra = head
+            }
+            library.threads.append(thread)
+        }
+        let hot = Storage.libraryURL
+        let inline = try JSONEncoder.storage.encode(library)
+        try inline.write(to: hot, options: .atomic)
+        var sink: UInt64 = 0
+        func startup() throws -> UInt64 {
+            guard case let .loaded(loaded) = Storage.loadLibraryRecovering(),
+                  loaded.threads.count == count,
+                  loaded.threads.prefix(heads).allSatisfy({ $0.hydra?.summary?.utf8.count == 6144 }) else {
+                throw BenchError(message: "synthetic startup lost threads or reports")
+            }
+            return UInt64(loaded.threads.count)
+        }
+        var stats = [StepStats]()
+        stats.append(try measureStep(name: "inline_startup", runs: runs, sink: &sink, body: startup))
+        var revision = 0
+        stats.append(try measureStep(name: "inline_double_encode_save", runs: runs, sink: &sink) {
+            revision += 1
+            library.threads[0].title = "revision \(revision)"
+            let body = try JSONEncoder.storage.encode(BenchHotLibraryBody(projects: [], threads: library.threads))
+            let data = try JSONEncoder.storage.encode(BenchHotLibraryFile(projects: [], threads: library.threads,
+                writeGeneration: UInt64(revision), hasColdPartition: false))
+            try data.write(to: hot, options: .atomic)
+            return UInt64(body.count + data.count)
+        })
+        let store = LibraryPartitionStore.shared
+        guard store.writeSynchronously(library, root: root) else { throw BenchError(message: "migration failed") }
+        let data = try Data(contentsOf: hot)
+        let decoded = try JSONDecoder.storage.decode(Library.self, from: data)
+        guard decoded.threads.allSatisfy({ $0.hydra?.summary == nil }) else {
+            throw BenchError(message: "reports stayed inline")
+        }
+        stats.append(try measureStep(name: "hot_save", runs: runs, sink: &sink) {
+            revision += 1
+            library.threads[0].title = "revision \(revision)"
+            guard store.writeSynchronously(library, root: root),
+                  let size = DiskWriter.shared.lastWrittenSize(of: hot), size > 0 else {
+                throw BenchError(message: "changed save skipped")
+            }
+            return UInt64(size)
+        })
+        stats.append(try measureStep(name: "startup_with_reports", runs: runs, sink: &sink, body: startup))
+        print("synthetic threads=\(count) heads=\(heads) inline_bytes=\(inline.count) hot_bytes=\(data.count) runs=\(runs)")
+        for step in stats {
+            print("\(step.name) median_ms=\(formatMs(step.medianMs)) p95_ms=\(formatMs(step.p95Ms)) checksum=\(sink)")
+        }
+    }
+
     // MARK: - Benchmark Runner
 
     private static func runBenchmark(options: CLIOptions) throws {
@@ -1120,7 +1196,7 @@ struct LibraryCodecBench {
         print("  startup decode > 300 ms:          \(triggerStatus(median: fullStartupStats.medianMs, p95: fullStartupStats.p95Ms, threshold: 300.0))  [max \(formatMs(fullStartupStats.maxMs)) ms]")
         print("  single-save encode > 250 ms:")
         print("    HotLibraryFile alone:           \(triggerStatus(median: encodeHotFileStats.medianMs, p95: encodeHotFileStats.p95Ms, threshold: 250.0))  [max \(formatMs(encodeHotFileStats.maxMs)) ms]")
-        print("    writePartitioned hot pair:      \(triggerStatus(median: encodeRoutineSaveStats.medianMs, p95: encodeRoutineSaveStats.p95Ms, threshold: 250.0))  [max \(formatMs(encodeRoutineSaveStats.maxMs)) ms]")
+        print("    legacy double encode     :      \(triggerStatus(median: encodeRoutineSaveStats.medianMs, p95: encodeRoutineSaveStats.p95Ms, threshold: 250.0))  [max \(formatMs(encodeRoutineSaveStats.maxMs)) ms]")
         print("")
         print("checksum: 0x\(String(sink, radix: 16))")
     }

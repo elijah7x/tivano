@@ -411,6 +411,24 @@ func runBenchmark() async throws {
     try require(coldInspectBefore.threads.count == 896, "Cold file should hold 896 archived threads")
     let hotInspectBefore = try inspectHot(at: root)
     try require(hotInspectBefore.threads.count == 356, "Hot file should hold 356 active threads")
+    let expected = Dictionary(uniqueKeysWithValues: library.threads.compactMap { thread in
+        thread.hydra?.summary.map { (thread.id, $0) }
+    })
+    try require(!expected.isEmpty, "No inline reports in migration fixture")
+    try require((hotInspectBefore.threads + coldInspectBefore.threads).allSatisfy { $0.hydra?.summary == nil },
+                "Persisted summaries still inline in a partition")
+    for partition in [hotInspectBefore.threads, coldInspectBefore.threads] {
+        let heads = partition.filter { expected[$0.id] != nil }
+        try require(!heads.isEmpty && heads.allSatisfy { $0.hydra?.unresolvedSummaryRef?.utf8.count == 64 },
+                    "Each migrated hot and cold report needs its own explicit revision")
+    }
+    guard case .loaded(let restored) = Storage.loadLibraryRecovering() else {
+        throw CheckError(message: "Split report reload failed")
+    }
+    let restoredReports = Dictionary(uniqueKeysWithValues: restored.threads.compactMap { thread in
+        thread.hydra?.summary.map { (thread.id, $0) }
+    })
+    try require(restoredReports == expected, "Split report reload changed hot or archived summaries")
 
     // Routine active-only mutation & save.
     guard let activeIndex = library.threads.firstIndex(where: { !$0.isArchived }) else {
@@ -1610,6 +1628,8 @@ REHEARSE_OPTIONAL_FILES = (
     "library-cold.json",
     "library-previous.json",
     "library-cold-previous.json",
+    "hydra-reports.sqlite",
+    "hydra-reports.sqlite-wal",
 )
 REHEARSE_STAGES = ("initial_load", "reloaded_split", "reloaded_after_downgrade")
 REHEARSE_LINE_RE = re.compile(
@@ -1633,6 +1653,7 @@ def collect_sources() -> list[str]:
     store_files = [
         ROOT / "Tivano" / "Services" / "Store" / "Storage.swift",
         ROOT / "Tivano" / "Services" / "Store" / "LibraryPartitionStore.swift",
+        ROOT / "Tivano" / "Services" / "Store" / "HydraReportStore.swift",
         ROOT / "Tivano" / "Services" / "Store" / "ControlHistoryReader.swift",
         ROOT / "Tivano" / "Services" / "Store" / "ThreadSearchIndex.swift",
         ROOT / "Tivano" / "Services" / "Store" / "DocumentPrefetch.swift",

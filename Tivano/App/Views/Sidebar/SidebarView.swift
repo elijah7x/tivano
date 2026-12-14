@@ -9,6 +9,7 @@ struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(WindowLiveResize.self) private var liveResize: WindowLiveResize?
+    @Environment(\.sidebarVisibility) private var sidebarVisibility
     /// Shown from the chat's Threads button while the sidebar is hidden: the same list in a
     /// popover, without the window buttons' clearance or the window-dragging background, and
     /// picking a thread closes it.
@@ -62,8 +63,8 @@ struct SidebarView: View {
     /// Every open thread row's frame in the list, by thread id, for the one drag gesture
     /// below to find the row under the pointer at the grab. Kept out of observation like
     /// the heights: the rows report as they lay out, only a grab reads them.
-    @State private var rowFrames = RowFrames()
-    @State private var projectFrames = RowFrames()
+    @State private var rowFrames = SidebarRowFrames()
+    @State private var projectFrames = SidebarRowFrames()
     /// The grabbed row's peers and their slot heights, taken once at the grab and again
     /// after each swap, so a pointer move never rebuilds the list to find them.
     @State private var dragPeers: DragPeers?
@@ -146,7 +147,7 @@ struct SidebarView: View {
                         onMove: { (delta: Int) in moveSearchSelection(by: delta, helpers: helpers) }
                     )
                 } else {
-                    let newThreadHelp: String = Chrome.localized("New thread") + ShortcutStore.hint(for: .newThread)
+                    let newThreadHelp: String = Chrome.localized("New thread")
                     let isActivityView: Bool = model.settings.sidebarActivityView
                     let activityHelp: String = isActivityView ? "Show all threads" : "Focus on last 24 hours"
                     let activityValue: String = Chrome.localized(isActivityView ? "On" : "Off")
@@ -239,6 +240,7 @@ struct SidebarView: View {
                     if phase == .idle {
                         scrollSettle?.cancel()
                         isListScrolling = false
+                        magnifier.setDisabled(drag.id != nil || projectDrag.id != nil || reduceMotion || liveResize?.isActive == true)
                     } else {
                         noteListScroll()
                     }
@@ -300,6 +302,7 @@ struct SidebarView: View {
                     .padding(.bottom, 12)
             }
         }
+        .environment(\.sidebarVisibility, inPopover ? .alwaysShown : sidebarVisibility)
         .animation(Chrome.panelSlide, value: model.settings.showsPortholeNow)
         .frame(maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self, of: { (proxy: GeometryProxy) -> CGFloat in proxy.size.height }) { (height: CGFloat) in sidebarHeight.value = height }
@@ -605,33 +608,27 @@ struct SidebarView: View {
             let isDragged = projectDrag.id == project.id
             projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: count, isDragged: isDragged, isShelved: project.isShelved, magnifier: project.isShelved ? nil : magnifier))
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.listSpace)) }) { frame in
-                    rowHeights.note(item.id, frame.height)
-                    if project.isShelved {
-                        projectFrames.forget(project.id)
-                    } else {
-                        projectFrames.note(project.id, frame)
-                    }
-                }
-                .onDisappear {
-                    projectFrames.forget(project.id)
-                    if magnifier.hoveredID == project.id { magnifier.reset() }
-                }
+                .modifier(SidebarRowFrameTracker(
+                    id: project.id,
+                    space: Self.listSpace,
+                    frames: projectFrames,
+                    isTrackable: !project.isShelved,
+                    onHeight: { rowHeights.note(item.id, $0) },
+                    onRemoved: { if magnifier.hoveredID == project.id { magnifier.reset() } }
+                ))
                 .offset(y: isDragged ? projectDrag.visualOffset : 0)
                 .zIndex(isDragged ? 1 : 0)
         case .header(let title, _):
             ActivityHeader(title: title)
         case .thread(let thread, let projectName, let projectIcon, let peers, let hasHelpers):
             reorderableRow(thread, projectName: projectName, projectIcon: projectIcon, peers: peers, hasHelpers: hasHelpers, isNested: item.isNested)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.listSpace)) }) { frame in
-                    rowHeights.note(item.id, frame.height)
-                    rowFrames.note(thread.id, frame)
-                }
-                // A row that has left the list (scrolled out or deleted) is not there to grab.
-                .onDisappear {
-                    rowFrames.forget(thread.id)
-                    if magnifier.hoveredID == thread.id { magnifier.reset() }
-                }
+                .modifier(SidebarRowFrameTracker(
+                    id: thread.id,
+                    space: Self.listSpace,
+                    frames: rowFrames,
+                    onHeight: { rowHeights.note(item.id, $0) },
+                    onRemoved: { if magnifier.hoveredID == thread.id { magnifier.reset() } }
+                ))
         case .helper(let thread, let isLast):
             archivePopover(for: thread, on: renamePopover(for: thread, on: deletePopover(for: thread, on: SidebarHelperRow(
                 snapshot: thread,
@@ -725,6 +722,9 @@ struct SidebarView: View {
         guard !isMagnifierDisabled else {
             magnifier.setDisabled(true)
             return
+        }
+        if magnifier.isDisabled {
+            magnifier.setDisabled(false)
         }
         guard query.isEmpty else {
             magnifier.reset()
@@ -1006,6 +1006,7 @@ struct SidebarView: View {
             } threadRow: { thread in
                 threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: false, isNested: true)
             }
+            .environment(\.sidebarVisibility, inPopover ? .alwaysShown : sidebarVisibility)
         }
     }
 
@@ -1305,11 +1306,11 @@ struct SidebarView: View {
     private func projectDragChanged(_ id: UUID, translation: CGFloat) {
         // Runs on every pointer move: an O(1) check here, the active list only at the grab.
         guard model.project(id)?.isShelved == false else { return }
-        magnifier.setDisabled(true)
         if projectDrag.id != id {
             let active = model.projects.filter { !$0.isShelved }
             guard let expandedTop = projectFrames.frame(of: id)?.minY,
                   let index = active.firstIndex(where: { $0.id == id }) else { return }
+            magnifier.setDisabled(true)
             let collapsedTop = Self.listTopInset + (rowHeights.values["section-projects"] ?? Chrome.rowHeight) + 1 + active.prefix(index).reduce(CGFloat.zero) {
                 $0 + (rowHeights.values["project-\($1.id)"] ?? Chrome.rowHeight) + 1
             } + CGFloat(index) * (Chrome.groupGap + 1)
@@ -1318,6 +1319,8 @@ struct SidebarView: View {
             grab.settled = collapsedTop - expandedTop
             withAnimation(Chrome.panelSlide) { projectDrag = grab }
             projectDragPeers = DragPeers((active.map(\.id), nil), heights: projectSlotHeights)
+        } else {
+            magnifier.setDisabled(true)
         }
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -1486,7 +1489,7 @@ struct SidebarToggleButton: View {
 
     var body: some View {
         if !SettingsNavigation.shared.isPresented {
-            ChromeCircleButton(symbol: "sidebar.left", help: Chrome.localized("Toggle sidebar") + ShortcutStore.hint(for: .toggleSidebar), glass: !inSidebar) {
+            ChromeCircleButton(symbol: "sidebar.left", help: Chrome.localized("Toggle sidebar"), glass: !inSidebar) {
                 model.sidebar.toggle()
             }
         }
@@ -2376,7 +2379,7 @@ private struct HelperStubRow: View {
         let running = helpers.count { helper in
             if helper.isHydraHead, helper.hydra?.status == .running { return true }
             let runtime = model.existingRuntime(for: helper.id)
-            return runtime?.isRunning == true || runtime?.isHydraMerging == true || !(runtime?.backgroundTasks.isEmpty ?? true)
+            return runtime?.isRunning == true || !(runtime?.backgroundTasks.isEmpty ?? true)
         }
         // A team of heads is called that; merges alone stay "helpers".
         let isHeads = helpers.allSatisfy(\.isHydraHead)
@@ -2547,8 +2550,6 @@ private struct SidebarThreadRow: View, Equatable {
         let isSelected = model.isSelected(thread.id)
         let isDetailed = projectName != nil
         let isThreadCuesEnabled = model.settings.isThreadCuesEnabled
-        // Read here, in the body, so the row follows the merge as it moves from stage to stage.
-        let mergeStage = Self.mergeStage(of: model.existingRuntime(for: thread.id))
         let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
         SidebarThreadInteraction(
             threadID: thread.id,
@@ -2577,8 +2578,7 @@ private struct SidebarThreadRow: View, Equatable {
                 projectName: projectName,
                 projectIcon: projectIcon,
                 isSelected: isSelected,
-                trailingClearance: 0,
-                mergeStage: mergeStage
+                trailingClearance: 0
             ) {
                 ThreadBadge(thread: thread)
             }
@@ -2627,12 +2627,6 @@ private struct SidebarThreadRow: View, Equatable {
     /// Built when the ellipsis shows or the context menu opens, never on a plain render.
     private func makeActions() -> [RowAction] {
         ThreadActions.make(model: model, thread: thread, onRename: onRename, onDelete: onDelete)
-    }
-
-    /// What the team's merge is doing, with an ellipsis, while it runs; nil otherwise.
-    static func mergeStage(of runtime: ThreadRuntime?) -> String? {
-        guard let runtime, runtime.isHydraMerging else { return nil }
-        return MergeStageText.localized(runtime.hydraMergeStage ?? "Merging") + "\u{2026}"
     }
 
     // MARK: Archiving
@@ -2809,8 +2803,6 @@ private struct ThreadRowFace<Badge: View>: View {
     let isSelected: Bool
     /// The room left at the trailing end for the row's status, time or buttons.
     let trailingClearance: CGFloat
-    /// What the team's merge is doing, shown in the project line's place while it runs.
-    var mergeStage: String? = nil
     /// The badge at the front of an open row in the project layout.
     @ViewBuilder let badge: Badge
 
@@ -2839,7 +2831,7 @@ private struct ThreadRowFace<Badge: View>: View {
                     HStack(spacing: 4) {
                         Image(systemName: thread.worktreePath == nil ? "folder" : "arrow.triangle.branch")
                             .font(.ui(.footnote))
-                        Text(verbatim: mergeStage ?? projectName)
+                        Text(verbatim: projectName)
                             .font(.ui(.callout))
                             .lineLimit(1)
                     }
@@ -2864,9 +2856,8 @@ private struct ThreadBadge: View {
 
     var body: some View {
         let runtime = model.existingRuntime(for: thread.id)
-        let mergeStage = SidebarThreadRow.mergeStage(of: runtime)
         let backgroundCount = runtime?.backgroundTasks.count ?? 0
-        let runningHelp = mergeStage ?? (runtime?.isRunning != true && backgroundCount > 0 ? (backgroundCount == 1 ? Chrome.localized("Waiting on a background task") : String(format: Chrome.localized("Waiting on %lld background tasks"), backgroundCount)) : nil)
+        let runningHelp = runtime?.isRunning != true && backgroundCount > 0 ? (backgroundCount == 1 ? Chrome.localized("Waiting on a background task") : String(format: Chrome.localized("Waiting on %lld background tasks"), backgroundCount)) : nil
         ThreadStatusMark(status: threadActivityStatus(thread, runtime: runtime), runningHelp: runningHelp)
     }
 }
@@ -3040,7 +3031,7 @@ func threadActivityStatus(_ thread: ChatThread, runtime: ThreadRuntime?) -> Thre
         hasUnread: thread.hasUnread,
         needsApproval: !(runtime?.approvals.isEmpty ?? true),
         needsAnswer: runtime?.needsUserAnswer == true,
-        isWorking: runtime?.isRunning == true || runtime?.isHydraMerging == true || runtime?.hasWorkingHelpers == true || !(runtime?.backgroundTasks.isEmpty ?? true) || runtime?.isWaitingForLimit == true
+        isWorking: runtime?.isRunning == true || runtime?.hasWorkingHelpers == true || !(runtime?.backgroundTasks.isEmpty ?? true) || runtime?.isWaitingForLimit == true
     )
 }
 
@@ -3053,36 +3044,6 @@ private final class RowHeights {
     func note(_ id: String, _ height: CGFloat) {
         guard values[id] != height else { return }
         values[id] = height
-    }
-}
-
-/// Every row's frame in the list's space, kept out of observation like the
-/// heights: the rows write as they lay out, and only the grab of a drag reads them.
-private final class RowFrames {
-    private(set) var frames: [UUID: CGRect] = [:]
-
-    func note(_ id: UUID, _ frame: CGRect) {
-        guard frames[id] != frame else { return }
-        frames[id] = frame
-    }
-
-    func forget(_ id: UUID) {
-        frames[id] = nil
-    }
-
-    func frame(of id: UUID) -> CGRect? {
-        frames[id]
-    }
-
-    /// The row under `point`, if a visible one is.
-    func row(at point: CGPoint) -> UUID? {
-        frames.first { $0.value.contains(point) }?.key
-    }
-
-    /// Matches across the 1pt spacing between adjacent rows without bridging gaps or headers.
-    func hoveredRow(at point: CGPoint) -> UUID? {
-        if let exact = row(at: point) { return exact }
-        return frames.first { $0.value.insetBy(dx: 0, dy: -0.5).contains(point) }?.key
     }
 }
 

@@ -344,6 +344,9 @@ final class ThreadRuntime {
             // (folders, a CLI update, the session's launch) that are no session gone quiet.
             if oldValue != .running, phase == .running { startQuietWatchdog() }
             if phase != .running { stopQuietWatchdog() }
+            if oldValue == .running, phase != .running, thread?.isHydraHead == true {
+                HydraAdmission.shared.noteHeadIdle(threadID)
+            }
         }
     }
     /// Whole minutes the running turn has gone without a word from its session, once that
@@ -594,7 +597,7 @@ final class ThreadRuntime {
     /// Delegations still in flight: the heads of each batch report together.
     @ObservationIgnored private var hydraBatches: [UUID: HydraBatch] = [:]
     /// Delegated tasks past the pair's limit, sent out as heads finish.
-    @ObservationIgnored private var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?)] = [] {
+    @ObservationIgnored var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?, chimeraPresetID: UUID?)] = [] {
         didSet { hydraWaitingCount = hydraWaiting.count }
     }
     /// How many delegated tasks wait for a head to finish before they go out, for the
@@ -619,33 +622,6 @@ final class ThreadRuntime {
     @ObservationIgnored private var headBudgetSpent = false
     @ObservationIgnored private var headBudgetStop = false
     @ObservationIgnored private var headReportsNext = false
-    /// The team's finished work is on its way to the remote (see `AppModel.autoMergeHydraWork`).
-    var isHydraMerging = false {
-        didSet {
-            if oldValue != isHydraMerging { app?.updateTaskSleepPrevention() }
-            if !isHydraMerging { app?.publishDeferredResult(threadID) }
-        }
-    }
-    /// This chat's finished work is waiting for another chat's merge to finish, and goes
-    /// right after it (see `AppModel.autoMergeHydraWork`).
-    var isHydraMergeQueued = false
-    /// A quiet retry of a merge that failed in a way that clears by itself is scheduled.
-    var hasHydraMergeRetryPending = false
-    /// What the merge is doing right now, in words, for the timeline: gathering the
-    /// team's files, writing the commit, pushing, opening the merge request, merging.
-    var hydraMergeStage: String?
-    /// The stage under way, for the pill's track of dots (see `HydraMergeStage`); nil
-    /// while no merge runs.
-    var hydraMergeStep: HydraMergeStage?
-    /// The id the merge's outcome note will land under, chosen when the merge starts. The
-    /// timeline draws its merging pill as the block with this id, so the note takes the
-    /// pill's place under the same identity and the pill morphs into the merged report
-    /// rather than being replaced (see `DisplayBlock.merging`).
-    var hydraMergeNoteID: String?
-    /// Whether the merge note that landed said the work reached the remote. The note's own
-    /// words are localized, so the pill reads this instead of its title (see
-    /// `HydraMergeRow`). Live only: after a restart the track rests unlit.
-    var hydraMergeSucceeded: Bool?
     /// A head's progress while it runs (its last tool, its tool count, its spend), kept
     /// here rather than on the thread record: the provider reports it many
     /// times a second, and a write to a thread re-renders everything that lists threads.
@@ -854,7 +830,7 @@ final class ThreadRuntime {
     /// The pair whose heads-provider fallback was already noted in this timeline.
     @ObservationIgnored private var hydraFallbackNoted: UUID?
     /// The batches whose cap-queued tasks the user has been told about, so a batch is noted once.
-    @ObservationIgnored private var hydraQueueNoted: Set<UUID> = []
+    @ObservationIgnored var hydraQueueNoted: Set<UUID> = []
     /// The turn a new row is filed under.
     private var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
     /// The provider's latest diff and resume anchor for the running turn. Codex re-sends its
@@ -1242,14 +1218,14 @@ final class ThreadRuntime {
         if !approvals.isEmpty || !questions.isEmpty {
             return Chrome.localized("Answer the pending request before switching providers")
         }
-        if hasWorkingHeads || isHydraMerging || hasWorkingHelpers {
+        if hasWorkingHeads || hasWorkingHelpers {
             return Chrome.localized("Switch providers after the sub-agents finish")
         }
         return nil
     }
 
     var isUsingWorkspace: Bool {
-        isRunning || isReverting || isVoiceOrchestrator || isHydraMerging || hydraLanding != nil
+        isRunning || isReverting || isVoiceOrchestrator || hydraLanding != nil
             || hasWorkingHeads || hasWorkingHelpers || isWaitingForLimit || !backgroundTasks.isEmpty
             || !approvals.isEmpty || !questions.isEmpty || !followUps.isEmpty || externalSubmission != nil
     }
@@ -1264,7 +1240,7 @@ final class ThreadRuntime {
     var hasWorkingHelpers: Bool {
         guard let app else { return false }
         for helper in app.children(of: threadID) {
-            if let runtime = app.existingRuntime(for: helper.id), runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty {
+            if let runtime = app.existingRuntime(for: helper.id), runtime.isRunning || !runtime.backgroundTasks.isEmpty {
                 return true
             }
         }
@@ -1374,7 +1350,7 @@ final class ThreadRuntime {
         try app.requireExternalPersistence()
         _ = try app.localControl.requireOrdinaryThread(threadID, app: app)
         guard app.runningHydraHeads(of: threadID) == 0 else { throw ControlFailure(code: .busy) }
-        guard !isReverting, providerHistoryOperation == nil, !isVoiceOrchestrator, !isHydraMerging,
+        guard !isReverting, providerHistoryOperation == nil, !isVoiceOrchestrator,
               !hydraStartupPending, !hasWorkingHelpers, backgroundTasks.isEmpty, !isWaitingForLimit,
               followUps.isEmpty, pendingSend == nil, !hydraFlushScheduled, hydraPendingReports.isEmpty,
               hydraLanding == nil, finishingTurnID == nil else { throw ControlFailure(code: .busy) }
@@ -1914,7 +1890,7 @@ final class ThreadRuntime {
         }
     }
 
-    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
+    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
         clearPromptPrediction()
         cancelPendingThreadCue()
         #if DEBUG
@@ -2038,7 +2014,7 @@ final class ThreadRuntime {
         if let externalTurnID { turn.id = externalTurnID }
         controlSendingTurns.insert(turn.id)
         defer { completeControlSubmission(turn.id) }
-        let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraBrief: hydraBrief ? true : nil)))
+        let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraHeadModels: hydraHeadModels, hydraHeadIDs: hydraHeadIDs, hydraBrief: hydraBrief ? true : nil)))
         turn.userItemID = userItem.id
         turns.append(turn)
         markTurnDirty(turn.id)
@@ -2254,7 +2230,6 @@ final class ThreadRuntime {
             // gets the policy, having nowhere else to keep it. The user's enabled delegation
             // request is added below both paths.
             if let launch = app.hydraLaunch(for: thread) {
-                let merge = launch.autoMerges ? HydraPrompts.mergeStatus(merges: hydraMerges, unmergedFiles: app.hydraUnmergedFileCount(of: threadID)) : nil
                 let team = HydraPrompts.teamStatus(app.hydraTeam(of: threadID).compactMap(\.hydra), currentJobID: hydraJobID)
                 let canDelegate = hydraBudget.canDelegate
                 let remainingRounds = hydraBudget.remainingRounds
@@ -2266,21 +2241,20 @@ final class ThreadRuntime {
                 let queued = chimeraCasting == nil ? hydraWaiting.count {
                     hydraJobID != nil && hydraBatches[$0.batchID]?.job.jobID == hydraJobID
                 } : 0
-                if queued > 0 {
-                    let cap = launch.maxHeads ?? HydraLaunch.uncappedConcurrency
+                if queued > 0, let cap = launch.maxHeads {
                     promptBody = HydraPrompts.v2QueuedHeadsNote(queued: queued, maxHeads: cap)
                         + (promptBody.isEmpty ? "" : "\n\n---\n\n" + promptBody)
                     addedContextOrPrefix = true
                 }
                 if Self.keepsHydraPolicyInSystemPrompt(thread.provider) {
                     if hydraHeads == nil || isReview {
-                        let note = HydraPrompts.fallbackTurnNote(team: team, merge: merge)
+                        let note = HydraPrompts.fallbackTurnNote(team: team)
                         if !note.isEmpty {
                             promptBody = note + promptBody
                             addedContextOrPrefix = true
                         }
                     } else {
-                        let note = HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall, isChimera: launch.isChimera)
+                        let note = HydraPrompts.v2ReportNote(team: team, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall, isChimera: launch.isChimera)
                         if !note.isEmpty {
                             promptBody = note + promptBody
                             addedContextOrPrefix = true
@@ -2288,10 +2262,10 @@ final class ThreadRuntime {
                     }
                 } else {
                     if hydraHeads == nil || isReview {
-                        let note = HydraPrompts.fallbackTurnNote(team: team, merge: merge)
+                        let note = HydraPrompts.fallbackTurnNote(team: team)
                         promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + (note.isEmpty ? "---\n\n" : note) + promptBody
                     } else {
-                        promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, merge: merge, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall, isChimera: launch.isChimera) + promptBody
+                        promptBody = HydraPrompts.v2Policy(launch) + "\n\n" + HydraPrompts.v2ReportNote(team: team, canDelegate: canDelegate, remainingRounds: remainingRounds, stalledByIdleRounds: stalledByIdleRounds, nearIdleStall: nearIdleStall, isChimera: launch.isChimera) + promptBody
                     }
                     addedContextOrPrefix = true
                 }
@@ -2810,7 +2784,7 @@ final class ThreadRuntime {
 
     func retainCodexHeadSessionForHistory() -> CodexHeadCompletionSession? {
         guard canArchiveCompletedHeadHistory,
-              let app, app.settings.hydraArchivesCodexHeads,
+              !CaptureRun.isIsolated,
               let head = thread, head.provider == .codex, let info = head.hydra,
               info.kind == .tivano, info.origin == .delegated, info.tracksProviderHistory,
               !info.codexHistoryArchived, let ownedID = info.ownedCodexSessionID,
@@ -2866,7 +2840,7 @@ final class ThreadRuntime {
         guard isCurrentCompletionSession(completion),
               thread?.providerSessionID == completion.providerSessionID,
               providerHistoryOperation == nil, canArchiveCompletedHeadHistory,
-              let app, app.settings.hydraArchivesCodexHeads,
+              let app, !CaptureRun.isIsolated,
               let head = thread, head.provider == .codex, let info = head.hydra,
               info.kind == .tivano, info.origin == .delegated, info.tracksProviderHistory, info.status == .completed,
               !info.codexHistoryArchived, let ownedID = info.ownedCodexSessionID,
@@ -2882,7 +2856,7 @@ final class ThreadRuntime {
                     guard let self, let current = thread else { return false }
                     return session === codex && sessionEpoch == epoch && canArchiveCompletedHeadHistory
                         && autoStartedTurnToken == continuationToken
-                        && app.settings.hydraArchivesCodexHeads && current.provider == .codex
+                        && !CaptureRun.isIsolated && current.provider == .codex
                         && current.providerSessionID == ownedID && current.hydra?.ownedCodexSessionID == ownedID
                         && current.hydra?.status == .completed && !current.isArchived
                 }, willArchive: {
@@ -3102,9 +3076,9 @@ final class ThreadRuntime {
     private func watchQuiet() {
         // Heads have their own watchdog (see `AppModel.startHydraWatchdog`).
         guard phase == .running, thread?.isHydraHead != true else { return }
-        // Waiting on the reader, on a usage limit, on a merge or on heads still at work is
+        // Waiting on the reader, on a usage limit or on heads still at work is
         // not the session gone quiet. The clock starts over once that ends.
-        if isVoiceOrchestrator || !approvals.isEmpty || !questions.isEmpty || isWaitingForLimit || isHydraMerging || hasWorkingHeads {
+        if isVoiceOrchestrator || !approvals.isEmpty || !questions.isEmpty || isWaitingForLimit || hasWorkingHeads {
             noteSessionEvent()
             return
         }
@@ -3724,7 +3698,7 @@ final class ThreadRuntime {
             && pendingSend == nil && !isStartingSession && warmingSessionCount == 0 && !isReverting
             && approvals.isEmpty && questions.isEmpty && backgroundTasks.isEmpty
             && followUps.isEmpty && !followUpFlushScheduled && !hydraStartupPending
-            && !hasWorkingHelpers && !isHydraMerging && hydraLanding == nil
+            && !hasWorkingHelpers && hydraLanding == nil
             && !hydraFlushScheduled && hydraPendingReports.isEmpty && !hasPendingHydraWorkForSignIn
             && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil
             && !isWaitingForLimit && !isVoiceOrchestrator
@@ -4446,48 +4420,6 @@ final class ThreadRuntime {
 
     // MARK: - Hydra
 
-    /// An idle provider may still have a report or a user message waiting to run.
-    /// Those continuations must finish before its files take part in a merge.
-    var isReadyForHydraMerge: Bool {
-        phase == .idle && !isLoadingHistory && !isReverting && pendingSend == nil
-            && turns.last?.status == .completed && !hasWorkingHeads
-            && !hydraHasOutstandingWork
-            && !hydraFlushScheduled
-    }
-
-    /// The auto-merge has landed these turns' work: the next merge starts from what came
-    /// after them, rather than offering the same files again.
-    func markHydraMerged(_ turnIDs: [UUID]) {
-        let ids = Set(turnIDs)
-        var changed = false
-        for index in turns.indices where ids.contains(turns[index].id) && !turns[index].hydraMerged {
-            turns[index].hydraMerged = true
-            markTurnDirty(turns[index].id)
-            changed = true
-        }
-        guard changed else { return }
-        saveRevision += 1
-        saveNow()
-    }
-
-    /// The turns whose work has not been merged yet, oldest first.
-    var hydraUnmergedTurns: [TurnRecord] {
-        turns.filter { !$0.hydraMerged }
-    }
-
-    /// The auto-merge's latest outcome for this thread, kept for the lead's next message.
-    func recordHydraMerge(_ record: HydraMergeRecord) {
-        hydraMerges.append(record)
-        if hydraMerges.count > 20 { hydraMerges.removeFirst(hydraMerges.count - 20) }
-        saveRevision += 1
-        saveNow()
-    }
-
-    /// How many distinct files the finished, unmerged turns of this thread touched.
-    var hydraUnmergedFileCount: Int {
-        Set(hydraUnmergedTurns.filter { $0.status != .running }.flatMap { $0.touchedPaths ?? [] }).count
-    }
-
     /// The head a tool row in this timeline sent out, if any.
     func hydraHead(forTool toolID: String) -> UUID? {
         hydraToolHeads[toolID]
@@ -4513,12 +4445,7 @@ final class ThreadRuntime {
             // rather than holding it until some later turn ends.
             flushFollowUpsIfIdle()
         case .tivano:
-            let report = HydraReport(
-                headIndex: info.index, task: info.task, origin: info.origin, status: status, stopReason: info.stopReason, text: summary ?? "",
-                landing: landing, copyPath: copyPath, elapsed: Date.now.timeIntervalSince(info.startedAt), toolCalls: info.toolCalls,
-                provider: provider, startupFailure: startupFailure, notes: info.reportNotes,
-                expectsNotes: info.jobID != nil, readOnly: readOnly, changedInPlace: changedInPlace
-            )
+            let report = makeTivanoHydraReport(headID: headID, info: info, status: status, summary: summary, landing: landing, copyPath: copyPath, provider: provider, startupFailure: startupFailure, readOnly: readOnly, changedInPlace: changedInPlace)
             hydraPendingReports.removeAll { $0.headIndex == info.index }
             if let batchID = info.batchID, hydraBatches[batchID] != nil {
                 hydraBatches[batchID]?.pending.remove(headID)
@@ -4528,7 +4455,8 @@ final class ThreadRuntime {
                 hydraPendingReports.append(report)
             }
             // A finished head makes room for a task still waiting in a batch.
-            spawnWaitingHeads()
+            HydraAdmission.shared.release(head: headID)
+            if !hydraWaiting.isEmpty, HydraAdmission.shared.yieldsDirectSpawn(from: self) { HydraAdmission.shared.pump() } else { spawnWaitingHeads() }
             settleBatches()
             // An idle lead hears at once; one the user stopped waits for their next word.
             if phase == .idle, thread?.lastStatus != .interrupted { flushHydraReports() }
@@ -4597,8 +4525,9 @@ final class ThreadRuntime {
         let refused = deferredRefusals.map { $0 + "\n\n" }.joined()
         deferredRefusals.removeAll()
         let text = refused + skipped + HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking)
+        let provenance = Self.hydraReportProvenance(from: reports)
         await ensureLoaded()
-        await startTurn(text: text, attachments: [], hydraHeads: reports.map(\.headIndex))
+        await startTurn(text: text, attachments: [], hydraHeads: reports.map(\.headIndex), hydraHeadModels: provenance.models, hydraHeadIDs: provenance.threadIDs)
     }
 
     /// Hydra 2: hands the cross-vendor review of the job's work to the lead as a turn of
@@ -4749,7 +4678,7 @@ final class ThreadRuntime {
                 reason = "its copy was already released"
             } else if continued.contains(head.id) || hydraWaiting.contains(where: { $0.continueHeadID == head.id }) {
                 reason = "it is already queued for continuation"
-            } else {
+            } else if launch.isChimera, let disabled = app.disabledChimeraHeadReason(info) { reason = disabled } else {
                 reason = nil
             }
             if let reason {
@@ -4791,7 +4720,7 @@ final class ThreadRuntime {
         saveRevision += 1
         let batchID = UUID()
         hydraBatches[batchID] = HydraBatch(pending: [], job: HydraJobStamp(jobID: job.id), packet: packet, budgetGeneration: budgetGeneration)
-        hydraWaiting += admitted.map { (delegation: $0.delegation, batchID: batchID, queuedAt: Date.now, continueHeadID: $0.continueHeadID, castID: launch.isChimera && $0.continueHeadID == nil ? UUID() : nil, profile: nil, rolePrompt: nil) }
+        hydraWaiting += admitted.map { (delegation: $0.delegation, batchID: batchID, queuedAt: Date.now, continueHeadID: $0.continueHeadID, castID: launch.isChimera && $0.continueHeadID == nil ? UUID() : nil, profile: nil, rolePrompt: nil, chimeraPresetID: nil) }
         if delegations.count > Self.maxDelegatedTasks {
             let dropped = delegations.count - Self.maxDelegatedTasks
             appendHydraNote(String(format: Chrome.localized("Not every task went out\n%d of the %d tasks in that block went to sub-agents. The last %d did not: ask for them again once these report back."), Self.maxDelegatedTasks, delegations.count, dropped))
@@ -4799,35 +4728,18 @@ final class ThreadRuntime {
         var castsRoles = false
         var autoDispatched = false
         var autoDispatchOutcome: DelegationOutcome = .none
+        var hasChimeraRefusal = false
         if launch.isChimera {
-            // The numbers the lead wrote came from the presets its session launched with.
-            let sessionLaunch = sessionSignature?.hydra ?? launch
-            let presets = sessionLaunch.chimeraPresetList
-            let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
-            let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
-            var rows: [ChimeraCastingRow] = []
-            for index in hydraWaiting.indices where hydraWaiting[index].batchID == batchID {
-                let item = hydraWaiting[index]
-                guard let id = item.castID else { continue }
-                let role = item.delegation.role?.trimmed.nilIfEmpty ?? item.delegation.task
-                let preset = item.delegation.preset.flatMap { number -> ChimeraPreset? in
-                    guard number > 0, number <= presets.count, presets[number - 1].isUsable else { return nil }
-                    return presets[number - 1]
-                }
-                hydraWaiting[index].rolePrompt = preset?.effectivePrompt
-                let remembered = thread.chimeraLastPicks[ChimeraPrompts.roleKey(role)]
-                    .flatMap { app.chimeraCanRun($0) ? $0 : nil }
-                let presetPick = preset?.pick.flatMap { app.chimeraCanRun($0) ? $0 : nil }
-                rows.append(ChimeraCastingRow(
-                    id: id,
-                    role: role,
-                    task: item.delegation.task,
-                    prefill: remembered ?? presetPick ?? leadPick
-                ))
-            }
+            let prepared = prepareChimeraCastingRows(batchID: batchID, sessionLaunch: sessionSignature?.hydra ?? launch, thread: thread, app: app)
+            for name in prepared.rejectedNames { hydraBatches[batchID]?.packet?.team.removeAll { $0.name == name } }
+            hasChimeraRefusal = !prepared.refusals.isEmpty
+            refusals += prepared.refusals
+            let rows = prepared.rows
             // A casting still open takes the new roles too: a second card would leave the
             // first one's heads to go out unconfirmed with it.
             if !rows.isEmpty {
+                let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
+                let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
                 chimeraCasting = ChimeraCasting(batchID: chimeraCasting?.batchID ?? batchID, rows: (chimeraCasting?.rows ?? []) + rows)
                 // The switch as it is now, not as the session launched: turning it off mid-turn takes effect.
                 if launch.chimeraAutoDispatch {
@@ -4847,6 +4759,9 @@ final class ThreadRuntime {
         if chimeraCasting == nil, !autoDispatched { refusals += spawnWaitingHeads(launch: launch, deferRefusalsToCaller: true) }
         if chimeraCasting == nil, !autoDispatched { noteQueuedHeads(batches: [batchID], launch: launch) }
 
+        let droppedReason = hasChimeraRefusal
+            ? Chrome.localized("Its delegation block was refused, and it had been told so already.")
+            : Chrome.localized("Its continuation was refused, and it had been told so already.")
         let hasPending = hydraBatches[batchID]?.pending.isEmpty == false
         let hasWaiting = hydraWaiting.contains { $0.batchID == batchID }
         if !refusals.isEmpty, !hasPending, !hasWaiting, !castsRoles {
@@ -4858,13 +4773,17 @@ final class ThreadRuntime {
             entry.item.content = .assistant(message)
             saveRevision += 1
             scheduleSave()
-            return refuseBlock(refusals.joined(separator: "\n\n"), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
+            return refuseBlock(refusals.joined(separator: "\n\n"), dropped: droppedReason)
         }
         holdSentDelegationBlock(entry.id, castsRoles: castsRoles)
         settleBatches()
         scheduleSave()
         if !refusals.isEmpty {
-            let outcome = refuseBlock(refusals.joined(separator: "\n\n"), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
+            if castsRoles {
+                deferredRefusals.append(refusals.joined(separator: "\n\n"))
+                return .headsOut
+            }
+            let outcome = refuseBlock(refusals.joined(separator: "\n\n"), dropped: droppedReason)
             if outcome == .none, !hydraBatches.isEmpty || !hydraWaiting.isEmpty { return .headsOut }
             return outcome
         }
@@ -4942,6 +4861,7 @@ final class ThreadRuntime {
         deferredRefusals.removeAll()
         let queuedBatches = Set(hydraWaiting.map(\.batchID))
         hydraWaiting.removeAll()
+        HydraAdmission.shared.dequeue(lead: threadID)
         for id in queuedBatches where hydraBatches[id]?.pending.isEmpty == true {
             hydraBatches[id] = nil
         }
@@ -4955,6 +4875,7 @@ final class ThreadRuntime {
     private func confirmCasting(_ picks: [UUID: ChimeraPick]) -> DelegationOutcome {
         guard let casting = chimeraCasting, let app else { return .none }
         var skipped: [UUID: [String]] = [:]
+        var disabledRoles: [String] = []
         var remembered: [String: ChimeraPick] = [:]
         // The rows may come from more than one block, each its own batch.
         var batches: [UUID] = []
@@ -4962,7 +4883,8 @@ final class ThreadRuntime {
             guard let index = hydraWaiting.firstIndex(where: { $0.castID == row.id }) else { continue }
             let batchID = hydraWaiting[index].batchID
             if !batches.contains(batchID) { batches.append(batchID) }
-            if let pick = picks[row.id], app.chimeraCanRun(pick) {
+            let disabled = isChimeraCastingRowDisabled(row, app: app)
+            if !disabled, let pick = picks[row.id], app.chimeraCanRun(pick) {
                 var profile = HydraHeadProfile(name: row.role)
                 profile.provider = pick.provider
                 profile.model = pick.model
@@ -4975,6 +4897,7 @@ final class ThreadRuntime {
                 let name = item.delegation.name ?? item.delegation.task
                 hydraBatches[batchID]?.packet?.team.removeAll { $0.name == name }
                 skipped[batchID, default: []].append(row.role)
+                if disabled { disabledRoles.append(row.role) }
             }
         }
         app.updateThread(threadID) { thread in
@@ -5007,7 +4930,10 @@ final class ThreadRuntime {
         }
         var outcome: DelegationOutcome = .none
         if emptied, hydraBatches.isEmpty, hydraWaiting.isEmpty {
-            outcome = refuseBlock("[Hydra] The user skipped every helper in that Chimera casting. Do the work yourself or ask again.", dropped: Chrome.localized("Every sub-agent role was skipped."))
+            let deferred = deferredRefusals
+            deferredRefusals.removeAll()
+            let refusal = chimeraEmptyCastingRefusalMessage(disabledRoles: disabledRoles, deferred: deferred)
+            outcome = refuseBlock(refusal, dropped: Chrome.localized("Every sub-agent role was skipped."))
         }
         spawnWaitingHeads(launch: nil)
         if chimeraCasting == nil { noteQueuedHeads(batches: Set(hydraWaiting.map(\.batchID)), launch: thread.flatMap { app.hydraLaunch(for: $0) }) }
@@ -5016,38 +4942,16 @@ final class ThreadRuntime {
         return outcome
     }
 
-    /// Tells the user, once per dispatch, that tasks of these batches wait on the
-    /// concurrency cap rather than having failed to go out.
-    private func noteQueuedHeads(batches: Set<UUID>, launch: HydraLaunch?) {
-        guard let launch else { return }
-        let fresh = batches.subtracting(hydraQueueNoted).filter { id in hydraWaiting.contains { $0.batchID == id } }
-        guard !fresh.isEmpty else { return }
-        hydraQueueNoted.formUnion(fresh)
-        let queuedCount = hydraWaiting.count { fresh.contains($0.batchID) }
-        let cap = launch.maxHeads ?? HydraLaunch.uncappedConcurrency
-        let note = switch (launch.maxHeads != nil, queuedCount == 1) {
-        case (true, true):
-            String(format: Chrome.localized("Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes."), cap, cap)
-        case (true, false):
-            String(format: Chrome.localized("Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish."), cap, queuedCount, cap)
-        case (false, true):
-            String(format: Chrome.localized("Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes."), cap, cap)
-        case (false, false):
-            String(format: Chrome.localized("Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish."), cap, queuedCount, cap)
-        }
-        // A follow-up reply may be streaming while a casting is confirmed: the note
-        // must not end it.
-        appendHydraNote(note, endsStreaming: false)
-    }
-
-    /// Sends out delegated tasks still waiting, as far as the pair's cap allows; without
-    /// a pair, or an uncapped one, all of them.
+    /// Sends out delegated tasks still waiting, as far as the pair's cap and global admission
+    /// budget allow; without a pair, or an uncapped one, all of them up to global capacity.
     @discardableResult
-    private func spawnWaitingHeads(launch: HydraLaunch? = nil, deferRefusalsToCaller: Bool = false) -> [String] {
+    private func spawnWaitingHeads(
+        launch: HydraLaunch? = nil,
+        deferRefusalsToCaller: Bool = false,
+        maxSpawns: Int? = nil
+    ) -> [String] {
         guard chimeraCasting == nil, let app, let thread, !hydraWaiting.isEmpty else { return [] }
-        func runningHeads() -> Int {
-            return app.hydraTeam(of: threadID).filter { $0.hydra?.kind == .tivano && $0.hydra?.status == .running }.count
-        }
+        var running = app.hydraTeam(of: threadID).count { $0.hydra?.kind == .tivano && $0.hydra?.status == .running }
         let launch = launch ?? app.hydraLaunch(for: thread)
         // Heads not on the provider the pair names (it is off or not installed): said once
         // per job, in the lead's timeline, rather than never.
@@ -5055,23 +4959,52 @@ final class ThreadRuntime {
             hydraFallbackNoted = pair.id
             appendHydraNote(String(format: Chrome.localized("Sub-agents: %@"), note), endsStreaming: false)
         }
+        var spawned = 0
         var batchRefusals: [String] = []
-        while !hydraWaiting.isEmpty, launch?.hasRoom(running: runningHeads()) ?? true {
-            let next = hydraWaiting.removeFirst()
+        while let next = hydraWaiting.first,
+              spawned < (maxSpawns ?? Int.max),
+              launch?.hasRoom(running: running) ?? true {
             let delegation = next.delegation
-            guard let batch = hydraBatches[next.batchID] else { continue }
+            guard let batch = hydraBatches[next.batchID] else {
+                hydraWaiting.removeFirst()
+                continue
+            }
             let packet = batch.packet
+            if let disabledRefusal = queuedChimeraDisabledRefusal(delegation: delegation, continueHeadID: next.continueHeadID, castProfile: next.profile, presetID: next.chimeraPresetID, launch: launch, app: app) {
+                hydraWaiting.removeFirst()
+                hydraBatches[next.batchID]?.packet?.team.removeAll { $0.name.caseInsensitiveCompare(delegation.continueHead ?? delegation.name ?? delegation.task) == .orderedSame }
+                batchRefusals.append(disabledRefusal)
+                continue
+            }
+            let provider = hydraAdmissionProvider(
+                continueHeadID: next.continueHeadID,
+                hasContinuePacket: delegation.continueHead != nil && packet != nil,
+                castProfile: next.profile,
+                launch: launch,
+                thread: thread,
+                app: app
+            )
+            guard let reservation = HydraAdmission.shared.reserve(lead: threadID, provider: provider) else {
+                HydraAdmission.shared.enqueue(self)
+                noteHydraCapacityWaitIfNeeded(jobID: batch.job.jobID, batchID: next.batchID, waitingCount: hydraWaiting.count)
+                break
+            }
+            hydraWaiting.removeFirst()
             if let headID = next.continueHeadID, let name = delegation.continueHead, let packet {
                 let previousBatch = app.thread(headID)?.hydra?.batchID
                 app.updateHydraHead(headID) { $0.batchID = next.batchID }
                 hydraBatches[next.batchID]?.pending.insert(headID)
                 if let reason = app.continueHydraHead(named: name, of: threadID, delegation: delegation, packet: packet) {
+                    reservation.cancel()
                     hydraBatches[next.batchID]?.pending.remove(headID)
                     app.updateHydraHead(headID) { $0.batchID = previousBatch }
                     hydraBatches[next.batchID]?.packet?.team.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
                     batchRefusals.append(HydraPrompts.v2ContinueRefusal(name: name, reason: reason))
                     continue
                 }
+                reservation.bind(headID: headID)
+                running += 1
+                spawned += 1
                 app.updateHydraHead(headID) { $0.queuedAt = next.queuedAt }
                 if let jobID = batch.job.jobID {
                     app.updateHydraJob(jobID, of: threadID) { job in
@@ -5093,10 +5026,16 @@ final class ThreadRuntime {
             // resolve to nil and the head goes out next in order, as before.
             let preferredIndex = delegation.name.flatMap(HydraRoster.index(named:))
             let headPacket = packet ?? hydraJobPacketRequest ?? HydraHandoffPacket(request: delegation.task)
-            guard let head = app.spawnTivanoHead(from: threadID, task: delegation.task, origin: .delegated, batchID: next.batchID, preferredIndex: preferredIndex, project: delegation.project, profile: nil, castProfile: next.profile, job: batch.job, brief: { persona, workplace in
+            guard let head = app.spawnTivanoHead(from: threadID, task: delegation.task, origin: .delegated, batchID: next.batchID, preferredIndex: preferredIndex, project: delegation.project, profile: nil, castProfile: next.profile, chimeraPresetID: next.chimeraPresetID, job: batch.job, brief: { persona, workplace in
                 let packet = headPacket
                 return HydraPrompts.v2HeadPrompt(persona: persona, delegation: delegation, workplace: workplace, packet: packet, rolePrompt: next.rolePrompt)
-            }) else { continue }
+            }) else {
+                reservation.cancel()
+                continue
+            }
+            reservation.bind(headID: head.id)
+            running += 1
+            spawned += 1
             app.updateHydraHead(head.id) { $0.queuedAt = next.queuedAt }
             hydraBatches[next.batchID]?.pending.insert(head.id)
             if let jobID = batch.job.jobID {
@@ -5117,11 +5056,27 @@ final class ThreadRuntime {
         return batchRefusals
     }
 
+    func resumeWaitingHeadsAfterAdmission() {
+        _ = resumeWaitingHeadsAfterAdmission(maxSpawns: nil)
+    }
+
+    @discardableResult
+    func resumeWaitingHeadsAfterAdmission(maxSpawns: Int?) -> Int {
+        let before = hydraWaiting.count
+        let admittedBefore = HydraAdmission.shared.snapshot().admitted
+        _ = spawnWaitingHeads(launch: nil, deferRefusalsToCaller: false, maxSpawns: maxSpawns)
+        let spawned = max(0, HydraAdmission.shared.snapshot().admitted - admittedBefore)
+        if hydraWaiting.count != before {
+            settleBatches()
+            if phase == .idle, thread?.lastStatus != .interrupted { flushHydraReports() }
+            scheduleSave()
+        }
+        return spawned
+    }
+
     // MARK: - Timeline mutations
 
-    /// A note from Hydra in the timeline, with no turn behind it: what it merged, what it
-    /// could not. Its first line is its title. An `id` lets the note land under an identity
-    /// the timeline is already drawing (the merging pill, see `hydraMergeNoteID`).
+    /// A note from Hydra in the timeline, with no turn behind it. Its first line is its title.
     func appendHydraNote(_ text: String, id: String? = nil, endsStreaming: Bool = true) {
         append(TimelineItem(id: id ?? UUID().uuidString, turnID: nil, content: .user(UserMessage(text: text, hydraHeads: []))), endsStreaming: endsStreaming)
         app?.updateThread(threadID) { $0.updatedAt = .now }
@@ -5281,61 +5236,6 @@ final class ThreadRuntime {
         // flushes a second then, so the frames of the scroll are not spent laying the
         // streaming text out again (in the chat and in every head panel at once).
         return scrolling ? max(paced, 160) : paced
-    }
-
-
-    /// How many runtimes are streaming onto the screen right now, so a head's flushes
-    /// slow down as more heads talk at once. One head flushes at its own pace; with N
-    /// heads streaming, each waits about N times `headFlushBudget`, which keeps the
-    /// whole team to roughly one panel re-layout every `headFlushBudget` regardless of
-    /// how many heads went out. A runtime that has not flushed for two seconds no longer
-    /// counts, so a head that went quiet stops slowing the others.
-    @MainActor
-    final class StreamLoad {
-        static let shared = StreamLoad()
-        /// The interval the whole team of heads shares, in milliseconds.
-        private static let headFlushBudget = 70
-        private static let stale: Duration = .seconds(2)
-        private static let cleanupInterval: Duration = .milliseconds(250)
-        private var lastSeen: [ObjectIdentifier: ContinuousClock.Instant] = [:]
-        private var lastCleanupAt: ContinuousClock.Instant = .now
-
-        func noteStreaming(_ runtime: ThreadRuntime) {
-            lastSeen[ObjectIdentifier(runtime)] = .now
-        }
-
-        func forget(_ runtime: ThreadRuntime) {
-            lastSeen.removeValue(forKey: ObjectIdentifier(runtime))
-        }
-
-        /// Runtimes that flushed within the last two seconds.
-        var streamingCount: Int {
-            guard !lastSeen.isEmpty else { return 0 }
-            let now = ContinuousClock.now
-            var live = 0
-            var hasStale = false
-            for seen in lastSeen.values {
-                if now - seen < Self.stale {
-                    live += 1
-                } else {
-                    hasStale = true
-                }
-            }
-            if hasStale && now - lastCleanupAt >= Self.cleanupInterval {
-                lastCleanupAt = now
-                let expired = lastSeen.compactMap { now - $0.value >= Self.stale ? $0.key : nil }
-                for key in expired {
-                    lastSeen.removeValue(forKey: key)
-                }
-            }
-            return live
-        }
-
-        /// The least a head waits between two flushes while `streamingCount` heads talk.
-        var headFlushDelayMilliseconds: Int {
-            max(45, streamingCount * Self.headFlushBudget)
-        }
-
     }
 
     private func flushDeltas(scheduleSave: Bool = true) {
@@ -5977,7 +5877,7 @@ final class ThreadRuntime {
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
-            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !hydraReviewClaimed && hydraBackgroundSettleTask == nil && hydraLifecycle.pendingSettle == nil && !isHydraMerging && headBudget == nil
+            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !hydraReviewClaimed && hydraBackgroundSettleTask == nil && hydraLifecycle.pendingSettle == nil && headBudget == nil
             && commandTrees.isEmpty && foreignCommandBases.isEmpty && commandSettles.isEmpty
             && cueGenerationTask == nil
     }
@@ -5989,7 +5889,7 @@ final class ThreadRuntime {
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
-            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !hydraReviewClaimed && hydraBackgroundSettleTask == nil && hydraLifecycle.pendingSettle == nil && !isHydraMerging && headBudget == nil
+            && !hydraFlushScheduled && hydraLanding == nil && hydraReviewRunning == nil && !hydraReviewClaimed && hydraBackgroundSettleTask == nil && hydraLifecycle.pendingSettle == nil && headBudget == nil
             && commandTrees.isEmpty && foreignCommandBases.isEmpty && commandSettles.isEmpty
             && cueGenerationTask == nil
     }

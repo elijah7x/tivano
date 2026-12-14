@@ -1,250 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// Every key combination Tivano answers to, laid out like the Shortcuts page:
-/// a section header with its tile, one card of rows, and one recorder per row.
-struct ShortcutsSettingsPage: View {
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
-            QuickChatShortcutsCard()
-            ForEach(AppShortcut.Section.allCases) { section in
-                ShortcutSectionCard(section: section)
-            }
-            FixedShortcutsCard()
-        }
-        .focusEffectDisabled()
-    }
-}
-
-private struct ShortcutSectionHeader<Accessory: View>: View {
-    let title: String
-    let symbol: String
-    @ViewBuilder var accessory: Accessory
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            SidebarIconBadge {
-                SidebarSymbol(symbol)
-            }
-            Text(verbatim: Chrome.localized(title))
-                .font(.ui(.body, weight: .semibold))
-                .foregroundStyle(Chrome.secondaryText)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            accessory
-        }
-        .frame(minHeight: Chrome.capsuleContentHeight)
-    }
-}
-
-private struct ShortcutSectionCard: View {
-    let section: AppShortcut.Section
-    private static let shortcutsBySection = Dictionary(uniqueKeysWithValues: AppShortcut.Section.allCases.map { ($0, $0.shortcuts) })
-
-    var body: some View {
-        let store = ShortcutStore.shared
-        VStack(alignment: .leading, spacing: Chrome.pageSectionHeaderSpacing) {
-            ShortcutSectionHeader(title: section.title, symbol: section.symbol) {
-                if store.hasCustomizations(in: section) {
-                    Button("Reset") {
-                        withAnimation(Chrome.hover) { store.reset(section) }
-                    }
-                    .chromePillButton()
-                    .transition(.opacity)
-                }
-            }
-            ChromeCard {
-                let shortcuts = Self.shortcutsBySection[section] ?? []
-                ForEach(shortcuts, id: \.self) { shortcut in
-                    if shortcut != shortcuts.first {
-                        Divider().padding(.leading, ShortcutRowMetrics.dividerLeadingInset)
-                    }
-                    ShortcutEntryRow(shortcut: shortcut)
-                }
-            }
-        }
-    }
-}
-
-/// Keys the composer handles itself. They read like the rows above but cannot be changed.
-private struct FixedShortcutsCard: View {
-    private static let rows: [(title: String, detail: String, chord: String)] = [
-        ("Send", "Sends the message in the composer.", "Return"),
-        ("New line", "Adds a line without sending.", "⇧ Return"),
-        ("Interrupt and send", "While a turn runs, stops it and sends right away.", "Return"),
-        ("Recall an earlier prompt", "Works in an empty composer.", "↑"),
-        ("Approve a request", "Allows what the agent asked for.", "⌘ Return"),
-        ("Jump to a thread", "Selects one of the first nine threads.", "⌘ 1–9"),
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Chrome.pageSectionHeaderSpacing) {
-            ShortcutSectionHeader(title: "Composer", symbol: "text.cursor") {
-                EmptyView()
-            }
-            ChromeCard {
-                ForEach(Self.rows.indices, id: \.self) { offset in
-                    let row = Self.rows[offset]
-                    if offset > 0 {
-                        Divider().padding(.leading, ShortcutRowMetrics.dividerLeadingInset)
-                    }
-                    ShortcutSettingsRow(title: row.title, detail: row.detail) {
-                        Text(verbatim: row.chord)
-                            .font(.ui(.body, weight: .semibold))
-                            .foregroundStyle(Chrome.secondaryText)
-                            .frame(width: ShortcutRowMetrics.controlWidth, height: ShortcutRowMetrics.controlHeight)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Chrome.overlay(0.07))
-                            )
-                            .help(Text(verbatim: Chrome.localized("Built in")))
-                    }
-                }
-            }
-        }
-    }
-}
-
-enum ShortcutRowMetrics {
-    static let rowPadding: CGFloat = 12
-    static let dividerLeadingInset: CGFloat = 16
-    static let controlSpacing: CGFloat = 16
-    static let controlWidth: CGFloat = 168
-    static let controlHeight: CGFloat = 24
-}
-
-/// The name on the left, one line, and the control right-aligned on the same line.
-private struct ShortcutSettingsRow<Accessory: View>: View {
-    let title: String
-    let detail: String
-    @ViewBuilder let accessory: Accessory
-
-    var body: some View {
-        HStack(alignment: .center, spacing: ShortcutRowMetrics.controlSpacing) {
-            Text(verbatim: Chrome.localized(title))
-                .font(.ui(.callout))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(Text(verbatim: Chrome.localized(detail)))
-                .layoutPriority(0)
-            Spacer(minLength: 0)
-            accessory
-                .layoutPriority(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .frame(minHeight: 24)
-        .padding(ShortcutRowMetrics.rowPadding)
-    }
-}
-
-private struct ShortcutEntryRow: View {
-    let shortcut: AppShortcut
-
-    var body: some View {
-        ShortcutSettingsRow(title: shortcut.title, detail: shortcut.detail) {
-            ShortcutRecorder(shortcut: shortcut)
-        }
-    }
-}
-
-// MARK: - Recorder
-
-/// One fixed-width button: the chord when there is one, "Record shortcut" when there is not.
-/// Clicking it opens the native popover with the keycaps, and Clear and Reset to default under them.
-private struct ShortcutRecorder: View {
-    let shortcut: AppShortcut
-
-    @State private var session = ShortcutRecordingSession()
-    @State private var isPresenting = false
-
-    var body: some View {
-        let store = ShortcutStore.shared
-        let chord = store.chord(for: shortcut)
-        Button {
-            isPresenting.toggle()
-        } label: {
-            Group {
-                if let chord {
-                    HStack(spacing: 7) {
-                        ForEach(Keycap.caps(for: chord)) { cap in
-                            Text(verbatim: cap.symbol)
-                                .font(.ui(.body, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: chord.description))
-                } else {
-                    Text("Record shortcut")
-                        .font(.ui(.callout, weight: .medium))
-                        .lineLimit(1)
-                }
-            }
-            .frame(width: ShortcutRowMetrics.controlWidth, height: ShortcutRowMetrics.controlHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ShortcutCombinedControlStyle(isSet: chord != nil, isRecording: isPresenting))
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: chord)
-        .popover(isPresented: $isPresenting, arrowEdge: .top) {
-            ShortcutRecordingPopoverContent(session: session)
-                .presentedChrome()
-        }
-        .onChange(of: isPresenting) { _, presenting in
-            if presenting {
-                session.begin(shortcut: shortcut, actions: actions(current: chord)) {
-                    isPresenting = false
-                } onCommit: { captured in
-                    store.set(captured, for: shortcut)
-                }
-            } else {
-                session.cancel()
-            }
-        }
-        .onDisappear { session.cancel() }
-    }
-
-    private func actions(current: KeyChord?) -> [ShortcutRecordingAction] {
-        let store = ShortcutStore.shared
-        var actions: [ShortcutRecordingAction] = []
-        if current != nil {
-            actions.append(ShortcutRecordingAction(id: "clear", title: "Remove shortcut", isDestructive: true) {
-                Haptics.perform(.generic)
-                store.set(nil, for: shortcut)
-                isPresenting = false
-            })
-        }
-        if store.isCustomized(shortcut), shortcut.defaultChord != nil {
-            actions.append(ShortcutRecordingAction(id: "reset", title: "Reset to default", isDestructive: false) {
-                Haptics.perform(.generic)
-                store.reset(shortcut)
-                isPresenting = false
-            })
-        }
-        return actions
-    }
-}
-
-private struct QuickChatShortcutsCard: View {
+struct QuickChatSettingsSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var settings = model.settings
-        VStack(alignment: .leading, spacing: Chrome.pageSectionHeaderSpacing) {
-            ShortcutSectionHeader(title: "Quick chat", symbol: "text.bubble") { EmptyView() }
+        ChromeSection(title: "Quick chat") {
             ChromeCard {
-                ShortcutSettingsRow(title: "Global shortcut", detail: "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.") {
+                ChromeRow(title: "Global shortcut", detail: "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.") {
                     SettingsSwitch(isOn: $settings.quickChatEnabled)
+                        .accessibilityLabel(Text("Global shortcut"))
                 }
-                Divider().padding(.leading, ShortcutRowMetrics.dividerLeadingInset)
-                ShortcutSettingsRow(title: "Shortcut", detail: detail) {
+                ChromeRowDivider()
+                ChromeRow(title: "Shortcut", detail: detail, localizesDetail: false) {
                     QuickChatShortcutRecorder(settings: settings)
                         .disabled(!settings.quickChatEnabled)
                         .opacity(settings.quickChatEnabled ? 1 : 0.5)
                 }
             }
         }
+        .focusEffectDisabled()
     }
 
     private var detail: String {
@@ -257,6 +33,9 @@ private struct QuickChatShortcutsCard: View {
 }
 
 private struct QuickChatShortcutRecorder: View {
+    private static let controlWidth: CGFloat = 176
+    private static let controlHeight: CGFloat = 28
+
     @Bindable var settings: AppSettings
 
     @State private var session = ShortcutRecordingSession()
@@ -285,7 +64,7 @@ private struct QuickChatShortcutRecorder: View {
                         .lineLimit(1)
                 }
             }
-            .frame(width: ShortcutRowMetrics.controlWidth, height: ShortcutRowMetrics.controlHeight)
+            .frame(width: Self.controlWidth, height: Self.controlHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(ShortcutCombinedControlStyle(isSet: chord != nil, isRecording: isPresenting))
@@ -313,9 +92,6 @@ private struct QuickChatShortcutRecorder: View {
         if chord.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             return "Add ⌘, ⌃ or ⌥ so the shortcut works in every app."
         }
-        if let owner = AppShortcut.allCases.first(where: { ShortcutStore.shared.chord(for: $0) == chord }) {
-            return String(format: AppText.localized("%@ already uses this shortcut."), AppText.localized(owner.title))
-        }
         return nil
     }
 
@@ -333,7 +109,6 @@ private struct QuickChatShortcutRecorder: View {
     }
 }
 
-/// Flat washes rather than glass: one control per row, many rows at once.
 private struct ShortcutCombinedControlStyle: ButtonStyle {
     let isSet: Bool
     let isRecording: Bool
@@ -562,12 +337,6 @@ private struct ShortcutRecordingPopoverContent: View {
     }
 }
 
-enum Haptics {
-    static func perform(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
-        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-    }
-}
-
 /// One recording, from the click on the control to the popover folding away. A chord is judged the
 /// moment its key goes down and can be replaced while anything is held; it saves once every key is up.
 @MainActor
@@ -602,16 +371,6 @@ final class ShortcutRecordingSession {
         case .rejected: .rejected
         case .accepted: .accepted
         }
-    }
-
-    func begin(
-        shortcut: AppShortcut,
-        actions: [ShortcutRecordingAction],
-        onClose: @escaping () -> Void,
-        onCommit: @escaping (KeyChord) -> Void
-    ) {
-        begin(validate: { ShortcutStore.shared.refusal(for: $0, replacing: shortcut) },
-              actions: actions, onClose: onClose, onCommit: onCommit)
     }
 
     func begin(

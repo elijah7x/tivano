@@ -2,17 +2,6 @@ import AppKit
 import os
 import SwiftUI
 
-/// A Hydra merge stage's words in the app language. With several projects the stage reads
-/// "Project: words", and only the words after the last colon are translated.
-enum MergeStageText {
-    static func localized(_ stage: String) -> String {
-        let whole = Chrome.localized(stage)
-        if whole != stage { return whole }
-        guard let colon = stage.range(of: ": ", options: .backwards) else { return stage }
-        return String(stage[..<colon.upperBound]) + Chrome.localized(String(stage[colon.upperBound...]))
-    }
-}
-
 /// The timeline's shared geometry. One vertical rhythm governs every pair of rows —
 /// reply to reply, reply to work line, work line to row — so the distance between
 /// text and the steps never varies. A message's hover controls sit inside that gap
@@ -414,7 +403,12 @@ struct HydraReportRow: View {
             Button {
                 guard !details.isEmpty else { return }
                 if !isShowingReport {
-                    headIDs = Self.resolveHeadIDs(for: message.hydraHeads ?? [], leadID: runtime.threadID, model: model)
+                    headIDs = Self.resolveHeadIDs(
+                        recorded: message.hydraHeadIDs,
+                        indices: message.hydraHeads ?? [],
+                        leadID: runtime.threadID,
+                        model: model
+                    )
                 }
                 isShowingReport.toggle()
             } label: {
@@ -449,15 +443,18 @@ struct HydraReportRow: View {
             .disabled(details.isEmpty)
             .help(Text(verbatim: details.isEmpty ? "" : Chrome.localized("Show the message")))
             .badgePopover(isPresented: $isShowingReport) {
-                // Reports from heads draw the digest; a merge note draws its own card;
-                // every other note keeps the markdown view.
-                if let link, let request = MergeRequestLink(url: link), let note = HydraMergeNote.parse(details, link: request) {
-                    HydraMergePopover(note: note)
-                } else if !personas.isEmpty {
+                // Reports from heads draw the digest; every other note keeps the markdown view.
+                if !personas.isEmpty {
                     // The badge's popover hosts its content outside this view tree, so the
                     // app model the cards open threads through must be passed in.
-                    HydraReportsPopover(title: title, text: body, personas: personas, headIDs: headIDs)
-                        .environment(model)
+                    HydraReportsPopover(
+                        title: title,
+                        text: body,
+                        personas: personas,
+                        headIDs: headIDs,
+                        headModels: message.hydraHeadModels ?? [:]
+                    )
+                    .environment(model)
                 } else {
                     HydraReportPopover(text: body)
                 }
@@ -489,9 +486,13 @@ struct HydraReportRow: View {
         .accessibilityLabel(Text(title))
     }
 
-    /// Maps each reporting `.tivano` head's roster name to its thread ID; `.native` heads
-    /// have no own transcript and are skipped.
-    private static func resolveHeadIDs(for indices: [Int], leadID: UUID, model: AppModel) -> [String: UUID] {
+    /// Maps each reporting `.tivano` head's roster name to its live thread ID. Prefers the
+    /// exact IDs recorded on the report message so reused roster slots never hijack older
+    /// reports; legacy messages without recorded IDs fall back to the lead's unarchived team.
+    private static func resolveHeadIDs(recorded: [String: UUID]?, indices: [Int], leadID: UUID, model: AppModel) -> [String: UUID] {
+        if let recorded {
+            return recorded.filter { model.thread($0.value)?.isArchived == false }
+        }
         let wanted = Set(indices)
         guard !wanted.isEmpty else { return [:] }
         var ids: [String: UUID] = [:]
@@ -634,7 +635,7 @@ struct HelpersWorkingRow: View {
             .filter { helper in
                 guard !helper.isArchived else { return false }
                 guard let helperRuntime = model.existingRuntime(for: helper.id),
-                      helperRuntime.isRunning || helperRuntime.isHydraMerging || !helperRuntime.backgroundTasks.isEmpty else { return false }
+                      helperRuntime.isRunning || !helperRuntime.backgroundTasks.isEmpty else { return false }
                 return helper.isHydraHead ? runtime.isHydraPanelHidden : !helper.isInPanel
             }
             .sorted { $0.createdAt > $1.createdAt }
@@ -712,18 +713,23 @@ struct HydraHeadsWorkingRow: View {
         // `model.threads`: a write to some other chat never re-renders these pills.
         let team = model.helpers(of: runtime.threadID)
             .filter(\.isHydraHead)
-        let infos = Dictionary(team.compactMap(\.hydra).map { ($0.index, $0) }, uniquingKeysWith: { first, _ in first })
-        let finished = heads.compactMap { infos[$0] }
+        let byIndex = Dictionary(team.compactMap { thread in
+            thread.hydra.map { ($0.index, (thread: thread, info: $0)) }
+        }, uniquingKeysWith: { first, _ in first })
+        let finished = heads.compactMap { byIndex[$0] }
         // Every pill starts at the same left edge, glyphs in one column, whatever its
         // width: trailing alignment hung each narrower pill off the widest one's right
         // edge, and a head coming or going moved them all.
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(finished, id: \.index) { head in
-                FinishedHeadPill(head: head)
-                    .transition(.settleGlide)
+            ForEach(finished, id: \.info.index) { entry in
+                FinishedHeadPill(
+                    head: entry.info,
+                    modelBadge: HydraPopoverModelBadge.resolve(for: entry.thread, registry: model.providers)
+                )
+                .transition(.settleGlide)
             }
         }
-        .animation(.smooth(duration: 0.3), value: finished.map(\.index))
+        .animation(.smooth(duration: 0.3), value: finished.map(\.info.index))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 96)
     }
@@ -748,8 +754,14 @@ struct HydraHeadsWorkingRow: View {
 /// The working pill's small twin, without the shimmer.
 private struct FinishedHeadPill: View {
     let head: HydraHeadInfo
+    let modelBadge: HydraPopoverModelBadge?
 
     @State private var isShowingReport = false
+
+    init(head: HydraHeadInfo, modelBadge: HydraPopoverModelBadge? = nil) {
+        self.head = head
+        self.modelBadge = modelBadge
+    }
 
     var body: some View {
         let title: String = switch head.status {
@@ -780,7 +792,7 @@ private struct FinishedHeadPill: View {
         .buttonStyle(.plain)
         .help("Show the report")
         .badgePopover(isPresented: $isShowingReport) {
-            HydraHeadReportPopover(head: head)
+            HydraHeadReportPopover(head: head, modelBadge: modelBadge)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(title))
@@ -840,6 +852,7 @@ private struct HydraShimmer: ViewModifier {
 /// turn has no assistant output yet the head is still cooking, so the pill reads so with
 /// the thinking shimmer; once the head has answered it reads as the brief.
 struct HydraBriefRow: View {
+    @Environment(AppModel.self) private var model
     let message: UserMessage
     let entry: TimelineEntry
     let runtime: ThreadRuntime
@@ -890,7 +903,12 @@ struct HydraBriefRow: View {
             .focusable(false)
             .help("Show the brief")
             .badgePopover(isPresented: $isShowingBrief) {
-                HydraBriefPopover(persona: persona, task: runtime.thread?.hydra?.task, text: message.text)
+                HydraBriefPopover(
+                    persona: persona,
+                    task: runtime.thread?.hydra?.task,
+                    text: message.text,
+                    modelBadge: runtime.thread.map { HydraPopoverModelBadge.resolve(for: $0, registry: model.providers) }
+                )
             }
             .accessibilityLabel(Text(title))
         }
@@ -1107,387 +1125,6 @@ struct HydraDelegationBlock: View {
         let reading = HydraPrompts.streamedDelegations(inBody: json[...])
         readingCache.insert(reading, for: json)
         return reading
-    }
-}
-
-/// What the merge pill shows: the merge under way, or the note about how it went.
-enum HydraMergePhase: Equatable {
-    case merging
-    case outcome(UserMessage)
-}
-
-/// A merge outcome note read for the pill: the title it leads with, the merge request's
-/// address when the body leads with one, and what the note says past that.
-private struct HydraMergeOutcome {
-    let title: String
-    /// The note past its title, for the popover.
-    let body: String
-    /// The merge request's address, when the body leads with one: a link beside the pill.
-    let link: URL?
-    /// What the note says after the address, if any: with none, the pill has no popover.
-    let details: String
-
-    init(_ message: UserMessage) {
-        let parts = message.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
-        title = HydraReportRow.withoutTrailingStop(parts.first.map(String.init) ?? Chrome.localized("Sub-agents"))
-        body = String(parts.count > 1 ? parts[1] : "").trimmed
-        link = HydraReportRow.leadingURL(in: body)
-        details = link == nil ? body : HydraReportRow.withoutFirstLine(body)
-    }
-}
-
-/// The merge's progress: a track of one dot per stage with the head above it, hopping to
-/// the dot of the stage under way. Done, every dot lights and the head gives one small
-/// bounce before the track fades and the head settles back to its resting size.
-///
-/// The whole track is one animatable drawing (`HydraMergeTrackBody`): the head's place on
-/// the track, how far the outcome has lit the dots, and how far the head has settled are
-/// three continuous values, and every frame is drawn from them. So a stage that changes
-/// while the head is still in the air retargets the same motion instead of restarting it
-/// from the ground, a jump over several dots arcs over each one, and the lift, the glide
-/// and the size change can never fall out of step with each other.
-struct HydraMergeTrack: View {
-    enum Mode { case running, done, resting }
-
-    let step: Int
-    let count: Int
-    let mode: Mode
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HydraMergeTrackBody(
-            position: CGFloat(step),
-            done: mode == .running ? 0 : 1,
-            rest: mode == .resting ? 1 : 0,
-            count: count,
-            hops: !reduceMotion
-        )
-        .animation(.smooth(duration: 0.5), value: step)
-        .animation(.smooth(duration: 0.45), value: mode)
-    }
-}
-
-/// The track as drawn from its three continuous values; SwiftUI interpolates them.
-private struct HydraMergeTrackBody: View, Animatable {
-    /// The head's place along the track in dots: whole at rest on a dot, fractional in
-    /// flight between two.
-    var position: CGFloat
-    /// 0 while the merge runs, 1 once it is over: lights the dots left to right and pops
-    /// the head on the way.
-    var done: CGFloat
-    /// 0 on the track, 1 settled: the track fades and the head grows to its resting size.
-    var rest: CGFloat
-    let count: Int
-    let hops: Bool
-
-    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
-        get { AnimatablePair(position, AnimatablePair(done, rest)) }
-        set { position = newValue.first; done = newValue.second.first; rest = newValue.second.second }
-    }
-
-    private static let dot: CGFloat = 4
-    private static let gap: CGFloat = 3
-    private static let headSize: CGFloat = 12
-    private static let restingSize: CGFloat = 18
-    private static let height: CGFloat = 20
-    private static let lift: CGFloat = 4
-
-    private var trackWidth: CGFloat {
-        CGFloat(count) * Self.dot + CGFloat(count - 1) * Self.gap
-    }
-
-    private static func dotCentre(_ i: CGFloat) -> CGFloat {
-        i * (dot + gap) + dot / 2
-    }
-
-    /// How lit dot `i` is: fully once the head has reached it, and otherwise as far as
-    /// the outcome's wave has come, sweeping the track left to right as `done` rises.
-    private func lit(_ i: Int) -> CGFloat {
-        let reached: CGFloat = position + 0.35 >= CGFloat(i) ? 1 : 0
-        let wave = min(max(done * CGFloat(count + 1) - CGFloat(i), 0), 1)
-        return max(reached, wave)
-    }
-
-    var body: some View {
-        // The head in flight arcs over every dot it crosses: the arc is zero at each whole
-        // dot and highest half way, so a jump over several dots hops each one in turn.
-        let arc = hops ? Self.lift * abs(sin(.pi * position)) : 0
-        let side = Self.headSize + (Self.restingSize - Self.headSize) * rest
-        let x = (Self.dotCentre(position) - Self.headSize / 2) * (1 - rest)
-        let y = -arc * (1 - rest) + (Self.height - Self.restingSize) / 2 * rest
-        // One pop as the outcome lands, up and back within the same rise of `done`.
-        let pop = hops ? 1 + 0.18 * sin(.pi * min(done, 1)) : 1
-        ZStack(alignment: .topLeading) {
-            HStack(spacing: Self.gap) {
-                ForEach(0..<count, id: \.self) { i in
-                    Circle()
-                        .fill(Chrome.overlay(0.28))
-                        .overlay(Circle().fill(Chrome.accent).opacity(lit(i)))
-                        .frame(width: Self.dot, height: Self.dot)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .opacity(1 - rest)
-            HydraMarkImage()
-                .foregroundStyle(Chrome.secondaryText)
-                .frame(width: side, height: side)
-                .scaleEffect(pop)
-                .offset(x: x, y: y)
-        }
-        // Pinned to the leading edge: the dots keep their full width under the head even
-        // once they have faded, so the stack stays as wide as the track while the frame
-        // has shrunk to the resting head. Centred in it, the stack overhung the frame on
-        // both sides and the settled head sat half outside the pill, a gap before the words.
-        .frame(width: trackWidth + (Self.restingSize - trackWidth) * rest, height: Self.height, alignment: .topLeading)
-    }
-}
-
-/// The team's work on its way to the remote once the lead has finished, and then the word
-/// on how it went, in one pill in the report pill's frame. While the merge runs: the head on
-/// its track of dots (see `HydraMergeTrack`) and the stage the merge is at right now (the
-/// same words the sidebar shows). Merged, the track lights and the head settles. Once the outcome note lands: the note's title with its report
-/// a tap away, and the merge request's link beside it. The timeline draws the pill under the
-/// outcome note's own id from the first stage on (see `ThreadRuntime.hydraMergeNoteID`), so
-/// this one row keeps its identity across the change and morphs: the contents crossfade
-/// while the capsule glides to the new width. It holds no condition of its own.
-struct HydraMergeRow: View {
-    let runtime: ThreadRuntime
-    let phase: HydraMergePhase
-
-    @State private var isShowingReport = false
-    @State private var flourish = false
-
-    /// The one motion for anything in the pill changing: the stage's words, the time's
-    /// digits, and the merging state giving way to the outcome.
-    private static let change = Animation.smooth(duration: 0.3)
-
-    var body: some View {
-        let outcome: HydraMergeOutcome? = if case .outcome(let message) = phase { HydraMergeOutcome(message) } else { nil }
-        let isMerging = outcome == nil
-        // A merging pill for a merge that is over (the flag is down and no outcome note
-        // has taken the pill's place) has nothing to say: it goes, rather than reading
-        // "Merging…" for good. Observed here, so the flag going down takes it away.
-        ZStack(alignment: .leading) {
-            if isMerging, !runtime.isHydraMerging {
-                EmptyView()
-            } else {
-                pill(outcome: outcome, isMerging: isMerging)
-                    .transition(.settleGlide)
-            }
-        }
-        .animation(.spring(Chrome.glideSpring), value: runtime.isHydraMerging)
-    }
-
-    private func pill(outcome: HydraMergeOutcome?, isMerging: Bool) -> some View {
-        // The same stage words the sidebar shows beside its own spinner.
-        let stage = MergeStageText.localized(runtime.hydraMergeStage ?? "Merging") + "…"
-        // The stage alone, no clock: the merge's stages say what it is doing, and a
-        // count of seconds beside them read as a stall.
-        return HStack(spacing: 8) {
-            // The track stays put through the change; the head opens the report like the title does.
-            // Done, the head stands on the last dot: the merge clears its step as the
-            // outcome note lands, so the runtime's own would send it back to the first.
-            let mode = trackMode(outcome: outcome)
-            let count = HydraMergeStage.allCases.count
-            HydraMergeTrack(step: mode == .running ? (runtime.hydraMergeStep?.rawValue ?? 0) : count - 1, count: count, mode: mode)
-                .contentShape(.rect)
-                .onTapGesture {
-                    guard let outcome, !outcome.details.isEmpty else { return }
-                    isShowingReport.toggle()
-                }
-                .accessibilityHidden(true)
-            // Only the contents of the current state take part in layout: a still copy of
-            // them sizes the slot, and it changes over at once (an identity transition), so
-            // the pill glides straight from the one width to the other. The contents on
-            // show are drawn over that slot at their own size and clipped to it, the old
-            // ones fading out as the new ones fade in; laid out side by side instead, the
-            // two would hold the pill wide for the length of the fade.
-            ZStack(alignment: .leading) {
-                if let outcome {
-                    outcomeLabel(outcome)
-                        .transition(.identity)
-                } else {
-                    mergingLabel(stage: stage)
-                        .transition(.identity)
-                }
-            }
-            .hidden()
-            .overlay(alignment: .leading) {
-                ZStack(alignment: .leading) {
-                    if let outcome {
-                        outcomeControls(outcome)
-                            .fixedSize()
-                            .transition(.opacity)
-                    } else {
-                        mergingContent(stage: stage)
-                            .fixedSize()
-                            .transition(.opacity)
-                    }
-                }
-            }
-            // Room above and below for the stage words' lift, and a hair either side for
-            // the controls' own edges, given back after the clip.
-            .padding(.vertical, 6)
-            .padding(.horizontal, 2)
-            .clipped()
-            .padding(.horizontal, -2)
-            .padding(.vertical, -6)
-            // Scoped to the slot, so the shimmer's own frames beside it are never caught in
-            // the transaction; the pill around it follows the slot's animated width.
-            .animation(Self.change, value: isMerging)
-        }
-        .padding(.leading, TimelineMetrics.pillLeading)
-        .padding(.trailing, TimelineMetrics.pillTrailing)
-        .padding(.vertical, TimelineMetrics.pillVertical)
-        .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: TimelineMetrics.pillRadius, style: .continuous))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.trailing, 96)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: outcome?.title ?? String(format: Chrome.localized("Merging the team's work: %@"), stage)))
-        .onChange(of: isMerging) { wasMerging, merging in
-            // Whether the work reached the remote is kept beside the note (its words are
-            // localized), so the track lights on the outcome, not on its title.
-            guard wasMerging, !merging, outcome != nil, runtime.hydraMergeSucceeded == true else { return }
-            flourish = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(1100))
-                flourish = false
-            }
-        }
-        // The report parses off the main thread as the pill appears, so the tap that
-        // opens it finds the blocks ready rather than parsing the whole batch first.
-        .task(id: outcome?.body) {
-            guard let outcome, !outcome.details.isEmpty else { return }
-            try? await MarkdownView.warm([outcome.body])
-        }
-    }
-
-    private func trackMode(outcome: HydraMergeOutcome?) -> HydraMergeTrack.Mode {
-        guard outcome != nil else { return .running }
-        return flourish ? .done : .resting
-    }
-
-    // MARK: Merging
-
-    /// The merging state as shown: the spinner, the stage with its shimmer, the time.
-    private func mergingContent(stage: String) -> some View {
-        HStack(spacing: 8) {
-            // A new stage is a new text: the old one fades up and out as the new one fades in
-            // from below, each with its own shimmer at its own width. A content transition
-            // over the shimmer crossfaded the band's mask between the two lengths, so the
-            // words tore mid-fade.
-            //
-            // Only the new words take part in layout: a hidden copy of them sizes the slot,
-            // so the pill glides straight from the old width to the new one. The words on
-            // show are drawn over that slot at their own size and clipped to it, so the
-            // outgoing text neither holds the pill wide until its fade ends (it snapped
-            // narrower afterwards) nor runs past the slot over the time beside it.
-            Text(verbatim: stage)
-                .font(.chat(.callout, weight: .medium))
-                .hidden()
-                .overlay(alignment: .leading) {
-                    ZStack(alignment: .leading) {
-                        Text(verbatim: stage)
-                            .font(.chat(.callout, weight: .medium))
-                            .foregroundStyle(Chrome.primaryText.opacity(0.9))
-                            .modifier(HydraShimmer())
-                            .fixedSize()
-                            .id(stage)
-                            .transition(.asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: 5)),
-                                removal: .opacity.combined(with: .offset(y: -5))
-                            ))
-                    }
-                }
-                // Room above and below for the words' lift, given back after the clip.
-                .padding(.vertical, 6)
-                .clipped()
-                .padding(.vertical, -6)
-                // On the slot alone: the whole row's transaction would catch the shimmer's
-                // next frame too and ease it, so the band hitched at every new stage.
-                .animation(Self.change, value: stage)
-        }
-    }
-
-    /// The merging state's still copy, for its size only: the spinner's slot and the
-    /// words, in the font they show in.
-    private func mergingLabel(stage: String) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: stage)
-                .font(.chat(.callout, weight: .medium))
-                .animation(Self.change, value: stage)
-        }
-    }
-
-    // MARK: Outcome
-
-    /// The outcome as shown: the title opens the report, the link opens the merge request.
-    /// The link is a control of its own beside the button, never inside its label: a link
-    /// nested in a button takes the button's clicks on macOS, and the text stopped opening
-    /// the popover.
-    private func outcomeControls(_ outcome: HydraMergeOutcome) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                guard !outcome.details.isEmpty else { return }
-                isShowingReport.toggle()
-            } label: {
-                outcomeTitle(outcome)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(outcome.details.isEmpty)
-            .help(Text(verbatim: outcome.details.isEmpty ? "" : Chrome.localized("Show the message")))
-            .popover(isPresented: $isShowingReport, arrowEdge: .bottom) {
-                // A merge note draws its own card; every other outcome keeps the markdown view.
-                if let link = outcome.link, let request = MergeRequestLink(url: link), let note = HydraMergeNote.parse(outcome.details, link: request) {
-                    HydraMergePopover(note: note)
-                        .presentedChrome()
-                } else {
-                    HydraReportPopover(text: outcome.body)
-                        .presentedChrome()
-                }
-            }
-            if let link = outcome.link {
-                Link(destination: link) {
-                    openLabel
-                }
-                .help("Open in the browser")
-            }
-        }
-    }
-
-    /// The outcome's still copy, for its size only: the same title and link text without
-    /// the controls around them, which add nothing to their size.
-    private func outcomeLabel(_ outcome: HydraMergeOutcome) -> some View {
-        HStack(spacing: 8) {
-            outcomeTitle(outcome)
-            if outcome.link != nil {
-                openLabel
-            }
-        }
-    }
-
-    /// The title, and the chevron when there is a report behind it.
-    private func outcomeTitle(_ outcome: HydraMergeOutcome) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: outcome.title)
-                .font(.chat(.callout, weight: .medium))
-                .foregroundStyle(Chrome.primaryText.opacity(0.9))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if !outcome.details.isEmpty {
-                Image(systemName: "chevron.right")
-                    .font(.chat(.caption2, weight: .semibold))
-                    .foregroundStyle(Chrome.secondaryText)
-            }
-        }
-    }
-
-    private var openLabel: some View {
-        Text("Open")
-            .font(.chat(.caption, weight: .semibold))
-            .foregroundStyle(Chrome.secondaryText)
     }
 }
 
@@ -3790,7 +3427,7 @@ private struct TurnFileCard: View {
         .padding(.vertical, 6)
         .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: TimelineMetrics.pillRadius, style: .continuous))
         .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(title))
     }

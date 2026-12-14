@@ -6,6 +6,7 @@ import Observation
 @Observable
 final class GitHubConnection {
     static let shared = GitHubConnection()
+    static let explicitStoredSignInNotification = Notification.Name("TivanoGitHubExplicitStoredSignInDetected")
 
     enum Phase: Equatable {
         case checking, disconnected, connecting, awaitingBrowser(GitHubDeviceCode), connected
@@ -39,6 +40,7 @@ final class GitHubConnection {
                     user = try? JSONDecoder().decode(GitHubUser.self, from: data)
                 }
                 phase = .connected
+                NotificationCenter.default.post(name: Self.explicitStoredSignInNotification, object: nil)
                 do {
                     let account = try await GitHubAPI.user(token: storedToken)
                     guard !Task.isCancelled, connectionGeneration == generation else { return }

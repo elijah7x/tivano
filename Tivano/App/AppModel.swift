@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 import UserNotifications
 
@@ -36,7 +37,7 @@ final class AppModel {
     @ObservationIgnored private(set) var localControl: AppControlService!
     @ObservationIgnored private(set) var remoteMCP: RemoteMCPService!
     /// How often each Tivano-run head has been started again after failing at the door
-    /// (see `hydraHeadTurnFinished`); a head gets two more goes.
+    /// (see `hydraHeadTurnFinished`); a head gets four more goes.
     @ObservationIgnored var hydraHeadRetries: [UUID: Int] = [:]
     /// Heads whose copy is being kept as a patch and removed: none of them may be sent back meanwhile.
     @ObservationIgnored var hydraCopiesReleasing: Set<UUID> = []
@@ -45,11 +46,17 @@ final class AppModel {
     /// lookups go through the cells below, so the timeline rows, composer and chat header of one
     /// thread are left alone when another thread's title, status or unread flag changes.
     private(set) var projectsRevision: UInt64 = 0
+    @ObservationIgnored private var shelvedProjectIDs: Set<UUID> = []
     private(set) var projects: [Project] = [] {
         didSet {
             Self.write(Self.sync(&projectCells, with: projects))
             projectsRevision &+= 1
-            refreshShelvedUnreadCount()
+            let nextShelvedIDs = Set(projects.lazy.filter(\.isShelved).map(\.id))
+            if nextShelvedIDs != shelvedProjectIDs {
+                shelvedProjectIDs = nextShelvedIDs
+                refreshShelvedUnreadCount()
+            }
+            auditIncrementalStateIfEnabled(context: "projects.didSet")
         }
     }
     @ObservationIgnored private var threadStorage: [ChatThread] = []
@@ -59,6 +66,7 @@ final class AppModel {
     private(set) var sidebarPlacementRevision: UInt64 = 0
     private(set) var threadCount: Int = 0
     private(set) var shelvedUnreadCount: Int = 0
+    @ObservationIgnored private var dockBadgeUnreadCount = 0
     /// Threads whose live runtime currently needs user attention (pending approval, question
     /// or Chimera casting). Maintained incrementally via runtime observation so the sidebar
     /// never scans every runtime on each render.
@@ -96,8 +104,25 @@ final class AppModel {
         syncChildCells()
         let nextCount = threadStorage.count
         if threadCount != nextCount { threadCount = nextCount }
-        refreshShelvedUnreadCount()
-        refreshParentsWithRunningHeads()
+        var nextDockUnread = 0
+        var nextShelvedUnread = 0
+        var nextRunningParents = Set<UUID>()
+        let hasShelvedProjects = !shelvedProjectIDs.isEmpty
+        for thread in threadStorage {
+            if Self.countsForDockBadge(thread) {
+                nextDockUnread += 1
+            }
+            if hasShelvedProjects, !thread.isArchived, thread.hasUnread,
+               let projectID = thread.projectID, shelvedProjectIDs.contains(projectID) {
+                nextShelvedUnread += 1
+            }
+            if Self.isRunningHead(thread), let parentID = thread.parentThreadID {
+                nextRunningParents.insert(parentID)
+            }
+        }
+        dockBadgeUnreadCount = nextDockUnread
+        if shelvedUnreadCount != nextShelvedUnread { shelvedUnreadCount = nextShelvedUnread }
+        if parentsWithRunningHeads != nextRunningParents { parentsWithRunningHeads = nextRunningParents }
         if let syncStart {
             archiveProbeSyncTotal += syncStart.duration(to: .now)
             archiveProbeSyncCount += 1
@@ -106,16 +131,160 @@ final class AppModel {
         threadsRevision &+= 1
     }
 
+    private static func countsForDockBadge(_ thread: ChatThread) -> Bool {
+        thread.hasUnread && !thread.isArchived && !thread.isInPanel
+    }
+
+    private func countsForShelvedUnread(_ thread: ChatThread) -> Bool {
+        guard !thread.isArchived, thread.hasUnread, let projectID = thread.projectID else { return false }
+        return shelvedProjectIDs.contains(projectID)
+    }
+
     private static func isRunningHead(_ thread: ChatThread) -> Bool {
         !thread.isArchived && thread.isHydraHead && thread.hydra?.status == .running && thread.parentThreadID != nil
     }
 
-    private func refreshParentsWithRunningHeads() {
-        var next = Set<UUID>()
-        for thread in threadStorage where Self.isRunningHead(thread) {
-            if let parentID = thread.parentThreadID { next.insert(parentID) }
+    private func parentHasRunningHead(_ parentID: UUID) -> Bool {
+        guard let ids = childCells[parentID]?.value else { return false }
+        return ids.contains { childID in
+            guard let index = threadIndex.positions[childID] else { return false }
+            return Self.isRunningHead(threadStorage[index])
         }
-        if parentsWithRunningHeads != next { parentsWithRunningHeads = next }
+    }
+
+    private func reconcileParentsWithRunningHeads(for parentIDs: some Sequence<UUID>) {
+        for parentID in parentIDs {
+            if parentHasRunningHead(parentID) {
+                if !parentsWithRunningHeads.contains(parentID) {
+                    parentsWithRunningHeads.insert(parentID)
+                }
+            } else if parentsWithRunningHeads.contains(parentID) {
+                parentsWithRunningHeads.remove(parentID)
+            }
+        }
+    }
+
+    private static let indexAuditEnabled: Bool = CaptureRun.isIsolated
+        && ProcessInfo.processInfo.environment["TIVANO_INDEX_AUDIT"] == "1"
+    private static let indexAuditLog = Logger(subsystem: "dev.tivano.Tivano", category: "index-audit")
+
+    /// In capture or replay runs with `TIVANO_INDEX_AUDIT=1`, verifies every incremental
+    /// thread index and counter against a full recompute after each incremental mutation.
+    private func auditIncrementalStateIfEnabled(context: String) {
+        guard Self.indexAuditEnabled else { return }
+        var mismatches: [String] = []
+        let expectedIndex = ThreadIndex(threadStorage)
+        if threadIndex.positions != expectedIndex.positions {
+            mismatches.append("threadIndex.positions")
+        }
+        if threadIndex.projects != expectedIndex.projects {
+            mismatches.append("threadIndex.projects")
+        }
+        var expectedThreads: [UUID: ChatThread] = [:]
+        expectedThreads.reserveCapacity(threadStorage.count)
+        var expectedChildren: [UUID: [UUID]] = [:]
+        var expectedDockUnread = 0
+        var expectedShelvedUnread = 0
+        var expectedRunningParents = Set<UUID>()
+        let expectedShelvedProjects = Set(projects.lazy.filter(\.isShelved).map(\.id))
+        if shelvedProjectIDs != expectedShelvedProjects {
+            mismatches.append("shelvedProjectIDs")
+        }
+        for thread in threadStorage {
+            expectedThreads[thread.id] = thread
+            if let parentID = thread.parentThreadID {
+                expectedChildren[parentID, default: []].append(thread.id)
+            }
+            if Self.countsForDockBadge(thread) {
+                expectedDockUnread += 1
+            }
+            if !expectedShelvedProjects.isEmpty, !thread.isArchived, thread.hasUnread,
+               let projectID = thread.projectID, expectedShelvedProjects.contains(projectID) {
+                expectedShelvedUnread += 1
+            }
+            if Self.isRunningHead(thread), let parentID = thread.parentThreadID {
+                expectedRunningParents.insert(parentID)
+            }
+        }
+        if threadCount != threadStorage.count {
+            mismatches.append("threadCount(\(threadCount) != \(threadStorage.count))")
+        }
+        if threadCells.count != expectedThreads.count
+            || expectedThreads.contains(where: { (threadCells[$0.key]?.value ?? nil) != $0.value }) {
+            mismatches.append("threadCells")
+        }
+        if expectedChildren.contains(where: { childCells[$0.key]?.value != $0.value })
+            || childCells.contains(where: { $0.value.value != (expectedChildren[$0.key] ?? []) }) {
+            mismatches.append("childCells")
+        }
+        if dockBadgeUnreadCount != expectedDockUnread {
+            mismatches.append("dockBadgeUnreadCount(\(dockBadgeUnreadCount) != \(expectedDockUnread))")
+        }
+        if shelvedUnreadCount != expectedShelvedUnread {
+            mismatches.append("shelvedUnreadCount(\(shelvedUnreadCount) != \(expectedShelvedUnread))")
+        }
+        if parentsWithRunningHeads != expectedRunningParents {
+            mismatches.append("parentsWithRunningHeads")
+        }
+        guard !mismatches.isEmpty else { return }
+        let message = "AppModel incremental index audit mismatch in \(context): \(mismatches.joined(separator: ", "))"
+        Self.indexAuditLog.fault("\(message, privacy: .public)")
+        assertionFailure(message)
+    }
+
+    private func appendThreadIncrementally(_ thread: ChatThread) {
+        let index = threadStorage.count
+        threadStorage.append(thread)
+        if threadIndex.positions[thread.id] == nil {
+            threadIndex.positions[thread.id] = index
+        }
+        threadIndex.projects[thread.projectID, default: []].append(index)
+
+        // Settle dictionary entries before writing observed cells so a synchronous Commands
+        // rebuild cannot trap on exclusive dictionary access.
+        let existingThreadCell = threadCells[thread.id]
+        if existingThreadCell == nil {
+            threadCells[thread.id] = ObservedValue(thread)
+        }
+        let existingChildCell: ObservedValue<[UUID]>?
+        if let parentID = thread.parentThreadID {
+            if let cell = childCells[parentID] {
+                existingChildCell = cell
+            } else {
+                childCells[parentID] = ObservedValue([thread.id])
+                existingChildCell = nil
+            }
+        } else {
+            existingChildCell = nil
+        }
+
+        if let existingThreadCell, existingThreadCell.value != thread {
+            existingThreadCell.value = thread
+        }
+        if let existingChildCell {
+            var ids = existingChildCell.value
+            ids.append(thread.id)
+            existingChildCell.value = ids
+        }
+
+        let nextCount = threadStorage.count
+        if threadCount != nextCount { threadCount = nextCount }
+        if Self.countsForDockBadge(thread) {
+            dockBadgeUnreadCount += 1
+        }
+        if countsForShelvedUnread(thread) {
+            shelvedUnreadCount += 1
+        }
+        if Self.isRunningHead(thread), let parentID = thread.parentThreadID {
+            if !parentsWithRunningHeads.contains(parentID) {
+                parentsWithRunningHeads.insert(parentID)
+            }
+        }
+        controlThreadMembershipRevision &+= 1
+        sidebarPlacementRevision &+= 1
+        threadsRevision &+= 1
+        if isLibraryLoaded { announceLoweredPermissions() }
+        auditIncrementalStateIfEnabled(context: "appendThreadIncrementally")
     }
 
     private func setThreadAttention(_ id: UUID, needs: Bool) {
@@ -140,15 +309,18 @@ final class AppModel {
     }
 
     private func refreshShelvedUnreadCount() {
-        let shelvedIDs = Set(projects.lazy.filter(\.isShelved).map(\.id))
         let next: Int
-        if shelvedIDs.isEmpty {
+        if shelvedProjectIDs.isEmpty {
             next = 0
         } else {
             var count = 0
-            for thread in threadStorage where !thread.isArchived && thread.hasUnread {
-                if let projectID = thread.projectID, shelvedIDs.contains(projectID) {
-                    count += 1
+            for projectID in shelvedProjectIDs {
+                guard let indices = threadIndex.projects[projectID] else { continue }
+                for index in indices {
+                    let thread = threadStorage[index]
+                    if !thread.isArchived && thread.hasUnread {
+                        count += 1
+                    }
                 }
             }
             next = count
@@ -258,13 +430,6 @@ final class AppModel {
     @ObservationIgnored private var byokRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lastLibrarySave: ContinuousClock.Instant?
-    /// The repeating merge sweep started at bootstrap. A chat whose automatic merge never
-    /// got its moment while the app stayed open (a report batch left half-finished, a
-    /// dialog never answered, a turn that ended in a way the trigger skipped) would sit on
-    /// its files forever, with the merge note still promising they go out. The sweep asks
-    /// again every few minutes; it skips anything still running, so a busy chat is left alone.
-    @ObservationIgnored private var hydraMergeSweepTask: Task<Void, Never>?
-    @ObservationIgnored private var hydraMergeSweepID = UUID()
     @ObservationIgnored private var autoShelveTimer: Timer?
     @ObservationIgnored private var autoShelveActivationObserver: NSObjectProtocol?
     @ObservationIgnored private var lastActivationAutoShelve: Date?
@@ -310,7 +475,6 @@ final class AppModel {
         settings.onThreadCuesChanged = { [weak self] enabled in
             if !enabled { self?.cancelAllThreadCueTasks() }
         }
-        observeHydraEnabled()
         observeThreadCuesEnabled()
         MemoryPressureMonitor.start()
         memoryPressureObserver = NotificationCenter.default.addObserver(
@@ -328,7 +492,6 @@ final class AppModel {
         if let memoryPressureObserver {
             NotificationCenter.default.removeObserver(memoryPressureObserver)
         }
-        hydraMergeSweepTask?.cancel()
         byokRefreshTask?.cancel()
     }
 
@@ -403,79 +566,26 @@ final class AppModel {
         }
     }
 
-    private func syncHydraMergeSweep() {
-        guard settings.hydraAutoMerge, !libraryWritesBlocked, !CaptureRun.isEnabled else {
-            hydraMergeSweepID = UUID()
-            hydraMergeSweepTask?.cancel()
-            hydraMergeSweepTask = nil
-            return
-        }
-        guard hydraMergeSweepTask == nil else { return }
-        let sweepID = UUID()
-        hydraMergeSweepID = sweepID
-        // The launch sweep alone is not enough: a merge can also be missed while the app
-        // stays up, and then nothing asks again until the next launch. This task asks every
-        // five minutes for as long as the app runs; the sweep itself skips chats with a turn
-        // or a head still running, so it is safe to repeat.
-        hydraMergeSweepTask = Task { [weak self] in
-            defer {
-                if self?.hydraMergeSweepID == sweepID {
-                    self?.hydraMergeSweepTask = nil
-                }
-            }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(300))
-                guard !Task.isCancelled, let self, !self.libraryWritesBlocked, self.settings.hydraAutoMerge else { return }
-                await self.resumeHydraMerges()
-            }
-        }
-    }
-
-    private func observeHydraAutoMerge() {
-        withObservationTracking {
-            _ = settings.hydraAutoMerge
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.syncHydraMergeSweep()
-                self.observeHydraAutoMerge()
-            }
-        }
-    }
-
-    private func observeHydraEnabled() {
-        withObservationTracking {
-            _ = settings.hydraEnabled
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if !self.settings.hydraEnabled {
-                    for lead in self.threads where self.openHydraJob(of: lead.id) != nil {
-                        self.endHydraJobsForHydraOff(of: lead.id)
-                    }
-                }
-                self.observeHydraEnabled()
-            }
-        }
-    }
-
     func updateTaskSleepPrevention() {
         let voiceBusy = voice?.hasPendingWork == true
         var nextActive = Set<UUID>()
+        var hasActiveRuntime = false
+        var hasNonLimitActiveRuntime = false
         for (id, runtime) in runtimes where Self.hasActiveTasks(runtime) {
             nextActive.insert(id)
+            hasActiveRuntime = true
+            if !runtime.isWaitingForLimit || runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed {
+                hasNonLimitActiveRuntime = true
+            }
         }
         if voiceBusy, let voiceThreadID = voice?.threadID {
             nextActive.insert(voiceThreadID)
         }
         if nextActive != activeTaskThreadIDs { activeTaskThreadIDs = nextActive }
-        let busy = voiceBusy || runtimes.values.contains(where: Self.hasActiveTasks)
+        let busy = voiceBusy || hasActiveRuntime
         let active = busy || localControl.hasPendingMutations
         if active != hasActiveTurns { hasActiveTurns = active }
-        let limitWaitOnly = active && !voiceBusy && !localControl.hasPendingMutations
-            && !runtimes.values.contains {
-                Self.hasActiveTasks($0) && (!$0.isWaitingForLimit || $0.hydraReviewRunning != nil || $0.hydraReviewClaimed)
-            }
+        let limitWaitOnly = active && !voiceBusy && !localControl.hasPendingMutations && !hasNonLimitActiveRuntime
         if limitWaitOnly != activeWorkIsLimitWait { activeWorkIsLimitWait = limitWaitOnly }
         taskSleepPrevention.update(
             mode: CaptureRun.isEnabled ? .off : settings.taskSleepMode,
@@ -492,7 +602,6 @@ final class AppModel {
             let reason = if runtime.isRunning { "Running" }
                 else if runtime.isCLIStarting { "Starting its session" }
                 else if runtime.isVoiceOrchestrator { "Voice is live" }
-                else if runtime.isHydraMerging { "Landing sub-agent work" }
                 else if runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed { "Reviewing sub-agent work" }
                 else if !runtime.backgroundTasks.isEmpty { "Running background tasks" }
                 else if runtime.isWaitingForLimit { "Waiting for its usage limit to reset" }
@@ -514,7 +623,7 @@ final class AppModel {
     }
 
     private static func hasActiveTasks(_ runtime: ThreadRuntime) -> Bool {
-        runtime.isRunning || runtime.isVoiceOrchestrator || runtime.isHydraMerging || runtime.isCLIStarting
+        runtime.isRunning || runtime.isVoiceOrchestrator || runtime.isCLIStarting
             || runtime.hydraReviewRunning != nil || runtime.hydraReviewClaimed
             || !runtime.backgroundTasks.isEmpty || runtime.isWaitingForLimit || runtime.hasWorkingHelpers
     }
@@ -562,7 +671,7 @@ final class AppModel {
     /// yet is watching for its first one; only a parent that is gone loses its cell.
     private func syncChildCells() {
         var children: [UUID: [UUID]] = [:]
-        for thread in threads {
+        for thread in threadStorage {
             guard let parent = thread.parentThreadID else { continue }
             children[parent, default: []].append(thread.id)
         }
@@ -574,8 +683,7 @@ final class AppModel {
             childCells[parent] = ObservedValue(ids)
         }
         guard childCells.count != children.count else { return }
-        let live = Set(threads.map(\.id))
-        for parent in childCells.keys where !live.contains(parent) && children[parent] == nil {
+        for parent in childCells.keys where threadIndex.positions[parent] == nil && children[parent] == nil {
             childCells[parent] = nil
         }
     }
@@ -667,6 +775,15 @@ final class AppModel {
                 message: String(format: Chrome.localized("Tivano couldn't read its library (%@). The original file and chat documents are preserved. Repair the library and restart Tivano. Any new chats will be saved separately to %@ when you quit."), error.localizedDescription, recovery.path)
             )
         }
+        let unavailable = loadResult.unresolvedReportRefs.count
+        if unavailable > 0 {
+            let warning = String(format: Chrome.localized("Tivano couldn't load %lld sub-agent reports. Their references are saved. Restore the report database and restart Tivano to try again."), Int64(unavailable))
+            if alert != nil {
+                alert?.message += "\n\n" + warning
+            } else {
+                alert = AppAlert(title: "Some sub-agent reports are unavailable", message: warning)
+            }
+        }
         var didMutateLibraryThreads = false
         for index in library.threads.indices where library.threads[index].controlWorkspace?.phase == .preparing {
             library.threads[index].controlWorkspace?.phase = .failed
@@ -700,6 +817,34 @@ final class AppModel {
         let projectsRevisionAtLoad = projectsRevision
         let threadsRevisionAtLoad = threadsRevision
         isLibraryLoaded = true
+        var didMigrateLibrary = false
+        if !CaptureRun.isEnabled, !libraryWritesBlocked, let migration = settings.pendingPerChatSubagentsMigration {
+            let revisionBeforeMigration = threadsRevision
+            let projectsRevisionBeforeMigration = projectsRevision
+            if migration.leaveChimeraEverywhere {
+                leaveChimeraEverywhere(only: knownThreads)
+            }
+            if migration.disableExistingHydra {
+                for index in projects.indices where knownProjects.contains(projects[index].id) && projects[index].hydraPairID != nil {
+                    projects[index].hydraPairID = nil
+                }
+                let targetIDs = threads.filter { knownThreads.contains($0.id) && !$0.isHelper }.map(\.id)
+                updateEachThread(targetIDs) { thread in
+                    if !thread.chimeraEnabled {
+                        thread.hydraEnabled = false
+                    }
+                    if thread.chimeraHydraSnapshot != nil {
+                        thread.chimeraHydraSnapshot?.hydraEnabled = false
+                    }
+                }
+            }
+            didMigrateLibrary = threadsRevision != revisionBeforeMigration || projectsRevision != projectsRevisionBeforeMigration
+            if !didMigrateLibrary || !persistenceEnabled {
+                settings.completePerChatSubagentsMigration()
+            } else if await commitLibraryAsync(currentLibrary()) {
+                settings.completePerChatSubagentsMigration()
+            }
+        }
         localControl.refreshListening()
         remoteMCP.refresh()
         updateDockBadge()
@@ -731,7 +876,7 @@ final class AppModel {
         GitHubConnection.shared.start()
         // After the login environment, so git runs with the user's PATH.
         if !libraryWritesBlocked { await sweepHydraCopies() }
-        // A merge the last run did not finish (the app was quit under it) goes out now.
+        // Open Hydra jobs from the previous run are recovered and closed now.
         if !libraryWritesBlocked {
             for lead in threads {
                 guard let job = openHydraJob(of: lead.id) else { continue }
@@ -744,10 +889,7 @@ final class AppModel {
                 await runtime(for: lead.id).ensureLoaded()
                 await settleHydraJob(of: lead.id, ending: .recovered)
             }
-            await resumeHydraMerges()
         }
-        syncHydraMergeSweep()
-        observeHydraAutoMerge()
         await providers.refreshAll()
         // Load the live catalogs behind the launch seeds, overlapped. Claude's brings its
         // slash commands too, so the picker and the composer are complete before any turn.
@@ -1001,14 +1143,18 @@ final class AppModel {
         updateThread(parentID) { $0.foldsHelpers.toggle() }
     }
 
+    private static let defaultRuntimeCapacityLimit = 12
+
     func runtime(for id: UUID) -> ThreadRuntime {
         runtimeLastAccess[id] = ContinuousClock.now
         if let runtime = runtimes[id] { return runtime }
         let runtime = ThreadRuntime(threadID: id, app: self)
         runtimes[id] = runtime
         observeRuntimeAttention(id, runtime: runtime)
-        updateTaskSleepPrevention()
-        if !runtimeCapacityScheduled {
+        if Self.hasActiveTasks(runtime) {
+            updateTaskSleepPrevention()
+        }
+        if runtimes.count > Self.defaultRuntimeCapacityLimit, !runtimeCapacityScheduled {
             runtimeCapacityScheduled = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -1023,6 +1169,7 @@ final class AppModel {
         for thread in threadStorage {
             DocumentPrefetch.shared.forget(thread.id)
         }
+        TimelineBlockCache.removeAll()
         if let selectedThreadID, let activeSnapshot = cueSnapshots[selectedThreadID] {
             cueSnapshots = [selectedThreadID: activeSnapshot]
         } else {
@@ -1032,40 +1179,99 @@ final class AppModel {
         releaseExcessIdleRuntimes(keeping: critical ? 2 : 4)
     }
 
-    private func releaseExcessIdleRuntimes(keeping limit: Int = 12, isRetry: Bool = false) {
+    private static func heapifyOldest(_ entries: inout [(id: UUID, lastAccess: ContinuousClock.Instant)]) {
+        guard entries.count > 1 else { return }
+        for start in stride(from: entries.count / 2 - 1, through: 0, by: -1) {
+            siftDownOldest(&entries, from: start)
+        }
+    }
+
+    private static func popOldest(_ entries: inout [(id: UUID, lastAccess: ContinuousClock.Instant)]) -> UUID? {
+        guard !entries.isEmpty else { return nil }
+        let oldest = entries[0].id
+        if entries.count == 1 {
+            entries.removeLast()
+            return oldest
+        }
+        entries[0] = entries.removeLast()
+        siftDownOldest(&entries, from: 0)
+        return oldest
+    }
+
+    private static func siftDownOldest(_ entries: inout [(id: UUID, lastAccess: ContinuousClock.Instant)], from start: Int) {
+        let count = entries.count
+        var parent = start
+        while true {
+            let left = parent * 2 + 1
+            guard left < count else { break }
+            let right = left + 1
+            var smallest = parent
+            if entries[left].lastAccess < entries[smallest].lastAccess {
+                smallest = left
+            }
+            if right < count, entries[right].lastAccess < entries[smallest].lastAccess {
+                smallest = right
+            }
+            guard smallest != parent else { break }
+            entries.swapAt(parent, smallest)
+            parent = smallest
+        }
+    }
+
+    private func releaseExcessIdleRuntimes(keeping limit: Int = AppModel.defaultRuntimeCapacityLimit, isRetry: Bool = false) {
         guard runtimes.count > limit else {
-            if isRetry { runtimeCapacityTarget = 12 }
+            if isRetry { runtimeCapacityTarget = Self.defaultRuntimeCapacityLimit }
             return
         }
         let fallback = ContinuousClock.now
-        let candidates = runtimes.keys.sorted {
-            (runtimeLastAccess[$0] ?? fallback) < (runtimeLastAccess[$1] ?? fallback)
+        var eligible: [(id: UUID, lastAccess: ContinuousClock.Instant)] = []
+        for id in runtimes.keys where canReleaseIdleRuntime(id) {
+            eligible.append((id, runtimeLastAccess[id] ?? fallback))
         }
         var awaitingSave: Set<UUID> = []
-        for id in candidates {
-            guard runtimes.count > limit else { break }
-            releaseIdleRuntime(id)
-            if runtimeReleasesAwaitingSave.contains(id) { awaitingSave.insert(id) }
+        if !eligible.isEmpty {
+            let needed = runtimes.count - limit
+            if eligible.count <= needed {
+                for entry in eligible {
+                    guard runtimes.count > limit else { break }
+                    releaseIdleRuntime(entry.id)
+                    if runtimeReleasesAwaitingSave.contains(entry.id) { awaitingSave.insert(entry.id) }
+                }
+            } else {
+                Self.heapifyOldest(&eligible)
+                while runtimes.count > limit, let id = Self.popOldest(&eligible) {
+                    releaseIdleRuntime(id)
+                    if runtimeReleasesAwaitingSave.contains(id) { awaitingSave.insert(id) }
+                }
+            }
         }
         // Under memory pressure, warm idle sessions within the 10-minute keep-alive window
         // also yield so `releaseIdleRuntime` can drop their history from memory.
-        if limit < 12, runtimes.count > limit {
+        if limit < Self.defaultRuntimeCapacityLimit, runtimes.count > limit {
             // Stop only as many warm sessions as the limit is exceeded by: runtimes that can
             // never be released must not make every warm session pay for them.
             // Releases still waiting on a save already count toward the target.
             var excess = runtimes.count - limit - awaitingSave.count
-            for id in candidates where !awaitingSave.contains(id) && runtimes[id] != nil {
-                guard excess > 0 else { break }
-                guard canStopSessionForMemoryPressure(id), let runtime = runtimes[id] else { continue }
-                runtime.stopHeadSessionAfterProviderHistory()
-                if releaseIdleRuntime(id) || runtimeReleasesAwaitingSave.contains(id) { excess -= 1 }
-                if runtimeReleasesAwaitingSave.contains(id) { awaitingSave.insert(id) }
+            if excess > 0 {
+                var pressureEligible: [(id: UUID, lastAccess: ContinuousClock.Instant)] = []
+                for id in runtimes.keys where !awaitingSave.contains(id) && canStopSessionForMemoryPressure(id) {
+                    pressureEligible.append((id, runtimeLastAccess[id] ?? fallback))
+                }
+                if !pressureEligible.isEmpty {
+                    Self.heapifyOldest(&pressureEligible)
+                    while excess > 0, let id = Self.popOldest(&pressureEligible) {
+                        guard let runtime = runtimes[id] else { continue }
+                        runtime.stopHeadSessionAfterProviderHistory()
+                        if releaseIdleRuntime(id) || runtimeReleasesAwaitingSave.contains(id) { excess -= 1 }
+                        if runtimeReleasesAwaitingSave.contains(id) { awaitingSave.insert(id) }
+                    }
+                }
             }
         }
         // A save still under way just keeps the runtime for now; a failed one already
         // says so in its own timeline and retries there.
         guard !awaitingSave.isEmpty, !isRetry else {
-            if isRetry { runtimeCapacityTarget = 12 }
+            if isRetry { runtimeCapacityTarget = Self.defaultRuntimeCapacityLimit }
             return
         }
         runtimeCapacityTarget = min(runtimeCapacityTarget, limit)
@@ -1081,19 +1287,24 @@ final class AppModel {
     }
 
     private func canStopSessionForMemoryPressure(_ id: UUID) -> Bool {
-        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id),
-              thread.parentThreadID == nil || thread.parentThreadID != selectedThreadID,
+        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id) else {
+            return false
+        }
+        let isFinishedHead = thread.isHydraHead && thread.hydra?.status != .running
+        guard thread.parentThreadID == nil || thread.parentThreadID != selectedThreadID || isFinishedHead,
               selectedThread?.parentThreadID != id,
               // Stopping must leave nothing but the saved document, or the session dies and
               // the runtime stays anyway.
               runtime.holdsOnlyPersistedStateBesidesSession,
               !thread.isInPanel, thread.hydra?.status != .running,
+              !runtime.isRunning, runtime.backgroundTasks.isEmpty,
               !Self.hasActiveTasks(runtime), runtime.approvals.isEmpty, runtime.questions.isEmpty,
               runtime.draft.isEmpty, runtime.followUps.isEmpty, !runtime.hasPendingSendForUpdate,
               !sessionsToRelease.contains(id), autoContinue.resumesAt[id] == nil,
               terminals.sessions(for: id).isEmpty,
               !children(of: id).contains(where: {
-                  $0.hydra?.status == .running || existingRuntime(for: $0.id)?.isRunning == true
+                  $0.hydra?.status == .running
+                      || existingRuntime(for: $0.id).map { $0.isRunning || !$0.backgroundTasks.isEmpty } == true
               }) else { return false }
         return true
     }
@@ -1169,21 +1380,34 @@ final class AppModel {
         }
     }
 
+    private func canReleaseIdleRuntime(_ id: UUID) -> Bool {
+        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id) else {
+            return false
+        }
+        // Finished heads off the panel can be released even while their lead is selected;
+        // passively rendered head views read `existingRuntime(for:)` or stored thread state.
+        let isFinishedHead = thread.isHydraHead && thread.hydra?.status != .running
+        guard thread.parentThreadID == nil || thread.parentThreadID != selectedThreadID || isFinishedHead,
+              !thread.isInPanel, thread.hydra?.status != .running,
+              !runtime.isRunning, runtime.backgroundTasks.isEmpty,
+              !Self.hasActiveTasks(runtime),
+              runtime.approvals.isEmpty, runtime.questions.isEmpty,
+              runtime.draft.isEmpty, runtime.followUps.isEmpty, !runtime.hasPendingSendForUpdate,
+              runtime.holdsOnlyPersistedState, !sessionsToRelease.contains(id),
+              autoContinue.resumesAt[id] == nil, terminals.sessions(for: id).isEmpty,
+              !children(of: id).contains(where: {
+                  $0.hydra?.status == .running
+                      || existingRuntime(for: $0.id).map { $0.isRunning || !$0.backgroundTasks.isEmpty } == true
+              }) else { return false }
+        return true
+    }
+
     /// Drops an idle thread's runtime once its document is on disk. Returns
     /// whether it did; a runtime holding anything the document does not stays.
     @discardableResult
     func releaseIdleRuntime(_ id: UUID) -> Bool {
         runtimeReleasesAwaitingSave.remove(id)
-        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id),
-              // A thread shown beside the selection, in its panel, is on screen.
-              thread.parentThreadID == nil || thread.parentThreadID != selectedThreadID,
-              !thread.isInPanel, thread.hydra?.status != .running,
-              !runtime.isRunning, runtime.draft.isEmpty, runtime.followUps.isEmpty,
-              runtime.holdsOnlyPersistedState, !sessionsToRelease.contains(id),
-              autoContinue.resumesAt[id] == nil, terminals.sessions(for: id).isEmpty,
-              !children(of: id).contains(where: {
-                  $0.hydra?.status == .running || existingRuntime(for: $0.id)?.isRunning == true
-              }) else { return false }
+        guard canReleaseIdleRuntime(id), let runtime = runtimes[id] else { return false }
         if runtime.unsavedSnapshot() != nil {
             runtime.saveNow()
             runtimeReleasesAwaitingSave.insert(id)
@@ -1191,8 +1415,11 @@ final class AppModel {
         }
         runtime.cancelPersistence()
         runtimes[id] = nil
+        TimelineBlockCache.removeThread(id)
         setThreadAttention(id, needs: false)
-        updateTaskSleepPrevention()
+        if activeTaskThreadIDs.contains(id) {
+            updateTaskSleepPrevention()
+        }
         runtimeLastAccess[id] = nil
         idleSessionStops.removeValue(forKey: id)?.cancel()
         return true
@@ -1274,7 +1501,7 @@ final class AppModel {
                 shelfChangedAt: project.shelfChangedAt,
                 isBusy: projectThreads.contains { thread in
                     guard let runtime = existingRuntime(for: thread.id) else { return false }
-                    return runtime.isRunning || runtime.isHydraMerging
+                    return runtime.isRunning
                         || runtime.needsUserAttention
                         || !runtime.backgroundTasks.isEmpty || runtime.isWaitingForLimit
                 },
@@ -1318,10 +1545,6 @@ final class AppModel {
     }
 
     func removeProject(_ project: Project) {
-        guard !isAnyHydraMergeRunning else {
-            alert = AppAlert(title: "Project is busy", message: Chrome.localized("Wait for sub-agent merges to finish before removing this project."))
-            return
-        }
         let removed = threadsRemovedWithProject(project)
         let ids = Set(removed.map(\.id))
         let cleanup = deletionCleanup(for: removed)
@@ -1366,7 +1589,7 @@ final class AppModel {
     }
 
     func insertVoiceHomeThread(_ thread: ChatThread) {
-        threads.append(thread)
+        appendThreadIncrementally(thread)
         unshelveForWork(thread.projectID)
         if let projectID = thread.projectID { updateProject(projectID) { $0.isExpanded = true } }
         scheduleSave()
@@ -1407,7 +1630,7 @@ final class AppModel {
             thread.controlWorkspace = ControlWorkspace(mode: .worktree, phase: .preparing, enforcesExecutionReadiness: false)
         }
         freshThreadIDs.insert(thread.id)
-        threads.append(thread)
+        appendThreadIncrementally(thread)
         unshelveForWork(project?.id)
         if let project { updateProject(project.id) { $0.isExpanded = true } }
         rememberAffiliation(affiliation)
@@ -1450,7 +1673,7 @@ final class AppModel {
         var thread = makeThread(in: project, carrying: resolved)
         thread.title = String(format: Chrome.localized("Continued: %@"), resolved.displayTitle)
         thread.hasCustomTitle = true
-        threads.append(thread)
+        appendThreadIncrementally(thread)
         if let project { updateProject(project.id) { $0.isExpanded = true } }
         rememberAffiliation(thread.affiliation)
         let newRuntime = runtime(for: thread.id)
@@ -1599,7 +1822,7 @@ final class AppModel {
             }.value
         }
         freshThreadIDs.insert(thread.id)
-        threads.append(thread)
+        appendThreadIncrementally(thread)
         if let project { updateProject(project.id) { $0.isExpanded = true } }
         rememberAffiliation(thread.affiliation)
         let newRuntime = runtime(for: thread.id)
@@ -1687,7 +1910,7 @@ final class AppModel {
         thread.fastMode = lead.fastMode
         thread.dshMode = lead.dshMode
         thread.hydraPairID = pair.id
-        thread.hydraEnabled = true
+        thread.hydraEnabled = settings.hydraDefaultEnabled
     }
 
     /// A chat as it would start in `project`, not yet in `threads`. Only ordinary new
@@ -1700,7 +1923,7 @@ final class AppModel {
             return status.isInstalled && status.isSignedIn && settings.isEnabled($0)
         }
         // The project's own pair, when it has one, sets the provider before anything else.
-        var projectPair = HydraPair.projectPair(project?.hydraPairID, hydraOn: settings.hydraEnabled, in: hydraPickerPairs)
+        var projectPair = HydraPair.projectPair(project?.hydraPairID, in: hydraPickerPairs)
         if projectPair == nil || explicitSelection, let defaultChoice = modelSelection {
             switch defaultChoice {
             case .model(let selection):
@@ -1719,8 +1942,7 @@ final class AppModel {
                     )
                 }
             case .pair(let id):
-                if settings.hydraEnabled,
-                   let pair = hydraPickerPairs.first(where: { $0.id == id }),
+                if let pair = hydraPickerPairs.first(where: { $0.id == id }),
                    providers.availableProviders.contains(pair.provider) {
                     // A pair with no lead model runs on any model, so the chat keeps the
                     // current chat's model when it is on the pair's provider, as the picker does.
@@ -1745,8 +1967,8 @@ final class AppModel {
         // this was remembered, the chat last worked in stands in: its pair if it led one,
         // and none if it had left its pair for a model of its own.
         let lastPairID = settings.lastHydraPairID
-            ?? threads.filter { !$0.isHelper && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }?.hydraPairID
-        let lastPair = current == nil && settings.hydraEnabled
+            ?? threads.filter { !$0.isHelper && $0.hydraEnabled && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }?.hydraPairID
+        let lastPair = current == nil && settings.hydraDefaultEnabled
             ? lastPairID.flatMap { id in hydraPickerPairs.first { $0.id == id } }
             : nil
         var provider = projectPair?.provider ?? current?.provider ?? lastPair?.provider ?? settings.defaultProvider
@@ -1802,8 +2024,15 @@ final class AppModel {
             let cell = threadCells[id]
             cell?.value = thread
             if Self.placementChanged(previous, thread) { sidebarPlacementRevision &+= 1 }
-            if previous.isArchived != thread.isArchived || previous.hasUnread != thread.hasUnread {
-                refreshShelvedUnreadCount()
+            let wasDockUnread = Self.countsForDockBadge(previous)
+            let isDockUnread = Self.countsForDockBadge(thread)
+            if wasDockUnread != isDockUnread {
+                dockBadgeUnreadCount += isDockUnread ? 1 : -1
+            }
+            let wasShelvedUnread = countsForShelvedUnread(previous)
+            let isShelvedUnread = countsForShelvedUnread(thread)
+            if wasShelvedUnread != isShelvedUnread {
+                shelvedUnreadCount += isShelvedUnread ? 1 : -1
             }
             let wasRunningHead = Self.isRunningHead(previous)
             let isRunningHead = Self.isRunningHead(thread)
@@ -1812,12 +2041,12 @@ final class AppModel {
                     if !parentsWithRunningHeads.contains(parentID) {
                         parentsWithRunningHeads.insert(parentID)
                     }
-                } else if parentsWithRunningHeads.contains(parentID),
-                          !threadStorage.contains(where: { $0.parentThreadID == parentID && Self.isRunningHead($0) }) {
+                } else if parentsWithRunningHeads.contains(parentID), !parentHasRunningHead(parentID) {
                     parentsWithRunningHeads.remove(parentID)
                 }
             }
             threadsRevision &+= 1
+            auditIncrementalStateIfEnabled(context: "updateThread")
         }
         scheduleSave()
     }
@@ -1834,16 +2063,22 @@ final class AppModel {
     }
 
     private static func placementChanged(_ previous: ChatThread, _ thread: ChatThread) -> Bool {
-        previous.id != thread.id || previous.projectID != thread.projectID
+        if previous.id != thread.id || previous.projectID != thread.projectID
             || previous.parentThreadID != thread.parentThreadID
             || previous.isArchived != thread.isArchived
             || previous.isInPanel != thread.isInPanel || previous.isHydraHead != thread.isHydraHead
             || previous.hydra?.index != thread.hydra?.index
             || previous.isPinned != thread.isPinned || previous.sortOrder != thread.sortOrder
-            || previous.createdAt != thread.createdAt || previous.updatedAt != thread.updatedAt
+            || previous.createdAt != thread.createdAt
+            || previous.foldsHelpers != thread.foldsHelpers {
+            return true
+        }
+        // Heads sit only under their lead (ordered by running status and `createdAt`),
+        // never in project lists, standalone tasks, or Current Focus.
+        if thread.isHydraHead { return false }
+        return previous.updatedAt != thread.updatedAt
             || previous.activityOrder != thread.activityOrder
             || previous.activityOrderDay != thread.activityOrderDay
-            || previous.foldsHelpers != thread.foldsHelpers
     }
 
     /// Moves a thread to another project's folder: what the old folder's session and
@@ -1973,8 +2208,9 @@ final class AppModel {
         var didChangeMembership = false
         var didChangeHierarchy = false
         var didChangePlacement = false
-        var didChangeUnread = false
-        var didChangeRunningHead = false
+        var dockUnreadDelta = 0
+        var shelvedUnreadDelta = 0
+        var affectedRunningHeadParents: Set<UUID> = []
         var updatedIDs: [UUID] = []
         var seenUpdated: Set<UUID> = []
         var visitedAny = false
@@ -1989,8 +2225,16 @@ final class AppModel {
             if Self.controlListMembershipChanged(previous, thread) { didChangeMembership = true }
             if Self.hierarchyChanged(previous, thread) { didChangeHierarchy = true }
             if Self.placementChanged(previous, thread) { didChangePlacement = true }
-            if previous.hasUnread != thread.hasUnread || previous.isArchived != thread.isArchived { didChangeUnread = true }
-            if Self.isRunningHead(previous) != Self.isRunningHead(thread) { didChangeRunningHead = true }
+            let wasDockUnread = Self.countsForDockBadge(previous)
+            let isDockUnread = Self.countsForDockBadge(thread)
+            if wasDockUnread != isDockUnread { dockUnreadDelta += isDockUnread ? 1 : -1 }
+            let wasShelvedUnread = countsForShelvedUnread(previous)
+            let isShelvedUnread = countsForShelvedUnread(thread)
+            if wasShelvedUnread != isShelvedUnread { shelvedUnreadDelta += isShelvedUnread ? 1 : -1 }
+            if Self.isRunningHead(previous) != Self.isRunningHead(thread) {
+                if let parentID = previous.parentThreadID { affectedRunningHeadParents.insert(parentID) }
+                if let parentID = thread.parentThreadID { affectedRunningHeadParents.insert(parentID) }
+            }
             threadStorage[index] = thread
             if seenUpdated.insert(id).inserted { updatedIDs.append(id) }
         }
@@ -2002,12 +2246,17 @@ final class AppModel {
         } else {
             for id in updatedIDs {
                 guard let index = threadIndex.positions[id] else { continue }
-                threadCells[id]?.value = threadStorage[index]
+                let cell = threadCells[id]
+                cell?.value = threadStorage[index]
             }
             if didChangePlacement { sidebarPlacementRevision &+= 1 }
-            if didChangeUnread { refreshShelvedUnreadCount() }
-            if didChangeRunningHead { refreshParentsWithRunningHeads() }
+            if dockUnreadDelta != 0 { dockBadgeUnreadCount += dockUnreadDelta }
+            if shelvedUnreadDelta != 0 { shelvedUnreadCount += shelvedUnreadDelta }
+            if !affectedRunningHeadParents.isEmpty {
+                reconcileParentsWithRunningHeads(for: affectedRunningHeadParents)
+            }
             threadsRevision &+= 1
+            auditIncrementalStateIfEnabled(context: "updateEachThread")
         }
         scheduleSave()
     }
@@ -2153,7 +2402,7 @@ final class AppModel {
 
     func unarchive(_ id: UUID) {
         var ids = [id]
-        for helper in threadStorage where helper.parentThreadID == id && helper.isArchived {
+        for helper in children(of: id) where helper.isArchived {
             ids.append(helper.id)
         }
         updateEachThread(ids) { $0.isArchived = false }
@@ -2324,6 +2573,7 @@ final class AppModel {
                     }
                     let root = try await Git(item.directory).repositoryRoot()
                     try await Git(root.path).removeWorktree(at: copy, force: item.patchBase != nil)
+                    WorkingTreeWatch.unmarkEphemeral(URL(fileURLWithPath: copy))
                 } catch {
                     alert = AppAlert(title: "Could not remove worktree", message: error.localizedDescription)
                 }
@@ -2370,7 +2620,7 @@ final class AppModel {
 
     private func isWorkingHelper(_ thread: ChatThread) -> Bool {
         guard let runtime = existingRuntime(for: thread.id) else { return false }
-        return runtime.isRunning || runtime.isHydraMerging || !runtime.backgroundTasks.isEmpty
+        return runtime.isRunning || !runtime.backgroundTasks.isEmpty
     }
 
     private func hideFloatingSubagentPanels() {
@@ -2385,7 +2635,7 @@ final class AppModel {
     /// Adds a thread the app made for another thread: a head, say. The caller selects it
     /// or leaves it in a panel as it sees fit.
     func insertThread(_ thread: ChatThread) {
-        threads.append(thread)
+        appendThreadIncrementally(thread)
         scheduleSave()
     }
 
@@ -2396,7 +2646,7 @@ final class AppModel {
         // Closing only folds the panel away: a helper still at work keeps working, shown by
         // the pill at the end of its parent's stream and in the sidebar; an idle one has
         // nothing to wait for and lets its session go.
-        if let runtime = existingRuntime(for: id), !runtime.isRunning, !runtime.isHydraMerging, runtime.backgroundTasks.isEmpty {
+        if let runtime = existingRuntime(for: id), !runtime.isRunning, runtime.backgroundTasks.isEmpty {
             runtime.stopSession()
         }
         updateThread(id) { $0.isInPanel = false }
@@ -2412,6 +2662,7 @@ final class AppModel {
         runtimes[thread.id]?.failExternalControl(ControlFailure(code: .notFound))
         runtimes[thread.id]?.stopSession()
         runtimes[thread.id] = nil
+        TimelineBlockCache.removeThread(thread.id)
         setThreadAttention(thread.id, needs: false)
         updateTaskSleepPrevention()
         terminals.closeAll(for: thread.id)
@@ -2460,12 +2711,6 @@ final class AppModel {
             return
         }
         openThread(order[(index + offset + order.count) % order.count].id)
-    }
-
-    func selectThread(number: Int) {
-        let order = sidebarThreads
-        guard order.indices.contains(number - 1) else { return }
-        openThread(order[number - 1].id)
     }
 
     /// The longest branch name Tivano accepts, in characters; git's own limit is a
@@ -2829,7 +3074,7 @@ final class AppModel {
             )
         }
         let stillWorking = continues || runtime?.isWaitingForLimit == true || runtime?.isRunning == true
-            || runtime?.isHydraMerging == true || runtime?.hasWorkingHelpers == true
+            || runtime?.hasWorkingHelpers == true
             || !(runtime?.backgroundTasks.isEmpty ?? true)
         if !isHead && !userStopped && !continues && stillWorking {
             deferredResults[id] = (status, turnID)
@@ -2893,7 +3138,7 @@ final class AppModel {
 
     func updateDockBadge() {
         guard let dockTile = NSApp?.dockTile else { return }
-        let unread = threadStorage.count { $0.hasUnread && !$0.isArchived && !$0.isInPanel }
+        let unread = dockBadgeUnreadCount
         guard unread != lastDockBadgeUnread else { return }
         lastDockBadgeUnread = unread
         dockTile.badgeLabel = unread > 0 ? String(unread) : nil
@@ -3055,7 +3300,6 @@ final class AppModel {
         thread.hydraPairID = nil
         thread.temporaryHydraPair = nil
         if request.hydra == true {
-            guard settings.hydraEnabled else { throw ControlFailure(code: .unsupported, detail: "hydra_disabled") }
             thread.hydraEnabled = true
             let pair = settings.hydraPair(for: provider, model: thread.model)
             thread.hydraPairID = pair?.id

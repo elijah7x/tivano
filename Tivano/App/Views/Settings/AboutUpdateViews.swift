@@ -856,14 +856,6 @@ struct AboutSoftwareUpdateSection: View {
                     }
                 }
             }
-            if progress.phase == .waitingForMerge {
-                ChromeCard {
-                    ChromeRow(title: "Waiting for sub-agent merges to finish.") {
-                        Button("Cancel") { AppUpdater.shared.cancelInstall() }
-                            .chromePillButton()
-                    }
-                }
-            }
             // An update that cannot install yet says what it waits for, chat by chat, so the
             // dimmed button is never a mystery.
             if (BackgroundUpdateStatus.isReady || (checker.updateAvailable && checker.update != nil)), model.hasActiveTurns, !progress.showsProgressUI {
@@ -875,7 +867,7 @@ struct AboutSoftwareUpdateSection: View {
                 releaseBody(update, notes: notes ?? "")
             }
         }
-        .padding(.bottom, BackgroundUpdateStatus.message != nil || progress.phase == .waitingForMerge || (checker.updateAvailable && checker.update != nil)
+        .padding(.bottom, BackgroundUpdateStatus.message != nil || (checker.updateAvailable && checker.update != nil)
             ? Chrome.pageSectionSpacing : 0)
         // The busy flag follows every runtime change, but a missed one must never keep the
         // install waiting for good: opening the page settles it again.

@@ -53,6 +53,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 TIVANO_DIR = ROOT / 'Tivano'
 STDIO_PROCESS = ROOT / 'Tivano/Core/Support/StdioProcess.swift'
+STREAM_COALESCING = ROOT / 'Tivano/Core/Support/StreamCoalescing.swift'
 STDIO_FRAMER = ROOT / 'Tivano/Core/Support/StdioFramer.swift'
 JSON_VALUE = ROOT / 'Tivano/Core/Support/JSONValue.swift'
 JSON_RPC = ROOT / 'Tivano/Core/Support/JSONRPC.swift'
@@ -1738,6 +1739,7 @@ def run_swift_checks() -> None:
             '-target', f'{platform.machine().strip()}-apple-macosx15.0',
             '-module-cache-path', str(module_cache),
             str(STDIO_PROCESS),
+            str(STREAM_COALESCING),
             str(STDIO_FRAMER),
             str(JSON_VALUE),
             str(JSON_RPC),

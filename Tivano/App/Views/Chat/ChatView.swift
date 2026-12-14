@@ -125,6 +125,7 @@ struct ChatView: View {
             // box centre in the rest, so they stay lined up with each other (see
             // `ReserveSlide` for how they get there without laying out on every frame).
             .modifier(ReserveSlide(reserve: scene.reserve, canSlideBase: canSlideBase, visibility: columnVisibility, reveal: reveal, panelResize: panelResize, runtime: runtime))
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ComposerArea(runtime: runtime, workingDirectory: workingDirectory)
                     .overlay(alignment: .top) {
@@ -145,7 +146,9 @@ struct ChatView: View {
                         scrollState.noteComposerAreaGrowth()
                     }
                     .modifier(ReserveSlide(reserve: scene.reserve, canSlideBase: canSlideBase, visibility: columnVisibility, reveal: reveal, panelResize: panelResize, runtime: runtime, animatesWidth: true))
+                    .frame(minWidth: 0, maxWidth: .infinity)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .top) {
                 ChatChromeRow(
                     runtime: runtime,
@@ -1229,6 +1232,7 @@ private struct ChatChromeRow: View {
         .padding(.leading, sidebarVisible ? 0 : WindowChrome.collapsedTrafficLightClearance - Chrome.chromeHorizontalPadding)
         .padding(.horizontal, Chrome.chromeHorizontalPadding)
         .padding(.top, Chrome.chromeTopPadding)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .pointerStyle(.default)
         .animation(Chrome.panelSlide, value: sidebarVisible)
         .animation(.softAppear, value: showsSidebarControls)
@@ -1257,7 +1261,7 @@ private struct ChatChromeRow: View {
                 ChatChromeCueTag(runtime: runtime)
                     .layoutPriority(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.leading, titleInset(sidebarVisible: sidebarVisible))
             // Keep one unconditional path so Creation switches preserve top-controls identity.
             // macOS 26+ GlassEffectContainer clips overhanging content inside child glass surfaces

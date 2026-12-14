@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline checks for Chimera role catalog, difficulty ordering, preset ordering,
-and ChimeraRoleProposal JSON parsing.
+ChimeraRoleProposal JSON parsing, and disabled adaptive role enforcement.
 
 Compiles Tivano/Core/Models/Chimera.swift directly with swiftc and minimal stubs
 (without Provider.swift) into a temporary directory; no App launch, network,
@@ -17,6 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CHIMERA_SOURCE = ROOT / "Tivano/Core/Models/Chimera.swift"
 SETTINGS_SOURCE = ROOT / "Tivano/App/AppSettings.swift"
 SETUP_SOURCE = ROOT / "Tivano/App/AppModel+ChimeraSetup.swift"
+HYDRA_SOURCE = ROOT / "Tivano/Core/Models/Hydra.swift"
+HYDRA_PROMPTS_V2_SOURCE = ROOT / "Tivano/Core/Models/HydraPrompts+V2.swift"
+APP_MODEL_CHIMERA_SOURCE = ROOT / "Tivano/App/AppModel+Chimera.swift"
+APP_MODEL_HYDRA_SOURCE = ROOT / "Tivano/App/AppModel+Hydra.swift"
+APP_MODEL_HYDRA2_SOURCE = ROOT / "Tivano/App/AppModel+Hydra2.swift"
+THREAD_RUNTIME_HYDRA_SOURCE = ROOT / "Tivano/App/Runtime/ThreadRuntime+Hydra.swift"
+THREAD_RUNTIME_SOURCE = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
 
 SHIMS_SWIFT = r'''import Foundation
 
@@ -391,11 +398,419 @@ func testProposalPickMerge() throws {
     print("PASS ChimeraPreset.mergedPick keep-or-replace semantics")
 }
 
+func testDisabledPresetEnforcement() throws {
+    let scout = ChimeraPreset(
+        specialty: "",
+        pick: ChimeraPick(provider: .claude, model: "Haiku"),
+        builtin: .scout,
+        enabled: true
+    )
+    let builder = ChimeraPreset(
+        specialty: "",
+        pick: ChimeraPick(provider: .codex, model: "GPT-5"),
+        builtin: .builder,
+        enabled: true
+    )
+    let solverDisabled = ChimeraPreset(
+        specialty: "",
+        pick: ChimeraPick(provider: .claude, model: "Opus 5.5 Max", effort: "max"),
+        builtin: .solver,
+        enabled: false
+    )
+    let performance = ChimeraPreset(
+        specialty: "",
+        pick: ChimeraPick(provider: .codex, model: "o3"),
+        builtin: .performance,
+        enabled: true
+    )
+    let duplicateDisabledSolver = ChimeraPreset(
+        name: "  solver ",
+        specialty: "Duplicate disabled solver",
+        pick: ChimeraPick(provider: .claude, model: "Opus 5.5 Max"),
+        builtin: nil,
+        enabled: false
+    )
+
+    // a) usablePresets, identityLines, disabledRoleNames, and policy(_:disabledRoles:)
+    let unordered = [performance, duplicateDisabledSolver, builder, solverDisabled, scout]
+    let ordered = ChimeraPreset.ordered(unordered)
+
+    let usableFromUnordered = ChimeraPrompts.usablePresets(from: unordered)
+    let usableFromOrdered = ChimeraPrompts.usablePresets(from: ordered)
+    try require(
+        usableFromUnordered.map(\.id) == [scout.id, builder.id, performance.id],
+        "usablePresets(from: unordered) must exclude disabled presets and preserve ordered enabled presets"
+    )
+    try require(
+        usableFromOrdered == usableFromUnordered,
+        "usablePresets(from: ordered) must match usablePresets(from: unordered)"
+    )
+
+    let linesFromUnordered = ChimeraPrompts.identityLines(from: unordered)
+    let linesFromOrdered = ChimeraPrompts.identityLines(from: ordered)
+    try require(linesFromUnordered == linesFromOrdered, "identityLines must agree for ordered and unordered inputs")
+    try require(linesFromUnordered.count == 3, "expected 3 identity lines, got \(linesFromUnordered.count)")
+    try require(linesFromUnordered[0].hasPrefix("1. Scout:"), "line 1 must be Scout, got: \(linesFromUnordered[0])")
+    try require(linesFromUnordered[1].hasPrefix("2. Builder:"), "line 2 must be Builder, got: \(linesFromUnordered[1])")
+    try require(linesFromUnordered[2].hasPrefix("3. Performance:"), "line 3 must be Performance, got: \(linesFromUnordered[2])")
+    let joinedLines = linesFromUnordered.joined(separator: "\n")
+    try require(!joinedLines.lowercased().contains("solver"), "identityLines must not include disabled Solver")
+    try require(!joinedLines.contains("Opus 5.5 Max"), "identityLines must not include disabled preset model Opus 5.5 Max")
+
+    let disabledFromUnordered = ChimeraPrompts.disabledRoleNames(from: unordered)
+    let disabledFromOrdered = ChimeraPrompts.disabledRoleNames(from: ordered)
+    try require(
+        disabledFromUnordered == ["Solver"],
+        "disabledRoleNames must deduplicate case-insensitively, got \(disabledFromUnordered)"
+    )
+    try require(
+        disabledFromOrdered == ["Solver"],
+        "disabledRoleNames(from: ordered) must match, got \(disabledFromOrdered)"
+    )
+
+    let launch = HydraLaunch(isChimera: true, chimeraPresets: linesFromUnordered, chimeraAutoDispatch: false)
+    let disabledNotice = "Disabled identities (turned off by the user - do not invoke or recreate them): Solver."
+    let policyWithDisabled = ChimeraPrompts.policy(launch, disabledRoles: ["Solver"])
+    let identitiesHeader = "The user's sub-agent identities (number. name: what it does, model):\n"
+    guard let idRange = policyWithDisabled.range(of: identitiesHeader),
+          let disRange = policyWithDisabled.range(of: "\n" + disabledNotice),
+          idRange.upperBound <= disRange.lowerBound else {
+        throw CheckFailure("policy(launch, disabledRoles: [\"Solver\"]) missing expected identities or disabled notice")
+    }
+    let numberedSection = String(policyWithDisabled[idRange.upperBound..<disRange.lowerBound])
+    try require(
+        numberedSection.contains("1. Scout:") && numberedSection.contains("2. Builder:") && numberedSection.contains("3. Performance:"),
+        "policy numbered list must contain enabled identities 1..3"
+    )
+    try require(
+        !numberedSection.lowercased().contains("solver") && !numberedSection.contains("Opus 5.5 Max"),
+        "policy numbered list must omit disabled Solver and its model"
+    )
+    let policyWithoutDisabled = ChimeraPrompts.policy(launch, disabledRoles: [])
+    try require(
+        !policyWithoutDisabled.contains("Disabled identities"),
+        "policy(launch, disabledRoles: []) must omit Disabled identities"
+    )
+
+    // b) Mid-turn disable: sessionPresets still has Solver enabled at #3 while livePresets has Solver.enabled = false
+    let solverEnabled = ChimeraPreset(
+        specialty: "",
+        pick: ChimeraPick(provider: .claude, model: "Opus 5.5 Max", effort: "max"),
+        builtin: .solver,
+        enabled: true
+    )
+    var solverTurnedOff = solverEnabled
+    solverTurnedOff.enabled = false
+    let sessionBeforeDisable = [scout, builder, solverEnabled, performance]
+    let liveAfterMidTurnDisable = [scout, builder, solverTurnedOff, performance]
+    let midTurnDisabled = ChimeraPrompts.resolveDelegation(
+        identityNumber: 3,
+        role: "Solver",
+        sessionPresets: sessionBeforeDisable,
+        livePresets: liveAfterMidTurnDisable
+    )
+    try require(
+        midTurnDisabled == .disabled(roleName: "Solver"),
+        "mid-turn disable must resolve #3 Solver to .disabled(roleName: \"Solver\"), got \(midTurnDisabled)"
+    )
+
+    // c) Mid-turn live edit: Builder at #2 is still enabled in livePresets with a newer model pick
+    var liveBuilder = builder
+    let updatedBuilderPick = ChimeraPick(provider: .codex, model: "gpt-5.4", effort: "high")
+    liveBuilder.pick = updatedBuilderPick
+    let liveWithEditedBuilder = [scout, liveBuilder, solverTurnedOff, performance]
+    let midTurnLiveEdit = ChimeraPrompts.resolveDelegation(
+        identityNumber: 2,
+        role: "Builder",
+        sessionPresets: sessionBeforeDisable,
+        livePresets: liveWithEditedBuilder
+    )
+    try require(
+        midTurnLiveEdit == .enabled(liveBuilder),
+        "mid-turn live edit must resolve #2 Builder to .enabled(liveBuilder), got \(midTurnLiveEdit)"
+    )
+    if case .enabled(let resolvedBuilder) = midTurnLiveEdit {
+        try require(
+            resolvedBuilder.pick == updatedBuilderPick,
+            "mid-turn live edit must carry updated pick"
+        )
+    } else {
+        throw CheckFailure("expected .enabled for mid-turn live edit")
+    }
+
+    // d) Shifted identity number after disable
+    let localizedTitle: (ChimeraBuiltin) -> String = { builtin in
+        switch builtin {
+        case .solver: return "攻坚"
+        case .performance: return "性能"
+        default: return builtin.title
+        }
+    }
+    let liveAfterDisable = [scout, builder, solverDisabled, performance]
+    let sessionAfterDisable = ChimeraPrompts.usablePresets(from: liveAfterDisable)
+    try require(
+        sessionAfterDisable.map(\.id) == [scout.id, builder.id, performance.id],
+        "sessionAfterDisable must have Performance shifted to #3"
+    )
+
+    let shiftedEnglish = ChimeraPrompts.resolveDelegation(
+        identityNumber: 3,
+        role: "Solver",
+        sessionPresets: sessionAfterDisable,
+        livePresets: liveAfterDisable,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        shiftedEnglish == .disabled(roleName: "Solver"),
+        "shifted #3 with role Solver must return .disabled(roleName: \"Solver\"), got \(shiftedEnglish)"
+    )
+
+    let shiftedLocalized = ChimeraPrompts.resolveDelegation(
+        identityNumber: 3,
+        role: "攻坚",
+        sessionPresets: sessionAfterDisable,
+        livePresets: liveAfterDisable,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        shiftedLocalized == .disabled(roleName: "Solver"),
+        "shifted #3 with localized role 攻坚 must return .disabled(roleName: \"Solver\"), got \(shiftedLocalized)"
+    )
+
+    let shiftedPerformance = ChimeraPrompts.resolveDelegation(
+        identityNumber: 3,
+        role: "Performance",
+        sessionPresets: sessionAfterDisable,
+        livePresets: liveAfterDisable,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        shiftedPerformance == .enabled(performance),
+        "shifted #3 with role Performance must return .enabled(performance), got \(shiftedPerformance)"
+    )
+
+    let customEnabledSolver = ChimeraPreset(
+        name: "Solver",
+        specialty: "Custom enabled solver role",
+        pick: ChimeraPick(provider: .codex, model: "gpt-5"),
+        builtin: nil,
+        enabled: true
+    )
+    let liveWithCustomSolver = [scout, builder, solverDisabled, performance, customEnabledSolver]
+    let sessionWithCustomSolver = ChimeraPrompts.usablePresets(from: liveWithCustomSolver)
+    try require(
+        sessionWithCustomSolver.count == 4 && sessionWithCustomSolver[3].id == customEnabledSolver.id,
+        "custom enabled Solver must appear at #4"
+    )
+    let customSolverResolution = ChimeraPrompts.resolveDelegation(
+        identityNumber: 4,
+        role: "Solver",
+        sessionPresets: sessionWithCustomSolver,
+        livePresets: liveWithCustomSolver,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        customSolverResolution == .enabled(customEnabledSolver),
+        "enabled custom Solver at #4 alongside disabled builtin .solver must resolve to .enabled(customEnabledSolver), got \(customSolverResolution)"
+    )
+
+    // e) Out-of-range / stale identity numbers
+    for staleNumber in [14, 0, -1] {
+        let staleEnglish = ChimeraPrompts.resolveDelegation(
+            identityNumber: staleNumber,
+            role: "Solver",
+            sessionPresets: sessionAfterDisable,
+            livePresets: liveAfterDisable,
+            localizedBuiltinTitle: localizedTitle
+        )
+        try require(
+            staleEnglish == .disabled(roleName: "Solver"),
+            "stale identity \(staleNumber) with role Solver must return .disabled(roleName: \"Solver\"), got \(staleEnglish)"
+        )
+        let staleLocalized = ChimeraPrompts.resolveDelegation(
+            identityNumber: staleNumber,
+            role: "攻坚",
+            sessionPresets: sessionAfterDisable,
+            livePresets: liveAfterDisable,
+            localizedBuiltinTitle: localizedTitle
+        )
+        try require(
+            staleLocalized == .disabled(roleName: "Solver"),
+            "stale identity \(staleNumber) with localized role 攻坚 must return .disabled(roleName: \"Solver\"), got \(staleLocalized)"
+        )
+    }
+    let staleUnknown = ChimeraPrompts.resolveDelegation(
+        identityNumber: 99,
+        role: "Ghost",
+        sessionPresets: sessionAfterDisable,
+        livePresets: liveAfterDisable,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        staleUnknown == .disabled(roleName: "Ghost"),
+        "out-of-range identity 99 with unknown role Ghost must return .disabled(roleName: \"Ghost\"), got \(staleUnknown)"
+    )
+
+    // f) Omitted identity (identityNumber: nil)
+    let disabledCustomRole = ChimeraPreset(
+        name: "Release Manager",
+        specialty: "Coordinate release packaging",
+        pick: ChimeraPick(provider: .claude, model: "Sonnet"),
+        builtin: nil,
+        enabled: false
+    )
+    let liveWithDisabledCustom = [scout, builder, solverDisabled, performance, disabledCustomRole]
+
+    for role in ["Solver", "solver", "攻坚"] {
+        let omittedDisabled = ChimeraPrompts.resolveDelegation(
+            identityNumber: nil,
+            role: role,
+            sessionPresets: sessionAfterDisable,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        )
+        try require(
+            omittedDisabled == .disabled(roleName: "Solver"),
+            "omitted identity with role \(role) must return .disabled(roleName: \"Solver\"), got \(omittedDisabled)"
+        )
+    }
+    for customRoleName in ["Release Manager", "release manager"] {
+        let omittedDisabledCustom = ChimeraPrompts.resolveDelegation(
+            identityNumber: nil,
+            role: customRoleName,
+            sessionPresets: sessionAfterDisable,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        )
+        try require(
+            omittedDisabledCustom == .disabled(roleName: "Release Manager"),
+            "omitted identity with disabled custom role \(customRoleName) must return .disabled(roleName: \"Release Manager\"), got \(omittedDisabledCustom)"
+        )
+    }
+    let omittedEnabledScout = ChimeraPrompts.resolveDelegation(
+        identityNumber: nil,
+        role: "Scout",
+        sessionPresets: sessionAfterDisable,
+        livePresets: liveWithDisabledCustom,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        omittedEnabledScout == .adHoc,
+        "omitted identity with enabled role Scout must return .adHoc, got \(omittedEnabledScout)"
+    )
+    let omittedFreeform = ChimeraPrompts.resolveDelegation(
+        identityNumber: nil,
+        role: "Shader Helper",
+        sessionPresets: sessionAfterDisable,
+        livePresets: liveWithDisabledCustom,
+        localizedBuiltinTitle: localizedTitle
+    )
+    try require(
+        omittedFreeform == .adHoc,
+        "omitted identity with freeform role Shader Helper must return .adHoc, got \(omittedFreeform)"
+    )
+
+    // g) Open casting confirmation guard ChimeraPrompts.isDisabledRole
+    try require(
+        ChimeraPrompts.isDisabledRole(
+            "Solver",
+            presetID: solverDisabled.id,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return true for a disabled presetID"
+    )
+    try require(
+        ChimeraPrompts.isDisabledRole(
+            "Builder",
+            presetID: UUID(),
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return true for a deleted/unknown presetID"
+    )
+    try require(
+        ChimeraPrompts.isDisabledRole(
+            "Solver",
+            presetID: performance.id,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return true for an enabled presetID paired with a mismatched disabled role name"
+    )
+    try require(
+        ChimeraPrompts.isDisabledRole(
+            "攻坚",
+            presetID: performance.id,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return true for an enabled presetID paired with a mismatched localized disabled role name"
+    )
+    try require(
+        ChimeraPrompts.isDisabledRole(
+            "Solver",
+            presetID: nil,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return true for presetID: nil paired with Solver"
+    )
+    try require(
+        ChimeraPrompts.isDisabledRole(
+            "攻坚",
+            presetID: nil,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return true for presetID: nil paired with localized 攻坚"
+    )
+    try require(
+        !ChimeraPrompts.isDisabledRole(
+            "Performance",
+            presetID: performance.id,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return false for an enabled presetID paired with its matching role"
+    )
+    try require(
+        !ChimeraPrompts.isDisabledRole(
+            "Solver",
+            presetID: customEnabledSolver.id,
+            livePresets: liveWithCustomSolver,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return false for enabled custom Solver presetID paired with Solver"
+    )
+    try require(
+        !ChimeraPrompts.isDisabledRole(
+            "Scout",
+            presetID: nil,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return false for presetID: nil paired with enabled role Scout"
+    )
+    try require(
+        !ChimeraPrompts.isDisabledRole(
+            "Shader Helper",
+            presetID: nil,
+            livePresets: liveWithDisabledCustom,
+            localizedBuiltinTitle: localizedTitle
+        ),
+        "isDisabledRole must return false for presetID: nil paired with freeform Shader Helper"
+    )
+
+    print("PASS disabled adaptive role enforcement (catalog filtering, policy notice, resolution, casting guard)")
+}
+
 do {
     try testCatalogAndDifficultyOrdering()
     try testPresetHelpersAndOrdering()
     try testProposalParsing()
     try testProposalPickMerge()
+    try testDisabledPresetEnforcement()
     print("OK: chimera roles checks passed")
 } catch {
     fputs("FAIL: \(error)\n", stderr)
@@ -413,12 +828,20 @@ def main() -> int:
     if sys.flags.optimize:
         fail("run without -O or PYTHONOPTIMIZE; assertions must remain enabled")
 
-    if not CHIMERA_SOURCE.is_file():
-        fail(f"missing required source file: {CHIMERA_SOURCE.relative_to(ROOT)}")
-    if not SETTINGS_SOURCE.is_file():
-        fail(f"missing required source file: {SETTINGS_SOURCE.relative_to(ROOT)}")
-    if not SETUP_SOURCE.is_file():
-        fail(f"missing required source file: {SETUP_SOURCE.relative_to(ROOT)}")
+    for source in (
+        CHIMERA_SOURCE,
+        SETTINGS_SOURCE,
+        SETUP_SOURCE,
+        HYDRA_SOURCE,
+        HYDRA_PROMPTS_V2_SOURCE,
+        APP_MODEL_CHIMERA_SOURCE,
+        APP_MODEL_HYDRA_SOURCE,
+        APP_MODEL_HYDRA2_SOURCE,
+        THREAD_RUNTIME_HYDRA_SOURCE,
+        THREAD_RUNTIME_SOURCE,
+    ):
+        if not source.is_file():
+            fail(f"missing required source file: {source.relative_to(ROOT)}")
 
     setup_text = SETUP_SOURCE.read_text(encoding="utf-8")
     helper_call = "ChimeraPreset.mergedPick(existing: updated[idx].pick, proposed: item.pick, validated: pick)"
@@ -441,6 +864,80 @@ def main() -> int:
     ):
         if marker not in settings_text:
             fail(f"Tivano/App/AppSettings.swift: missing required marker {marker!r}")
+
+    required_markers: tuple[tuple[Path, tuple[str, ...]], ...] = (
+        (
+            HYDRA_SOURCE,
+            (
+                "var chimeraDisabledRoles: [String] = []",
+                "var chimeraPresetID: UUID? = nil",
+            ),
+        ),
+        (
+            HYDRA_PROMPTS_V2_SOURCE,
+            (
+                "ChimeraPrompts.policy(launch, disabledRoles: launch.chimeraDisabledRoles)",
+            ),
+        ),
+        (
+            APP_MODEL_CHIMERA_SOURCE,
+            (
+                "func disabledChimeraHeadReason(_ info: HydraHeadInfo) -> String?",
+                "ChimeraPrompts.isDisabledRole(",
+            ),
+        ),
+        (
+            APP_MODEL_HYDRA_SOURCE,
+            (
+                "ChimeraPrompts.usablePresets(from: settings.chimeraPresets)",
+                "ChimeraPrompts.identityLines(from: settings.chimeraPresets)",
+                "ChimeraPrompts.disabledRoleNames(from: settings.chimeraPresets)",
+                "info.chimeraPresetID = chimeraPresetID",
+            ),
+        ),
+        (
+            APP_MODEL_HYDRA2_SOURCE,
+            (
+                "disabledChimeraHeadReason(info)",
+            ),
+        ),
+        (
+            THREAD_RUNTIME_HYDRA_SOURCE,
+            (
+                "func prepareChimeraCastingRows(",
+                "ChimeraPrompts.resolveDelegation(",
+                "func isChimeraCastingRowDisabled(",
+                "ChimeraPrompts.isDisabledRole(",
+                "func queuedChimeraDisabledRefusal(",
+                "func chimeraEmptyCastingRefusalMessage(",
+            ),
+        ),
+        (
+            THREAD_RUNTIME_SOURCE,
+            (
+                "prepareChimeraCastingRows(batchID: batchID, sessionLaunch: sessionSignature?.hydra ?? launch, thread: thread, app: app)",
+                "isChimeraCastingRowDisabled(row, app: app)",
+                "queuedChimeraDisabledRefusal(delegation: delegation, continueHeadID: next.continueHeadID, castProfile: next.profile, presetID: next.chimeraPresetID, launch: launch, app: app)",
+                "chimeraPresetID: next.chimeraPresetID",
+                "app.disabledChimeraHeadReason(info)",
+                "chimeraEmptyCastingRefusalMessage(disabledRoles: disabledRoles, deferred: deferred)",
+            ),
+        ),
+    )
+    for source, markers in required_markers:
+        rel = source.relative_to(ROOT)
+        text = source.read_text(encoding="utf-8")
+        for marker in markers:
+            if marker not in text:
+                fail(f"{rel}: missing required marker {marker!r}")
+
+    app_model_hydra_text = APP_MODEL_HYDRA_SOURCE.read_text(encoding="utf-8")
+    forbidden_preset_list = "chimeraPresetList: isChimera ? settings.chimeraPresets : []"
+    if forbidden_preset_list in app_model_hydra_text:
+        fail(
+            f"{APP_MODEL_HYDRA_SOURCE.relative_to(ROOT)}: "
+            f"must not pass unfiltered presets ({forbidden_preset_list!r})"
+        )
 
     try:
         swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True, timeout=30).strip()

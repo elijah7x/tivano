@@ -53,8 +53,9 @@ final class MCPProxy: @unchecked Sendable {
     private static let responseLimit = 16 * 1024 * 1024
     private static let divider = Data("\r\n\r\n".utf8)
     /// Local connections served at once; one more than this gets a bare 503 and a close.
-    /// Hydra heads each hold long-lived streams to several servers, so this stays well above a team's need.
-    private static let connectionLimit = 128
+    /// With 100+ CLI sub-agents each holding long-lived streams to several servers, 128 returned 503;
+    /// `ProcessLimits.raiseOpenFileLimit()` raises the open-file soft limit at launch to support this cap.
+    private static let connectionLimit = 1024
     /// Seconds from accept for the whole request — head plus declared body — to arrive.
     private static let requestReadTimeout: TimeInterval = 30
 

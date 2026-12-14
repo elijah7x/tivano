@@ -33,7 +33,7 @@ struct LocalControlSettingsRows: View {
 }
 
 /// Installing the command never turns local control on.
-struct CLIInstallationSettings: View {
+struct CLIInstallationSettingsRows: View {
     @Environment(AppModel.self) private var model
     private var edition: ControlEdition { model.localControl.edition }
     private var binDirectory: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin", isDirectory: true) }
@@ -42,23 +42,21 @@ struct CLIInstallationSettings: View {
     @State private var status: ControlCLIInstaller.Status = .notInstalled
 
     var body: some View {
-        ChromeCard {
-            ChromeRow(title: "CLI command", detail: detail, localizesDetail: false) {
-                HStack {
-                    Button { install() } label: {
-                        Label { Text(verbatim: Chrome.localized(installTitle)) } icon: { Image.themed("terminal") }
-                    }
-                    .chromePillButton()
-                    .help(Text(verbatim: Chrome.localized(installTitle)))
-                    .accessibilityLabel(Text(verbatim: Chrome.localized(installTitle)))
-                    Button(role: .destructive) { uninstall() } label: {
-                        Label { Text(verbatim: Chrome.localized("Uninstall CLI")) } icon: { Image.themed("trash") }
-                    }
-                    .chromePillButton()
-                    .disabled(!canUninstall)
-                    .help(Text(verbatim: Chrome.localized("Uninstall CLI")))
-                    .accessibilityLabel(Text(verbatim: Chrome.localized("Uninstall CLI")))
+        ChromeRow(title: "CLI command", detail: detail, localizesDetail: false) {
+            HStack {
+                Button { install() } label: {
+                    Label { Text(verbatim: Chrome.localized(installTitle)) } icon: { Image.themed("terminal") }
                 }
+                .chromePillButton()
+                .help(Text(verbatim: Chrome.localized(installTitle)))
+                .accessibilityLabel(Text(verbatim: Chrome.localized(installTitle)))
+                Button(role: .destructive) { uninstall() } label: {
+                    Label { Text(verbatim: Chrome.localized("Uninstall CLI")) } icon: { Image.themed("trash") }
+                }
+                .chromePillButton()
+                .disabled(!canUninstall)
+                .help(Text(verbatim: Chrome.localized("Uninstall CLI")))
+                .accessibilityLabel(Text(verbatim: Chrome.localized("Uninstall CLI")))
             }
         }
         .onAppear(perform: refresh)

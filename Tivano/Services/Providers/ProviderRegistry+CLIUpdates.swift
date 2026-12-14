@@ -55,7 +55,7 @@ extension ProviderRegistry {
     nonisolated static let cliUpdateTimeout: TimeInterval = 900
 
     func monitorsCLIUpdates(_ provider: ProviderKind) -> Bool {
-        settings.monitorsUpdates(provider)
+        !CaptureRun.isIsolated
     }
 
     /// Monitoring off cancels a check and a wait. An install that has already started keeps its result.
@@ -82,7 +82,7 @@ extension ProviderRegistry {
     }
 
     func startCLIUpdateChecks() {
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         guard cliCheckLoop == nil else { return }
         cliCheckLoop = Task { @MainActor [weak self] in
             await self?.checkCLIUpdates(freshness: Self.cliCheckFreshnessOnOpen)
@@ -95,7 +95,7 @@ extension ProviderRegistry {
     }
 
     func checkCLIUpdates(freshness: TimeInterval = 0) async {
-        guard !CaptureRun.isEnabled else { return }
+        guard !CaptureRun.isIsolated else { return }
         await withTaskGroup(of: Void.self) { group in
             for provider in ProviderKind.allCases {
                 group.addTask { await self.checkCLIUpdate(provider, freshness: freshness) }
@@ -134,13 +134,13 @@ extension ProviderRegistry {
     }
 
     /// Asks for an install. Callers that share an install await the one already running.
-    /// A custom binary path, an unknown channel, and a provider that is off or unmonitored do not install.
+    /// An unknown channel and a provider that is off or unmonitored do not install.
     func updateCLI(_ provider: ProviderKind) async -> Bool {
         // MiniMax Code needs its official installer/npm flags for native optional dependencies.
         // Until that update transaction is integrated, offer read-only version checks only.
-        guard !CaptureRun.isEnabled, !provider.isAPIKeyBased, provider != .minimaxCode, provider != .zcode else { return false }
+        guard !CaptureRun.isIsolated, !provider.isAPIKeyBased, provider != .minimaxCode, provider != .zcode else { return false }
         guard let executable = executable(for: provider) else { return false }
-        guard settings.isEnabled(provider), monitorsCLIUpdates(provider), settings.binaryPath(for: provider).isEmpty else { return false }
+        guard settings.isEnabled(provider), monitorsCLIUpdates(provider) else { return false }
         let lock = cliInstallLock(for: executable)
         if let existing = cliUpdateTasks[lock] {
             return await existing.task.value
@@ -347,7 +347,7 @@ extension ProviderRegistry {
     }
 
     private func cliCheckAllowed(_ provider: ProviderKind) -> Bool {
-        guard !CaptureRun.isEnabled, !provider.isAPIKeyBased else { return false }
+        guard !CaptureRun.isIsolated, !provider.isAPIKeyBased else { return false }
         guard settings.isEnabled(provider), monitorsCLIUpdates(provider) else { return false }
         return executable(for: provider) != nil
     }
@@ -599,10 +599,9 @@ extension ProviderRegistry {
     }
 
     /// The executable still on this install, or nil when the wait should stop.
-    /// A custom path, a disabled provider, and monitoring switched off are nil as well.
+    /// A disabled provider and monitoring switched off are nil as well.
     private func preparedCLIExecutable(_ provider: ProviderKind, lock: String) -> URL? {
         guard !Task.isCancelled, settings.isEnabled(provider), monitorsCLIUpdates(provider),
-              settings.binaryPath(for: provider).isEmpty,
               let executable = executable(for: provider), cliInstallLock(for: executable) == lock else { return nil }
         return executable
     }
@@ -626,8 +625,7 @@ extension ProviderRegistry {
         sharers: [ProviderKind],
         snapshot: [ProviderKind: CLIUpdateStatus]
     ) -> Bool {
-        if Task.isCancelled || !settings.isEnabled(requester) || !monitorsCLIUpdates(requester)
-            || !settings.binaryPath(for: requester).isEmpty {
+        if Task.isCancelled || !settings.isEnabled(requester) || !monitorsCLIUpdates(requester) {
             restoreCLIWait(sharers, snapshot: snapshot)
             return true
         }

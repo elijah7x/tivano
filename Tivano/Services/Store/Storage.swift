@@ -83,7 +83,7 @@ enum Storage {
         StoragePaths.directory(name)
     }
 
-    nonisolated static func loadLibraryRecovering() -> LibraryLoad {
+    nonisolated static func loadLibraryRecovering(fillReports: ((inout Library) -> Void)? = nil) -> LibraryLoad {
         struct HotMetadataProbe: Decodable {
             var writeGeneration: UInt64?
             var hasColdPartition: Bool?
@@ -382,6 +382,7 @@ enum Storage {
                 if let hotCleanDataToBackup {
                     syncPreviousBackup(hotCleanDataToBackup, to: previousURL)
                 }
+                fillReports?(&hotLibrary)
                 ThreadSearchIndex.shared.scheduleBackfill(from: hotLibrary)
                 if let hotRecovery {
                     return .recovered(hotLibrary, skipped: hotRecovery.skipped, quarantine: hotRecovery.quarantine, backup: hotRecovery.backup, fromPrevious: hotRecovery.fromPrevious)
@@ -602,6 +603,7 @@ enum Storage {
         }
         var mergedLibrary = hotLibrary
         mergedLibrary.threads = mergedThreads
+        fillReports?(&mergedLibrary)
         ThreadSearchIndex.shared.scheduleBackfill(from: mergedLibrary)
 
         switch (hotRecovery, coldRecovery) {
@@ -1075,8 +1077,8 @@ final class DiskWriter: Sendable {
     /// by the next one for the same file, so a backlog never encodes and writes documents
     /// that are already stale when their turn comes.
     private struct PendingWrite: Sendable {
-        var writeAction: @Sendable () -> Int?
-        var completions: [@Sendable (Bool) -> Void]
+        var writeAction: @Sendable () throws -> Int
+        var completions: [@Sendable (Result<Void, Error>) -> Void]
     }
     private let pending = Mutex<[URL: PendingWrite]>([:])
     private struct PendingThread: Sendable {
@@ -1122,29 +1124,56 @@ final class DiskWriter: Sendable {
         sizes.withLock { $0[url] }
     }
 
-    func coalesceWrite(for url: URL, writeAction: @escaping @Sendable () -> Int?, completion: @escaping @Sendable (Bool) -> Void) {
+    func coalesceWrite(for url: URL, writeAction: @escaping @Sendable () throws -> Int, completion: @escaping @Sendable (Bool) -> Void) {
+        enqueue(for: url, action: writeAction) { result in
+            switch result {
+            case .success: completion(true)
+            case .failure: completion(false)
+            }
+        }
+    }
+
+    private func enqueue(for url: URL, action: @escaping @Sendable () throws -> Int,
+                         completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
         beginMutation()
         defer { endMutation() }
-        let queued = pending.withLock { pending in
-            let previous = pending[url]
-            pending[url] = PendingWrite(writeAction: writeAction, completions: (previous?.completions ?? []) + [completion])
-            return previous != nil
+        pending.withLock { pending in
+            if pending[url] != nil {
+                pending[url]?.writeAction = action
+                pending[url]?.completions.append(completion)
+                return
+            }
+            pending[url] = PendingWrite(writeAction: action, completions: [completion])
+            queue.async { [self] in
+                guard let write = self.pending.withLock({ $0.removeValue(forKey: url) }) else { return }
+                let result = executeWrite(for: url, writeAction: write.writeAction)
+                for completion in write.completions { completion(result) }
+            }
         }
-        guard !queued else { return }
-        queue.async { [self] in
-            guard let write = pending.withLock({ $0.removeValue(forKey: url) }) else { return }
-            let size = write.writeAction()
-            if let size {
+    }
+
+
+    private func executeWrite(for url: URL, writeAction: () throws -> Int) -> Result<Void, Error> {
+        Result {
+            do {
+                let size = try writeAction()
                 sizes.withLock { $0[url] = size }
                 errors.withLock { $0[url] = nil }
+            } catch {
+                errors.withLock { $0[url] = error.localizedDescription }
+                NSLog("Tivano could not save %@: %@", url.lastPathComponent, error.localizedDescription)
+                throw error
             }
-            for completion in write.completions { completion(size != nil) }
         }
+    }
+
+    func afterWrite(_ action: @escaping @Sendable () -> Void) {
+        queue.async(execute: action)
     }
 
     func encodeAndWrite(_ library: Library, to url: URL, completion: @escaping @Sendable (Bool) -> Void) {
         coalesceWrite(for: url, writeAction: { [self] in
-            self.write(library, to: url)
+            try self.write(library, to: url)
         }, completion: completion)
     }
 
@@ -1273,61 +1302,38 @@ final class DiskWriter: Sendable {
     }
 
     @discardableResult
-    func performWriteSynchronously(for url: URL, writeAction: () -> Int?) -> Bool {
+    func performWriteSynchronously(for url: URL, writeAction: () throws -> Int) -> Bool {
         beginMutation()
         defer { endMutation() }
         let completions = pending.withLock { $0.removeValue(forKey: url)?.completions ?? [] }
         return queue.sync {
-            let size = writeAction()
-            if let size {
-                sizes.withLock { $0[url] = size }
-                errors.withLock { $0[url] = nil }
-            }
-            for completion in completions { completion(size != nil) }
-            return size != nil
+            let result = executeWrite(for: url, writeAction: writeAction)
+            for completion in completions { completion(result) }
+            if case .success = result { return true }
+            return false
         }
     }
 
     @discardableResult
     func writeSynchronously(_ library: Library, to url: URL) -> Bool {
         performWriteSynchronously(for: url) {
-            write(library, to: url)
+            try write(library, to: url)
         }
     }
+
 
     /// A provider-history action must not proceed if its recovery state cannot save.
     /// Awaited rather than run with `queue.sync`: the caller is the main actor, and a
     /// whole-library write queued behind other documents would hold the app still.
-    func performWriteOrThrow(for url: URL, writeAction: @escaping @Sendable () throws -> Int) async throws {
-        beginMutation()
-        defer { endMutation() }
-        let completions = pending.withLock { $0.removeValue(forKey: url)?.completions ?? [] }
+    nonisolated(nonsending) func performWriteOrThrow(for url: URL, writeAction: @escaping @Sendable () throws -> Int) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            queue.async { [self] in
-                do {
-                    let size = try writeAction()
-                    sizes.withLock { $0[url] = size }
-                    errors.withLock { $0[url] = nil }
-                    for completion in completions { completion(true) }
-                    continuation.resume()
-                } catch {
-                    errors.withLock { $0[url] = error.localizedDescription }
-                    for completion in completions { completion(false) }
-                    continuation.resume(throwing: error)
-                }
-            }
+            enqueue(for: url, action: { try writeAction() }) { continuation.resume(with: $0) }
         }
     }
 
     func writeOrThrow(_ library: Library, to url: URL) async throws {
-        try await performWriteOrThrow(for: url) {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder.storage.encode(library)
-            try data.write(to: url, options: .atomic)
-            if url == Storage.libraryURL {
-                ThreadSearchIndex.shared.syncLibrary(library)
-            }
-            return data.count
+        try await performWriteOrThrow(for: url) { [self] in
+            try write(library, to: url)
         }
     }
 
@@ -1382,7 +1388,7 @@ final class DiskWriter: Sendable {
                 }
             }
             for completion in threadCompletions { completion(false) }
-            for completion in completions { completion(false) }
+            for completion in completions { completion(.failure(CancellationError())) }
         }
     }
 
@@ -1451,20 +1457,13 @@ final class DiskWriter: Sendable {
     }
 
     @discardableResult
-    private func write(_ library: Library, to url: URL) -> Int? {
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder.storage.encode(library)
-            try data.write(to: url, options: .atomic)
-            errors.withLock { $0[url] = nil }
-            if url == Storage.libraryURL {
-                ThreadSearchIndex.shared.syncLibrary(library)
-            }
-            return data.count
-        } catch {
-            errors.withLock { $0[url] = error.localizedDescription }
-            NSLog("Tivano could not save %@: %@", url.lastPathComponent, error.localizedDescription)
-            return nil
+    private func write(_ library: Library, to url: URL) throws -> Int {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder.storage.encode(library)
+        try data.write(to: url, options: .atomic)
+        if url == Storage.libraryURL {
+            ThreadSearchIndex.shared.syncLibrary(library)
         }
+        return data.count
     }
 }

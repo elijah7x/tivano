@@ -246,6 +246,7 @@ struct HydraReportsPopover: View {
     let text: String
     let personas: [HydraPersona]
     let headIDs: [String: UUID]
+    let headModels: [String: HydraHeadModelSnapshot]
     private let digest: HydraReportDigest
     private var single: HydraReportDigest.Head? { digest.heads.count == 1 ? digest.heads.first : nil }
 
@@ -259,11 +260,12 @@ struct HydraReportsPopover: View {
     private static let width: CGFloat = 460
 
     @MainActor
-    init(title: String, text: String, personas: [HydraPersona], headIDs: [String: UUID] = [:]) {
+    init(title: String, text: String, personas: [HydraPersona], headIDs: [String: UUID] = [:], headModels: [String: HydraHeadModelSnapshot] = [:]) {
         self.title = title
         self.text = text
         self.personas = personas
         self.headIDs = headIDs
+        self.headModels = headModels
         let parsed = HydraReportDigest.parse(text)
         digest = parsed
         // One head's report reads whole; several start collapsed to their files.
@@ -357,28 +359,35 @@ struct HydraReportsPopover: View {
         }
     }
 
+    private func modelBadge(for head: HydraReportDigest.Head) -> HydraPopoverModelBadge? {
+        if let snapshot = headModels[head.name],
+           let badge = HydraPopoverModelBadge.resolve(snapshot: snapshot, registry: model.providers) {
+            return badge
+        }
+        guard let threadID = headIDs[head.name], let thread = model.thread(threadID) else { return nil }
+        return HydraPopoverModelBadge.resolve(for: thread, registry: model.providers)
+    }
+
     private func singleHeader(_ head: HydraReportDigest.Head) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        let badge = modelBadge(for: head)
+        return HStack(alignment: badge != nil ? .top : .center, spacing: 10) {
             openHeadButton(for: head, accessibilityHidden: true) {
                 HydraGlyph(persona: persona(for: head), size: 24, status: Self.status(head.outcome))
+                    .padding(.top, badge != nil ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    openHeadButton(for: head) {
-                        Text(head.name)
-                            .font(.ui(.body, weight: .semibold))
-                            .foregroundStyle(Chrome.primaryText)
+                let name = Text(head.name)
+                    .font(.ui(.body, weight: .semibold))
+                    .foregroundStyle(Chrome.primaryText)
+                if let badge {
+                    HStack(alignment: .center, spacing: 8) {
+                        openHeadButton(for: head) { name.fixedSize() }
+                        HydraPopoverModelTag(badge: badge)
                     }
-                    Text(Self.outcomeCaption(for: head))
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Self.outcomeColor(for: head.outcome))
-                        .monospacedDigit()
-                    if let files = Self.filesLine(for: head) {
-                        Text("· " + files)
-                            .font(.ui(.subheadline))
-                            .foregroundStyle(Chrome.secondaryText)
-                            .monospacedDigit()
-                            .lineLimit(1)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        openHeadButton(for: head) { name }
+                        singleCaption(head, font: .ui(.subheadline))
                     }
                 }
                 let task = Self.withoutNamePrefix(Self.cleanedTitle(head.task, names: [head.name]), name: head.name)
@@ -387,6 +396,12 @@ struct HydraReportsPopover: View {
                     .foregroundStyle(Chrome.primaryText)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                if badge != nil {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        singleCaption(head, font: .ui(size: 11.5, weight: .medium))
+                    }
+                    .padding(.top, 2)
+                }
                 if let intro = digest.intro, let sentence = Self.stillAtWorkSentence(in: intro) {
                     Text(sentence)
                         .font(.ui(.subheadline))
@@ -399,6 +414,21 @@ struct HydraReportsPopover: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private func singleCaption(_ head: HydraReportDigest.Head, font: Font) -> some View {
+        Text(Self.outcomeCaption(for: head))
+            .font(font)
+            .foregroundStyle(Self.outcomeColor(for: head.outcome))
+            .monospacedDigit()
+        if let files = Self.filesLine(for: head) {
+            Text("· " + files)
+                .font(font)
+                .foregroundStyle(Chrome.secondaryText)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
     }
 
     private static func outcomeCaption(for head: HydraReportDigest.Head) -> String {
@@ -537,12 +567,17 @@ struct HydraReportsPopover: View {
     private func headCard(_ head: HydraReportDigest.Head, index: Int, collapsible: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if collapsible {
-                if hasReport(head) {
-                    // No animation, like the diff inspector's file cards: the popover takes
-                    // its height from the content, and an animated toggle feeds it a new
-                    // height every frame, which AppKit animates again on top.
-                    HStack(alignment: .center, spacing: 8) {
-                        headIdentityButton(head)
+                HStack(alignment: .center, spacing: 8) {
+                    let badge = modelBadge(for: head)
+                    headIdentityButton(head)
+                        .fixedSize(horizontal: badge != nil, vertical: false)
+                    if let badge {
+                        HydraPopoverModelTag(badge: badge, iconSize: 11, font: .ui(size: 11.5, weight: .medium))
+                    }
+                    if hasReport(head) {
+                        // No animation, like the diff inspector's file cards: the popover takes
+                        // its height from the content, and an animated toggle feeds it a new
+                        // height every frame, which AppKit animates again on top.
                         Button {
                             if expanded.contains(head.name) {
                                 expanded.remove(head.name)
@@ -551,9 +586,7 @@ struct HydraReportsPopover: View {
                             }
                         } label: {
                             HStack(alignment: .center, spacing: 6) {
-                                outcomeLabel(head)
-                                Spacer(minLength: 8)
-                                effortLabel(head)
+                                cardStatus(head, trailing: badge != nil)
                                 Image(systemName: "chevron.right")
                                     .font(.ui(.footnote, weight: .semibold))
                                     .foregroundStyle(Chrome.secondaryText)
@@ -564,13 +597,8 @@ struct HydraReportsPopover: View {
                         .buttonStyle(.plain)
                         .pointerStyle(.default)
                         .accessibilityLabel(Text(verbatim: Chrome.localized(expanded.contains(head.name) ? "Collapse" : "Expand")))
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: 8) {
-                        headIdentityButton(head)
-                        outcomeLabel(head)
-                        Spacer(minLength: 8)
-                        effortLabel(head)
+                    } else {
+                        cardStatus(head, trailing: badge != nil)
                     }
                 }
             }
@@ -597,6 +625,14 @@ struct HydraReportsPopover: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Chrome.overlay(0.05))
             }
         }
+    }
+
+    @ViewBuilder
+    private func cardStatus(_ head: HydraReportDigest.Head, trailing: Bool) -> some View {
+        if trailing { Spacer(minLength: 8) }
+        outcomeLabel(head).fixedSize(horizontal: trailing, vertical: false)
+        if !trailing { Spacer(minLength: 8) }
+        effortLabel(head).fixedSize(horizontal: trailing, vertical: false)
     }
 
     private func headIdentityButton(_ head: HydraReportDigest.Head) -> some View {

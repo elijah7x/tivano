@@ -36,28 +36,6 @@ struct ProviderSelectionSection: View {
                     ))
                     .accessibilityLabel(Text(verbatim: Chrome.localized("Show remaining usage")))
                 }
-                ChromeRowDivider()
-                ChromeRow(
-                    title: "Check for updates",
-                    detail: "Check installed CLIs for updates every six hours. Installation starts only when you choose Update."
-                ) {
-                    SettingsSwitch(isOn: Binding(
-                        get: { settings.checksCLIUpdates },
-                        set: { settings.checksCLIUpdates = $0 }
-                    ))
-                    .accessibilityLabel(Text(verbatim: Chrome.localized("Check for updates")))
-                }
-                ChromeRowDivider()
-                ChromeRow(
-                    title: "Show executable paths",
-                    detail: "Show each CLI's executable path and a field to override it."
-                ) {
-                    SettingsSwitch(isOn: Binding(
-                        get: { settings.showsProviderBinaryPaths },
-                        set: { settings.showsProviderBinaryPaths = $0 }
-                    ))
-                    .accessibilityLabel(Text(verbatim: Chrome.localized("Show executable paths")))
-                }
             }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                 cardWidth = width

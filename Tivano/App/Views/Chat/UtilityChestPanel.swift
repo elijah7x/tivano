@@ -511,7 +511,6 @@ struct UtilityChestPanel: View {
                         Label("Rename branch", systemImage: "pencil")
                     }
                     .chromePillButton(.compact, iconOnly: isCompact)
-                    .disabled(runtime.isHydraMerging)
                     .help(Text(verbatim: Chrome.localized("Rename branch")))
                     .accessibilityLabel(Text(verbatim: Chrome.localized("Rename branch")))
                     .layoutPriority(2)

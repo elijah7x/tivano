@@ -2,16 +2,16 @@ import Foundation
 
 extension AppModel {
     func chimeraAvailable(_ thread: ChatThread) -> Bool {
-        settings.isChimeraEnabled && !thread.isHelper
+        !thread.isHelper
     }
 
     func chimeraIsOn(_ thread: ChatThread) -> Bool {
-        settings.isChimeraEnabled && thread.chimeraEnabled && !thread.isHelper
+        thread.chimeraEnabled && !thread.isHelper
     }
 
     /// Hydra's own switch for display, unlike hydraIsOn which also covers Chimera's heads.
     func hydraModeIsOn(_ thread: ChatThread) -> Bool {
-        settings.hydraEnabled && thread.hydraEnabled && !thread.isHelper && !chimeraIsOn(thread)
+        thread.hydraEnabled && !thread.isHelper && !chimeraIsOn(thread)
     }
 
     /// Whether a cast pick can run on this Mac now: a remembered or preset pick may name a
@@ -34,6 +34,23 @@ extension AppModel {
             && pick.model.map { providers.model($0, for: pick.provider) != nil } ?? true
     }
 
+    func disabledChimeraHeadReason(_ info: HydraHeadInfo) -> String? {
+        let role = info.profile?.trimmed ?? ""
+        guard info.chimeraPresetID != nil || !role.isEmpty else { return nil }
+        guard ChimeraPrompts.isDisabledRole(
+            role,
+            presetID: info.chimeraPresetID,
+            livePresets: settings.chimeraPresets,
+            localizedBuiltinTitle: { Chrome.localized($0.title) }
+        ) else {
+            return nil
+        }
+        let display = info.chimeraPresetID.flatMap { id in
+            settings.chimeraPresets.first(where: { $0.id == id })?.briefName.nilIfEmpty
+        } ?? role.nilIfEmpty ?? info.persona.name
+        return "its sub-agent role \"\(display)\" is disabled in Settings; choose an enabled identity or send a new head"
+    }
+
     func canSwitchChimeraMode(_ id: UUID) -> Bool {
         guard thread(id) != nil else { return false }
         let runtime = existingRuntime(for: id)
@@ -48,7 +65,7 @@ extension AppModel {
               thread.chimeraEnabled != on else { return }
         guard !on || chimeraAvailable(thread) else { return }
         if openHydraJob(of: id) != nil {
-            Task { await endHydraJobsForHydraOff(of: id) }
+            endHydraJobsForHydraOff(of: id)
         }
         if on {
             let snapshot = ChimeraHydraSnapshot(
@@ -67,12 +84,12 @@ extension AppModel {
         }
     }
 
-    /// Chimera switched off for the app: every chat lit with it goes back to its Hydra, any
-    /// casting or heads of its job ended, so no chat is left with neither mode on.
-    func leaveChimeraEverywhere() {
-        for thread in threads where thread.chimeraEnabled {
+    /// Chimera switched off for the app: every matching chat lit with it goes back to its Hydra,
+    /// any casting or heads of its job ended, so no chat is left with neither mode on.
+    func leaveChimeraEverywhere(only eligibleIDs: Set<UUID>? = nil) {
+        for thread in threads where thread.chimeraEnabled && (eligibleIDs?.contains(thread.id) ?? true) {
             if openHydraJob(of: thread.id) != nil {
-                Task { await endHydraJobsForHydraOff(of: thread.id) }
+                endHydraJobsForHydraOff(of: thread.id)
             }
             restoreHydra(fromChimera: thread.id)
         }

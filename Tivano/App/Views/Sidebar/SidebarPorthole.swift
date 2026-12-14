@@ -9,6 +9,8 @@ struct SidebarPorthole: View {
     @State private var hasSeeded = false
     @State private var holdDeadline: ContinuousClock.Instant?
     @State private var holdTask: Task<Void, Never>?
+    @State private var weatherInterestID = UUID()
+    @State private var weatherReady = false
 
     private static let holdDuration: Duration = .seconds(8)
 
@@ -51,15 +53,34 @@ struct SidebarPorthole: View {
 
     private var liveCard: some View {
         let isActive = model.isLibraryLoaded && isSidebarShown
-        let live = isActive ? Self.portholeWeather(from: model.globalWeatherSnapshot) : lastLive
-        let weather = effectiveWeather(isActive: isActive, live: live)
+        let forcedSnapshot = isActive ? GlobalWeatherCenter.forcedPreviewSnapshot : nil
+        let isObservingWeather = isActive && (weatherReady || forcedSnapshot != nil)
+        let snapshot = forcedSnapshot ?? (isObservingWeather ? GlobalWeatherCenter.shared.snapshot : nil)
+        let live = snapshot.map(Self.portholeWeather(from:)) ?? lastLive
+        let weather = effectiveWeather(isActive: isObservingWeather, live: live)
         return card(weather: weather, clock: nil)
-            .onChange(of: SyncState(isActive: isActive, live: live), initial: true) { oldState, newState in
+            .onAppear {
+                if isActive {
+                    syncWeatherInterest(active: true)
+                }
+            }
+            .onChange(of: isActive, initial: true) { _, active in
+                syncWeatherInterest(active: active)
+            }
+            .onChange(of: SyncState(isActive: isObservingWeather, live: live), initial: true) { oldState, newState in
                 syncWeather(from: oldState, to: newState)
             }
             .onDisappear {
+                syncWeatherInterest(active: false)
                 cancelHold()
             }
+    }
+
+    private func syncWeatherInterest(active: Bool) {
+        GlobalWeatherCenter.shared.setInterest(id: weatherInterestID, active: active, model: model)
+        if weatherReady != active {
+            weatherReady = active
+        }
     }
 
     private func effectiveWeather(isActive: Bool, live: HeroWeather) -> HeroWeather {

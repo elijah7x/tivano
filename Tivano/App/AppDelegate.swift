@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var mcpShutdownCompleted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ProcessLimits.raiseOpenFileLimit()
+        ScaleProbe.startIfRequested()
         CursorReclaimer.install()
         // Nothing the app fetches is worth keeping on disk (API calls, the MCP proxy's
         // streams, link titles), and the shared cache wrote a SQLite commit for every
@@ -26,7 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         if CaptureRun.isControlReplay {
-            _ = NSApp.setActivationPolicy(.accessory)
+            if !ScaleProbe.configureControlReplayWindow(windows: windows) {
+                _ = NSApp.setActivationPolicy(.accessory)
+            }
             Task {
                 await windows.model.bootstrap()
                 for provider in ProviderKind.allCases where windows.model.providers.status(provider).isInstalled {
@@ -98,12 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         #endif
     }
 
-    /// A quit while the team's work is going out waits for it: the merge is a minute or
-    /// two of git and one model call, and losing it half-way leaves the work unmerged
-    /// until the user's next message. Capped, so a stuck merge never holds the quit.
+    /// Saves the library and shuts down MCP hub child processes before terminating.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitPending { return .terminateLater }
-        if let model, model.isLibraryLoaded, !model.isAnyHydraMergeRunning {
+        if let model, model.isLibraryLoaded {
             guard model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff || CaptureRun.isEnabled) || CaptureRun.isEnabled else { return .terminateCancel }
             if !MCPHub.hasLiveProcesses { return .terminateNow }
         } else if model == nil, !MCPHub.hasLiveProcesses {
@@ -118,10 +120,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     try? await Task.sleep(for: .milliseconds(25))
                 }
                 if model.isLibraryLoaded {
-                    let deadline = Date.now.addingTimeInterval(4 * 60)
-                    while model.isAnyHydraMergeRunning, Date.now < deadline {
-                        try? await Task.sleep(for: .milliseconds(250))
-                    }
                     guard model.saveBeforeQuit(silently: AppUpdater.shared.isSilentHandoff || CaptureRun.isEnabled) || CaptureRun.isEnabled else {
                         quitPending = false
                         sender.reply(toApplicationShouldTerminate: false)

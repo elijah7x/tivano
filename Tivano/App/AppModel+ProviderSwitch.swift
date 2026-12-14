@@ -89,7 +89,6 @@ extension AppModel {
         settings.defaultProvider = thread.provider
         settings.lastHydraPairID = thread.temporaryHydraPair == nil ? thread.hydraPairID : nil
         if thread.hydraEnabled, thread.hydraPairID != nil {
-            settings.hydraEnabled = true
             settings.hydraDefaultEnabled = true
         }
     }

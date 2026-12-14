@@ -14,6 +14,26 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
+/// Whether the main window's sidebar is on screen. Held as one stable environment object for
+/// the sidebar's life, like `ChatColumnVisibility`, so flipping `isShown` re-evaluates only
+/// the animation views that read it rather than invalidating the whole sidebar list.
+/// Not actor-isolated so it can be the environment's default; only the main thread writes it.
+@Observable
+final class SidebarVisibility {
+    var isShown: Bool
+
+    init(isShown: Bool) {
+        self.isShown = isShown
+    }
+
+    /// Outside the main window's sidebar (popovers, chat columns, panels, Settings): always shown. Never written.
+    nonisolated(unsafe) static let alwaysShown = SidebarVisibility(isShown: true)
+}
+
+extension EnvironmentValues {
+    @Entry var sidebarVisibility: SidebarVisibility = .alwaysShown
+}
+
 enum GradientSpin {
     /// Row tints drawn from the theme's accent (the system accent for System, Light and
     /// Dark): a lighter shade on top, the accent itself in the middle and a deeper shade
@@ -64,6 +84,7 @@ struct WorkingSpinner: View {
     var cellSize: CGFloat = 3.5
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chatColumnVisibility) private var columnVisibility
+    @Environment(\.sidebarVisibility) private var sidebarVisibility
 
     /// Phase = distance from bottom-center, so the wave travels upward.
     static let cells: [SpinnerCell] = (0..<3).flatMap { row in
@@ -76,7 +97,7 @@ struct WorkingSpinner: View {
 
     var body: some View {
         // The theme is read here, so a theme change reaches the cells at once.
-        SpinnerCells(cells: Self.cells, columns: 3, cellSize: cellSize, animated: !reduceMotion && columnVisibility.isShown, theme: ThemeManager.current)
+        SpinnerCells(cells: Self.cells, columns: 3, cellSize: cellSize, animated: !reduceMotion && columnVisibility.isShown && sidebarVisibility.isShown, theme: ThemeManager.current)
             .accessibilityHidden(true)
     }
 }
@@ -89,6 +110,7 @@ struct MiniSpinner: View {
     var isStill = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chatColumnVisibility) private var columnVisibility
+    @Environment(\.sidebarVisibility) private var sidebarVisibility
 
     private static let ring: [(row: Int, column: Int)] = [
         (0, 0), (0, 1), (1, 1), (2, 1), (2, 0), (1, 0),
@@ -106,7 +128,7 @@ struct MiniSpinner: View {
             if isStill {
                 StillSpinnerCells(cells: Self.cells, columns: 2, cellSize: cellSize, tints: GradientSpin.rowTints(accent: Chrome.accentNSColor))
             } else {
-                SpinnerCells(cells: Self.cells, columns: 2, cellSize: cellSize, animated: !reduceMotion && columnVisibility.isShown, theme: ThemeManager.current)
+                SpinnerCells(cells: Self.cells, columns: 2, cellSize: cellSize, animated: !reduceMotion && columnVisibility.isShown && sidebarVisibility.isShown, theme: ThemeManager.current)
             }
         }
         .accessibilityLabel(Text("Working"))

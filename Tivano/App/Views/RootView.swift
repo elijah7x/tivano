@@ -172,6 +172,7 @@ private struct RootWindowChromeConfigurator: View {
 private struct RootSidebarContainer: View {
     let sidebar: SidebarLayout
     let settingsShown: Bool
+    @State private var sidebarVisibility = SidebarVisibility(isShown: true)
 
     var body: some View {
         let settingsSidebarWidth = max(sidebar.width, 212)
@@ -181,6 +182,8 @@ private struct RootSidebarContainer: View {
             // The rows are laid out at the sidebar's width once, and the slide moves the clip
             // alone, so no row re-wraps per frame.
             SidebarView()
+                .environment(\.sidebarVisibility, sidebarVisibility)
+                .modifier(SidebarVisibilitySync(visibility: sidebarVisibility, sidebar: sidebar, settingsShown: settingsShown))
                 .frame(width: sidebar.width)
                 .frame(width: sidebar.renderedWidth, alignment: .trailing)
                 .clipped()
@@ -212,6 +215,23 @@ private struct RootSidebarContainer: View {
         .opacity(trayShown ? 1 : 0)
         .allowsHitTesting(trayShown)
         .accessibilityHidden(!trayShown)
+    }
+}
+
+/// Updates `SidebarVisibility.isShown` outside layout without subscribing `RootView.body`
+/// or `RootSidebarContainer.body` to `FrontMonitor`.
+private struct SidebarVisibilitySync: ViewModifier {
+    let visibility: SidebarVisibility
+    let sidebar: SidebarLayout
+    let settingsShown: Bool
+
+    func body(content: Content) -> some View {
+        let isShown = !settingsShown && sidebar.renderedWidth > 0 && FrontMonitor.shared.isVisible
+        content.onChange(of: isShown, initial: true) { _, shown in
+            if visibility.isShown != shown {
+                visibility.isShown = shown
+            }
+        }
     }
 }
 
@@ -1174,12 +1194,6 @@ struct NoThreadView: View {
             }
             .themedGlassButton(prominent: true)
             .controlSize(.large)
-            // The chord as the store has it now, so a remap never leaves a stale key here.
-            if let chord = ShortcutStore.label(for: .newThread) {
-                Text(verbatim: chord)
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

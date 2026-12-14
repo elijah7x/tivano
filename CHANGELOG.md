@@ -8,7 +8,125 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+## [3.2.3-beta.4] - 2026-12-14
+
+### English
+
+### New features
+
+- Settings › Extensions (above Version) turns Connections and Token usage into optional pages so the sidebar stays clean. Both start off on new setups and stay on automatically if you already used them.
+
+### Bug fixes
+
+- Disabled adaptive sub-agent roles stay out of the available list and can no longer be invoked, continued, or launched from the queue, even when turned off mid-conversation or referenced from earlier turns.
+- Sidebar hover magnification and drag-to-reorder stay responsive on every project folder and conversation row after scrolling or dragging, instead of stopping on rows that left and re-entered view.
+
+### Refinements
+
+- Sub-agent report and brief popovers now show each sub-agent's provider icon and model name beside its name, with status and duration tucked neatly below the task title.
+- Settings › Sub-agent Modes (formerly Lead Model & Sub-agents) folds Follow the lead into the Other models column with a Clear slot option, unifies the active slot highlight across columns, and uses consistent model colors across the three-mode comparison card.
+- Settings › Connections shows the full connected-servers note without truncation, folds Tivano CLI and Tivano MCP into collapsible cards, and removes the signed-in GitHub avatar.
+- Quick chat global shortcut settings now live in Settings › Conversation directly above Realtime voice, while the standalone Shortcuts page and app-level chat, window, and jump-to-chat shortcuts are retired (built-in composer keys remain).
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 延展」（位于「版本」上方）将「连接」与「词元用量」设为按需开启的可选页面，让侧栏保持清爽。新安装默认关闭，已有用户若此前用过任一项会自动保持开启。
+
+### 问题修复
+
+- 自适应模式下，已停用的子代理角色不再出现在可用列表中，也无法被继续调起、续派或从队列中启动，即使是在对话中途关闭开关或沿用历史引用也不会触发。
+- 侧边栏上下滚动或拖拽排序后，所有项目文件夹和对话行的悬停放大与拖拽排序都能持续生效，不再对滚出又滚回视野的行失效。
+
+### 优化改进
+
+- 子代理完成报告与简报气泡现会在名称旁展示对应的服务商图标与模型名，并将完成状态与耗时收拢到任务标题下方。
+- 「设置 › 子代理模式」（原「主模型和子代理」）将「跟随主模型」并入「其他模型」列并支持一键清除自定义槽位，统一四列选中高亮，并让三模式对比卡片里的模型配色保持一致。
+- 「设置 › 连接」现完整显示已连接服务器的说明而不再截断，将 Tivano CLI 与 Tivano MCP 收拢为可折叠卡片，并移除了 GitHub 登录后的头像。
+- 「快速对话」全局快捷键设置移至「设置 › 对话」中「实时语音」上方，同时移除了独立的「快捷键」页面以及对话、窗口和数字跳转快捷键（保留输入框内置按键）。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.2.3-beta.3] - 2026-12-13
+
+### English
+
+### Bug fixes
+
+- Conversations with tables or an open sub-agent panel stay within the detail area when toggling the sidebar or resizing the window, instead of overflowing under the sidebar, clipping the top-right controls, or shifting the collapsed sidebar toggle over the window buttons.
+
+### Refinements
+
+- Large sub-agent teams across multiple chats now pace starts automatically by available memory—prioritizing the active chat and noting queued tasks in the timeline—while starting independent agent CLIs and isolated worktrees in parallel.
+- Finished sub-agents release their memory promptly, and sidebar status animations pause automatically while hidden or covered.
+- Sub-agent reports now live in a dedicated database alongside your chat library, keeping routine saves fast even across thousands of runs. If that database is unavailable at launch, chats still open with every report reference intact and clear recovery guidance.
+
+### 简体中文
+
+### 问题修复
+
+- 带有表格或子代理悬浮面板的对话在收展侧栏、缩放窗口或切换回来后都会稳定收敛在详情区内，不再向左穿入侧栏、将右上角按钮挤出窗口，或把收起后的侧栏按钮推到窗口红绿灯上。
+
+### 优化改进
+
+- 在多个对话中同时运行大批量子代理时，Tivano 会根据可用内存自动调度并发容量，优先放行当前查看的对话并在时间线提示排队状态，同时并行启动独立 CLI 与工作副本。
+- 已结束的子代理会及时释放内存，侧栏被收起或遮盖时状态动画也会自动暂停。
+- 子代理报告现已独立存放在旁路数据库中，即便累计上千次子代理运行，日常保存依然轻快；若启动时未能读取该数据库，对话仍会照常打开并保留全部报告引用与恢复提示。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.2.3-beta.2] - 2026-12-13
+
+### English
+
+### New features
+
+- Codex voice styles in Settings › Chat sync with your signed-in ChatGPT account and add a Play sample button so you can preview voices before starting a call.
+- Settings › Lead Model & Sub-agents adds an expandable visual guide comparing Same model, Model combos, and Adaptive roles across concrete model setups and trade-offs.
+
+### Bug fixes
+
+- Creating a custom role in Settings › Lead Model & Sub-agents now opens a popover right at the button and scrolls the new role into view, instead of silently adding a blank card offscreen.
+- Conversations with an open sub-agent panel or a narrower window wrap cleanly inside the detail area after switching back from another chat or Settings, instead of clipping under the sidebar.
+- The pointer returns to the arrow reliably after scrolling over replies, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as an I-beam.
+
+### Refinements
+
+- Adaptive roles now use a compact 3+1 routing table—three configurable common model slots plus a remembered per-role custom model—with disabled roles preserved in the role library for one-click restoration.
+- Model combos place Suggested combos and Add combo together in the section header with streamlined guidance, while Settings › Lead Model & Sub-agents removes redundant global enable switches so modes are picked directly per chat.
+- Concurrent sub-agents use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—working-directory descriptions clarify isolated copies versus shared folders, and completed Codex sub-agent sessions archive automatically.
+- Settings pages use clearer section headings and wider spacing, while Chat and Provider cards keep the card working indicator and check installed CLIs for updates automatically.
+- Retired: automatic commit, push, and pull-request merging when sub-agents finish, leaving commits and merges under the lead model's and your control.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」中的 Codex 语音风格现已与已登录的 ChatGPT 账号同步，并新增「试听」按钮，发起语音通话前即可试听各音色。
+- 「设置 › 主模型和子代理」页顶新增可按需展开的三模式对比卡片，结合具体模型示意与四维权衡直观呈现「同模型」「模型搭配」与「自适应角色」的差异。
+
+### 问题修复
+
+- 在「设置 › 主模型和子代理」中新建自定义角色时，现会直接在按钮旁弹出创建浮窗并在创建后自动滚动定位，不再在页面底部视野外静默追加空白角色。
+- 从其他对话或设置页切回带有子代理悬浮面板的对话、或在后台窄化窗口后，对话内容与顶栏都会在详情区内正常排版，不再向左穿入侧栏被裁切。
+- 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再残留为文本竖杠光标。
+
+### 优化改进
+
+- 自适应角色重排为简洁的 3+1 路由台：3 个可自由选配的常用模型槽位搭配每角色独立记忆的自选模型，一键即可在常用与自选之间来回切换，停用角色保留在角色库中随时恢复。
+- 模型搭配将「推荐模型搭配」与「+ 添加模型搭配」并排收拢至标题行并精简了说明文案；同时移除易生歧义的全局开关，统一在每个对话的模型选择器中按需选用子代理模式。
+- 并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录补充了独立副本与共用的适用场景说明，已完成的 Codex 子代理会话现默认自动归档。
+- 设置页放大了板块标题字号并拉宽模块间距，对话与服务商配置也精简了冗余开关，默认采用卡片式工作状态栏并自动检查已安装 CLI 更新。
+- 移除：子代理完成后的自动提交、推送与合并功能，代码提交与合并交由主模型与你自主决定。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.2.2] - 2026-12-07
 

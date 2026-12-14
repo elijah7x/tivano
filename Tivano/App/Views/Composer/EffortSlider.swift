@@ -310,7 +310,7 @@ private struct ModelEffortPanel: View {
                 }
             })
 
-            Text("Used by this chat only, not saved to Settings › Sub-agents & Combos.")
+            Text("Used by this chat only, not saved to Settings › Sub-agent Modes.")
                 .font(.ui(size: 11))
                 .foregroundStyle(Chrome.secondaryText)
                 .lineLimit(nil)
@@ -2230,9 +2230,6 @@ private struct SubagentsCardSection: View {
             let isSubagentsOn = isHydra || isChimera
             let activePair = isHydra ? model.hydraPair(for: thread) : nil
             let canSwitchChimera = model.canSwitchChimeraMode(thread.id)
-            let chimeraAvailable = model.chimeraAvailable(thread)
-            // With the team switch off, Chimera can still be chosen here when it is available.
-            let globallyOff = !model.settings.hydraEnabled && !isChimera && !chimeraAvailable
             let lockedInChimera = isChimera && !canSwitchChimera
             let savedPairs = model.hydraPickerPairs
             let switchBlocker = model.existingRuntime(for: thread.id)?.providerSwitchBlocker
@@ -2251,7 +2248,7 @@ private struct SubagentsCardSection: View {
                         Text("Sub-agents")
                             .font(.ui(.callout, weight: .semibold))
                             .foregroundStyle(Chrome.primaryText)
-                        if model.settings.hydraEnabled && model.settings.hydraDefaultEnabled {
+                        if model.settings.hydraDefaultEnabled {
                             Text("on by default")
                                 .font(.ui(.subheadline))
                                 .foregroundStyle(Chrome.secondaryText)
@@ -2261,12 +2258,8 @@ private struct SubagentsCardSection: View {
                             get: { isSubagentsOn },
                             set: { on in
                                 if on {
-                                    if model.settings.hydraEnabled {
-                                        model.setHydra(true, for: thread.id)
-                                        presentIntroIfNeeded()
-                                    } else if chimeraAvailable {
-                                        model.setChimera(true, for: thread.id)
-                                    }
+                                    model.setHydra(true, for: thread.id)
+                                    presentIntroIfNeeded()
                                 } else {
                                     guard !lockedInChimera else { return }
                                     model.setChimera(false, for: thread.id)
@@ -2274,7 +2267,7 @@ private struct SubagentsCardSection: View {
                                 }
                             }
                         ))
-                        .disabled(globallyOff || lockedInChimera)
+                        .disabled(lockedInChimera)
                         .accessibilityLabel(Text("Sub-agents"))
                     }
                     .popover(isPresented: $isIntroShown, arrowEdge: .bottom) {
@@ -2285,12 +2278,7 @@ private struct SubagentsCardSection: View {
                         .interactiveDismissDisabled()
                     }
 
-                    if globallyOff {
-                        Text("Turn on sub-agents in Settings › Sub-agents & Combos.")
-                            .font(.ui(.subheadline))
-                            .foregroundStyle(Chrome.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if isSubagentsOn {
+                    if isSubagentsOn {
                         VStack(spacing: 6) {
                             SubagentModeRow(
                                 title: "Same-model sub-agents",
@@ -2307,7 +2295,7 @@ private struct SubagentsCardSection: View {
                             }
 
                             let comboDetail: String = if !hasAnyCombo {
-                                Chrome.localized("Set up combos in Settings › Sub-agents & Combos.")
+                                Chrome.localized("Set up combos in Settings › Sub-agent Modes.")
                             } else if selectablePairs.isEmpty && temporaryPair == nil, let switchBlocker {
                                 switchBlocker
                             } else {
@@ -2348,9 +2336,7 @@ private struct SubagentsCardSection: View {
                                 }
                             }
 
-                            let chimeraDetail: String = if !chimeraAvailable {
-                                Chrome.localized("Turn on adaptive sub-agents in Settings › Sub-agents & Combos.")
-                            } else if !canSwitchChimera {
+                            let chimeraDetail: String = if !canSwitchChimera {
                                 Chrome.localized("Switch when no sub-agents are at work.")
                             } else {
                                 Chrome.localized("The lead splits the work into roles and matches each to a model across providers.")
@@ -2360,10 +2346,10 @@ private struct SubagentsCardSection: View {
                                 title: "Adaptive sub-agents",
                                 detail: chimeraDetail,
                                 isSelected: isChimera,
-                                isEnabled: chimeraAvailable && canSwitchChimera,
+                                isEnabled: canSwitchChimera,
                                 dimsWhenDisabled: !isChimera,
                                 action: {
-                                    guard chimeraAvailable, canSwitchChimera else { return }
+                                    guard canSwitchChimera else { return }
                                     model.setChimera(true, for: thread.id)
                                 }
                             ) {
@@ -2407,7 +2393,6 @@ private struct SubagentsCardSection: View {
                         }
                     }
                 }
-                .opacity(globallyOff ? 0.55 : 1)
             }
             .task {
                 for provider in Set(savedPairs.flatMap { [$0.provider, $0.headsProvider] }) where provider != thread.provider {
@@ -2428,7 +2413,6 @@ private struct SubagentsCardSection: View {
         let savedEffort = thread.effort
         if model.chimeraIsOn(thread) {
             guard model.canSwitchChimeraMode(thread.id) else { return }
-            model.settings.hydraEnabled = true
         }
         model.setChimera(false, for: thread.id)
         model.setHydra(true, for: thread.id)
@@ -2448,7 +2432,6 @@ private struct SubagentsCardSection: View {
     private func selectCombo(_ pair: HydraPair, for thread: ChatThread, temporary: Bool = false) {
         if model.chimeraIsOn(thread) {
             guard model.canSwitchChimeraMode(thread.id) else { return }
-            model.settings.hydraEnabled = true
         }
         if !hasHistory {
             model.settings.noteNewChatChoice(.pair(pair))

@@ -296,24 +296,11 @@ private struct CodeHostRow: View {
         if host == .github {
             switch github.phase {
             case .connected:
-                HStack(spacing: 6) {
-                    if let avatarURL = github.user?.avatarURL {
-                        AsyncImage(url: avatarURL) { phase in
-                            if case .success(let image) = phase {
-                                image
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 15, height: 15)
-                                    .clipShape(Circle())
-                            }
-                        }
-                    }
-                    Text(verbatim: githubConnectedSubtitle)
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                Text(verbatim: githubConnectedSubtitle)
+                    .font(.ui(.subheadline))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             case .checking:
                 Text(verbatim: Chrome.localized("Checking…"))
                     .font(.ui(.subheadline))
