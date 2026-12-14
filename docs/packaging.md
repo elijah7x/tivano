@@ -58,7 +58,7 @@ not automatically removed.
 Across the external artifact root, keep non-Git artifacts organized by purpose:
 `design-archive/` (versioned design process files), `promo/` (promotional
 images/videos and source projects), `local-packages/<edition>/` (local ZIPs),
-`private-artifacts/` (captures, release evidence, install backups, shared verify
+`private-artifacts/` (captures, dSYMs, release evidence, install backups, shared verify
 caches), and `worktree-archives/` (recovery archives). When relocating originals,
 keep version/selection evidence and a path manifest (unknown approval stays
 unknown); when moving files used by another process, record old/new paths,
@@ -295,6 +295,39 @@ packaging never changes it.
   `### Thanks` heading, so it does not affect in-app display. Add outside PR
   contributors to `## [Unreleased]`'s `### Thanks` immediately upon merge rather
   than waiting until release time.
+
+## Debug symbols (dSYMs)
+
+Release and Preview builds emit `.dSYM` bundles (`DEBUG_INFORMATION_FORMAT =
+dwarf-with-dsym` in the project's `Release` and `Preview` configurations; Debug
+stays `dwarf`). Both `scripts/package_local.sh` (for `--release` and `--preview`)
+and `scripts/release.sh` (before cleaning up `Tivano.xcarchive`) copy every
+produced `.dSYM` bundle — the app and embedded helpers such as `tivano-control`
+— outside the source checkouts to:
+
+```text
+<artifact-root>/private-artifacts/dsyms/<channel>/<marketing-version>-b<build-number>-<binary-UUID>/
+```
+
+`<channel>` is `release`, `preview`, or `beta` (derived from the edition or
+prerelease version suffix), `<build-number>` comes from `CFBundleVersion`, and
+`<binary-UUID>` is read with `dwarfdump --uuid`. dSYMs are never placed inside
+the `.app` bundle, local ZIP, or shipped DMG; if copying dSYMs fails, the script
+prints a warning without failing packaging or release.
+
+To symbolicate addresses from `sample`, `HangWatchdog` `hang-*.txt` reports, or
+`HostNestingSentinel` stacks, match the UUID shown in the report's Binary Images
+section (or run `dwarfdump --uuid` on the installed binary) to its archived
+directory and run `atos`:
+
+```bash
+dwarfdump --uuid /Applications/Tivano.app/Contents/MacOS/Tivano
+atos -o <dSYM>/Contents/Resources/DWARF/Tivano -l <load address> <addresses>
+```
+
+For local Preview or helper stacks, substitute `Tivano Preview` or
+`tivano-control` for the DWARF binary name inside the corresponding `.dSYM`
+bundle.
 
 ## Edition data
 

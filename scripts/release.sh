@@ -19,7 +19,7 @@ esac
 [ "$#" -le 1 ] || { echo "Usage: scripts/release.sh [--preflight]" >&2; exit 2; }
 
 cd "$(dirname "$0")/.."
-ROOT="$PWD"
+ROOT=$(pwd -P)
 TEAM_ID="5WF7HRPLRX"
 NOTARY_PROFILE="${NOTARY_PROFILE:-Tivano-Notarize}"
 APP_NAME="Tivano"
@@ -32,6 +32,141 @@ VERSION=$(scripts/version.sh release full)
 DMG="$ROOT/build.noindex/Tivano-$VERSION.dmg"
 
 step() { printf '\n==> %s\n' "$1"; }
+
+physical_directory() {
+  if [ -d "$1" ]; then
+    (cd "$1" && pwd -P)
+  elif [ -e "$1" ] || [ -L "$1" ]; then
+    echo "Not a usable directory: $1" >&2
+    return 1
+  else
+    local parent leaf
+    parent=$(physical_directory "$(dirname "$1")") || return 1
+    leaf=$(basename "$1")
+    case "$leaf" in
+      .) printf '%s\n' "$parent" ;;
+      ..) dirname "$parent" ;;
+      *) printf '%s/%s\n' "${parent%/}" "$leaf" ;;
+    esac
+  fi
+}
+
+external_directory() {
+  local directory
+  directory=$(physical_directory "$1") || return 1
+  case "$directory" in
+    "$ROOT"|"$ROOT"/*|"$SOURCE_ROOT"|"$SOURCE_ROOT"/*)
+      echo 'Artifact paths must be outside the current and long-lived source checkouts.' >&2
+      return 1 ;;
+  esac
+  printf '%s\n' "$directory"
+}
+
+preserve_dsyms() {
+  local common_dir SOURCE_ROOT artifacts_root channel build_number executable binary_path binary_uuid dsym_dest
+  local search_dir dsym dsym_name copied_names=$'\n' copied=0 failed=0 found=0
+  if ! common_dir=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir); then
+    echo "Warning: could not resolve Git common-dir; dSYMs not copied." >&2
+    return 1
+  fi
+  if ! common_dir=$(cd "$common_dir" && pwd -P); then
+    echo "Warning: could not resolve physical Git common-dir; dSYMs not copied." >&2
+    return 1
+  fi
+  SOURCE_ROOT=$(dirname "$common_dir")
+  artifacts_root=${TIVANO_ARTIFACTS_ROOT-$(dirname "$SOURCE_ROOT")}
+  case "$artifacts_root" in
+    /*) ;;
+    *)
+      echo "Warning: TIVANO_ARTIFACTS_ROOT must be an absolute directory path; dSYMs not copied." >&2
+      return 1 ;;
+  esac
+  if ! artifacts_root=$(external_directory "$artifacts_root"); then
+    echo "Warning: unusable external artifact root; dSYMs not copied." >&2
+    return 1
+  fi
+  for search_dir in \
+    "$ARCHIVE/dSYMs" \
+    "$BUILD/DerivedData/Build/Intermediates.noindex/ArchiveIntermediates"/*/BuildProductsPath/Release \
+    "$BUILD/DerivedData/Build/Products/Release"
+  do
+    [ -d "$search_dir" ] || continue
+    for dsym in "$search_dir"/*.dSYM; do
+      [ -d "$dsym" ] || continue
+      found=1
+      break 2
+    done
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "Warning: no .dSYM bundles found in $ARCHIVE/dSYMs or $BUILD/DerivedData; field samples cannot be symbolicated." >&2
+    return 1
+  fi
+  case "$VERSION" in
+    *-preview.*) channel="preview" ;;
+    *-beta.*) channel="beta" ;;
+    *) channel="release" ;;
+  esac
+  build_number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist" 2>/dev/null || true)
+  if [ -z "$build_number" ]; then
+    echo "Warning: could not read CFBundleVersion from $APP/Contents/Info.plist; using 'unknown' for dSYM directory." >&2
+    build_number="unknown"
+  fi
+  executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist" 2>/dev/null || true)
+  binary_path="$APP/Contents/MacOS/$executable"
+  binary_uuid=""
+  if [ -n "$executable" ] && [ -f "$binary_path" ]; then
+    binary_uuid=$(dwarfdump --uuid "$binary_path" 2>/dev/null | awk '
+      /^UUID: [0-9A-Fa-f-]+ \(arm64\) / { print $2; found=1; exit }
+      /^UUID: [0-9A-Fa-f-]+ / && !first { first=$2 }
+      END { if (!found && first) print first }
+    ' || true)
+  fi
+  if [ -z "$binary_uuid" ] && [ -d "$ARCHIVE/dSYMs/$APP_NAME.app.dSYM" ]; then
+    binary_uuid=$(dwarfdump --uuid "$ARCHIVE/dSYMs/$APP_NAME.app.dSYM" 2>/dev/null | awk '
+      /^UUID: [0-9A-Fa-f-]+ \(arm64\) / { print $2; found=1; exit }
+      /^UUID: [0-9A-Fa-f-]+ / && !first { first=$2 }
+      END { if (!found && first) print first }
+    ' || true)
+  fi
+  if [ -z "$binary_uuid" ]; then
+    echo "Warning: could not determine binary UUID for $APP; using 'unknown' for dSYM directory." >&2
+    binary_uuid="unknown"
+  fi
+  if ! dsym_dest=$(external_directory "$artifacts_root/private-artifacts/dsyms/$channel/${VERSION}-b${build_number}-${binary_uuid}"); then
+    echo "Warning: unusable dSYM destination for $channel ${VERSION} (b${build_number}); dSYMs not copied." >&2
+    return 1
+  fi
+  if ! mkdir -p "$dsym_dest"; then
+    echo "Warning: could not create dSYM directory $dsym_dest; dSYMs not copied." >&2
+    return 1
+  fi
+  for search_dir in \
+    "$ARCHIVE/dSYMs" \
+    "$BUILD/DerivedData/Build/Intermediates.noindex/ArchiveIntermediates"/*/BuildProductsPath/Release \
+    "$BUILD/DerivedData/Build/Products/Release"
+  do
+    [ -d "$search_dir" ] || continue
+    for dsym in "$search_dir"/*.dSYM; do
+      [ -d "$dsym" ] || continue
+      dsym_name=$(basename "$dsym")
+      case "$copied_names" in
+        *$'\n'"$dsym_name"$'\n'*) continue ;;
+      esac
+      if ditto "$dsym" "$dsym_dest/$dsym_name"; then
+        copied_names="${copied_names}${dsym_name}"$'\n'
+        copied=$((copied + 1))
+      else
+        echo "Warning: failed to copy $dsym to $dsym_dest/$dsym_name." >&2
+        failed=1
+      fi
+    done
+  done
+  if [ "$copied" -eq 0 ] || [ "$failed" -ne 0 ]; then
+    echo "Warning: incomplete dSYM archive at $dsym_dest ($copied copied)." >&2
+    return 1
+  fi
+  echo "Saved $copied dSYM bundle(s) to $dsym_dest"
+}
 
 notarize() {
   local file="$1" result status id attempt receipt
@@ -193,6 +328,9 @@ step "Checking Gatekeeper"
 spctl --assess --type execute --ignore-cache --no-cache --verbose "$APP"
 spctl --assess --type open --context context:primary-signature --ignore-cache --no-cache --verbose "$DMG"
 xcrun stapler validate "$DMG"
+
+step "Preserving dSYMs"
+preserve_dsyms || true
 
 step "Cleaning up"
 # Only the disk image stays, so Spotlight and Launchpad never list a second copy of the app.

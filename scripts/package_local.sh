@@ -95,6 +95,68 @@ check_not_running() {
     exit 1
   fi
 }
+preserve_dsyms() {
+  local channel="$1" marketing_version="$2" app="$3" products_dir="$4"
+  local dsym dsym_name found=0 build_number executable binary_path binary_uuid dsym_dest copied=0 failed=0
+  for dsym in "$products_dir"/*.dSYM; do
+    [ -d "$dsym" ] || continue
+    found=1
+    break
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "Warning: no .dSYM bundles found in $products_dir; field samples cannot be symbolicated." >&2
+    return 1
+  fi
+  build_number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist" 2>/dev/null || true)
+  if [ -z "$build_number" ]; then
+    echo "Warning: could not read CFBundleVersion from $app/Contents/Info.plist; using 'unknown' for dSYM directory." >&2
+    build_number="unknown"
+  fi
+  executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)
+  binary_path="$app/Contents/MacOS/$executable"
+  binary_uuid=""
+  if [ -n "$executable" ] && [ -f "$binary_path" ]; then
+    binary_uuid=$(dwarfdump --uuid "$binary_path" 2>/dev/null | awk '
+      /^UUID: [0-9A-Fa-f-]+ \(arm64\) / { print $2; found=1; exit }
+      /^UUID: [0-9A-Fa-f-]+ / && !first { first=$2 }
+      END { if (!found && first) print first }
+    ' || true)
+  fi
+  if [ -z "$binary_uuid" ] && [ -d "$products_dir/$(basename "$app").dSYM" ]; then
+    binary_uuid=$(dwarfdump --uuid "$products_dir/$(basename "$app").dSYM" 2>/dev/null | awk '
+      /^UUID: [0-9A-Fa-f-]+ \(arm64\) / { print $2; found=1; exit }
+      /^UUID: [0-9A-Fa-f-]+ / && !first { first=$2 }
+      END { if (!found && first) print first }
+    ' || true)
+  fi
+  if [ -z "$binary_uuid" ]; then
+    echo "Warning: could not determine binary UUID for $app; using 'unknown' for dSYM directory." >&2
+    binary_uuid="unknown"
+  fi
+  if ! dsym_dest=$(external_directory "$ARTIFACTS_ROOT/private-artifacts/dsyms/$channel/${marketing_version}-b${build_number}-${binary_uuid}"); then
+    echo "Warning: unusable dSYM destination for $channel ${marketing_version} (b${build_number}); dSYMs not copied." >&2
+    return 1
+  fi
+  if ! mkdir -p "$dsym_dest"; then
+    echo "Warning: could not create dSYM directory $dsym_dest; dSYMs not copied." >&2
+    return 1
+  fi
+  for dsym in "$products_dir"/*.dSYM; do
+    [ -d "$dsym" ] || continue
+    dsym_name=$(basename "$dsym")
+    if ditto "$dsym" "$dsym_dest/$dsym_name"; then
+      copied=$((copied + 1))
+    else
+      echo "Warning: failed to copy $dsym to $dsym_dest/$dsym_name." >&2
+      failed=1
+    fi
+  done
+  if [ "$copied" -eq 0 ] || [ "$failed" -ne 0 ]; then
+    echo "Warning: incomplete dSYM archive at $dsym_dest ($copied copied)." >&2
+    return 1
+  fi
+  echo "Saved $copied dSYM bundle(s) to $dsym_dest"
+}
 for edition in "${EDITIONS[@]}"; do check_not_running "$(name_for "$edition")"; done
 
 # Verify all requested builds before changing any installed bundle.
@@ -138,6 +200,9 @@ for edition in "${EDITIONS[@]}"; do
   fi
   mkdir -p "$packages"
   ditto -c -k --keepParent "$product" "$packages/$name-$display.zip"
+  if [ "$edition" = release ] || [ "$edition" = preview ]; then
+    preserve_dsyms "$edition" "$display" "$product" "$derived/Build/Products/$config" || true
+  fi
 done
 
 for edition in "${EDITIONS[@]}"; do check_not_running "$(name_for "$edition")"; done
