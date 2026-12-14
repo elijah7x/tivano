@@ -18,6 +18,8 @@ RUNTIME = ROOT / 'Tivano/App/Runtime/ThreadRuntime.swift'
 RUNTIME_HYDRA = ROOT / 'Tivano/App/Runtime/ThreadRuntime+Hydra.swift'
 RUNTIME_STREAM_LOAD = ROOT / 'Tivano/App/Runtime/ThreadRuntime+StreamLoad.swift'
 HYDRA_MODELS = ROOT / 'Tivano/Core/Models/Hydra.swift'
+HYDRA_PANEL = ROOT / 'Tivano/App/Views/Chat/HydraPanel.swift'
+THREAD_TIMELINE = ROOT / 'Tivano/App/Views/Chat/ThreadTimeline.swift'
 HARNESS = ROOT / 'scripts/fixtures/hydra_admission/AdmissionHarness.swift'
 
 
@@ -161,6 +163,9 @@ def check_admission_source(text: str, failures: list):
             'O(1) app.thread lookup': 'app.thread(',
             '5s reconcile interval': 'reconcileInterval: Duration = .seconds(5)',
             'weak waiter storage': 'weak var runtime: ThreadRuntime?',
+            'system pressure sysctl': 'kern.memorystatus_vm_pressure_level',
+            'wait reason API': 'func waitReason(for lead: UUID) -> HydraAdmissionPolicy.WaitReason?',
+            'per-lead active count API': 'func activeCount(forLead lead: UUID) -> Int',
         }, 'HydraAdmission', failures)
         for forbidden in ('app.threads', 'threadsUnobserved', 'app.runtimes'):
             if forbidden in coordinator:
@@ -169,7 +174,14 @@ def check_admission_source(text: str, failures: list):
     return policy_slice
 
 
-def check_runtime_wiring(runtime: str, runtime_hydra: str, hydra_models: str, failures: list) -> None:
+def check_runtime_wiring(
+    runtime: str,
+    runtime_hydra: str,
+    hydra_models: str,
+    hydra_panel: str,
+    thread_timeline: str,
+    failures: list,
+) -> None:
     spawn_waiting = declaration_body(runtime, 'private func spawnWaitingHeads(')
     if spawn_waiting is None:
         failures.append('could not extract private func spawnWaitingHeads( from ThreadRuntime.swift')
@@ -246,8 +258,24 @@ def check_runtime_wiring(runtime: str, runtime_hydra: str, hydra_models: str, fa
     require_markers(runtime_hydra, {
         'admission provider helper': 'func hydraAdmissionProvider(',
         'capacity wait note helper': 'func noteHydraCapacityWaitIfNeeded(',
-        'localized capacity wait template': 'Chrome.localized("Sub-agents: %d waiting for capacity (%d running across all chats)")',
+        'capacity wait formatter': 'func hydraCapacityWaitMessage(',
+        'live capacity wait sync': 'func syncHydraCapacityWaitNotice()',
+        'wait reason guard on sync': 'let reason = HydraAdmission.shared.waitReason(for: threadID) else',
+        'memory wait template': 'Sub-agents: pausing 1 task while memory is tight (%d running; starts automatically when memory frees up)',
+        'global cap wait template': 'Sub-agents: 1 task queued at the global concurrency limit (%d running across all chats; starts automatically as one finishes)',
     }, 'ThreadRuntime+Hydra.swift', failures)
+
+    require_markers(runtime, {
+        'casting didSet sync': 'private(set) var chimeraCasting: ChimeraCasting? { didSet { syncHydraCapacityWaitNotice() } }',
+    }, 'ThreadRuntime.swift', failures)
+
+    require_markers(hydra_panel, {
+        'queued count capsule badge': r'"+\(waiting)"',
+    }, 'HydraPanel.swift', failures)
+
+    require_markers(thread_timeline, {
+        'live capacity wait row': 'HydraCapacityWaitRow(notice: waitNotice)',
+    }, 'ThreadTimeline.swift', failures)
 
     tier_enum = declaration_body(hydra_models, 'enum HydraConcurrencyTier')
     if tier_enum is None:
@@ -307,7 +335,17 @@ def run_harness(swiftc_cmd: list, policy_slice: str, failures: list) -> None:
 
 def main() -> int:
     failures: list[str] = []
-    for path in (PROCESS_LIMITS, ADMISSION, RUNTIME, RUNTIME_HYDRA, RUNTIME_STREAM_LOAD, HYDRA_MODELS, HARNESS):
+    for path in (
+        PROCESS_LIMITS,
+        ADMISSION,
+        RUNTIME,
+        RUNTIME_HYDRA,
+        RUNTIME_STREAM_LOAD,
+        HYDRA_MODELS,
+        HYDRA_PANEL,
+        THREAD_TIMELINE,
+        HARNESS,
+    ):
         if not path.is_file():
             failures.append(f'missing required file: {path.relative_to(ROOT)}')
     if failures:
@@ -320,10 +358,19 @@ def main() -> int:
     runtime_src = RUNTIME.read_text(encoding='utf-8')
     runtime_hydra_src = RUNTIME_HYDRA.read_text(encoding='utf-8')
     hydra_models_src = HYDRA_MODELS.read_text(encoding='utf-8')
+    hydra_panel_src = HYDRA_PANEL.read_text(encoding='utf-8')
+    thread_timeline_src = THREAD_TIMELINE.read_text(encoding='utf-8')
 
     check_process_limits(process_limits_src, failures)
     policy_slice = check_admission_source(admission_src, failures)
-    check_runtime_wiring(runtime_src, runtime_hydra_src, hydra_models_src, failures)
+    check_runtime_wiring(
+        runtime_src,
+        runtime_hydra_src,
+        hydra_models_src,
+        hydra_panel_src,
+        thread_timeline_src,
+        failures,
+    )
 
     swiftc_cmd, swiftc_err = resolve_swiftc()
     if swiftc_cmd is None:

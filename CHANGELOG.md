@@ -28,7 +28,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
-- Large sub-agent teams across multiple chats now pace starts automatically by available memory—prioritizing the conversation in view and noting when tasks wait for a slot—while starting independent agent CLIs and isolated worktrees in parallel. Finished sub-agents release their memory promptly, and sidebar indicators pause while hidden or covered.
+- Large sub-agent teams across multiple chats now pace starts by available memory headroom—prioritizing the conversation in view, showing queued tasks live in the panel capsule (`+N`) and a self-clearing timeline notice explaining why tasks are waiting—while starting independent agent CLIs and isolated worktrees in parallel. Finished sub-agents release their memory promptly, and sidebar indicators pause while hidden or covered.
 - Sub-agent reports now live in a dedicated database alongside your chat library, keeping routine saves small and fast even across thousands of sub-agent runs. If that database is unavailable at launch, Tivano still opens your conversations, preserves every report reference, and lets you know how to restore them.
 - Settings › Sub-agent Modes (formerly Sub-agents & Combos) adds an expandable visual comparison of Same model, Model combos, and Adaptive roles, streamlines combo controls, replaces the long adaptive-role card list with a compact 3+1 routing table (three configurable common slots plus a remembered per-role custom slot, with disabled roles kept in the role library), and removes redundant global enable switches so sub-agent modes are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
 - Settings › Connections shows the full connected-servers note without truncation, folds Tivano CLI and Tivano MCP into collapsible cards, and removes the signed-in GitHub avatar for a cleaner list.
@@ -56,7 +56,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
-- 在多个对话中同时拉起大批量子代理时，Tivano 会根据可用内存自动调度并发容量，优先放行当前查看的对话并在时间线提示排队状态，同时并行启动独立 CLI 与工作副本。已结束的子代理会及时释放内存，侧栏被收起或遮盖时状态动画也会自动暂停。
+- 在多个对话中同时拉起大批量子代理时，Tivano 会按实际可用内存底线动态调度并发（不再在普通内存预警下硬性压低并发），优先放行当前对话，并在悬浮面板胶囊（`+N`）与时间线实时提示等待原因及数量（出队后自动收起），同时并行启动独立 CLI 与工作副本。已结束的子代理会及时释放内存，侧栏被收起或遮盖时状态动画也会自动暂停。
 - 子代理报告现已独立存放于旁路数据库中，即便累计上千次子代理运行，日常保存依然轻快。若启动时未能读取报告数据库，对话仍会照常打开并保留全部报告引用，同时提示恢复方式。
 - 「设置 › 子代理模式」（原「子代理与组合」）新增可按需展开的三模式对比卡片，收拢了模型搭配的操作入口，将冗长的自适应角色大卡重排为紧凑的 3+1 路由台（3 个可自由选配的常用槽位加每角色独立记忆的自选模型，停用角色保留在角色库中随时一键恢复），并移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
 - 「设置 › 连接」现完整展示已连接服务器的优先级说明而不再截断，将 Tivano CLI 与 Tivano MCP 收拢为可折叠卡片，并移除了 GitHub 登录后的头像。

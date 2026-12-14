@@ -28,6 +28,11 @@ struct HydraAdmissionPolicy: Sendable {
         case missing
     }
 
+    enum WaitReason: Equatable, Hashable, Sendable {
+        case memoryLimit
+        case globalCap
+    }
+
     struct Descriptor: Equatable, Hashable, Sendable {
         var headClass: HeadClass
         var estimatedBytes: UInt64
@@ -102,6 +107,7 @@ struct HydraAdmissionPolicy: Sendable {
     private(set) var processBackedCount = 0
     private(set) var inProcessCount = 0
     private var activeCountByLead: [UUID: Int] = [:]
+    private(set) var lastWaitReasonByLead: [UUID: WaitReason] = [:]
 
     private(set) var admittedTotal = 0
     private(set) var queuedTotal = 0
@@ -122,6 +128,10 @@ struct HydraAdmissionPolicy: Sendable {
         activeCountByLead[leadID] ?? 0
     }
 
+    func waitReason(forLead leadID: UUID) -> WaitReason? {
+        lastWaitReasonByLead[leadID]
+    }
+
     /// Bytes reserved by active tickets admitted within the last `reservationWindowSeconds`.
     func activeReservedBytes(at now: TimeInterval) -> UInt64 {
         var total: UInt64 = 0
@@ -134,36 +144,32 @@ struct HydraAdmissionPolicy: Sendable {
         return total
     }
 
-    /// Evaluates whether one more head of `descriptor` can be admitted for `leadID`.
-    func canAdmit(
+    /// Evaluates why one more head of `descriptor` cannot be admitted for `leadID`, or `nil` when admissible.
+    func denialReason(
         lead leadID: UUID,
         descriptor: Descriptor,
         availableMemoryBytes: UInt64?,
         now: TimeInterval
-    ) -> Bool {
+    ) -> WaitReason? {
         // (a) Hard global caps apply even to the progress guarantee.
         switch descriptor.headClass {
         case .processBacked:
-            guard processBackedCount < Self.maxProcessBackedHeads else { return false }
+            guard processBackedCount < Self.maxProcessBackedHeads else { return .globalCap }
         case .inProcess:
-            guard inProcessCount < Self.maxInProcessHeads else { return false }
+            guard inProcessCount < Self.maxInProcessHeads else { return .globalCap }
         }
 
         let leadActive = activeCountByLead[leadID] ?? 0
 
         // (d) Progress guarantee: a lead with no running head can always admit one, limited only by (a).
         if leadActive == 0 {
-            return true
+            return nil
         }
 
-        // (c) Memory-pressure throttling: running heads are never stopped; only new admissions narrow.
-        switch pressure {
-        case .normal:
-            break
-        case .warning:
-            guard leadActive < 2 else { return false }
-        case .critical:
-            return false
+        // (c) Critical memory pressure denies new admissions beyond the progress guarantee;
+        // normal and warning rely purely on the available memory floor below.
+        if pressure == .critical {
+            return .memoryLimit
         }
 
         // (b) Available memory minus recent reservations (including this head) must stay at or above floor.
@@ -171,10 +177,25 @@ struct HydraAdmissionPolicy: Sendable {
             let floor = memoryFloorBytesValue
             let recent = activeReservedBytes(at: now)
             let needed = Self.saturatingAdd(Self.saturatingAdd(floor, recent), descriptor.estimatedBytes)
-            guard available >= needed else { return false }
+            guard available >= needed else { return .memoryLimit }
         }
 
-        return true
+        return nil
+    }
+
+    /// Evaluates whether one more head of `descriptor` can be admitted for `leadID`.
+    func canAdmit(
+        lead leadID: UUID,
+        descriptor: Descriptor,
+        availableMemoryBytes: UInt64?,
+        now: TimeInterval
+    ) -> Bool {
+        denialReason(
+            lead: leadID,
+            descriptor: descriptor,
+            availableMemoryBytes: availableMemoryBytes,
+            now: now
+        ) == nil
     }
 
     /// Attempts to reserve a slot; returns the reservation token or nil when the lead must wait.
@@ -184,15 +205,17 @@ struct HydraAdmissionPolicy: Sendable {
         availableMemoryBytes: UInt64?,
         now: TimeInterval
     ) -> UUID? {
-        guard canAdmit(
+        if let reason = denialReason(
             lead: leadID,
             descriptor: descriptor,
             availableMemoryBytes: availableMemoryBytes,
             now: now
-        ) else {
+        ) {
+            lastWaitReasonByLead[leadID] = reason
             queuedTotal += 1
             return nil
         }
+        lastWaitReasonByLead.removeValue(forKey: leadID)
         let token = UUID()
         let ticket = Ticket(
             token: token,
@@ -252,6 +275,7 @@ struct HydraAdmissionPolicy: Sendable {
 
     mutating func removeWaiter(lead leadID: UUID) {
         waitingLeads.removeAll { $0 == leadID }
+        lastWaitReasonByLead.removeValue(forKey: leadID)
     }
 
     /// Returns waiting leads in wake order: selected lead first (if waiting), then FIFO.
@@ -275,7 +299,7 @@ struct HydraAdmissionPolicy: Sendable {
     /// still have more waiting items rotate to the tail for round-robin fairness.
     mutating func recordWakeOutcome(lead leadID: UUID, admitted: Bool, stillWaiting: Bool) {
         guard stillWaiting else {
-            waitingLeads.removeAll { $0 == leadID }
+            removeWaiter(lead: leadID)
             return
         }
         if admitted {
@@ -436,6 +460,7 @@ final class HydraAdmission {
         self.availableMemoryReader = availableMemoryReader ?? Self.readAvailableMemoryBytes
         self.clock = clock ?? { ProcessInfo.processInfo.systemUptime }
         if installPressureSource {
+            self.policy.pressure = Self.readSystemMemoryPressure() ?? .normal
             installMemoryPressureSource()
         }
     }
@@ -519,6 +544,14 @@ final class HydraAdmission {
 
     func snapshot() -> Snapshot {
         policy.snapshot()
+    }
+
+    func waitReason(for lead: UUID) -> HydraAdmissionPolicy.WaitReason? {
+        policy.waitReason(forLead: lead)
+    }
+
+    func activeCount(forLead lead: UUID) -> Int {
+        policy.activeCount(forLead: lead)
     }
 
     /// Reconciles active tickets and wakes waiting leads round-robin, selected lead first,
@@ -616,6 +649,9 @@ final class HydraAdmission {
     }
 
     private func reconcileNow() {
+        if memoryPressureSource != nil, let current = Self.readSystemMemoryPressure() {
+            handlePressureChange(current)
+        }
         // Drop dead weak waiter references first.
         for leadID in policy.waitingLeads {
             if let runtime = waiters[leadID]?.runtime {
@@ -669,7 +705,9 @@ final class HydraAdmission {
             MainActor.assumeIsolated {
                 guard let self, let event: DispatchSource.MemoryPressureEvent = self.memoryPressureSource?.data else { return }
                 let next: Pressure
-                if event.contains(.critical) {
+                if let current = Self.readSystemMemoryPressure() {
+                    next = current
+                } else if event.contains(.critical) {
                     next = .critical
                 } else if event.contains(.warning) {
                     next = .warning
@@ -688,6 +726,20 @@ final class HydraAdmission {
         policy.pressure = next
         if next < previous {
             schedulePumpIfNeeded()
+        }
+    }
+
+    private nonisolated static func readSystemMemoryPressure() -> Pressure? {
+        var level: CInt = 0
+        var size = MemoryLayout<CInt>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else {
+            return nil
+        }
+        switch level {
+        case 1: return .normal
+        case 2: return .warning
+        case 4: return .critical
+        default: return nil
         }
     }
 

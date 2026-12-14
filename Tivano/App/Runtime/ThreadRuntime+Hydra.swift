@@ -341,35 +341,122 @@ extension ThreadRuntime {
         return castProfile?.provider ?? launch?.headsProvider ?? thread.provider
     }
 
-    /// Tells the user, once per dispatch, that tasks of these batches are batched and
-    /// queued automatically rather than having failed to go out.
-    func noteQueuedHeads(batches: Set<UUID>, launch: HydraLaunch?) {
-        guard let launch, let cap = launch.maxHeads else { return }
-        let fresh = batches.subtracting(hydraQueueNoted).filter { id in hydraWaiting.contains { $0.batchID == id } }
-        guard !fresh.isEmpty else { return }
-        hydraQueueNoted.formUnion(fresh)
-        let queuedCount = hydraWaiting.count { fresh.contains($0.batchID) }
-        let note = queuedCount == 1
-            ? String(format: Chrome.localized("Queued 1 sub-agent task (up to %d run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes)."), cap)
-            : String(format: Chrome.localized("Queued %d sub-agent tasks (up to %d run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish)."), queuedCount, cap)
-        // A follow-up reply may be streaming while a casting is confirmed: the note
-        // must not end it.
-        appendHydraNote(note, endsStreaming: false)
+    func v2ApplyLeadWorktreeTarget(
+        admitted: inout [(delegation: HydraDelegation, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?)],
+        app: AppModel,
+        thread: ChatThread
+    ) -> String? {
+        let needsTarget = admitted.contains {
+            $0.continueHeadID == nil && !$0.delegation.files.isEmpty
+                && ($0.delegation.project?.trimmed.isEmpty ?? true)
+        }
+        guard needsTarget, let target = app.hydraLeadWorktree(of: thread, runtime: self) else { return nil }
+        for index in admitted.indices where admitted[index].continueHeadID == nil
+            && !admitted[index].delegation.files.isEmpty
+            && (admitted[index].delegation.project?.trimmed.isEmpty ?? true) {
+            admitted[index].delegation.project = target
+        }
+        return "Heads that change files work in \(target), the worktree you are working in, not in \(app.hydraCheckout(of: thread) ?? "your checkout"). Set \"project\" to choose another checkout."
     }
 
-    /// Notes once per job in the lead's timeline that delegated heads are waiting for global
-    /// sub-agent capacity.
-    func noteHydraCapacityWaitIfNeeded(jobID: UUID?, batchID: UUID, waitingCount: Int) {
-        let key = jobID ?? batchID
-        guard HydraAdmission.shared.claimCapacityNote(lead: threadID, key: key) else { return }
-        let running = HydraAdmission.shared.snapshot().running
-        appendHydraNote(
-            String(
-                format: Chrome.localized("Sub-agents: %d waiting for capacity (%d running across all chats)"),
+    func chimeraAutoDispatchPicks(rows: [ChimeraCastingRow], thread: ChatThread, app: AppModel) -> [UUID: ChimeraPick] {
+        let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
+        let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
+        return Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (UUID, ChimeraPick)? in
+            let pick = row.prefill.flatMap { app.chimeraCanRun($0) ? $0 : nil } ?? leadPick
+            guard let pick else { return nil }
+            return (row.id, pick)
+        })
+    }
+
+    static func hydraCapacityWaitMessage(
+        waitingCount: Int,
+        ownRunning: Int,
+        otherRunning: Int,
+        reason: HydraAdmissionPolicy.WaitReason
+    ) -> String {
+        switch reason {
+        case .memoryLimit:
+            if otherRunning == 0 {
+                if waitingCount == 1 {
+                    return String(
+                        format: Chrome.localized("Sub-agents: pausing 1 task while memory is tight (%d running; starts automatically when memory frees up)"),
+                        ownRunning
+                    )
+                }
+                return String(
+                    format: Chrome.localized("Sub-agents: pausing %d tasks while memory is tight (%d running; they start automatically when memory frees up)"),
+                    waitingCount,
+                    ownRunning
+                )
+            }
+            if waitingCount == 1 {
+                return String(
+                    format: Chrome.localized("Sub-agents: pausing 1 task while memory is tight (%d running here, %d in other chats; starts automatically when memory frees up)"),
+                    ownRunning,
+                    otherRunning
+                )
+            }
+            return String(
+                format: Chrome.localized("Sub-agents: pausing %d tasks while memory is tight (%d running here, %d in other chats; they start automatically when memory frees up)"),
                 waitingCount,
-                running
-            ),
-            endsStreaming: false
+                ownRunning,
+                otherRunning
+            )
+        case .globalCap:
+            if waitingCount == 1 {
+                return String(
+                    format: Chrome.localized("Sub-agents: 1 task queued at the global concurrency limit (%d running across all chats; starts automatically as one finishes)"),
+                    ownRunning + otherRunning
+                )
+            }
+            return String(
+                format: Chrome.localized("Sub-agents: %d tasks queued at the global concurrency limit (%d running across all chats; they start automatically as running ones finish)"),
+                waitingCount,
+                ownRunning + otherRunning
+            )
+        }
+    }
+
+    /// Updates the live capacity-wait notice while delegated heads wait for global sub-agent capacity.
+    func noteHydraCapacityWaitIfNeeded(jobID: UUID?, batchID: UUID, waitingCount: Int) {
+        _ = (jobID, batchID)
+        guard chimeraCasting == nil, waitingCount > 0 else {
+            hydraCapacityWaitNotice = nil
+            return
+        }
+        let ownRunning = HydraAdmission.shared.activeCount(forLead: threadID)
+        let snap = HydraAdmission.shared.snapshot()
+        let totalRunning = max(ownRunning, snap.running + snap.reserved)
+        let otherRunning = max(0, totalRunning - ownRunning)
+        let reason = HydraAdmission.shared.waitReason(for: threadID) ?? .memoryLimit
+        hydraCapacityWaitNotice = Self.hydraCapacityWaitMessage(
+            waitingCount: waitingCount,
+            ownRunning: ownRunning,
+            otherRunning: otherRunning,
+            reason: reason
+        )
+    }
+
+    func syncHydraCapacityWaitNotice() {
+        if hydraWaitingCount == 0 || chimeraCasting != nil {
+            hydraCapacityWaitNotice = nil
+            return
+        }
+        guard hydraCapacityWaitNotice != nil,
+              let reason = HydraAdmission.shared.waitReason(for: threadID) else {
+            hydraCapacityWaitNotice = nil
+            return
+        }
+        let ownRunning = HydraAdmission.shared.activeCount(forLead: threadID)
+        let snap = HydraAdmission.shared.snapshot()
+        let totalRunning = max(ownRunning, snap.running + snap.reserved)
+        let otherRunning = max(0, totalRunning - ownRunning)
+        hydraCapacityWaitNotice = Self.hydraCapacityWaitMessage(
+            waitingCount: hydraWaitingCount,
+            ownRunning: ownRunning,
+            otherRunning: otherRunning,
+            reason: reason
         )
     }
 
