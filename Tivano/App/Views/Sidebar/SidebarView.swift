@@ -63,8 +63,8 @@ struct SidebarView: View {
     /// Every open thread row's frame in the list, by thread id, for the one drag gesture
     /// below to find the row under the pointer at the grab. Kept out of observation like
     /// the heights: the rows report as they lay out, only a grab reads them.
-    @State private var rowFrames = RowFrames()
-    @State private var projectFrames = RowFrames()
+    @State private var rowFrames = SidebarRowFrames()
+    @State private var projectFrames = SidebarRowFrames()
     /// The grabbed row's peers and their slot heights, taken once at the grab and again
     /// after each swap, so a pointer move never rebuilds the list to find them.
     @State private var dragPeers: DragPeers?
@@ -605,33 +605,27 @@ struct SidebarView: View {
             let isDragged = projectDrag.id == project.id
             projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: count, isDragged: isDragged, isShelved: project.isShelved, magnifier: project.isShelved ? nil : magnifier).equatable())
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.listSpace)) }) { frame in
-                    rowHeights.note(item.id, frame.height)
-                    if project.isShelved {
-                        projectFrames.forget(project.id)
-                    } else {
-                        projectFrames.note(project.id, frame)
-                    }
-                }
-                .onDisappear {
-                    projectFrames.forget(project.id)
-                    if magnifier.hoveredID == project.id { magnifier.reset() }
-                }
+                .modifier(SidebarRowFrameTracker(
+                    id: project.id,
+                    space: Self.listSpace,
+                    frames: projectFrames,
+                    isTrackable: !project.isShelved,
+                    onHeight: { rowHeights.note(item.id, $0) },
+                    onRemoved: { if magnifier.hoveredID == project.id { magnifier.reset() } }
+                ))
                 .offset(y: isDragged ? projectDrag.visualOffset : 0)
                 .zIndex(isDragged ? 1 : 0)
         case .header(let title, _):
             ActivityHeader(title: title)
         case .thread(let thread, let projectName, let projectIcon, let peers, let hasHelpers):
             reorderableRow(thread, projectName: projectName, projectIcon: projectIcon, peers: peers, hasHelpers: hasHelpers, isNested: item.isNested)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.listSpace)) }) { frame in
-                    rowHeights.note(item.id, frame.height)
-                    rowFrames.note(thread.id, frame)
-                }
-                // A row that has left the list (scrolled out or deleted) is not there to grab.
-                .onDisappear {
-                    rowFrames.forget(thread.id)
-                    if magnifier.hoveredID == thread.id { magnifier.reset() }
-                }
+                .modifier(SidebarRowFrameTracker(
+                    id: thread.id,
+                    space: Self.listSpace,
+                    frames: rowFrames,
+                    onHeight: { rowHeights.note(item.id, $0) },
+                    onRemoved: { if magnifier.hoveredID == thread.id { magnifier.reset() } }
+                ))
         case .helper(let thread, let isLast):
             archivePopover(for: thread, on: renamePopover(for: thread, on: deletePopover(for: thread, on: SidebarHelperRow(
                 snapshot: thread,
@@ -715,6 +709,9 @@ struct SidebarView: View {
         guard !scrollState.isMagnifierDisabled else {
             magnifier.setDisabled(true)
             return
+        }
+        if magnifier.isDisabled {
+            magnifier.setDisabled(false)
         }
         guard query.isEmpty else {
             magnifier.reset()
@@ -1296,11 +1293,11 @@ struct SidebarView: View {
     private func projectDragChanged(_ id: UUID, translation: CGFloat) {
         // Runs on every pointer move: an O(1) check here, the active list only at the grab.
         guard model.project(id)?.isShelved == false else { return }
-        magnifier.setDisabled(true)
         if projectDrag.id != id {
             let active = model.projects.filter { !$0.isShelved }
             guard let expandedTop = projectFrames.frame(of: id)?.minY,
                   let index = active.firstIndex(where: { $0.id == id }) else { return }
+            magnifier.setDisabled(true)
             let collapsedTop = Self.listTopInset + (rowHeights.values["section-projects"] ?? Chrome.rowHeight) + 1 + active.prefix(index).reduce(CGFloat.zero) {
                 $0 + (rowHeights.values["project-\($1.id)"] ?? Chrome.rowHeight) + 1
             } + CGFloat(index) * (Chrome.groupGap + 1)
@@ -1309,6 +1306,8 @@ struct SidebarView: View {
             grab.settled = collapsedTop - expandedTop
             withAnimation(Chrome.panelSlide) { projectDrag = grab }
             projectDragPeers = DragPeers((active.map(\.id), nil), heights: projectSlotHeights)
+        } else {
+            magnifier.setDisabled(true)
         }
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -3118,36 +3117,6 @@ private final class RowHeights {
     func note(_ id: String, _ height: CGFloat) {
         guard values[id] != height else { return }
         values[id] = height
-    }
-}
-
-/// Every row's frame in the list's space, kept out of observation like the
-/// heights: the rows write as they lay out, and only the grab of a drag reads them.
-private final class RowFrames {
-    private(set) var frames: [UUID: CGRect] = [:]
-
-    func note(_ id: UUID, _ frame: CGRect) {
-        guard frames[id] != frame else { return }
-        frames[id] = frame
-    }
-
-    func forget(_ id: UUID) {
-        frames[id] = nil
-    }
-
-    func frame(of id: UUID) -> CGRect? {
-        frames[id]
-    }
-
-    /// The row under `point`, if a visible one is.
-    func row(at point: CGPoint) -> UUID? {
-        frames.first { $0.value.contains(point) }?.key
-    }
-
-    /// Matches across the 1pt spacing between adjacent rows without bridging gaps or headers.
-    func hoveredRow(at point: CGPoint) -> UUID? {
-        if let exact = row(at: point) { return exact }
-        return frames.first { $0.value.insetBy(dx: 0, dy: -0.5).contains(point) }?.key
     }
 }
 

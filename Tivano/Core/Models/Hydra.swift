@@ -815,6 +815,11 @@ struct HydraReport: Hashable, Sendable {
     var readOnly = false
     /// Whether a writable head working in place actually modified files on disk.
     var changedInPlace = false
+    /// Snapshot of the reporting head's provider raw value, model id, and thread id
+    /// so persisted report messages keep accurate provenance after archive or roster reuse.
+    var headProviderID: String? = nil
+    var headModelID: String? = nil
+    var headThreadID: UUID? = nil
 }
 
 extension HydraReport {

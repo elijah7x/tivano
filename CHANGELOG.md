@@ -21,6 +21,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Creating a custom role in Settings › Sub-agent Modes now opens an immediate creation popover right at the button instead of silently appending blank roles out of view at the bottom of the page.
 - Conversations with tables or an open sub-agent panel now stay within the detail area as the sidebar toggles or the window resizes, instead of overflowing under the sidebar, clipping the top-right controls, or shifting the collapsed sidebar toggle over the window buttons.
+- Sidebar hover magnification and drag-to-reorder stay responsive on every project folder and conversation row after scrolling up and down or dragging items in the list, instead of stopping on rows that left and re-entered view.
 - The pointer returns to the arrow reliably after scrolling over reply text, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as a text I-beam.
 - Switching to a chat you haven't opened in a while now hands the keyboard straight to its message box, instead of first focusing a box that is about to be replaced, so typing is ready sooner.
 
@@ -30,6 +31,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Sub-agent reports now live in a dedicated database alongside your chat library, keeping routine saves small and fast even across thousands of sub-agent runs. If that database is unavailable at launch, Tivano still opens your conversations, preserves every report reference, and lets you know how to restore them.
 - Settings › Sub-agent Modes (formerly Sub-agents & Combos) adds an expandable visual comparison of Same model, Model combos, and Adaptive roles, streamlines combo controls, replaces the long adaptive-role card list with a compact 3+1 routing table (three configurable common slots plus a remembered per-role custom slot, with disabled roles kept in the role library), and removes redundant global enable switches so sub-agent modes are chosen directly per chat in the model picker. Concurrent sub-agent limits now use three lead-guided tiers—Conservative (1–4), Relaxed (4–8), and Unlimited—and working-directory descriptions explain when to use an isolated copy versus a shared folder.
 - Settings › Connections shows the full connected-servers note without truncation, folds Tivano CLI and Tivano MCP into collapsible cards, and removes the signed-in GitHub avatar for a cleaner list.
+- Sub-agent report and brief popovers now display each sub-agent's provider icon and model name beside its name, with completion status and duration tucked neatly below the task title.
 - Quick chat global shortcut settings now live in Settings › Conversation directly above Realtime voice, while the standalone Shortcuts page and app-level chat, window, and jump-to-chat shortcuts have been retired (built-in composer keys remain).
 - Settings pages use slightly larger section headings and wider spacing between sections for easier scanning, streamlined Chat and Provider management cards automatically check installed CLIs for updates and keep the card working indicator by default, and completed Codex sub-agent sessions now archive automatically.
 - Switching chats, scrolling a sidebar full of sub-agents, typing in a new chat, and opening Settings stay responsive with large sub-agent teams. A chat you come back to no longer rebuilds its whole conversation, sidebar sub-agent cards redraw only what changed, and sub-agent reports are read once instead of on every redraw.
@@ -46,6 +48,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 在「设置 › 子代理模式」中新建自定义角色时，现会直接在按钮旁弹出创建浮层并在填妥名称与提示词后生效，不再在页面底部视野外静默追加空白角色。
 - 带有表格或子代理悬浮面板的对话在收展侧栏、缩放窗口或切换回来后都会稳定收敛在详情区内，不再向左穿入侧栏、将右上角按钮挤出窗口，或把收起后的侧栏按钮推到窗口红绿灯上。
+- 在侧边栏上下滚动或拖拽排序后，所有项目文件夹和对话行的悬停放大与拖拽排序都能持续生效，不再对滚出后又滚回视野的行失效。
 - 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再莫名残留或跳变为文本竖杠光标。
 - 切换到较久未打开的对话时，键盘焦点会直接交给它的输入框，不再先落到即将被替换的旧输入框上，打字更快就绪。
 
@@ -55,6 +58,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 子代理报告现已独立存放于旁路数据库中，即便累计上千次子代理运行，日常保存依然轻快。若启动时未能读取报告数据库，对话仍会照常打开并保留全部报告引用，同时提示恢复方式。
 - 「设置 › 子代理模式」（原「子代理与组合」）新增可按需展开的三模式对比卡片，收拢了模型搭配的操作入口，将冗长的自适应角色大卡重排为紧凑的 3+1 路由台（3 个可自由选配的常用槽位加每角色独立记忆的自选模型，停用角色保留在角色库中随时一键恢复），并移除了易生歧义的全局总开关与启用自适应角色开关，统一在每个对话的模型选择器中按需选用；并发子代理改为「保守（1–4）」「宽松（4–8）」「不限」三档由主模型自主决定数量，工作目录选项也补充了独立副本与共用的适用场景说明。
 - 「设置 › 连接」现完整展示已连接服务器的优先级说明而不再截断，将 Tivano CLI 与 Tivano MCP 收拢为可折叠卡片，并移除了 GitHub 登录后的头像。
+- 子代理完成报告与简报气泡现会在名称后以细竖线分隔展示对应的服务商图标与模型名，并将完成状态与耗时置于任务标题下方。
 - 「快速对话」全局快捷键设置移至「设置 › 对话」中「实时语音」上方，同时移除了独立的「快捷键」菜单以及对话、窗口与数字跳转快捷键（保留输入框内置按键）。
 - 设置页放大了模块标题字号并拉宽模块间距，阅读更有呼吸感；对话与服务商配置同步精简了冗余开关与说明文字，默认采用卡片式工作状态栏、自动检查已安装 CLI 的更新，并默认自动归档已完成的 Codex 子代理会话。
 - 大批子代理同时运行时，切换对话、滚动侧栏、在新对话中打字和打开设置都更跟手：切回的对话不再整段重建，侧栏子代理卡片只重绘有变化的部分，子代理报告也不再在每次刷新时重复读取。

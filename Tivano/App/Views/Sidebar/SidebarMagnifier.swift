@@ -101,3 +101,93 @@ struct SidebarMagnify: ViewModifier {
         }
     }
 }
+
+/// Every row's frame in the list's space, kept out of observation like row heights:
+/// rows write as they lay out, and only hover magnification or a drag grab reads them.
+/// Each entry tracks the view instance (`owner`) that wrote it so a disappearing row
+/// cannot clear a newer instance's frame for the same id.
+@MainActor
+final class SidebarRowFrames {
+    private(set) var frames: [UUID: CGRect] = [:]
+    private var owners: [UUID: UUID] = [:]
+
+    func note(_ id: UUID, _ frame: CGRect, owner: UUID) {
+        if owners[id] == owner && frames[id] == frame { return }
+        owners[id] = owner
+        frames[id] = frame
+    }
+
+    @discardableResult
+    func forget(_ id: UUID, owner: UUID) -> Bool {
+        guard owners[id] == owner else { return false }
+        owners[id] = nil
+        frames[id] = nil
+        return true
+    }
+
+    func frame(of id: UUID) -> CGRect? {
+        frames[id]
+    }
+
+    /// The row under `point`, if a visible one is.
+    func row(at point: CGPoint) -> UUID? {
+        frames.first { $0.value.contains(point) }?.key
+    }
+
+    /// Matches across the 1pt spacing between adjacent rows without bridging gaps or headers.
+    func hoveredRow(at point: CGPoint) -> UUID? {
+        if let exact = row(at: point) { return exact }
+        return frames.first { $0.value.insetBy(dx: 0, dy: -0.5).contains(point) }?.key
+    }
+}
+
+/// Tracks a row's frame only while the view instance is appeared and trackable, preventing
+/// late scroll-out geometry callbacks from writing stale frames back or racing with a
+/// replacement instance for the same id.
+struct SidebarRowFrameTracker: ViewModifier {
+    let id: UUID
+    let space: String
+    let frames: SidebarRowFrames
+    var isTrackable: Bool = true
+    var onHeight: ((CGFloat) -> Void)? = nil
+    var onRemoved: (() -> Void)? = nil
+
+    @State private var owner = UUID()
+    @State private var appearGeneration = 0
+    @State private var isAppeared = false
+
+    private struct ReportedFrame: Equatable {
+        let frame: CGRect
+        let generation: Int
+        let active: Bool
+    }
+
+    func body(content: Content) -> some View {
+        let generation = appearGeneration
+        let active = isAppeared && isTrackable
+        let currentOwner = owner
+        let space = self.space
+        content
+            .onGeometryChange(for: ReportedFrame.self) { [generation, active] proxy in
+                ReportedFrame(frame: proxy.frame(in: .named(space)), generation: generation, active: active)
+            } action: { reported in
+                onHeight?(reported.frame.height)
+                guard reported.generation == appearGeneration else { return }
+                if reported.active && isAppeared && isTrackable {
+                    frames.note(id, reported.frame, owner: currentOwner)
+                } else if frames.forget(id, owner: currentOwner) {
+                    onRemoved?()
+                }
+            }
+            .onAppear {
+                isAppeared = true
+                appearGeneration &+= 1
+            }
+            .onDisappear {
+                isAppeared = false
+                if frames.forget(id, owner: currentOwner) {
+                    onRemoved?()
+                }
+            }
+    }
+}
