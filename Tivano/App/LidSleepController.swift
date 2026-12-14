@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import IOKit
 import Observation
+import SystemConfiguration
 
 @MainActor
 @Observable
@@ -17,8 +19,13 @@ final class LidSleepController {
 
     @ObservationIgnored private var machine = LidSleepStateMachine()
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var hasPendingReadFailure = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var delayedRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var scPreferences: SCPreferences?
+    @ObservationIgnored private var ioNotifyPort: IONotificationPortRef?
+    @ObservationIgnored private var ioInterestObject: io_object_t = 0
 
     func start() {
         guard !started else { return }
@@ -49,13 +56,26 @@ final class LidSleepController {
             },
         ]
 
+        startPowerPreferencesObserver()
+        startRootDomainInterestObserver()
         refresh()
     }
 
     func refresh() {
         if CaptureRun.isEnabled { return }
-        let snapshot = LidSleepIORegistry.readSnapshot()
-        let effects = machine.applySnapshot(snapshot, now: Date())
+        guard let snapshot = LidSleepIORegistry.readSnapshot() else {
+            // Preserve the last known state and keep retrying so a transient IOKit failure
+            // never clears an active warning dot or stops monitoring.
+            hasPendingReadFailure = true
+            updatePolling()
+            return
+        }
+        apply(snapshot, now: Date())
+    }
+
+    private func apply(_ snapshot: LidSleepSnapshot, now: Date) {
+        hasPendingReadFailure = false
+        let effects = machine.applySnapshot(snapshot, now: now)
         syncFromMachine()
         if effects.shouldSleepDisplayNow {
             triggerDisplaySleepNow()
@@ -72,7 +92,8 @@ final class LidSleepController {
     }
 
     private func updatePolling() {
-        if isSleepDisabled && hasClamshell && !CaptureRun.isEnabled {
+        let shouldPoll = ((isSleepDisabled && hasClamshell) || hasPendingReadFailure) && !CaptureRun.isEnabled
+        if shouldPoll {
             guard pollTask == nil else { return }
             pollTask = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
@@ -89,6 +110,87 @@ final class LidSleepController {
             pollTask?.cancel()
             pollTask = nil
         }
+    }
+
+    /// Event-driven observer for commits to `com.apple.PowerManagement.plist` (such as external
+    /// `pmset` calls or third-party power tools), so changes while Tivano is backgrounded are
+    /// picked up immediately without idle polling.
+    private func startPowerPreferencesObserver() {
+        guard scPreferences == nil else { return }
+        guard let prefs = SCPreferencesCreate(
+            nil,
+            "Tivano" as CFString,
+            "com.apple.PowerManagement.plist" as CFString
+        ) else {
+            return
+        }
+        var context = SCPreferencesContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil,
+            release: nil,
+            copyDescription: nil
+        )
+        let callback: SCPreferencesCallBack = { _, _, info in
+            guard let info else { return }
+            let controller = Unmanaged<LidSleepController>.fromOpaque(info).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                controller.handlePowerPreferencesChanged()
+            }
+        }
+        guard SCPreferencesSetCallback(prefs, callback, &context),
+              SCPreferencesSetDispatchQueue(prefs, .main)
+        else {
+            return
+        }
+        scPreferences = prefs
+    }
+
+    private func handlePowerPreferencesChanged() {
+        refresh()
+        delayedRefreshTask?.cancel()
+        delayedRefreshTask = Task { @MainActor [weak self] in
+            // `powerd` propagates SCPreferences commits into IOPMrootDomain asynchronously.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
+    }
+
+    /// Event-driven observer for `IOPMrootDomain` general interest messages (including
+    /// `kIOPMMessageClamshellStateChange`), ensuring lid-close display sleep fires even if
+    /// another process disabled sleep without activating Tivano first.
+    private func startRootDomainInterestObserver() {
+        guard ioNotifyPort == nil else { return }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard service != 0 else { return }
+        defer { _ = IOObjectRelease(service) }
+
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, .main)
+
+        var interest: io_object_t = 0
+        let callback: IOServiceInterestCallback = { refcon, _, _, _ in
+            guard let refcon else { return }
+            let controller = Unmanaged<LidSleepController>.fromOpaque(refcon).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                controller.refresh()
+            }
+        }
+        let status = IOServiceAddInterestNotification(
+            port,
+            service,
+            kIOGeneralInterest,
+            callback,
+            Unmanaged.passUnretained(self).toOpaque(),
+            &interest
+        )
+        guard status == KERN_SUCCESS else {
+            IONotificationPortDestroy(port)
+            return
+        }
+        ioNotifyPort = port
+        ioInterestObject = interest
     }
 
     private func triggerDisplaySleepNow() {
@@ -129,26 +231,34 @@ final class LidSleepController {
 
             if status == 0 {
                 var snapshot = LidSleepIORegistry.readSnapshot()
-                if snapshot.isSleepDisabled != disabled {
+                if snapshot?.isSleepDisabled != disabled {
                     // `pmset` updates powerd asynchronously; give IOPMrootDomain a brief moment to reflect it.
                     for _ in 0..<5 {
                         try? await Task.sleep(for: .milliseconds(100))
                         snapshot = LidSleepIORegistry.readSnapshot()
-                        if snapshot.isSleepDisabled == disabled { break }
+                        if snapshot?.isSleepDisabled == disabled { break }
                     }
                 }
-                if snapshot.isSleepDisabled == disabled {
+                if let snapshot {
+                    if snapshot.isSleepDisabled == disabled {
+                        if disabled {
+                            self.machine.markTivanoEnabled(at: .now)
+                        } else {
+                            self.machine.markTivanoRestored()
+                        }
+                        self.apply(snapshot, now: .now)
+                    } else {
+                        self.apply(snapshot, now: .now)
+                        self.lastError = Self.localized("System power settings did not update.")
+                    }
+                } else {
+                    // Command succeeded but IOKit readback is unavailable: fail safe by keeping
+                    // the warning visible and polling until a valid snapshot can confirm state.
                     if disabled {
                         self.machine.markTivanoEnabled(at: .now)
-                    } else {
-                        self.machine.markTivanoRestored()
+                        self.syncFromMachine()
                     }
-                    _ = self.machine.applySnapshot(snapshot, now: .now)
-                    self.syncFromMachine()
-                    self.updatePolling()
-                } else {
-                    _ = self.machine.applySnapshot(snapshot, now: .now)
-                    self.syncFromMachine()
+                    self.hasPendingReadFailure = true
                     self.updatePolling()
                     self.lastError = Self.localized("System power settings did not update.")
                 }

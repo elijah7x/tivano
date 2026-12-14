@@ -1431,6 +1431,29 @@ func testClassifyAppleScriptFailure() throws {
     print("PASS: LidSleepSupport.classifyAppleScriptFailure ((-128)/User canceled. -> .cancelled, other -> .failed(trimmed))")
 }
 
+@MainActor
+func testDecodeSnapshot() throws {
+    try require(
+        LidSleepSupport.decodeSnapshot(serviceAvailable: false, clamshellState: false, sleepDisabled: false) == nil,
+        "missing IOPMrootDomain service must decode to nil (unknown)"
+    )
+    try require(
+        LidSleepSupport.decodeSnapshot(serviceAvailable: true, clamshellState: false, sleepDisabled: nil) == nil,
+        "missing SleepDisabled property must decode to nil (unknown)"
+    )
+    let laptopDisabled = LidSleepSupport.decodeSnapshot(serviceAvailable: true, clamshellState: true, sleepDisabled: true)
+    try require(
+        laptopDisabled == LidSleepSnapshot(hasClamshell: true, isLidClosed: true, isSleepDisabled: true),
+        "valid clamshell + sleepDisabled=true must decode accurately"
+    )
+    let desktopEnabled = LidSleepSupport.decodeSnapshot(serviceAvailable: true, clamshellState: nil, sleepDisabled: false)
+    try require(
+        desktopEnabled == LidSleepSnapshot(hasClamshell: false, isLidClosed: false, isSleepDisabled: false),
+        "desktop without AppleClamshellState must decode hasClamshell=false"
+    )
+    print("PASS: LidSleepSupport.decodeSnapshot (unknown read failures -> nil, valid snapshots decoded)")
+}
+
 @main
 enum LidSleepChecksMain {
     @MainActor
@@ -1440,6 +1463,7 @@ enum LidSleepChecksMain {
             try testParsePmsetSleepDisabled()
             try testAppleScriptSource()
             try testClassifyAppleScriptFailure()
+            try testDecodeSnapshot()
         } catch {
             fputs("FAIL: \(error)\n", stderr)
             exit(1)
@@ -1728,6 +1752,23 @@ def check_settings_view(failures: list[str]) -> None:
     failures.append(f'{SETTINGS_VIEW}: LidSleepController.shared.isSleepDisabled is not wired to .conversation')
 
 
+def check_controller(failures: list[str]) -> None:
+    rel = 'Tivano/App/LidSleepController.swift'
+    loaded = read_swift(rel, failures)
+    if loaded is None:
+        return
+    _, masked = loaded
+    if re.search(r'_\s*=\s*(?:self\.)?machine\.applySnapshot\s*\(', masked):
+        failures.append(
+            f'{rel}: must not discard machine.applySnapshot(...) effects (lid-close display sleep could be dropped)'
+        )
+    for marker in ('SCPreferencesSetCallback', 'IOServiceAddInterestNotification', 'hasPendingReadFailure'):
+        if marker not in masked:
+            failures.append(f'{rel}: missing expected observer/failure guard {marker!r}')
+    if not any(f.startswith(rel) for f in failures):
+        print(f'PASS: {rel} preserves applySnapshot effects, retries unknown reads, and observes power/clamshell events')
+
+
 def main() -> int:
     if sys.flags.optimize:
         print('FAIL: run without -O or PYTHONOPTIMIZE; assertions must remain enabled', file=sys.stderr)
@@ -1738,6 +1779,7 @@ def main() -> int:
     check_chat_view(failures)
     check_root_view(failures)
     check_settings_view(failures)
+    check_controller(failures)
     check_swift_harness(failures)
 
     if failures:

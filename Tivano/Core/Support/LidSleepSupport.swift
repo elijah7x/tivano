@@ -113,6 +113,19 @@ enum LidSleepSupport {
         return nil
     }
 
+    static func decodeSnapshot(
+        serviceAvailable: Bool,
+        clamshellState: Bool?,
+        sleepDisabled: Bool?
+    ) -> LidSleepSnapshot? {
+        guard serviceAvailable, let sleepDisabled else { return nil }
+        return LidSleepSnapshot(
+            hasClamshell: clamshellState != nil,
+            isLidClosed: clamshellState ?? false,
+            isSleepDisabled: sleepDisabled
+        )
+    }
+
     static func classifyAppleScriptFailure(exitCode: Int32, stderr: String) -> LidSleepAuthError {
         let lowered = stderr.lowercased()
         if stderr.contains("-128")
@@ -127,10 +140,10 @@ enum LidSleepSupport {
 }
 
 enum LidSleepIORegistry {
-    static func readSnapshot() -> LidSleepSnapshot {
+    static func readSnapshot() -> LidSleepSnapshot? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard service != 0 else {
-            return LidSleepSnapshot(hasClamshell: false, isLidClosed: false, isSleepDisabled: false)
+            return LidSleepSupport.decodeSnapshot(serviceAvailable: false, clamshellState: nil, sleepDisabled: nil)
         }
         defer { _ = IOObjectRelease(service) }
 
@@ -148,10 +161,10 @@ enum LidSleepIORegistry {
             0
         )?.takeRetainedValue() as? Bool
 
-        return LidSleepSnapshot(
-            hasClamshell: clamshellProp != nil,
-            isLidClosed: clamshellProp ?? false,
-            isSleepDisabled: sleepProp ?? false
+        return LidSleepSupport.decodeSnapshot(
+            serviceAvailable: true,
+            clamshellState: clamshellProp,
+            sleepDisabled: sleepProp
         )
     }
 }
