@@ -6,15 +6,29 @@ struct HydraPopoverModelBadge: Equatable {
 
     @MainActor
     static func resolve(for thread: ChatThread, registry: ProviderRegistry) -> Self {
-        let name: String
-        if let shortName = registry.model(thread.model, for: thread.provider)?.shortName {
-            name = shortName
-        } else if let rawModel = thread.model?.trimmed, !rawModel.isEmpty {
-            name = ModelPin(provider: thread.provider, modelID: rawModel).displayName
-        } else {
-            name = thread.provider.displayName
+        resolve(provider: thread.provider, model: thread.model, registry: registry)
+    }
+
+    @MainActor
+    static func resolve(snapshot: HydraHeadModelSnapshot, registry: ProviderRegistry) -> Self? {
+        guard let provider = ProviderKind(storedValue: snapshot.provider) else { return nil }
+        let model = snapshot.model.map {
+            ProviderKind.migratedTivanoCodeModel($0, fromRawProvider: snapshot.provider, fillDefault: false) ?? $0
         }
-        return Self(provider: thread.provider, name: name)
+        return resolve(provider: provider, model: model, registry: registry)
+    }
+
+    @MainActor
+    static func resolve(provider: ProviderKind, model: String?, registry: ProviderRegistry) -> Self {
+        let name: String
+        if let shortName = registry.model(model, for: provider)?.shortName {
+            name = shortName
+        } else if let rawModel = model?.trimmed, !rawModel.isEmpty {
+            name = ModelPin(provider: provider, modelID: rawModel).displayName
+        } else {
+            name = provider.displayName
+        }
+        return Self(provider: provider, name: name)
     }
 }
 

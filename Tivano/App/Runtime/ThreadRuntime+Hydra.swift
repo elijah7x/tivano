@@ -356,4 +356,43 @@ extension ThreadRuntime {
             endsStreaming: false
         )
     }
+
+    func makeTivanoHydraReport(
+        headID: UUID,
+        info: HydraHeadInfo,
+        status: HydraHeadInfo.Status,
+        summary: String?,
+        landing: HydraLanding?,
+        copyPath: String?,
+        provider: String?,
+        startupFailure: Bool,
+        readOnly: Bool,
+        changedInPlace: Bool
+    ) -> HydraReport {
+        let headThread = app?.thread(headID)
+        return HydraReport(
+            headIndex: info.index, task: info.task, origin: info.origin, status: status, stopReason: info.stopReason, text: summary ?? "",
+            landing: landing, copyPath: copyPath, elapsed: Date.now.timeIntervalSince(info.startedAt), toolCalls: info.toolCalls,
+            provider: provider, startupFailure: startupFailure, notes: info.reportNotes,
+            expectsNotes: info.jobID != nil, readOnly: readOnly, changedInPlace: changedInPlace,
+            headProviderID: headThread?.provider.rawValue, headModelID: headThread?.model, headThreadID: headID
+        )
+    }
+
+    static func hydraReportProvenance(
+        from reports: [HydraReport]
+    ) -> (models: [String: HydraHeadModelSnapshot]?, threadIDs: [String: UUID]?) {
+        var models: [String: HydraHeadModelSnapshot] = [:]
+        var threadIDs: [String: UUID] = [:]
+        for report in reports {
+            let name = HydraRoster.persona(at: report.headIndex).name
+            if let providerID = report.headProviderID {
+                models[name] = HydraHeadModelSnapshot(provider: providerID, model: report.headModelID)
+            }
+            if let threadID = report.headThreadID {
+                threadIDs[name] = threadID
+            }
+        }
+        return (models.isEmpty ? nil : models, threadIDs.isEmpty ? nil : threadIDs)
+    }
 }

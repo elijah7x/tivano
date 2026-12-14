@@ -403,7 +403,12 @@ struct HydraReportRow: View {
             Button {
                 guard !details.isEmpty else { return }
                 if !isShowingReport {
-                    headIDs = Self.resolveHeadIDs(for: message.hydraHeads ?? [], leadID: runtime.threadID, model: model)
+                    headIDs = Self.resolveHeadIDs(
+                        recorded: message.hydraHeadIDs,
+                        indices: message.hydraHeads ?? [],
+                        leadID: runtime.threadID,
+                        model: model
+                    )
                 }
                 isShowingReport.toggle()
             } label: {
@@ -442,8 +447,14 @@ struct HydraReportRow: View {
                 if !personas.isEmpty {
                     // The badge's popover hosts its content outside this view tree, so the
                     // app model the cards open threads through must be passed in.
-                    HydraReportsPopover(title: title, text: body, personas: personas, headIDs: headIDs)
-                        .environment(model)
+                    HydraReportsPopover(
+                        title: title,
+                        text: body,
+                        personas: personas,
+                        headIDs: headIDs,
+                        headModels: message.hydraHeadModels ?? [:]
+                    )
+                    .environment(model)
                 } else {
                     HydraReportPopover(text: body)
                 }
@@ -475,9 +486,13 @@ struct HydraReportRow: View {
         .accessibilityLabel(Text(title))
     }
 
-    /// Maps each reporting `.tivano` head's roster name to its thread ID; `.native` heads
-    /// have no own transcript and are skipped.
-    private static func resolveHeadIDs(for indices: [Int], leadID: UUID, model: AppModel) -> [String: UUID] {
+    /// Maps each reporting `.tivano` head's roster name to its live thread ID. Prefers the
+    /// exact IDs recorded on the report message so reused roster slots never hijack older
+    /// reports; legacy messages without recorded IDs fall back to the lead's unarchived team.
+    private static func resolveHeadIDs(recorded: [String: UUID]?, indices: [Int], leadID: UUID, model: AppModel) -> [String: UUID] {
+        if let recorded {
+            return recorded.filter { model.thread($0.value)?.isArchived == false }
+        }
         let wanted = Set(indices)
         guard !wanted.isEmpty else { return [:] }
         var ids: [String: UUID] = [:]

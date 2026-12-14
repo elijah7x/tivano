@@ -246,6 +246,7 @@ struct HydraReportsPopover: View {
     let text: String
     let personas: [HydraPersona]
     let headIDs: [String: UUID]
+    let headModels: [String: HydraHeadModelSnapshot]
     private let digest: HydraReportDigest
     private var single: HydraReportDigest.Head? { digest.heads.count == 1 ? digest.heads.first : nil }
 
@@ -259,11 +260,12 @@ struct HydraReportsPopover: View {
     private static let width: CGFloat = 460
 
     @MainActor
-    init(title: String, text: String, personas: [HydraPersona], headIDs: [String: UUID] = [:]) {
+    init(title: String, text: String, personas: [HydraPersona], headIDs: [String: UUID] = [:], headModels: [String: HydraHeadModelSnapshot] = [:]) {
         self.title = title
         self.text = text
         self.personas = personas
         self.headIDs = headIDs
+        self.headModels = headModels
         let parsed = HydraReportDigest.parse(text)
         digest = parsed
         // One head's report reads whole; several start collapsed to their files.
@@ -358,6 +360,10 @@ struct HydraReportsPopover: View {
     }
 
     private func modelBadge(for head: HydraReportDigest.Head) -> HydraPopoverModelBadge? {
+        if let snapshot = headModels[head.name],
+           let badge = HydraPopoverModelBadge.resolve(snapshot: snapshot, registry: model.providers) {
+            return badge
+        }
         guard let threadID = headIDs[head.name], let thread = model.thread(threadID) else { return nil }
         return HydraPopoverModelBadge.resolve(for: thread, registry: model.providers)
     }
