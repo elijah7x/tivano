@@ -8,7 +8,33 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+## [3.3.1-beta.1] - 2026-12-14
+
+### English
+
+### New features
+
+- Settings › Conversation lets you turn on Adaptive sub-agents from the New thread defaults card, paired with Last selection or a fixed lead model. Quick chat supports the same toggle.
+- Settings › Conversation on MacBooks lets you temporarily disable lid-close sleep with administrator approval so tasks finish while closed, even on battery, with the screen off. A red dot on Settings and Conversation stays visible until sleep is restored.
+
+### Bug fixes
+
+- New threads set to Last selection now carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」的新对话默认配置卡片支持直接开启自适应子代理，可搭配「上一次选择」或固定主模型。「快速对话」的模型选择器也同步支持。
+- MacBook 可在「设置 › 对话」中经管理员授权临时关闭合盖休眠，不插电也能合盖跑完任务，并在合盖时自动熄屏。开启期间，设置按钮与「对话」标签会亮红点提醒及时恢复。
+
+### 问题修复
+
+- 新对话默认配置选为「上一次选择」时，现在会沿用当前对话的自适应子代理模式，重开应用后也能保持，不再退回同模型子代理。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.3.0] - 2026-12-14
 

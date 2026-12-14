@@ -9681,6 +9681,17 @@
         }
       }
     },
+    "Active · %lldm": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启用 · %lld 分钟"
+          }
+        }
+      }
+    },
     "Adaptive": {
       "extractionState": "manual",
       "localizations": {
@@ -12491,6 +12502,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他應用程式或 macOS 正在使用此快速鍵，請改用其他組合。"
+          }
+        }
+      }
+    },
+    "Another app restored normal sleep (for example, a remote desktop agent). Turn this back on if needed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统休眠已被其他程序恢复（如远程控制代理定时重置）。如需继续合盖运行，请重新开启。"
           }
         }
       }
@@ -27680,6 +27702,17 @@
         }
       }
     },
+    "Couldn't change sleep settings: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改休眠设置：%@"
+          }
+        }
+      }
+    },
     "Couldn't find the sign-in page.": {
       "extractionState": "manual",
       "localizations": {
@@ -32689,6 +32722,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法顯示差異詳情"
+          }
+        }
+      }
+    },
+    "Disable sleep on lid close": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合盖时禁止系统休眠"
           }
         }
       }
@@ -44019,6 +44063,17 @@
         }
       }
     },
+    "Keeps tasks running after closing the lid, even unplugged, with auto screen-off. Needs admin auth.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不插电也能合盖跑完任务，合盖自动熄屏。需管理员授权，开启后设置会亮红点。"
+          }
+        }
+      }
+    },
     "Keeps the latest hang report and current logs.": {
       "extractionState": "manual",
       "localizations": {
@@ -45468,6 +45523,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法載入資料庫"
+          }
+        }
+      }
+    },
+    "Lid-close sleep is off": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合盖休眠已关闭"
           }
         }
       }
@@ -59830,6 +59896,28 @@
         }
       }
     },
+    "Prevents idle sleep while tasks run. System lid-close sleep is currently turned off below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务运行时防止闲置休眠。下方已关闭系统合盖休眠，当前合盖不会自动休眠。"
+          }
+        }
+      }
+    },
+    "Prevents idle sleep while tasks run; “Keep Mac and screen awake” also keeps the display lit. Closing the lid still sleeps unless on power with an external display.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务运行时防止闲置休眠；“保持唤醒并亮屏”会同时保持亮屏。直接合盖仍会休眠（插电外接显示器除外）。"
+          }
+        }
+      }
+    },
     "Preview": {
       "extractionState": "manual",
       "localizations": {
@@ -65132,6 +65220,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "還原預設值"
+          }
+        }
+      }
+    },
+    "Restore sleep…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复休眠…"
           }
         }
       }
@@ -78578,6 +78677,28 @@
         }
       }
     },
+    "System power settings did not update.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统电源设置未生效。"
+          }
+        }
+      }
+    },
+    "System sleep stays off even if you quit Tivano or restart. Restore before putting your Mac in a bag to avoid heat or battery drain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Tivano 或重启后仍保持不休眠。放入包内易发热耗电，用完请及时恢复。"
+          }
+        }
+      }
+    },
     "Tab": {
       "extractionState": "manual",
       "localizations": {
@@ -89257,6 +89378,28 @@
         }
       }
     },
+    "Tivano needs permission to disable macOS lid-close sleep. Restore it in Settings when done.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano 需要授权以关闭合盖休眠。任务完成后请在设置中恢复。"
+          }
+        }
+      }
+    },
+    "Tivano needs permission to restore normal macOS sleep.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano 需要授权以恢复正常的合盖休眠。"
+          }
+        }
+      }
+    },
     "Tivano repaired damaged workspace records and kept all chats. Affected workspaces cannot run. The original file is kept at %@ and the damaged records at %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -90973,6 +91116,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請在「設定 › 模型選擇」中開啟文字生成以使用輸入框預測。"
+          }
+        }
+      }
+    },
+    "Turn on…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启…"
           }
         }
       }

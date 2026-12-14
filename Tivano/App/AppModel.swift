@@ -1915,6 +1915,18 @@ final class AppModel {
         thread.hydraEnabled = settings.hydraDefaultEnabled
     }
 
+    private func applyChimera(to thread: inout ChatThread) {
+        thread.chimeraHydraSnapshot = ChimeraHydraSnapshot(
+            hydraEnabled: settings.hydraDefaultEnabled,
+            hydraPairID: nil,
+            temporaryHydraPair: nil
+        )
+        thread.chimeraEnabled = true
+        thread.hydraEnabled = false
+        thread.hydraPairID = nil
+        thread.temporaryHydraPair = nil
+    }
+
     /// A chat as it would start in `project`, not yet in `threads`. Only ordinary new
     /// chats pass a fixed selection; continuations retain the existing inheritance chain.
     /// An explicit choice (quick chat's picker) wins over the project's pair; the passive default does not.
@@ -1926,6 +1938,7 @@ final class AppModel {
         }
         // The project's own pair, when it has one, sets the provider before anything else.
         var projectPair = HydraPair.projectPair(project?.hydraPairID, in: hydraPickerPairs)
+        let forcesChimera = (projectPair == nil || explicitSelection) && modelSelection?.isAdaptive == true
         if projectPair == nil || explicitSelection, let defaultChoice = modelSelection {
             switch defaultChoice {
             case .model(let selection):
@@ -1962,15 +1975,41 @@ final class AppModel {
                     applyPair(pair, to: &thread)
                     return thread
                 }
+            case .adaptive(let selection):
+                if let selection,
+                   providers.availableProviders.contains(selection.provider),
+                   let option = providers.model(selection.modelID, for: selection.provider) {
+                    let preference = settings.preference(for: selection.provider, model: option.id)
+                    let effort = selection.effort.flatMap { option.efforts.contains($0) ? $0 : nil }
+                        ?? preference.effort.flatMap { option.efforts.contains($0) ? $0 : nil }
+                    var thread = ChatThread(
+                        projectID: project?.id,
+                        provider: selection.provider,
+                        model: option.id,
+                        effort: effort,
+                        runtimeMode: settings.defaultRuntimeMode,
+                        fastMode: option.supportsFast && preference.fastMode
+                    )
+                    applyChimera(to: &thread)
+                    return thread
+                } else if explicitSelection {
+                    projectPair = nil
+                }
             }
         }
-        // With no chat to carry from (a fresh launch), the pair last entered from the
-        // picker is where the new chat starts. Before any pair has been entered since
-        // this was remembered, the chat last worked in stands in: its pair if it led one,
-        // and none if it had left its pair for a model of its own.
-        let lastPairID = settings.lastHydraPairID
-            ?? threads.filter { !$0.isHelper && $0.hydraEnabled && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }?.hydraPairID
-        let lastPair = current == nil && settings.hydraDefaultEnabled
+        // With no chat to carry from (a fresh launch), the pair or adaptive mode last
+        // entered is where the new chat starts. Before any preference has been recorded,
+        // the chat last worked in stands in.
+        let recentThread = current == nil
+            ? threads.filter { !$0.isHelper && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            : nil
+        let recentSubagentThread = current == nil
+            ? threads.filter { !$0.isHelper && ($0.hydraEnabled || $0.chimeraEnabled) && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            : nil
+        let useLastChimera = current == nil
+            && (settings.chimeraDefaultEnabled ?? (settings.lastHydraPairID == nil && recentThread?.chimeraEnabled == true))
+        let lastPairID = settings.lastHydraPairID ?? recentSubagentThread?.hydraPairID
+        let lastPair = current == nil && settings.hydraDefaultEnabled && !forcesChimera && !useLastChimera
             ? lastPairID.flatMap { id in hydraPickerPairs.first { $0.id == id } }
             : nil
         var provider = projectPair?.provider ?? current?.provider ?? lastPair?.provider ?? settings.defaultProvider
@@ -1995,16 +2034,23 @@ final class AppModel {
             runtimeMode: settings.defaultRuntimeMode,
             fastMode: fastMode
         )
-        // A chat made from one that leads a pair carries the pair along with the model.
-        // With no chat to carry from, the last pair is where the new chat starts, on its
-        // lead model and effort, provided its provider is still installed. The project's
-        // pair wins over all of that: the user set it as the rule for this project, so
-        // every new chat here starts on it.
+        // A chat made from one that leads a pair or uses adaptive mode carries that mode
+        // along. With no chat to carry from, the remembered adaptive mode or last pair is
+        // where the new chat starts. The project's pair wins over all of that unless
+        // overridden explicitly.
         if let pair = projectPair {
             applyPair(pair, to: &thread)
+        } else if forcesChimera {
+            applyChimera(to: &thread)
         } else if carriesModel {
-            thread.hydraPairID = inheritableHydraPair(from: current, into: project)
-            thread.temporaryHydraPair = thread.hydraPairID == nil ? nil : current?.temporaryHydraPair
+            if current?.chimeraEnabled == true {
+                applyChimera(to: &thread)
+            } else {
+                thread.hydraPairID = inheritableHydraPair(from: current, into: project)
+                thread.temporaryHydraPair = thread.hydraPairID == nil ? nil : current?.temporaryHydraPair
+            }
+        } else if current?.chimeraEnabled == true || useLastChimera {
+            applyChimera(to: &thread)
         } else if let pair = lastPair, pair.provider == provider {
             applyPair(pair, to: &thread)
         }

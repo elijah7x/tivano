@@ -148,7 +148,7 @@ def check_version_scripts(tmp_root: Path) -> None:
     sandbox = tmp_root / "version-sandbox"
     scripts_dir = sandbox / "scripts"
     scripts_dir.mkdir(parents=True)
-    for name in ("version.sh", "set_version.py"):
+    for name in ("version.sh", "set_version.py", "build_number.py"):
         src = ROOT / "scripts" / name
         expect(src.is_file(), f"missing scripts/{name}")
         shutil.copy2(src, scripts_dir / name)
