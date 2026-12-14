@@ -22,6 +22,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Creating a custom role in Settings › Sub-agent Modes now opens an immediate creation popover right at the button instead of silently appending blank roles out of view at the bottom of the page.
 - Conversations with tables or an open sub-agent panel now stay within the detail area as the sidebar toggles or the window resizes, instead of overflowing under the sidebar, clipping the top-right controls, or shifting the collapsed sidebar toggle over the window buttons.
 - The pointer returns to the arrow reliably after scrolling over reply text, leaving a composer or collapsed Settings drawer, or switching views, instead of getting stuck as a text I-beam.
+- Switching to a chat you haven't opened in a while now hands the keyboard straight to its message box, instead of first focusing a box that is about to be replaced, so typing is ready sooner.
 
 ### Refinements
 
@@ -46,6 +47,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 在「设置 › 子代理模式」中新建自定义角色时，现会直接在按钮旁弹出创建浮层并在填妥名称与提示词后生效，不再在页面底部视野外静默追加空白角色。
 - 带有表格或子代理悬浮面板的对话在收展侧栏、缩放窗口或切换回来后都会稳定收敛在详情区内，不再向左穿入侧栏、将右上角按钮挤出窗口，或把收起后的侧栏按钮推到窗口红绿灯上。
 - 在回复正文上滚动、移出输入框或收起的设置抽屉、以及切换界面后，鼠标指针都能稳定恢复为箭头，不再莫名残留或跳变为文本竖杠光标。
+- 切换到较久未打开的对话时，键盘焦点会直接交给它的输入框，不再先落到即将被替换的旧输入框上，打字更快就绪。
 
 ### 优化改进
 

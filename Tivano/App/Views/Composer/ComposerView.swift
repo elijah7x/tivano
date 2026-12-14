@@ -278,9 +278,17 @@ struct ComposerView: View {
             if takesFocusOnAppear, (note.object as? UUID) == runtime.threadID { controller.focus() }
         }
         // The column shown again takes the keyboard back, as it did when it first appeared;
-        // one going behind another drops its list.
+        // one going behind another drops its list. A recycled column shows its new thread
+        // in the update that rebuilds this box for it, and the box built for the old thread
+        // still sees the flip: it must not take the keyboard on its way out. That was a
+        // second input-method activation per switch, and keys typed in the gap could reach
+        // the old thread's draft. The new box focuses itself as it appears.
         .modifier(ColumnVisibilityReaction(visibility: columnVisibility) { shown in
-            if shown { if takesFocusOnAppear { controller.focus() } } else { controller.hideSuggestions() }
+            if shown {
+                if takesFocusOnAppear, columnVisibility.holds(runtime.threadID) { controller.focus() }
+            } else {
+                controller.hideSuggestions()
+            }
         })
         .task(id: commandKey) { await loadCommands() }
         .onChange(of: model.providers.commands[commandKey]) { _, _ in

@@ -9,9 +9,21 @@ import SwiftUI
 @Observable
 final class ChatColumnVisibility {
     var isShown: Bool
+    /// The thread the column holds now; `nil` outside a hosted column. A recycled column
+    /// takes its new thread in the same update that shows it, and that update rebuilds the
+    /// column's views for the new thread (see `ThreadColumns.recycle`). The views built for
+    /// the old thread still see `isShown` flip on their way out. Never observed: read only
+    /// in those reactions, so writing it re-evaluates nothing.
+    @ObservationIgnored var threadID: UUID?
 
-    init(isShown: Bool) {
+    init(isShown: Bool, threadID: UUID? = nil) {
         self.isShown = isShown
+        self.threadID = threadID
+    }
+
+    /// Whether a view built for `threadID` belongs to the thread the column holds now.
+    func holds(_ threadID: UUID) -> Bool {
+        self.threadID.map { $0 == threadID } ?? true
     }
 
     /// Outside a hosted column (a panel, the quick chat): always shown. Never written.

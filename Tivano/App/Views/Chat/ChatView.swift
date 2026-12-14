@@ -119,7 +119,9 @@ struct ChatView: View {
             .allowsHitTesting(!isMovingAPanel)
             // The timeline is the one part swapped per thread: the column around it (chrome
             // row, chat box, panels, git status, measured sizes) stays mounted, so a switch
-            // re-lays out nothing else.
+            // re-lays out nothing else. Only a recycled column's runtime ever changes, and
+            // there the stack item takes this id, so the inset and overlays applied after it
+            // (chat box, chrome row, panels) are rebuilt too; `ChatView`'s own state stays.
             .id(runtime.threadID)
             // The room the docked panels take from either side; the conversation and the
             // box centre in the rest, so they stay lined up with each other (see
