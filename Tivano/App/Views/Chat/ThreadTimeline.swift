@@ -1269,6 +1269,10 @@ struct ThreadTimeline: View, Equatable {
                         HydraReviewRunningRow(reviewer: reviewer)
                             .id("hydra-review-running")
                     }
+                    if let waitNotice = runtime.hydraCapacityWaitNotice {
+                        HydraCapacityWaitRow(notice: waitNotice)
+                            .id("hydra-capacity-wait")
+                    }
                     // The agent's questions end the conversation as badges until they are answered.
                     if let casting = runtime.chimeraCasting {
                         ChimeraCastingBadgeRow(runtime: runtime)

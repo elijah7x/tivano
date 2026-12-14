@@ -344,12 +344,22 @@ private struct HydraHeadsButton: View {
     @State private var isHovering = false
 
     var body: some View {
+        let waiting = runtime.chimeraCasting == nil ? runtime.hydraWaitingCount : 0
         let running = heads.count { $0.hydra?.status == .running }
+        let activeLabel = heads.count == 1 ? Chrome.localized("1 sub-agent") : String(format: Chrome.localized("%d sub-agents"), heads.count)
+        let capsuleLabel = waiting > 0
+            ? (waiting == 1 ? String(format: Chrome.localized("%@, 1 waiting"), activeLabel) : String(format: Chrome.localized("%@, %d waiting"), activeLabel, waiting))
+            : activeLabel
         let isChimera = model.thread(runtime.threadID).map(model.chimeraIsOn) ?? false
         HStack(spacing: 6) {
             HydraSpokesMark(isChimera: isChimera)
             Text(verbatim: "\(heads.count)")
                 .font(.ui(size: 12.5, weight: .semibold).monospacedDigit())
+            if waiting > 0 {
+                Text(verbatim: "+\(waiting)")
+                    .font(.ui(size: 11.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Chrome.secondaryText)
+            }
             if running > 0 {
                 MiniSpinner()
             }
@@ -369,13 +379,12 @@ private struct HydraHeadsButton: View {
         .onHover { hovering in
             withAnimation(Chrome.hover) { isHovering = hovering }
         }
-        .help(Text(verbatim: heads.count == 1 ? Chrome.localized("1 sub-agent") : String(format: Chrome.localized("%d sub-agents"), heads.count)))
+        .help(Text(verbatim: capsuleLabel))
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: heads.count == 1 ? Chrome.localized("1 sub-agent") : String(format: Chrome.localized("%d sub-agents"), heads.count)))
+        .accessibilityLabel(Text(verbatim: capsuleLabel))
         .accessibilityAction { isPresented.toggle() }
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             PopoverMenu {
-                let waiting = runtime.hydraWaitingCount
                 let header = running == 0 ? Chrome.localized("Sub-agents") : (running == 1 ? Chrome.localized("1 sub-agent working") : String(format: Chrome.localized("%d sub-agents working"), running))
                 PopoverSectionHeader(waiting > 0 ? (waiting == 1 ? String(format: Chrome.localized("%@, 1 waiting"), header) : String(format: Chrome.localized("%@, %d waiting"), header, waiting)) : header)
                 ForEach(heads) { head in

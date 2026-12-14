@@ -598,12 +598,13 @@ final class ThreadRuntime {
     @ObservationIgnored private var hydraBatches: [UUID: HydraBatch] = [:]
     /// Delegated tasks past the pair's limit, sent out as heads finish.
     @ObservationIgnored var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?, chimeraPresetID: UUID?)] = [] {
-        didSet { hydraWaitingCount = hydraWaiting.count }
+        didSet { hydraWaitingCount = hydraWaiting.count; syncHydraCapacityWaitNotice() }
     }
     /// How many delegated tasks wait for a head to finish before they go out, for the
     /// heads popover to say so: a team held to the cap is not a team that lost its tail.
     private(set) var hydraWaitingCount = 0
-    private(set) var chimeraCasting: ChimeraCasting?
+    var hydraCapacityWaitNotice: String?
+    private(set) var chimeraCasting: ChimeraCasting? { didSet { syncHydraCapacityWaitNotice() } }
     @ObservationIgnored private var chimeraSkippedReports: [String] = []
     /// Block refusals that came while the lead was busy, told at the end of its turn
     /// (with the reports when a report turn goes first; see `refuseBlock`).
@@ -830,7 +831,7 @@ final class ThreadRuntime {
     /// The pair whose heads-provider fallback was already noted in this timeline.
     @ObservationIgnored private var hydraFallbackNoted: UUID?
     /// The batches whose cap-queued tasks the user has been told about, so a batch is noted once.
-    @ObservationIgnored var hydraQueueNoted: Set<UUID> = []
+    @ObservationIgnored private var hydraQueueNoted: Set<UUID> = []
     /// The turn a new row is filed under.
     private var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
     /// The provider's latest diff and resume anchor for the running turn. Codex re-sends its
@@ -4689,19 +4690,7 @@ final class ThreadRuntime {
             }
         }
         guard !admitted.isEmpty else { return refuse(refusals.joined(separator: "\n\n")) }
-        let needsTarget = admitted.contains {
-            $0.continueHeadID == nil && !$0.delegation.files.isEmpty
-                && ($0.delegation.project?.trimmed.isEmpty ?? true)
-        }
-        let target = needsTarget ? app.hydraLeadWorktree(of: thread, runtime: self) : nil
-        if let target {
-            for index in admitted.indices where admitted[index].continueHeadID == nil
-                && !admitted[index].delegation.files.isEmpty
-                && (admitted[index].delegation.project?.trimmed.isEmpty ?? true) {
-                admitted[index].delegation.project = target
-            }
-            targetNotice = "Heads that change files work in \(target), the worktree you are working in, not in \(app.hydraCheckout(of: thread) ?? "your checkout"). Set \"project\" to choose another checkout."
-        }
+        targetNotice = v2ApplyLeadWorktreeTarget(admitted: &admitted, app: app, thread: thread)
         let queued = v2QueuedClaims(of: job.id)
         if let claimRefusal = v2ValidateAndInheritClaims(admitted: &admitted, queued: queued, team: team, job: job, app: app, thread: thread) {
             return refuse(claimRefusal)
@@ -4738,17 +4727,10 @@ final class ThreadRuntime {
             // A casting still open takes the new roles too: a second card would leave the
             // first one's heads to go out unconfirmed with it.
             if !rows.isEmpty {
-                let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
-                let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
                 chimeraCasting = ChimeraCasting(batchID: chimeraCasting?.batchID ?? batchID, rows: (chimeraCasting?.rows ?? []) + rows)
                 // The switch as it is now, not as the session launched: turning it off mid-turn takes effect.
                 if launch.chimeraAutoDispatch {
-                    let picks = Dictionary(uniqueKeysWithValues: (chimeraCasting?.rows ?? rows).compactMap { row -> (UUID, ChimeraPick)? in
-                        let pick = row.prefill.flatMap { app.chimeraCanRun($0) ? $0 : nil } ?? leadPick
-                        guard let pick else { return nil }
-                        return (row.id, pick)
-                    })
-                    autoDispatchOutcome = confirmCasting(picks)
+                    autoDispatchOutcome = confirmCasting(chimeraAutoDispatchPicks(rows: chimeraCasting?.rows ?? rows, thread: thread, app: app))
                     autoDispatched = true
                 } else {
                     app.threadNeedsAttention(threadID)
@@ -4759,9 +4741,7 @@ final class ThreadRuntime {
         if chimeraCasting == nil, !autoDispatched { refusals += spawnWaitingHeads(launch: launch, deferRefusalsToCaller: true) }
         if chimeraCasting == nil, !autoDispatched { noteQueuedHeads(batches: [batchID], launch: launch) }
 
-        let droppedReason = hasChimeraRefusal
-            ? Chrome.localized("Its delegation block was refused, and it had been told so already.")
-            : Chrome.localized("Its continuation was refused, and it had been told so already.")
+        let droppedReason = hasChimeraRefusal ? Chrome.localized("Its delegation block was refused, and it had been told so already.") : Chrome.localized("Its continuation was refused, and it had been told so already.")
         let hasPending = hydraBatches[batchID]?.pending.isEmpty == false
         let hasWaiting = hydraWaiting.contains { $0.batchID == batchID }
         if !refusals.isEmpty, !hasPending, !hasWaiting, !castsRoles {
@@ -4940,6 +4920,22 @@ final class ThreadRuntime {
         settleBatches()
         scheduleSave()
         return outcome
+    }
+
+    /// Tells the user, once per dispatch, that tasks of these batches are batched and
+    /// queued automatically rather than having failed to go out.
+    private func noteQueuedHeads(batches: Set<UUID>, launch: HydraLaunch?) {
+        guard let launch, let cap = launch.maxHeads else { return }
+        let fresh = batches.subtracting(hydraQueueNoted).filter { id in hydraWaiting.contains { $0.batchID == id } }
+        guard !fresh.isEmpty else { return }
+        hydraQueueNoted.formUnion(fresh)
+        let queuedCount = hydraWaiting.count { fresh.contains($0.batchID) }
+        let note = queuedCount == 1
+            ? String(format: Chrome.localized("Queued 1 sub-agent task (up to %d run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes)."), cap)
+            : String(format: Chrome.localized("Queued %d sub-agent tasks (up to %d run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish)."), queuedCount, cap)
+        // A follow-up reply may be streaming while a casting is confirmed: the note
+        // must not end it.
+        appendHydraNote(note, endsStreaming: false)
     }
 
     /// Sends out delegated tasks still waiting, as far as the pair's cap and global admission

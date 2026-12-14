@@ -126,36 +126,77 @@ private func testReservationExpiry() {
 }
 
 private func testWarningAndCriticalPressure() {
-    var policy = HydraAdmissionPolicy(physicalMemoryBytes: 32 * gib)
+    var policy = HydraAdmissionPolicy(physicalMemoryBytes: 36 * gib)
+    let floor = policy.memoryFloorBytesValue
+    let healthyAvailable = 9 * gib
     let plenty = 24 * gib
     let leadA = UUID()
     let leadB = UUID()
     let leadC = UUID()
 
-    // Warning: admit only while the lead has fewer than 2 running heads.
+    // Warning: governed purely by the memory floor, not capped at 2 heads per lead.
+    // On a 36 GiB machine (12% floor ≈ 4.32 GiB), 9 GiB available leaves ample headroom for 3+ heads.
+    expect(healthyAvailable > floor, "9 GiB available must exceed the 12% floor on 36 GiB RAM")
     policy.pressure = .warning
-    let a1 = reserveAndBind(&policy, lead: leadA, descriptor: claudeDescriptor, available: plenty, now: 10)
-    let a2 = reserveAndBind(&policy, lead: leadA, descriptor: claudeDescriptor, available: plenty, now: 10)
-    expect(a1 != nil && a2 != nil, "warning pressure must allow a lead up to 2 heads")
-    expect(policy.reserve(lead: leadA, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 10) == nil, "warning pressure must block a lead's 3rd head")
+    let a1 = reserveAndBind(&policy, lead: leadA, descriptor: claudeDescriptor, available: healthyAvailable, now: 10)
+    expect(a1 != nil && policy.waitReason(forLead: leadA) == nil, "warning pressure with healthy memory must admit 1st head with nil waitReason")
+    let a2 = reserveAndBind(&policy, lead: leadA, descriptor: claudeDescriptor, available: healthyAvailable, now: 10)
+    expect(a2 != nil && policy.waitReason(forLead: leadA) == nil, "warning pressure with healthy memory must admit 2nd head with nil waitReason")
+    let a3 = reserveAndBind(&policy, lead: leadA, descriptor: claudeDescriptor, available: healthyAvailable, now: 10)
+    expect(a3 != nil && policy.waitReason(forLead: leadA) == nil, "warning pressure with healthy memory must admit 3rd head (not capped at 2) with nil waitReason")
+    let a4 = reserveAndBind(&policy, lead: leadA, descriptor: claudeDescriptor, available: healthyAvailable, now: 10)
+    expect(a4 != nil && policy.waitReason(forLead: leadA) == nil, "warning pressure with healthy memory must admit 4th head with nil waitReason")
+    expect(policy.activeCount(forLead: leadA) == 4, "leadA must have 4 running heads under warning pressure with healthy memory")
 
-    let b1 = reserveAndBind(&policy, lead: leadB, descriptor: claudeDescriptor, available: plenty, now: 10)
-    let b2 = reserveAndBind(&policy, lead: leadB, descriptor: claudeDescriptor, available: plenty, now: 10)
-    expect(b1 != nil && b2 != nil, "warning pressure must allow a second lead up to 2 heads")
-    expect(policy.reserve(lead: leadB, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 10) == nil, "warning pressure must block second lead's 3rd head")
-    expect(policy.snapshot().running == 4, "running heads must never be stopped under warning pressure")
+    let b1 = reserveAndBind(&policy, lead: leadB, descriptor: claudeDescriptor, available: healthyAvailable, now: 10)
+    expect(b1 != nil && policy.waitReason(forLead: leadB) == nil, "warning pressure with healthy memory must admit head for leadB with nil waitReason")
+    expect(policy.activeCount(forLead: leadB) == 1, "leadB must have 1 running head")
+    expect(policy.snapshot().running == 5, "running heads must never be stopped under warning pressure")
 
-    // Critical: admit only leads with no running head.
+    // Warning: once available memory drops below floor + recent + estimatedBytes, admission is denied with .memoryLimit.
+    let recent = policy.activeReservedBytes(at: 10)
+    let belowFloor = floor + recent + HydraAdmissionPolicy.claudeEstimateBytes - 1
+    expect(
+        policy.reserve(lead: leadA, descriptor: claudeDescriptor, availableMemoryBytes: belowFloor, now: 10) == nil,
+        "warning pressure must deny admission when available memory drops below floor + recent + estimatedBytes"
+    )
+    expect(
+        policy.waitReason(forLead: leadA) == .memoryLimit,
+        "warning pressure memory-floor denial must record .memoryLimit wait reason"
+    )
+
+    // Critical: admit only leads with no running head; leads with >= 1 running head are denied with .memoryLimit,
+    // and running heads are never stopped.
     policy.pressure = .critical
-    expect(policy.release(head: b2!), "releasing b2 must succeed")
-    expect(policy.activeCount(forLead: leadB) == 1, "leadB must have 1 running head left")
-    expect(policy.reserve(lead: leadA, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 11) == nil, "critical pressure must block lead with 2 running heads")
-    expect(policy.reserve(lead: leadB, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 11) == nil, "critical pressure must block lead with 1 running head")
+    expect(
+        policy.reserve(lead: leadA, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 11) == nil,
+        "critical pressure must block lead with 4 running heads"
+    )
+    expect(
+        policy.waitReason(forLead: leadA) == .memoryLimit,
+        "critical pressure denial on leadA must record .memoryLimit wait reason"
+    )
+    expect(
+        policy.reserve(lead: leadB, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 11) == nil,
+        "critical pressure must block lead with 1 running head"
+    )
+    expect(
+        policy.waitReason(forLead: leadB) == .memoryLimit,
+        "critical pressure denial on leadB must record .memoryLimit wait reason"
+    )
 
     let c1 = reserveAndBind(&policy, lead: leadC, descriptor: claudeDescriptor, available: plenty, now: 11)
     expect(c1 != nil, "critical pressure must still admit 1 head for a lead with no running head")
-    expect(policy.reserve(lead: leadC, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 11) == nil, "critical pressure must block leadC's 2nd head")
-    expect(policy.snapshot().running == 4, "running heads must never be stopped under critical pressure")
+    expect(policy.waitReason(forLead: leadC) == nil, "progress-guaranteed head under critical pressure must keep waitReason nil")
+    expect(
+        policy.reserve(lead: leadC, descriptor: claudeDescriptor, availableMemoryBytes: plenty, now: 11) == nil,
+        "critical pressure must block leadC's 2nd head"
+    )
+    expect(
+        policy.waitReason(forLead: leadC) == .memoryLimit,
+        "critical pressure denial on leadC's 2nd head must record .memoryLimit wait reason"
+    )
+    expect(policy.snapshot().running == 6, "running heads must never be stopped under critical pressure")
 }
 
 private func testProgressGuaranteeAndHardCaps() {
@@ -179,6 +220,9 @@ private func testProgressGuaranteeAndHardCaps() {
     // 193rd process-backed head must fail EVEN for a lead with 0 running heads (limited by rule a).
     let freshLead = UUID()
     expect(policy.reserve(lead: freshLead, descriptor: claudeDescriptor, availableMemoryBytes: 100 * gib, now: 50) == nil, "193rd process-backed head must be denied even for a lead with no running head")
+    expect(policy.waitReason(forLead: freshLead) == .globalCap, "hitting the 192 process-backed cap must record .globalCap wait reason")
+    policy.removeWaiter(lead: freshLead)
+    expect(policy.waitReason(forLead: freshLead) == nil, "removeWaiter must clear waitReason for freshLead back to nil")
 
     // In-process cap (256) is independent of the 192 process-backed cap.
     for _ in 0..<HydraAdmissionPolicy.maxInProcessHeads {
@@ -186,7 +230,11 @@ private func testProgressGuaranteeAndHardCaps() {
         expect(reserveAndBind(&policy, lead: lead, descriptor: apiKeyDescriptor, available: 0, now: 50) != nil, "in-process head below 256 cap must be admitted for idle lead")
     }
     expect(policy.snapshot().inProcessActive == 256, "expected 256 active in-process heads")
-    expect(policy.reserve(lead: UUID(), descriptor: apiKeyDescriptor, availableMemoryBytes: 100 * gib, now: 50) == nil, "257th in-process head must be denied even for a lead with no running head")
+    let freshInProcessLead = UUID()
+    expect(policy.reserve(lead: freshInProcessLead, descriptor: apiKeyDescriptor, availableMemoryBytes: 100 * gib, now: 50) == nil, "257th in-process head must be denied even for a lead with no running head")
+    expect(policy.waitReason(forLead: freshInProcessLead) == .globalCap, "hitting the 256 in-process cap must record .globalCap wait reason")
+    policy.removeWaiter(lead: freshInProcessLead)
+    expect(policy.waitReason(forLead: freshInProcessLead) == nil, "removeWaiter must clear waitReason for freshInProcessLead back to nil")
 }
 
 private func testRoundRobinFairnessSelectedFirst() {

@@ -3481,3 +3481,22 @@ struct HydraReviewRunningRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+struct HydraCapacityWaitRow: View {
+    let notice: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MiniSpinner(cellSize: 2.4)
+            Text(verbatim: notice)
+                .font(.chat(.callout, weight: .medium))
+                .foregroundStyle(Chrome.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, TimelineMetrics.pillLeading)
+        .padding(.trailing, TimelineMetrics.pillTrailing)
+        .padding(.vertical, TimelineMetrics.pillVertical)
+        .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: TimelineMetrics.pillRadius, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

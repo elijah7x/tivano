@@ -77554,6 +77554,41 @@
         }
       }
     },
+    "Sub-agents: %d tasks queued at the global concurrency limit (%d running across all chats; they start automatically as running ones finish)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : %1$d tâches en file d’attente à la limite globale de simultanéité (%2$d en cours dans toutes les conversations ; démarrent automatiquement dès que celles en cours se terminent)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：全体の同時実行上限に達したため、%1$d 件のタスクが待機中（全チャットで %2$d 件が実行中、完了し次第自動で開始）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: 전역 동시 실행 한도에 도달해 작업 %1$d개 대기 중 (모든 대화에서 %2$d개 실행 중, 완료되는 대로 자동 시작)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：已达全局并发上限，%1$d 个任务排队中（所有对话共 %2$d 个运行中，完成后自动开始）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：已達全域並行上限，%1$d 個任務排隊中（所有對話共 %2$d 個執行中，完成後自動開始）"
+          }
+        }
+      }
+    },
     "Sub-agents: %d waiting for capacity (%d running across all chats)": {
       "extractionState": "manual",
       "localizations": {
@@ -77589,6 +77624,41 @@
         }
       }
     },
+    "Sub-agents: 1 task queued at the global concurrency limit (%d running across all chats; starts automatically as one finishes)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : 1 tâche en file d’attente à la limite globale de simultanéité (%d en cours dans toutes les conversations ; démarre automatiquement dès qu’une se termine)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：全体の同時実行上限に達したため、1 件のタスクが待機中（全チャットで %d 件が実行中、完了し次第自動で開始）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: 전역 동시 실행 한도에 도달해 작업 1개 대기 중 (모든 대화에서 %d개 실행 중, 완료되는 대로 자동 시작)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：已达全局并发上限，1 个任务排队中（所有对话共 %d 个运行中，完成后自动开始）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：已達全域並行上限，1 個任務排隊中（所有對話共 %d 個執行中，完成後自動開始）"
+          }
+        }
+      }
+    },
     "Sub-agents: no project named %@ is in the sidebar, so %@ did not start.": {
       "extractionState": "manual",
       "localizations": {
@@ -77620,6 +77690,146 @@
           "stringUnit": {
             "state": "translated",
             "value": "子代理：側邊欄中沒有名為 %1$@ 的專案，因此 %2$@ 未啟動。"
+          }
+        }
+      }
+    },
+    "Sub-agents: pausing %d tasks while memory is tight (%d running here, %d in other chats; they start automatically when memory frees up)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : %1$d tâches mises en attente car la mémoire est limitée (%2$d en cours ici, %3$d dans d’autres conversations ; démarrent automatiquement dès que de la mémoire se libère)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：空きメモリが少ないため、%1$d 件のタスクの開始を保留中（このチャットで %2$d 件、他のチャットで %3$d 件が実行中、メモリが空き次第自動で開始）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: 여유 메모리가 부족해 작업 %1$d개 시작 보류 중 (이 대화에서 %2$d개, 다른 대화에서 %3$d개 실행 중, 메모리가 확보되면 자동 시작)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：当前系统内存较紧，%1$d 个任务暂缓启动（本对话 %2$d 个运行中，其他对话 %3$d 个运行中，空出后自动开始）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：目前系統記憶體吃緊，%1$d 個任務暫緩啟動（此對話 %2$d 個執行中，其他對話 %3$d 個執行中，釋出後自動開始）"
+          }
+        }
+      }
+    },
+    "Sub-agents: pausing %d tasks while memory is tight (%d running; they start automatically when memory frees up)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : %1$d tâches mises en attente car la mémoire est limitée (%2$d en cours ; démarrent automatiquement dès que de la mémoire se libère)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：空きメモリが少ないため、%1$d 件のタスクの開始を保留中（このチャットで %2$d 件が実行中、メモリが空き次第自動で開始）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: 여유 메모리가 부족해 작업 %1$d개 시작 보류 중 (이 대화에서 %2$d개 실행 중, 메모리가 확보되면 자동 시작)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：当前系统内存较紧，%1$d 个任务暂缓启动（本对话 %2$d 个运行中，空出后自动开始）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：目前系統記憶體吃緊，%1$d 個任務暫緩啟動（此對話 %2$d 個執行中，釋出後自動開始）"
+          }
+        }
+      }
+    },
+    "Sub-agents: pausing 1 task while memory is tight (%d running here, %d in other chats; starts automatically when memory frees up)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : 1 tâche mise en attente car la mémoire est limitée (%1$d en cours ici, %2$d dans d’autres conversations ; démarre automatiquement dès que de la mémoire se libère)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：空きメモリが少ないため、1 件のタスクの開始を保留中（このチャットで %1$d 件、他のチャットで %2$d 件が実行中、メモリが空き次第自動で開始）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: 여유 메모리가 부족해 작업 1개 시작 보류 중 (이 대화에서 %1$d개, 다른 대화에서 %2$d개 실행 중, 메모리가 확보되면 자동 시작)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：当前系统内存较紧，1 个任务暂缓启动（本对话 %1$d 个运行中，其他对话 %2$d 个运行中，空出后自动开始）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：目前系統記憶體吃緊，1 個任務暫緩啟動（此對話 %1$d 個執行中，其他對話 %2$d 個執行中，釋出後自動開始）"
+          }
+        }
+      }
+    },
+    "Sub-agents: pausing 1 task while memory is tight (%d running; starts automatically when memory frees up)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-agents : 1 tâche mise en attente car la mémoire est limitée (%d en cours ; démarre automatiquement dès que de la mémoire se libère)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェント：空きメモリが少ないため、1 件のタスクの開始を保留中（このチャットで %d 件が実行中、メモリが空き次第自動で開始）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트: 여유 메모리가 부족해 작업 1개 시작 보류 중 (이 대화에서 %d개 실행 중, 메모리가 확보되면 자동 시작)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：当前系统内存较紧，1 个任务暂缓启动（本对话 %d 个运行中，空出后自动开始）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理：目前系統記憶體吃緊，1 個任務暫緩啟動（此對話 %d 個執行中，釋出後自動開始）"
           }
         }
       }
