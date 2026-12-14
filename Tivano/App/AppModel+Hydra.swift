@@ -311,6 +311,8 @@ extension AppModel {
             && (workerModel ?? thread.model) == thread.model
         let effectiveTier = pair.map { HydraConcurrencyTier.stricter($0.concurrencyTier, settings.hydraConcurrencyTier) }
             ?? settings.hydraConcurrencyTier
+        let isChimera = chimeraIsOn(thread)
+        let usableChimeraPresets = isChimera ? ChimeraPrompts.usablePresets(from: settings.chimeraPresets) : []
         return HydraLaunch(
             headsProvider: headsProvider,
             headsLabel: label,
@@ -326,12 +328,11 @@ extension AppModel {
             headsNote: keepsModel ? pair?.headsNote?.trimmed.nilIfEmpty : nil,
             headsMatchLead: headsMatchLead,
             tilt: settings.hydraTilt,
-            isChimera: chimeraIsOn(thread),
-            chimeraPresets: chimeraIsOn(thread) ? settings.chimeraPresets.enumerated().compactMap {
-                ChimeraPrompts.identityLine(number: $0.offset + 1, preset: $0.element)
-            } : [],
-            chimeraPresetList: chimeraIsOn(thread) ? settings.chimeraPresets : [],
-            chimeraAutoDispatch: chimeraIsOn(thread) && settings.chimeraAutoDispatch
+            isChimera: isChimera,
+            chimeraPresets: isChimera ? ChimeraPrompts.identityLines(from: settings.chimeraPresets) : [],
+            chimeraPresetList: usableChimeraPresets,
+            chimeraDisabledRoles: isChimera ? ChimeraPrompts.disabledRoleNames(from: settings.chimeraPresets) : [],
+            chimeraAutoDispatch: isChimera && settings.chimeraAutoDispatch
         )
     }
 

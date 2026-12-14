@@ -19,6 +19,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
+- Disabled adaptive sub-agent roles stay out of the available role list and can no longer be invoked in Adaptive mode, even when toggled off mid-conversation or referenced from earlier turns.
 - Creating a custom role in Settings › Sub-agent Modes now opens an immediate creation popover right at the button instead of silently appending blank roles out of view at the bottom of the page.
 - Conversations with tables or an open sub-agent panel now stay within the detail area as the sidebar toggles or the window resizes, instead of overflowing under the sidebar, clipping the top-right controls, or shifting the collapsed sidebar toggle over the window buttons.
 - Sidebar hover magnification and drag-to-reorder stay responsive on every project folder and conversation row after scrolling up and down or dragging items in the list, instead of stopping on rows that left and re-entered view.
@@ -44,6 +45,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 问题修复
 
+- 在自适应模式下，已停用的自适应子代理角色不再出现在可用角色列表中，也无法被继续调起，即使是在对话中途关闭开关或沿用历史轮次的引用也不会触发。
 - 在「设置 › 子代理模式」中新建自定义角色时，现会直接在按钮旁弹出创建浮层并在填妥名称与提示词后生效，不再在页面底部视野外静默追加空白角色。
 - 带有表格或子代理悬浮面板的对话在收展侧栏、缩放窗口或切换回来后都会稳定收敛在详情区内，不再向左穿入侧栏、将右上角按钮挤出窗口，或把收起后的侧栏按钮推到窗口红绿灯上。
 - 在侧边栏上下滚动或拖拽排序后，所有项目文件夹和对话行的悬停放大与拖拽排序都能持续生效，不再对滚出后又滚回视野的行失效。

@@ -597,7 +597,7 @@ final class ThreadRuntime {
     /// Delegations still in flight: the heads of each batch report together.
     @ObservationIgnored private var hydraBatches: [UUID: HydraBatch] = [:]
     /// Delegated tasks past the pair's limit, sent out as heads finish.
-    @ObservationIgnored private var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?)] = [] {
+    @ObservationIgnored var hydraWaiting: [(delegation: HydraDelegation, batchID: UUID, queuedAt: Date, continueHeadID: UUID?, castID: UUID?, profile: HydraHeadProfile?, rolePrompt: String?)] = [] {
         didSet { hydraWaitingCount = hydraWaiting.count }
     }
     /// How many delegated tasks wait for a head to finish before they go out, for the
@@ -4728,35 +4728,18 @@ final class ThreadRuntime {
         var castsRoles = false
         var autoDispatched = false
         var autoDispatchOutcome: DelegationOutcome = .none
+        var hasChimeraRefusal = false
         if launch.isChimera {
-            // The numbers the lead wrote came from the presets its session launched with.
-            let sessionLaunch = sessionSignature?.hydra ?? launch
-            let presets = sessionLaunch.chimeraPresetList
-            let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
-            let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
-            var rows: [ChimeraCastingRow] = []
-            for index in hydraWaiting.indices where hydraWaiting[index].batchID == batchID {
-                let item = hydraWaiting[index]
-                guard let id = item.castID else { continue }
-                let role = item.delegation.role?.trimmed.nilIfEmpty ?? item.delegation.task
-                let preset = item.delegation.preset.flatMap { number -> ChimeraPreset? in
-                    guard number > 0, number <= presets.count, presets[number - 1].isUsable else { return nil }
-                    return presets[number - 1]
-                }
-                hydraWaiting[index].rolePrompt = preset?.effectivePrompt
-                let remembered = thread.chimeraLastPicks[ChimeraPrompts.roleKey(role)]
-                    .flatMap { app.chimeraCanRun($0) ? $0 : nil }
-                let presetPick = preset?.pick.flatMap { app.chimeraCanRun($0) ? $0 : nil }
-                rows.append(ChimeraCastingRow(
-                    id: id,
-                    role: role,
-                    task: item.delegation.task,
-                    prefill: remembered ?? presetPick ?? leadPick
-                ))
-            }
+            let prepared = prepareChimeraCastingRows(batchID: batchID, sessionLaunch: sessionSignature?.hydra ?? launch, thread: thread, app: app)
+            for name in prepared.rejectedNames { hydraBatches[batchID]?.packet?.team.removeAll { $0.name == name } }
+            hasChimeraRefusal = !prepared.refusals.isEmpty
+            refusals += prepared.refusals
+            let rows = prepared.rows
             // A casting still open takes the new roles too: a second card would leave the
             // first one's heads to go out unconfirmed with it.
             if !rows.isEmpty {
+                let leadCandidate = ChimeraPick(provider: thread.provider, model: thread.model, effort: thread.effort)
+                let leadPick = app.chimeraCanRun(leadCandidate) ? leadCandidate : nil
                 chimeraCasting = ChimeraCasting(batchID: chimeraCasting?.batchID ?? batchID, rows: (chimeraCasting?.rows ?? []) + rows)
                 // The switch as it is now, not as the session launched: turning it off mid-turn takes effect.
                 if launch.chimeraAutoDispatch {
@@ -4776,6 +4759,9 @@ final class ThreadRuntime {
         if chimeraCasting == nil, !autoDispatched { refusals += spawnWaitingHeads(launch: launch, deferRefusalsToCaller: true) }
         if chimeraCasting == nil, !autoDispatched { noteQueuedHeads(batches: [batchID], launch: launch) }
 
+        let droppedReason = hasChimeraRefusal
+            ? Chrome.localized("Its delegation block was refused, and it had been told so already.")
+            : Chrome.localized("Its continuation was refused, and it had been told so already.")
         let hasPending = hydraBatches[batchID]?.pending.isEmpty == false
         let hasWaiting = hydraWaiting.contains { $0.batchID == batchID }
         if !refusals.isEmpty, !hasPending, !hasWaiting, !castsRoles {
@@ -4787,13 +4773,17 @@ final class ThreadRuntime {
             entry.item.content = .assistant(message)
             saveRevision += 1
             scheduleSave()
-            return refuseBlock(refusals.joined(separator: "\n\n"), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
+            return refuseBlock(refusals.joined(separator: "\n\n"), dropped: droppedReason)
         }
         holdSentDelegationBlock(entry.id, castsRoles: castsRoles)
         settleBatches()
         scheduleSave()
         if !refusals.isEmpty {
-            let outcome = refuseBlock(refusals.joined(separator: "\n\n"), dropped: Chrome.localized("Its continuation was refused, and it had been told so already."))
+            if castsRoles {
+                deferredRefusals.append(refusals.joined(separator: "\n\n"))
+                return .headsOut
+            }
+            let outcome = refuseBlock(refusals.joined(separator: "\n\n"), dropped: droppedReason)
             if outcome == .none, !hydraBatches.isEmpty || !hydraWaiting.isEmpty { return .headsOut }
             return outcome
         }
@@ -4885,6 +4875,7 @@ final class ThreadRuntime {
     private func confirmCasting(_ picks: [UUID: ChimeraPick]) -> DelegationOutcome {
         guard let casting = chimeraCasting, let app else { return .none }
         var skipped: [UUID: [String]] = [:]
+        var disabledRoles: [String] = []
         var remembered: [String: ChimeraPick] = [:]
         // The rows may come from more than one block, each its own batch.
         var batches: [UUID] = []
@@ -4892,7 +4883,8 @@ final class ThreadRuntime {
             guard let index = hydraWaiting.firstIndex(where: { $0.castID == row.id }) else { continue }
             let batchID = hydraWaiting[index].batchID
             if !batches.contains(batchID) { batches.append(batchID) }
-            if let pick = picks[row.id], app.chimeraCanRun(pick) {
+            let disabled = isChimeraCastingRowDisabled(row, app: app)
+            if !disabled, let pick = picks[row.id], app.chimeraCanRun(pick) {
                 var profile = HydraHeadProfile(name: row.role)
                 profile.provider = pick.provider
                 profile.model = pick.model
@@ -4905,6 +4897,7 @@ final class ThreadRuntime {
                 let name = item.delegation.name ?? item.delegation.task
                 hydraBatches[batchID]?.packet?.team.removeAll { $0.name == name }
                 skipped[batchID, default: []].append(row.role)
+                if disabled { disabledRoles.append(row.role) }
             }
         }
         app.updateThread(threadID) { thread in
@@ -4937,7 +4930,10 @@ final class ThreadRuntime {
         }
         var outcome: DelegationOutcome = .none
         if emptied, hydraBatches.isEmpty, hydraWaiting.isEmpty {
-            outcome = refuseBlock("[Hydra] The user skipped every helper in that Chimera casting. Do the work yourself or ask again.", dropped: Chrome.localized("Every sub-agent role was skipped."))
+            let deferred = deferredRefusals
+            deferredRefusals.removeAll()
+            let refusal = chimeraEmptyCastingRefusalMessage(disabledRoles: disabledRoles, deferred: deferred)
+            outcome = refuseBlock(refusal, dropped: Chrome.localized("Every sub-agent role was skipped."))
         }
         spawnWaitingHeads(launch: nil)
         if chimeraCasting == nil { noteQueuedHeads(batches: Set(hydraWaiting.map(\.batchID)), launch: thread.flatMap { app.hydraLaunch(for: $0) }) }

@@ -314,6 +314,7 @@ struct HydraLaunch: Hashable, Sendable {
     /// The presets those numbered lines were written from, in Settings order: the lead's
     /// "preset" numbers resolve against this copy, not against Settings edited since.
     var chimeraPresetList: [ChimeraPreset] = []
+    var chimeraDisabledRoles: [String] = []
     var chimeraAutoDispatch: Bool = false
 
     /// Whether one more head may go out with `running` already at work.
