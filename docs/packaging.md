@@ -122,6 +122,28 @@ explicitly requested) for temporary visual checks instead of installing Dev into
 editions; version changes are explicit and the setter increments that edition's
 internal build number.
 
+Build numbers (`CURRENT_PROJECT_VERSION`, shipped as `CFBundleVersion`) count
+per app identity, not per channel. Stable, Beta, and Preview releases all ship
+as the Release app (`dev.tivano.Tivano`), so they share one strictly increasing
+counter in `config/release.xcconfig`: a stable after `3.2.3-beta.4` (build 84)
+takes 85, never main's own file + 1. Because prereleases are prepared on their
+own branches and tagged on commits outside `main`, `set_version.py release`
+takes the next build after the highest one in any public `v*` tag and in local
+or `origin` `main`/`beta`/`preview` (`scripts/build_number.py highest` prints
+it). `scripts/release.sh` (before archiving, also in `--preflight`),
+`scripts/ship_beta.sh` and `scripts/ship_preview.sh` (again just before tagging,
+in case another channel published during the build), and
+`scripts/publish_release.sh` (for any tag not yet on `origin`, even one an earlier
+run left locally) fetch `origin`'s tags and refuse a build that is not above every
+published one; the last three also refuse a DMG whose app carries a different
+build than the checkout. For a stable release, just rerun `scripts/ship.sh
+<version>`: when its untagged `Prepare` was overtaken, it commits another
+`Prepare Tivano <version>` with the next build (remove any build worktree it
+reported as retained first). On `beta` or `preview`, rerun `set_version.py
+release <version>`, commit, and ship again. Never edit the number by hand. Local `Tivano Dev` and `Tivano Preview` editions have their own
+bundle IDs and keep their own counters. `3.3.0` shipped as build 81 (equal to
+`3.2.3-beta.1`, below `3.2.3-beta.4`) before this rule was enforced.
+
 When shipping a stable release, `scripts/ship.sh [x.y.z]` adopts the current
 `config/dev.xcconfig` version by default (`set_version.py release catch-up-dev`)
 or uses the explicit `x.y.z` argument (keeping `config/dev.xcconfig` and

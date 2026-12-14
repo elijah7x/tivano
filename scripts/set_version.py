@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
+
+# ship.sh prepares in a fresh worktree it must find clean and empty of ignored files afterwards.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_number import highest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
@@ -44,7 +50,15 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) and not (
     parser.error("Version must be numeric x.y.z; the app adds Dev's prefix")
 numeric = prerelease[1] if prerelease else version
 full = version if prerelease else "$(MARKETING_VERSION)"
-build = int(re.search(r"^CURRENT_PROJECT_VERSION\s*=\s*(\d+)\s*$", text, re.M)[1]) + 1
+build = int(re.search(r"^CURRENT_PROJECT_VERSION\s*=\s*(\d+)\s*$", text, re.M)[1])
+raised = ""
+# Stable, Beta and Preview all ship as the Release app, so its build follows the highest one
+# in any public tag or channel branch, not just this file (see scripts/build_number.py).
+if args.edition == "release":
+    top = highest(ROOT)
+    if top and top[0] > build:
+        build, raised = top[0], f", after build {top[0]} in {top[1]}"
+build += 1
 text = re.sub(r"^MARKETING_VERSION\s*=.*$", f"MARKETING_VERSION = {numeric}", text, flags=re.M)
 text = re.sub(r"^CURRENT_PROJECT_VERSION\s*=.*$", f"CURRENT_PROJECT_VERSION = {build}", text, flags=re.M)
 if re.search(r"^TIVANO_RELEASE_VERSION\s*=", text, re.M):
@@ -52,4 +66,4 @@ if re.search(r"^TIVANO_RELEASE_VERSION\s*=", text, re.M):
 else:
     text = re.sub(r"^(MARKETING_VERSION[^\n]*)$", rf"\1\nTIVANO_RELEASE_VERSION = {full}", text, flags=re.M)
 path.write_text(text)
-print(f"{args.edition}: {'dev-' if args.edition == 'dev' else ''}{version} (build {build})")
+print(f"{args.edition}: {'dev-' if args.edition == 'dev' else ''}{version} (build {build}{raised})")

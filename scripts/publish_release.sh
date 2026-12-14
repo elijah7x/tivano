@@ -180,6 +180,11 @@ fi
 
 if [ "$PRERELEASE" = false ]; then
 step "Tagging $TAG"
+if [ "$(jq 'length' <<< "$REMOTE_TAG")" = 0 ]; then
+  # Until the tag is public, even one left locally by an earlier run, the shipped build must top
+  # every published one and be the build in this DMG (a reused DMG skipped release.sh's check).
+  python3 scripts/build_number.py check --fetch --exclude-tag "$TAG" --dmg "$DMG"
+fi
 if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
   git tag -a "$TAG" "$REVISION" -m "Tivano $VERSION"
 fi
