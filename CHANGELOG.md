@@ -10,6 +10,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-14
+
 ### English
 
 ### New features
