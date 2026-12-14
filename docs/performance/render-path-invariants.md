@@ -60,6 +60,16 @@ SwiftUI 宿主（`NSHostingView` / `FrameHostingView`）在渲染或布局中途
 
 - **基线数字**：3.0.36 之前活跃使用时约每小时 9 条重入；3.0.37 每 10 分钟约 3 条哨兵记录；3.0.41 在 owner 主机连续约 9 小时、99 次切换（多数时候后台有 1–4 个对话在跑），哨兵、`Cycle detected`、`reentrantly`、`TextDisplayAudit` fault 全为 `0`。
 
+## 回归时先查的版本
+
+owner 明确要求：如果 3.3.0 之后回复空白再次出现（现场日志里哨兵、`Cycle detected` 或 `reentrantly` 重新非零），先把 `v3.2.2..v3.3.0` 当作第一嫌疑范围。这一版在渲染路径上动得较多：
+
+- `09ccd5a9f`（12-14 交互性能轮，[interaction-regression-2026-12-14.md](interaction-regression-2026-12-14.md)）：`ThreadTimeline.invalidateMeasurements` 对只需重测的回显走轻路径，`outlineIDs` 重测改由 `widthLayout.hasBeenShown` 门控；`FrontMonitor` 拆到 `App/Views/Chat/FrontMonitor.swift`，改为经 ProbeView 按窗口订阅；`TimelineRows` 的 `HydraReportRow` 摘要缓存；`TimelineMinimap` 缓存。
+- `98e84a3a1`：回收列的键盘归属。`ComposerTextView.makeNSView` 登记 `ChatColumnVisibility.claimKeyboard`，列重新显示时只有最新的输入框调用 `makeFirstResponder`（输入法激活从每次切换 2 次降为 1 次）。若重入签名里出现输入法同步，先查这条路径。
+- 其他会话在同一版合入的渲染相关提交：`2c3c7fe3b`（时间线旧宽度溢出、I 形光标）、`ba4a8b6e4`（对话区宽度、`TableBlock` 收缩死锁）、`d54430438`（侧栏行 frame）、`c88211691` / `760c42be6`（子代理报告气泡与 `TimelineRows`）、`92811b257`（流式合并、报告旁路存储）。
+
+排查方式不变：先用上面的 `/usr/bin/log` 命令拿 owner 主机现场签名，再按提交逐个对照 A/B，不凭代码阅读定案。
+
 ## 为什么修了 10 轮
 
 1. **修的是下游症状，没切断触发。** 反复补自愈、重绘和审计，没有阻断宿主下探和渲染期嵌套事件循环。
