@@ -736,7 +736,6 @@ private struct ThreadColumns: NSViewRepresentable {
                 return make(id, isShown: true, initialFrame: true, in: pane, model: model, liveResize: liveResize)
             }
             state.runtime = model.runtime(for: id)
-            state.visibility.threadID = id
             state.paneSize = pane.bounds.size
             state.initialFrame = true
             state.isShown = !isCovered
@@ -837,7 +836,7 @@ private final class ColumnHostState {
 
     init(runtime: ThreadRuntime, isShown: Bool, initialFrame: Bool, paneSize: CGSize) {
         self.runtime = runtime
-        self.visibility = ChatColumnVisibility(isShown: isShown, threadID: runtime.threadID)
+        self.visibility = ChatColumnVisibility(isShown: isShown)
         self.initialFrame = initialFrame
         self.paneSize = paneSize
     }

@@ -2,20 +2,22 @@
 """Offline static checks for which composer takes the keyboard when a chat column is shown.
 
 A recycled column (`ThreadColumns.Coordinator.recycle`) takes its new thread in the same
-update that shows it. That update rebuilds the column's chat box for the new thread (the
-timeline's `.id(runtime.threadID)` keys the whole stack item). The box built for the old
-thread still sees `isShown` flip on its way out. When it took the keyboard, the switch paid
-two input-method activations, and keys typed before the new box focused itself could reach
-the old thread's draft.
+update that shows it. The timeline's `.id(runtime.threadID)` keys the whole stack item, so
+that update builds a new chat box. SwiftUI also hands the box being replaced the new thread
+before removing it, so both boxes see `isShown` flip for the same thread. When the outgoing
+box took the keyboard, the new box took it again from its `makeNSView` task: two
+input-method activations per recycled switch (Thor diagnostic, 56 of 56 recycles: the new
+box is always built before the outgoing box's reaction runs).
 
 Enforces three invariants:
-1. `ChatColumnVisibility` carries the column's thread as an `@ObservationIgnored`
-   `threadID` and answers `holds(_:)`; `nil` (outside a hosted column) holds every thread.
-2. `ThreadColumns` sets that thread when it builds a column (`ColumnHostState.init` passes
-   `threadID: runtime.threadID`) and when it recycles one (`state.visibility.threadID = id`
-   right after `state.runtime = ...`).
+1. `ChatColumnVisibility` keeps a weak, `@ObservationIgnored` `keyboardOwner`;
+   `claimKeyboard(_:)` never writes the shared `alwaysShown`, and `ownsKeyboard(_:)` answers
+   identity with the owner, or true once no owner is left.
+2. `ComposerTextView.makeNSView` claims the column's keyboard for its controller when
+   `takesFocusOnAppear`; no other place claims it (in particular not `updateNSView`, which
+   runs once more on the box being replaced).
 3. `ComposerView`'s `ColumnVisibilityReaction` focuses the box only when
-   `columnVisibility.holds(runtime.threadID)`, and every `controller.focus()` in that
+   `columnVisibility.ownsKeyboard(controller)`, and every `controller.focus()` in that
    reaction is behind that guard.
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 
 VISIBILITY = 'Tivano/UI/Common/ChatColumnVisibility.swift'
-ROOT_VIEW = 'Tivano/App/Views/RootView.swift'
+COMPOSER_TEXT_VIEW = 'Tivano/App/Views/Composer/ComposerTextView.swift'
 COMPOSER_VIEW = 'Tivano/App/Views/Composer/ComposerView.swift'
 
 
@@ -119,38 +121,40 @@ def check_visibility(failures: list[str]) -> None:
     body = block_after(code, r'\bfinal\s+class\s+ChatColumnVisibility\b', 'ChatColumnVisibility class', VISIBILITY, failures)
     if body is None:
         return
-    if not re.search(r'@ObservationIgnored\s+var\s+threadID\s*:\s*UUID\?', body):
-        failures.append(f'{VISIBILITY}: ChatColumnVisibility must declare `@ObservationIgnored var threadID: UUID?` '
-                        '(observed, a recycle would re-evaluate every view that reads visibility)')
-    holds = block_after(body, r'\bfunc\s+holds\s*\(\s*_\s+threadID\s*:\s*UUID\s*\)\s*->\s*Bool', 'holds(_:)', VISIBILITY, failures)
-    if holds is not None:
-        if not re.search(r'\$0\s*==\s*threadID', holds) or not re.search(r'\?\?\s*true\b', holds):
-            failures.append(f'{VISIBILITY}: holds(_:) must compare the column thread with the given one '
-                            'and answer true when the column has none')
-    init = block_after(body, r'\binit\s*\(\s*isShown\s*:\s*Bool\s*,\s*threadID\s*:\s*UUID\?\s*=\s*nil\s*\)', 'init(isShown:threadID:)', VISIBILITY, failures)
-    if init is not None and not re.search(r'self\.threadID\s*=\s*threadID', init):
-        failures.append(f'{VISIBILITY}: init(isShown:threadID:) must store threadID')
+    if not re.search(r'@ObservationIgnored\s+(?:private\s+)?weak\s+var\s+keyboardOwner\s*:\s*AnyObject\?', body):
+        failures.append(f'{VISIBILITY}: ChatColumnVisibility must keep `@ObservationIgnored weak var keyboardOwner: AnyObject?` '
+                        '(observed, a claim would re-evaluate every view that reads visibility; strong, a gone box would keep it)')
+    claim = block_after(body, r'\bfunc\s+claimKeyboard\s*\(\s*_\s+owner\s*:\s*AnyObject\s*\)', 'claimKeyboard(_:)', VISIBILITY, failures)
+    if claim is not None:
+        guard = re.search(r'\bguard\s+self\s*!==\s*Self\.alwaysShown\s+else\s*\{\s*return\s*\}', claim)
+        assign = re.search(r'\bkeyboardOwner\s*=\s*owner\b', claim)
+        if guard is None or assign is None or guard.start() > assign.start():
+            failures.append(f'{VISIBILITY}: claimKeyboard(_:) must return for `alwaysShown` before storing the owner')
+    owns = block_after(body, r'\bfunc\s+ownsKeyboard\s*\(\s*_\s+owner\s*:\s*AnyObject\s*\)\s*->\s*Bool', 'ownsKeyboard(_:)', VISIBILITY, failures)
+    if owns is not None:
+        if not re.search(r'\$0\s*===\s*owner', owns) or not re.search(r'\?\?\s*true\b', owns):
+            failures.append(f'{VISIBILITY}: ownsKeyboard(_:) must compare the owner by identity and answer true when none is left')
 
 
-def check_root_view(failures: list[str]) -> None:
-    code = read_swift(ROOT_VIEW, failures)
+def check_composer_text_view(failures: list[str]) -> None:
+    code = read_swift(COMPOSER_TEXT_VIEW, failures)
     if code is None:
         return
-    recycle = block_after(code, r'\bprivate\s+func\s+recycle\s*\(\s*from\s+victimID\s*:', 'recycle(from:to:...)', ROOT_VIEW, failures)
-    if recycle is not None:
-        runtime_set = re.search(r'\bstate\.runtime\s*=\s*model\.runtime\(\s*for\s*:\s*id\s*\)', recycle)
-        thread_set = re.search(r'\bstate\.visibility\.threadID\s*=\s*id\b', recycle)
-        shown_set = re.search(r'\bstate\.isShown\s*=', recycle)
-        if runtime_set is None or thread_set is None:
-            failures.append(f'{ROOT_VIEW}: recycle must set `state.visibility.threadID = id` along with '
-                            '`state.runtime = model.runtime(for: id)`')
-        elif shown_set is None or not (runtime_set.start() < thread_set.start() < shown_set.start()):
-            failures.append(f'{ROOT_VIEW}: recycle must set the column thread after its runtime and before `state.isShown`')
-    host = block_after(code, r'\bfinal\s+class\s+ColumnHostState\b', 'ColumnHostState class', ROOT_VIEW, failures)
-    if host is not None and not re.search(
-            r'ChatColumnVisibility\(\s*isShown\s*:\s*isShown\s*,\s*threadID\s*:\s*runtime\.threadID\s*\)', host):
-        failures.append(f'{ROOT_VIEW}: ColumnHostState.init must build its visibility with '
-                        '`threadID: runtime.threadID`')
+    claims = list(re.finditer(r'\bclaimKeyboard\s*\(', code))
+    if len(claims) != 1:
+        failures.append(f'{COMPOSER_TEXT_VIEW}: expected exactly one claimKeyboard( call, found {len(claims)} '
+                        '(only makeNSView may claim the column keyboard)')
+        return
+    make = block_after(code, r'\bfunc\s+makeNSView\s*\(\s*context\s*:\s*Context\s*\)\s*->\s*NSScrollView', 'ComposerTextView.makeNSView', COMPOSER_TEXT_VIEW, failures)
+    if make is None:
+        return
+    if not re.search(r'\bif\s+takesFocusOnAppear\s*\{\s*context\.environment\.chatColumnVisibility\.claimKeyboard\(\s*controller\s*\)\s*\}', make):
+        failures.append(f'{COMPOSER_TEXT_VIEW}: makeNSView must claim the column keyboard with '
+                        '`if takesFocusOnAppear {{ context.environment.chatColumnVisibility.claimKeyboard(controller) }}`')
+    assign = re.search(r'\bcontroller\.textView\s*=\s*textView\b', make)
+    claim = re.search(r'\bclaimKeyboard\s*\(', make)
+    if assign is None or claim is None or claim.start() < assign.start():
+        failures.append(f'{COMPOSER_TEXT_VIEW}: makeNSView must claim the keyboard after `controller.textView = textView`')
 
 
 def check_composer(failures: list[str]) -> None:
@@ -173,16 +177,16 @@ def check_composer(failures: list[str]) -> None:
     for focus in focuses:
         line_start = reaction.rfind('\n', 0, focus.start()) + 1
         guard_line = reaction[line_start:focus.start()]
-        if not re.search(r'\bcolumnVisibility\.holds\(\s*runtime\.threadID\s*\)', guard_line):
+        if not re.search(r'\bcolumnVisibility\.ownsKeyboard\(\s*controller\s*\)', guard_line):
             failures.append(f'{COMPOSER_VIEW}: ColumnVisibilityReaction focuses the box without '
-                            '`columnVisibility.holds(runtime.threadID)` on the same condition; a recycled '
+                            '`columnVisibility.ownsKeyboard(controller)` on the same condition; a recycled '
                             "column's outgoing box would take the keyboard")
 
 
 def main() -> int:
     failures: list[str] = []
     check_visibility(failures)
-    check_root_view(failures)
+    check_composer_text_view(failures)
     check_composer(failures)
 
     if failures:
@@ -190,8 +194,8 @@ def main() -> int:
             print('FAIL: ' + failure, file=sys.stderr)
         return 1
 
-    print('PASS: column_focus_checks (column thread on ChatColumnVisibility, set on build and recycle; '
-          'reveal focus only for the box built for that thread)')
+    print('PASS: column_focus_checks (weak unobserved keyboard owner on ChatColumnVisibility, claimed only in '
+          'ComposerTextView.makeNSView; reveal focus only for the owning box)')
     return 0
 
 

@@ -961,6 +961,10 @@ struct ComposerTextView: NSViewRepresentable {
 
         scrollView.documentView = textView
         controller.textView = textView
+        // The newest box built to take focus is the one its column hands the keyboard to when
+        // shown (`ChatColumnVisibility.claimKeyboard`). Here, never in `updateNSView`: the box
+        // a recycled column replaces is updated once more before it goes.
+        if takesFocusOnAppear { context.environment.chatColumnVisibility.claimKeyboard(controller) }
         let coordinator = context.coordinator
         coordinator.textView = textView
         textView.onWidthChange = { [weak coordinator] in

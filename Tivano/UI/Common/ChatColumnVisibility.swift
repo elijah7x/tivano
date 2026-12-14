@@ -9,21 +9,28 @@ import SwiftUI
 @Observable
 final class ChatColumnVisibility {
     var isShown: Bool
-    /// The thread the column holds now; `nil` outside a hosted column. A recycled column
-    /// takes its new thread in the same update that shows it, and that update rebuilds the
-    /// column's views for the new thread (see `ThreadColumns.recycle`). The views built for
-    /// the old thread still see `isShown` flip on their way out. Never observed: read only
-    /// in those reactions, so writing it re-evaluates nothing.
-    @ObservationIgnored var threadID: UUID?
+    /// The message box the column hands the keyboard to when it is shown: the newest one
+    /// built to take focus as it appears. A recycled column builds its box for the new
+    /// thread in the update that shows it, and SwiftUI hands the box it replaces the new
+    /// thread before removing it, so both boxes see `isShown` flip for the same thread.
+    /// Weak, so a box that is gone frees it; never observed, so claiming re-evaluates nothing.
+    @ObservationIgnored private weak var keyboardOwner: AnyObject?
 
-    init(isShown: Bool, threadID: UUID? = nil) {
+    init(isShown: Bool) {
         self.isShown = isShown
-        self.threadID = threadID
     }
 
-    /// Whether a view built for `threadID` belongs to the thread the column holds now.
-    func holds(_ threadID: UUID) -> Bool {
-        self.threadID.map { $0 == threadID } ?? true
+    /// Called as a box that takes focus on appear is built; the newest claim wins.
+    /// `alwaysShown` is shared by every panel and the quick chat and is never written.
+    func claimKeyboard(_ owner: AnyObject) {
+        guard self !== Self.alwaysShown else { return }
+        keyboardOwner = owner
+    }
+
+    /// Whether `owner` takes the keyboard when the column is shown: the newest claimant,
+    /// or any box once none is left.
+    func ownsKeyboard(_ owner: AnyObject) -> Bool {
+        keyboardOwner.map { $0 === owner } ?? true
     }
 
     /// Outside a hosted column (a panel, the quick chat): always shown. Never written.

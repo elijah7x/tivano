@@ -261,7 +261,7 @@ CHECKS = (
           'none (read-only)'),
     check('column_focus_checks', 'fast', (), 60, (),
           ('Tivano/UI/Common/ChatColumnVisibility.swift',
-           'Tivano/App/Views/RootView.swift',
+           'Tivano/App/Views/Composer/ComposerTextView.swift',
            'Tivano/App/Views/Composer/ComposerView.swift'),
           'none (read-only)'),
     check('composer_warm_checks', 'fast', (), 60, (),
