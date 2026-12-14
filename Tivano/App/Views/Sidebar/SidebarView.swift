@@ -97,6 +97,12 @@ struct SidebarView: View {
             || liveResize?.isActive == true
     }
 
+    /// Off while the list scrolls or anything above blocks it; kept in `scrollState`, so
+    /// reading it from a hover never ties `body` to the scroll freeze.
+    private var isMagnifierDisabled: Bool {
+        scrollState.isMagnifierDisabled
+    }
+
     /// The list's own coordinate space: the rows report their frames in it and the drag
     /// gesture reads its locations in it, whatever the scroll position.
     private nonisolated static let listSpace = "sidebar-list"
@@ -706,7 +712,7 @@ struct SidebarView: View {
     }
 
     private func updateMagnifier(at location: CGPoint) {
-        guard !scrollState.isMagnifierDisabled else {
+        guard !isMagnifierDisabled else {
             magnifier.setDisabled(true)
             return
         }
