@@ -1147,6 +1147,7 @@ struct NewThreadDefaultPicker: View {
         let registry = model.providers
         let pickerPairs = model.hydraPickerPairs
         let selectedPairID = selection?.pairID
+        let isAdaptive = selection?.isAdaptive ?? false
 
         VStack(alignment: .leading, spacing: 0) {
             NewThreadModelPicker(
@@ -1157,8 +1158,44 @@ struct NewThreadDefaultPicker: View {
                 showsAutomaticChoice: showsAutomatic,
                 offSelected: selectedPairID != nil
             ) { chosen in
-                select(chosen.map(NewThreadDefault.model))
+                if isAdaptive {
+                    select(.adaptive(chosen))
+                } else {
+                    select(chosen.map(NewThreadDefault.model))
+                }
             }
+            PopoverDivider()
+                .padding(.horizontal, 6)
+            HStack(alignment: .center, spacing: 8) {
+                ChimeraMarkImage()
+                    .foregroundStyle(isAdaptive ? Chrome.accent : Chrome.secondaryText)
+                    .frame(width: 14, height: 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: Chrome.localized("Adaptive sub-agents"))
+                        .font(.ui(.body, weight: .medium))
+                        .foregroundStyle(Chrome.primaryText)
+                        .lineLimit(1)
+                    Text(verbatim: Chrome.localized("The lead splits the work into roles and matches each to a model across providers."))
+                        .font(.ui(.caption))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsSwitch(isOn: Binding(
+                    get: { isAdaptive },
+                    set: { on in
+                        if on {
+                            select(.adaptive(selection?.modelSelection))
+                        } else {
+                            select(selection?.modelSelection.map(NewThreadDefault.model))
+                        }
+                    }
+                ))
+                .accessibilityLabel(Text("Adaptive sub-agents"))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             if !pickerPairs.isEmpty {
                 PopoverDivider()
                     .padding(.horizontal, 6)
@@ -1187,7 +1224,7 @@ struct NewThreadDefaultPicker: View {
                 }
             }
         }
-        .padding(.bottom, pickerPairs.isEmpty ? 0 : 8)
+        .padding(.bottom, 8)
         .frame(width: 360)
     }
 }

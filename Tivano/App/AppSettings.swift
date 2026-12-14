@@ -105,8 +105,22 @@ struct NewThreadModelSelection: Codable, Hashable {
 enum NewThreadDefault: Codable, Hashable {
     case model(NewThreadModelSelection)
     case pair(UUID)
-    var modelSelection: NewThreadModelSelection? { if case .model(let s) = self { return s }; return nil }
+    case adaptive(NewThreadModelSelection?)
+
+    var modelSelection: NewThreadModelSelection? {
+        switch self {
+        case .model(let selection): selection
+        case .adaptive(let selection): selection
+        case .pair: nil
+        }
+    }
+
     var pairID: UUID? { if case .pair(let id) = self { return id }; return nil }
+
+    var isAdaptive: Bool {
+        if case .adaptive = self { return true }
+        return false
+    }
 }
 
 enum NewThreadLocation: String, Codable, CaseIterable {
@@ -309,6 +323,7 @@ final class AppSettings {
         static let legacyHydraEnabled = "hydraEnabled"
         static let panelSize = "floatingPanelSize"
         static let hydraDefaultEnabled = AppSettings.hydraDefaultEnabledKey
+        static let chimeraDefaultEnabled = "chimeraDefaultEnabled"
         static let hydraTilt = "hydraTilt"
         static let hydraIsolateHeads = "hydraIsolateHeads"
         static let legacyHydraAutoMerge = "hydraAutoMerge"
@@ -1339,6 +1354,20 @@ final class AppSettings {
         didSet { defaults.set(hydraDefaultEnabled, forKey: Key.hydraDefaultEnabled) }
     }
 
+    /// Remembered adaptive sub-agent (Chimera) preference for new chats when using Last
+    /// selection; nil means unset and falls back to the most recent sub-agent thread.
+    var chimeraDefaultEnabled: Bool? {
+        didSet {
+            if let chimeraDefaultEnabled {
+                defaults.set(chimeraDefaultEnabled, forKey: Key.chimeraDefaultEnabled)
+            } else {
+                defaults.removeObject(forKey: Key.chimeraDefaultEnabled)
+            }
+        }
+    }
+
+    var isChimeraDefaultEnabled: Bool { chimeraDefaultEnabled == true }
+
     /// The first chat's Hydra intro was read (see `HydraIntroPopover`).
     var hasSeenHydraIntro: Bool {
         didSet { defaults.set(hasSeenHydraIntro, forKey: Key.hasSeenHydraIntro) }
@@ -1697,8 +1726,11 @@ final class AppSettings {
         if legacyHydraDisabled {
             hydraDefaultEnabled = false
             defaults.set(false, forKey: Key.hydraDefaultEnabled)
+            chimeraDefaultEnabled = false
+            defaults.set(false, forKey: Key.chimeraDefaultEnabled)
         } else {
             hydraDefaultEnabled = defaults.object(forKey: Key.hydraDefaultEnabled) as? Bool ?? true
+            chimeraDefaultEnabled = defaults.object(forKey: Key.chimeraDefaultEnabled) as? Bool
         }
         if !didMigratePerChatSubagents {
             pendingPerChatSubagentsMigration = (
@@ -2199,14 +2231,15 @@ final class AppSettings {
             lastModels[provider.rawValue] = owner.family.id
             if lastEfforts[provider.rawValue] == nil { lastEfforts[provider.rawValue] = owner.variant.effort }
         }
-        if case .model(let selection) = newThreadDefault,
+        if let selection = newThreadDefault?.modelSelection,
            selection.provider == provider,
            let owner = owners[selection.modelID] {
-            newThreadDefault = .model(NewThreadModelSelection(
+            let adopted = NewThreadModelSelection(
                 provider: selection.provider,
                 modelID: owner.family.id,
                 effort: selection.effort ?? owner.variant.effort
-            ))
+            )
+            newThreadDefault = newThreadDefault?.isAdaptive == true ? .adaptive(adopted) : .model(adopted)
         }
     }
 
@@ -2235,14 +2268,15 @@ final class AppSettings {
             if adopted != last { lastModels[ProviderKind.dsh.rawValue] = adopted }
         }
         if let pin = lastNewChatModel, resolved(pin) != pin { lastNewChatModel = resolved(pin) }
-        if case .model(let selection) = newThreadDefault, selection.provider == .dsh {
+        if let selection = newThreadDefault?.modelSelection, selection.provider == .dsh {
             let adopted = DshCLI.resolvedModelID(selection.modelID, in: models)
             if adopted != selection.modelID {
-                newThreadDefault = .model(NewThreadModelSelection(
+                let updated = NewThreadModelSelection(
                     provider: selection.provider,
                     modelID: adopted,
                     effort: selection.effort
-                ))
+                )
+                newThreadDefault = newThreadDefault?.isAdaptive == true ? .adaptive(updated) : .model(updated)
             }
         }
         func resolvedPair(_ pair: HydraPair) -> HydraPair {

@@ -1297,8 +1297,8 @@ import Foundation
     }
 
     private func resolveDefaultModel(app: AppModel) -> (provider: ProviderKind, option: ModelOption)? {
-        // 1. Explicit new-thread default (skip Hydra pairs).
-        if case .model(let selection) = app.settings.newThreadDefault,
+        // 1. Explicit new-thread default (skip Hydra pairs and adaptive without a lead model).
+        if let selection = app.settings.newThreadDefault?.modelSelection,
            isProviderAvailable(selection.provider, app: app),
            let option = app.providers.model(selection.modelID, for: selection.provider) {
             return (selection.provider, option)

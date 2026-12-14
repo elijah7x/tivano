@@ -10,6 +10,26 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### New features
+
+- Settings › Conversation now lets you turn on Adaptive sub-agents right from the New thread defaults card—paired with either Last selection or a fixed lead model—and Quick chat supports the same toggle.
+
+### Bug fixes
+
+- New threads set to Last selection now remember and carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」的新对话默认配置卡片现已支持直接开启自适应子代理，既可搭配「上一次选择」，也可搭配指定的固定主模型；快捷对话的模型选择器也同步支持。
+
+### 问题修复
+
+- 新对话默认配置选为「上一次选择」时，现会正确沿用当前对话或上次选择的自适应子代理模式（含重开应用后），不再自动退回同模型子代理。
+
 ## [3.3.0] - 2026-12-14
 
 ### English

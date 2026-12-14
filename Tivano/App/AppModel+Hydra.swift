@@ -353,6 +353,7 @@ extension AppModel {
             updateThread(id) { $0.hydraEnabled = false }
             if isEmptyNewChat {
                 settings.hydraDefaultEnabled = false
+                settings.chimeraDefaultEnabled = false
             }
             if openHydraJob(of: id) != nil {
                 endHydraJobsForHydraOff(of: id)
@@ -377,6 +378,8 @@ extension AppModel {
             $0.hydraPairID = nil
             $0.temporaryHydraPair = nil
         }
+        settings.lastHydraPairID = nil
+        settings.chimeraDefaultEnabled = false
         if isEmptyNewChat {
             settings.hydraDefaultEnabled = true
         }

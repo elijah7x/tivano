@@ -697,6 +697,18 @@ CHECKS = (
                   'CaptureRun.swift StdioProcess.swift StreamCoalescing.swift StdioFramer.swift '
                   'JSONRPC.swift Text.swift'),
            *paths(PROVIDERS, 'CodexSession.swift SessionSupport.swift ProviderRegistry.swift'))),
+    check('new_thread_adaptive_checks', 'fast', (), 120, SWIFT,
+          ('Tivano/App/AppSettings.swift',
+           'Tivano/App/AppModel.swift',
+           'Tivano/App/AppModel+Chimera.swift',
+           'Tivano/App/AppModel+Hydra.swift',
+           'Tivano/App/AppModel+HydraPairs.swift',
+           'Tivano/App/AppModel+ProviderSwitch.swift',
+           'Tivano/App/Control/EphemeralAgentRunner.swift',
+           'Tivano/App/Views/Settings/SettingsView.swift',
+           'Tivano/App/Views/Settings/ConversationSettingsPage.swift',
+           'Tivano/App/QuickChat/QuickChatView.swift',
+           'Tivano/App/Views/Composer/EffortSlider.swift')),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),
