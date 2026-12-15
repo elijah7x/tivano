@@ -270,6 +270,7 @@ final class AppSettings {
         static let alphaEnabled = "alphaEnabled"
         static let promptPredictionsEnabled = "promptPredictionsEnabled"
         static let threadCuesEnabled = "threadCuesEnabled"
+        static let compactReplies = "compactReplies"
         static let legacyAlphaChimeraEnabled = "alphaChimeraEnabled"
         static let didMigratePerChatSubagentsV1 = "didMigratePerChatSubagentsV1"
         static let externalControlEnabled = "externalControlEnabled"
@@ -561,6 +562,10 @@ final class AppSettings {
     }
 
     var isThreadCuesEnabled: Bool { threadCuesEnabled && textGeneration != .off }
+
+    var compactReplies: Bool {
+        didSet { defaults.set(compactReplies, forKey: Key.compactReplies) }
+    }
 
     /// Dedicated, default-false permission. Installing the command never changes it.
     var externalControlEnabled: Bool {
@@ -1558,6 +1563,7 @@ final class AppSettings {
         voiceEnabled = defaults.bool(forKey: Key.voiceEnabled)
         promptPredictionsEnabled = defaults.object(forKey: Key.promptPredictionsEnabled) as? Bool ?? true
         threadCuesEnabled = defaults.object(forKey: Key.threadCuesEnabled) as? Bool ?? false
+        compactReplies = defaults.object(forKey: Key.compactReplies) as? Bool ?? false
         HydraPrompts.acceptsChimeraFence = true
         chimeraAutoDispatch = defaults.bool(forKey: Key.chimeraAutoDispatch)
         // Local control and Remote MCP used to need Alpha too; keep what was in effect.
