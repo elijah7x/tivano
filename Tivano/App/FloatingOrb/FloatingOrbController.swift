@@ -65,10 +65,17 @@ final class FloatingOrbController {
     private(set) var peekItems: [FloatingOrbPeekItem] = []
     private(set) var quickSwitchItems: [FloatingOrbPeekItem] = []
     private(set) var badgeOnLeading = false
+    private(set) var shouldFocusComposerOnOpen = false
 
     var emptyDraftText = ""
     var emptyDraftAttachments: [Attachment] = []
     var emptyDraftCommand: DraftCommand? = nil
+
+    var hasUnsentEmptyDraft: Bool {
+        !emptyDraftAttachments.isEmpty
+            || emptyDraftCommand != nil
+            || emptyDraftText.contains { !$0.isWhitespace }
+    }
 
     @ObservationIgnored private(set) weak var model: AppModel?
     @ObservationIgnored let podColumnVisibility = ChatColumnVisibility(isShown: false, isFloatingPanel: true)
@@ -79,6 +86,7 @@ final class FloatingOrbController {
     @ObservationIgnored private var orbPanel: FloatingOrbNSPanel?
     @ObservationIgnored private var orbHostView: FloatingOrbInteractiveHostView?
     @ObservationIgnored private var podPanel: FloatingOrbPodPanel?
+    @ObservationIgnored private weak var podHostingView: FloatingOrbPodHostingView?
     @ObservationIgnored private var peekPanel: FloatingOrbPeekPanel?
 
     @ObservationIgnored private var isFeatureActive = false
@@ -238,6 +246,7 @@ final class FloatingOrbController {
             podVeilScope.setVisible(false)
         }
         if isPodVisible { isPodVisible = false }
+        if shouldFocusComposerOnOpen { shouldFocusComposerOnOpen = false }
         if isPeekVisible { isPeekVisible = false }
         if isOrbVisible { isOrbVisible = false }
         if let model {
@@ -254,6 +263,7 @@ final class FloatingOrbController {
         let oldOrb = orbPanel
         peekPanel = nil
         podPanel = nil
+        podHostingView = nil
         orbPanel = nil
         orbHostView = nil
 
@@ -1052,6 +1062,9 @@ final class FloatingOrbController {
         }
 
         let panel = ensurePodPanel()
+        if shouldFocusComposerOnOpen != focusInput {
+            shouldFocusComposerOnOpen = focusInput
+        }
         if !podColumnVisibility.isShown {
             podColumnVisibility.isShown = true
         }
@@ -1064,13 +1077,17 @@ final class FloatingOrbController {
         }
         updateOrbHostOffset()
 
-        if panel.contentView == nil {
+        // `NSWindow.init` installs an empty default `NSView` as `contentView`, so check our
+        // mounted `podHostingView` rather than `panel.contentView == nil` (which is false on
+        // the very first open).
+        if podHostingView == nil || panel.contentView == nil {
             let container = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
             let hosting = FloatingOrbPodHostingView(rootView: AnyView(FloatingOrbPodView(controller: self)))
             hosting.frame = container.bounds
             hosting.autoresizingMask = [.width, .height]
             container.addSubview(hosting)
             panel.contentView = container
+            podHostingView = hosting
         }
 
         positionPodPanel()
@@ -1097,6 +1114,9 @@ final class FloatingOrbController {
         if isPodVisible {
             isPodVisible = false
         }
+        if shouldFocusComposerOnOpen {
+            shouldFocusComposerOnOpen = false
+        }
         if let model, model.isFloatingOrbPodVisible {
             model.isFloatingOrbPodVisible = false
         }
@@ -1114,6 +1134,7 @@ final class FloatingOrbController {
         }
         DispatchQueue.main.async { [weak self, weak panel] in
             guard let self, let panel, !self.isPodVisible, !panel.isVisible else { return }
+            self.podHostingView = nil
             panel.contentView = nil
         }
     }
@@ -1223,6 +1244,9 @@ final class FloatingOrbController {
         if pendingRescuedDraft == nil, fallbackNotice != nil {
             fallbackNotice = nil
         }
+        if isPodVisible && podPanel?.isKeyWindow == true && !shouldFocusComposerOnOpen {
+            shouldFocusComposerOnOpen = true
+        }
         bindThread(id, model: model)
         if isPodVisible {
             cachedBoundRuntime = model.runtime(for: id)
@@ -1235,6 +1259,9 @@ final class FloatingOrbController {
         guard let model, let thread = model.newThread(affiliation: .current, selectInMainWindow: false) else { return }
         if pendingRescuedDraft == nil, fallbackNotice != nil {
             fallbackNotice = nil
+        }
+        if isPodVisible && podPanel?.isKeyWindow == true && !shouldFocusComposerOnOpen {
+            shouldFocusComposerOnOpen = true
         }
         bindThread(thread.id, model: model)
         if isPodVisible {
@@ -1554,7 +1581,9 @@ final class FloatingOrbController {
                 }
                 resolvedBoundEntry = target
             }
-        } else if activeThreadID == nil, let target = scan.targetEntry(boundID: nil, boundEntry: nil) {
+        } else if activeThreadID == nil,
+                  !(isPodVisible && hasUnsentEmptyDraft),
+                  let target = scan.targetEntry(boundID: nil, boundEntry: nil) {
             bindThread(target.id, model: model)
             resolvedBoundEntry = target
         } else if let currentID = activeThreadID {
@@ -1963,6 +1992,7 @@ extension FloatingOrbController {
         // 2. 15 pod mount / rehearse send / collapse cycles + verify guarded panels & async contentView == nil
         var podMountUnmountCycles = 0
         var podUsesGuardedPanel = false
+        var allCyclesMounted = true
         var contentClearedAfterHide = true
         let orbWindowCheck: NSWindow? = orbPanel
         let orbUsesGuardedPanel = orbWindowCheck is DCDisplayCycleGuardedPanel
@@ -1979,12 +2009,14 @@ extension FloatingOrbController {
                 notes.append("Pod panel is not DCDisplayCycleGuardedPanel on cycle \(cycle).")
             }
             let mounted = await waitUntil(timeout: .seconds(1)) {
-                self.podPanel?.contentView != nil
+                self.podHostingView != nil
+                    && (self.podPanel?.contentView?.subviews.contains(where: { $0 is FloatingOrbPodHostingView }) ?? false)
                     && self.podColumnVisibility.isShown
                     && model.isFloatingOrbPodVisible
             }
             if !mounted {
-                notes.append("Pod did not mount cleanly on cycle \(cycle).")
+                allCyclesMounted = false
+                notes.append("Pod hosting view did not mount cleanly on cycle \(cycle).")
             }
 
             if let threadID = activeThreadID {
@@ -2367,6 +2399,7 @@ extension FloatingOrbController {
             && visibilityOK
             && visibilityTransitions >= 25
             && podMountUnmountCycles >= 15
+            && allCyclesMounted
             && threadSwitchCycles >= 10
             && podUsesGuardedPanel
             && contentClearedAfterHide

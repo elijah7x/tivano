@@ -391,6 +391,7 @@ final class FloatingOrbPreview {
 
         let scContent = try? await SCShareableContent.currentProcess
         let scWindowIDs = Set(scContent?.windows.map(\.windowID) ?? [])
+        let podHasHostingView = resolvedPod?.contentView?.subviews.contains(where: { $0 is FloatingOrbPodHostingView }) ?? false
         if let resolvedPod {
             let inSCShareable = resolvedPod.windowNumber > 0
                 && scWindowIDs.contains(CGWindowID(resolvedPod.windowNumber))
@@ -401,6 +402,7 @@ final class FloatingOrbPreview {
                     + "isVisible=\(resolvedPod.isVisible) "
                     + "isOnActiveSpace=\(resolvedPod.isOnActiveSpace) "
                     + "occlusionVisible=\(resolvedPod.occlusionState.contains(.visible)) "
+                    + "hasHostingView=\(podHasHostingView) "
                     + "frame=\(NSStringFromRect(resolvedPod.frame)) "
                     + "contentViewBounds=\(NSStringFromRect(contentBounds)) "
                     + "inSCShareableContent=\(inSCShareable) "
@@ -475,15 +477,16 @@ final class FloatingOrbPreview {
             at: podURL,
             podVisualRect: podVisualRect,
             imageScreenRect: imageScreenRect,
-            minimumVariance: 15.0
+            minimumVariance: 120.0
         )
         WebsiteCaptures.log(
             "floating-orb-captures pod-subrect validation ok=\(subrectValidation.ok) "
+                + "hasHostingView=\(podHasHostingView) "
                 + "size=\(subrectValidation.width)x\(subrectValidation.height) "
                 + "variance=\(String(format: "%.2f", subrectValidation.variance)) "
-                + "minRequired=15.00 usedFallback=\(usedFallback) reason=\(subrectValidation.reason)"
+                + "minRequired=120.00 usedFallback=\(usedFallback) reason=\(subrectValidation.reason)"
         )
-        return subrectValidation.ok
+        return podHasHostingView && subrectValidation.ok
     }
 
     // MARK: - Automated Thor Stress (`--floating-orb-stress`)

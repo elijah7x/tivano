@@ -57,6 +57,7 @@ struct FloatingOrbPodView: View {
             Group {
                 if let thread = activeThread {
                     FloatingOrbBoundThreadBody(
+                        controller: controller,
                         thread: thread,
                         model: model
                     )
@@ -212,6 +213,7 @@ private struct FloatingOrbFallbackNoticeRow: View {
 }
 
 private struct FloatingOrbBoundThreadBody: View {
+    let controller: FloatingOrbController
     let thread: ChatThread
     let model: AppModel
 
@@ -241,7 +243,7 @@ private struct FloatingOrbBoundThreadBody: View {
                 runtime: runtime,
                 workingDirectory: workingDirectory,
                 compactModelChip: true,
-                takesFocusOnAppear: false,
+                takesFocusOnAppear: controller.shouldFocusComposerOnOpen,
                 showsChanges: false
             )
             .overlay(alignment: .top) {
@@ -297,7 +299,7 @@ private struct FloatingOrbEmptyPodBody: View {
                     onKey: handleKey,
                     onAttach: { controller.attachToEmptyDraft($0) },
                     onCursorChange: { _ in },
-                    takesFocusOnAppear: false,
+                    takesFocusOnAppear: controller.shouldFocusComposerOnOpen,
                     mentionRoot: workingDirectory,
                     resolveThreadTitle: { id in model.thread(id)?.displayTitle }
                 )
