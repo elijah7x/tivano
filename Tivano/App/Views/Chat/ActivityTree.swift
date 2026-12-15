@@ -203,7 +203,7 @@ private struct ActivityShimmer: ViewModifier {
                     if width != newWidth { width = newWidth }
                 }
                 .overlay {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !FrontMonitor.shared.isVisible)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !columnVisibility.isHostWindowVisible)) { context in
                         let centre = Self.bandCentre(at: context.date)
                         content
                             .foregroundStyle(Chrome.primaryText)

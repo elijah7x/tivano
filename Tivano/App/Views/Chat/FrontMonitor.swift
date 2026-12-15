@@ -22,6 +22,10 @@ final class FrontMonitor {
     /// What the decorations that run without end follow, so a hidden or backgrounded
     /// window animates nothing.
     private(set) var isVisible = true
+    /// Whether any subscribed non-activating floating panel hosting a timeline is currently
+    /// visible and unoccluded on screen. Kept separate from `isVisible` so opening a
+    /// background floating pod never wakes animations in the main window.
+    private(set) var hasVisibleFloatingTimeline = false
 
     private struct Subscriber {
         weak var tracking: TimelineScrollTracking?
@@ -40,6 +44,7 @@ final class FrontMonitor {
     @ObservationIgnored private var pendingAppWide = false
     @ObservationIgnored private weak var pendingWindow: NSWindow?
     @ObservationIgnored private var releaseMonitor: Any?
+    @ObservationIgnored private var pendingVisibilityRefresh = false
 
     private init() {
         let center = NotificationCenter.default
@@ -71,11 +76,13 @@ final class FrontMonitor {
         })
     }
 
-    /// Whether the reader holds the left mouse button in the active app: a selection being
-    /// dragged, a scroller held. What the timeline's own repairs wait out too, since a
-    /// rebuilt row or a snap to the end under the pointer ends the drag.
+    /// Whether the reader holds the left mouse button in the active app or inside a visible
+    /// non-activating floating panel hosting a timeline: a selection being dragged, a scroller
+    /// held. What the timeline's own repairs wait out too, since a rebuilt row or a snap to the
+    /// end under the pointer ends the drag.
     static var isHeld: Bool {
-        NSApp.isActive && NSEvent.pressedMouseButtons & 1 != 0
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { return false }
+        return NSApp?.isActive == true || shared.hasVisibleSubscribedFloatingPanel
     }
 
     func register(_ tracking: TimelineScrollTracking, for window: NSWindow, token: ObjectIdentifier) {
@@ -85,11 +92,18 @@ final class FrontMonitor {
         }
         subscriberWindows[token] = windowID
         subscribers[windowID, default: [:]][token] = Subscriber(tracking: tracking, window: window)
+        if window.isNonActivatingFloatingPanel {
+            scheduleVisibilityRefresh()
+        }
     }
 
     func unregister(token: ObjectIdentifier) {
         guard let windowID = subscriberWindows.removeValue(forKey: token) else { return }
+        let wasFloatingPanel = subscribers[windowID]?[token]?.window?.isNonActivatingFloatingPanel == true
         removeSubscriber(token: token, from: windowID)
+        if wasFloatingPanel || hasVisibleFloatingTimeline {
+            scheduleVisibilityRefresh()
+        }
     }
 
     private func removeSubscriber(token: ObjectIdentifier, from windowID: ObjectIdentifier) {
@@ -219,8 +233,42 @@ final class FrontMonitor {
         #endif
     }
 
+    private var hasVisibleSubscribedFloatingPanel: Bool {
+        NSApp?.windows.contains { window in
+            window.isNonActivatingFloatingPanel
+                && window.isVisible
+                && window.occlusionState.contains(.visible)
+                && hasSubscribers(for: window)
+        } ?? false
+    }
+
+    private func scheduleVisibilityRefresh() {
+        guard !pendingVisibilityRefresh else { return }
+        pendingVisibilityRefresh = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingVisibilityRefresh = false
+            self.refreshVisibility()
+        }
+    }
+
     private func refreshVisibility() {
-        let visible = NSApp.isActive && NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
-        if visible != isVisible { isVisible = visible }
+        let activeVisible = NSApp?.isActive == true
+            && (NSApp?.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false)
+        if activeVisible != isVisible { isVisible = activeVisible }
+        let floatingVisible = hasVisibleSubscribedFloatingPanel
+        if floatingVisible != hasVisibleFloatingTimeline {
+            hasVisibleFloatingTimeline = floatingVisible
+        }
+    }
+}
+
+extension ChatColumnVisibility {
+    /// Whether the window hosting this column is currently visible on screen: a floating
+    /// panel tracks only `hasVisibleFloatingTimeline`, while main-window columns follow
+    /// `FrontMonitor.shared.isVisible`.
+    @MainActor
+    var isHostWindowVisible: Bool {
+        isFloatingPanel ? FrontMonitor.shared.hasVisibleFloatingTimeline : FrontMonitor.shared.isVisible
     }
 }

@@ -453,7 +453,7 @@ final class ThreadRuntime {
     var commitDraftMessage = ""
     var commitPushesAfter = false
     @ObservationIgnored private var prefersDockedTerminal = false
-    @ObservationIgnored var insertMentionHandler: ((String) -> Void)?
+    @ObservationIgnored private var insertMentionHandlers: [(id: UUID?, isPreferred: () -> Bool, handler: (String) -> Void)] = []
 
     var isDiffVisible: Bool {
         get { isChestOpen && chestTab == .changes }
@@ -499,11 +499,11 @@ final class ThreadRuntime {
         }
     }
 
+    var insertMentionHandler: ((String) -> Void)? { get { insertMentionHandlers.last?.handler } set { insertMentionHandlers.removeAll { $0.id == nil }; if let newValue { insertMentionHandlers.append((nil, { false }, newValue)) } } }
+    func registerInsertMentionHandler(id: UUID, isPreferred: @escaping () -> Bool, handler: @escaping (String) -> Void) { insertMentionHandlers.removeAll { $0.id == id }; insertMentionHandlers.append((id, isPreferred, handler)) }
+    func unregisterInsertMentionHandler(id: UUID) { insertMentionHandlers.removeAll { $0.id == id } }
     func insertFileMention(_ relativePath: String) {
-        if let insertMentionHandler {
-            insertMentionHandler(relativePath)
-            return
-        }
+        if let entry = insertMentionHandlers.last(where: { $0.isPreferred() }) ?? insertMentionHandlers.last { entry.handler(relativePath); return }
         let needsSpace = !draft.text.isEmpty && !draft.text.last!.isWhitespace
         draft.text += (needsSpace ? " " : "") + "@\(relativePath) "
     }

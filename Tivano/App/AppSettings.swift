@@ -246,6 +246,11 @@ final class AppSettings {
         static let quickChatEnabled = "quickChatEnabled"
         static let quickChatChord = "quickChatChord"
         static let quickChatChordCleared = "quickChatChordCleared"
+        static let floatingChatOrbEnabled = "floatingChatOrbEnabled"
+        static let floatingOrbScreenUUID = "floatingOrbScreenUUID"
+        static let floatingOrbRelX = "floatingOrbRelX"
+        static let floatingOrbRelY = "floatingOrbRelY"
+        static let floatingOrbDockedEdge = "floatingOrbDockedEdge"
         static let chime = "chimeWhenFinished"
         static let confirmDelete = "confirmBeforeDeleting"
         static let autoShelveDays = "autoShelveDays"
@@ -387,6 +392,29 @@ final class AppSettings {
         }
     }
 
+    var floatingChatOrbEnabled: Bool {
+        didSet {
+            defaults.set(floatingChatOrbEnabled, forKey: Key.floatingChatOrbEnabled)
+            onFloatingChatOrbChanged?()
+        }
+    }
+
+    var floatingOrbScreenUUID: String {
+        didSet { defaults.set(floatingOrbScreenUUID, forKey: Key.floatingOrbScreenUUID) }
+    }
+
+    var floatingOrbRelX: Double {
+        didSet { defaults.set(floatingOrbRelX, forKey: Key.floatingOrbRelX) }
+    }
+
+    var floatingOrbRelY: Double {
+        didSet { defaults.set(floatingOrbRelY, forKey: Key.floatingOrbRelY) }
+    }
+
+    var floatingOrbDockedEdge: String {
+        didSet { defaults.set(floatingOrbDockedEdge, forKey: Key.floatingOrbDockedEdge) }
+    }
+
     /// A soft chime plays when a turn finishes, whether or not the thread is in view.
     var chimeWhenFinished: Bool {
         didSet { defaults.set(chimeWhenFinished, forKey: Key.chime) }
@@ -398,6 +426,7 @@ final class AppSettings {
     @ObservationIgnored var onBYOKChanged: (() -> Void)?
     @ObservationIgnored var onHydraAutoOpensPanelsChanged: (() -> Void)?
     @ObservationIgnored var onThreadCuesChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onFloatingChatOrbChanged: (() -> Void)?
 
     var taskSleepMode: TaskSleepMode {
         didSet {
@@ -1504,6 +1533,11 @@ final class AppSettings {
         newThreadLocation = NewThreadLocation(rawValue: defaults.string(forKey: Key.newThreadLocation) ?? "") ?? .recent
         quickChatEnabled = defaults.bool(forKey: Key.quickChatEnabled)
         quickChatChord = defaults.bool(forKey: Key.quickChatChordCleared) ? nil : (Self.load(KeyChord.self, forKey: Key.quickChatChord) ?? Self.defaultQuickChatChord)
+        floatingChatOrbEnabled = defaults.object(forKey: Key.floatingChatOrbEnabled) as? Bool ?? false
+        floatingOrbScreenUUID = defaults.string(forKey: Key.floatingOrbScreenUUID) ?? ""
+        floatingOrbRelX = defaults.object(forKey: Key.floatingOrbRelX) as? Double ?? -1
+        floatingOrbRelY = defaults.object(forKey: Key.floatingOrbRelY) as? Double ?? -1
+        floatingOrbDockedEdge = defaults.string(forKey: Key.floatingOrbDockedEdge) ?? "none"
         chimeWhenFinished = defaults.object(forKey: Key.chime) as? Bool ?? true
         taskSleepMode = TaskSleepMode(rawValue: defaults.string(forKey: Key.taskSleepMode) ?? "") ?? .system
         confirmBeforeDeleting = defaults.object(forKey: Key.confirmDelete) as? Bool ?? true

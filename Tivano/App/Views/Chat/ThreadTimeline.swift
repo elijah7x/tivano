@@ -2038,7 +2038,7 @@ struct ThreadTimeline: View, Equatable {
         }
         // A held mouse button counts as scrolling: a selection being dragged is on rows that
         // are on screen, and a snap or a rebuilt stack under it would end the drag.
-        guard !tracking.isUserScrolling, !tracking.isCoasting, !tracking.isReaderScrolling, !FrontMonitor.isHeld else {
+        guard !tracking.isUserScrolling, !tracking.isCoasting, !tracking.isReaderScrolling, !tracking.isMouseHeld else {
             tracking.repairSkippedWhileScrolling = true
             tracking.trace("repair", "scrolling")
             return
@@ -2150,7 +2150,7 @@ struct ThreadTimeline: View, Equatable {
         }
         #endif
         guard tracking.placementToken == nil, viewportHeight > 0 else { return }
-        guard !tracking.isUserScrolling, !tracking.isCoasting, !tracking.isReaderScrolling, !FrontMonitor.isHeld else {
+        guard !tracking.isUserScrolling, !tracking.isCoasting, !tracking.isReaderScrolling, !tracking.isMouseHeld else {
             tracking.refreshSkippedWhileScrolling = true
             return
         }
@@ -2539,6 +2539,12 @@ final class TimelineScrollTracking: ScrollActivityReporter {
     var isReaderInteracting: Bool {
         isUserScrolling || hasRecentWheelInput
             || (isTrackpadHeld && CACurrentMediaTime() - lastWheelEventAt < 8)
+    }
+
+    var isMouseHeld: Bool {
+        if FrontMonitor.isHeld { return true }
+        guard let window = probe?.window, window.isNonActivatingFloatingPanel, window.isVisible else { return false }
+        return NSEvent.pressedMouseButtons & 1 != 0
     }
 
     /// `offsetDelta` is how far this input moves the offset. During a history load it is
@@ -5706,7 +5712,7 @@ private struct WorkingTitleLabel: View {
             HydraWorkingTitle(text: "\(WorkingWords.word(seed: seed, elapsedSeconds: 0))…", isRunning: isRunning, alignment: .leading)
         } else if let fixedLabel {
             HydraWorkingTitle(text: fixedLabel, isRunning: isRunning, alignment: .leading)
-        } else if columnVisibility.isShown && FrontMonitor.shared.isVisible {
+        } else if columnVisibility.isShown && columnVisibility.isHostWindowVisible {
             TimelineView(.periodic(from: startedAt, by: TimeInterval(WorkingWords.rotateSeconds))) { context in
                 let elapsed = Int64(max(0, context.date.timeIntervalSince(startedAt) + 0.1))
                 let word = "\(WorkingWords.word(seed: seed, elapsedSeconds: elapsed))…"
@@ -5720,7 +5726,7 @@ private struct WorkingTitleLabel: View {
 #else
         if let fixedLabel {
             HydraWorkingTitle(text: fixedLabel, isRunning: isRunning, alignment: .leading)
-        } else if columnVisibility.isShown && FrontMonitor.shared.isVisible {
+        } else if columnVisibility.isShown && columnVisibility.isHostWindowVisible {
             TimelineView(.periodic(from: startedAt, by: TimeInterval(WorkingWords.rotateSeconds))) { context in
                 let elapsed = Int64(max(0, context.date.timeIntervalSince(startedAt) + 0.1))
                 let word = "\(WorkingWords.word(seed: seed, elapsedSeconds: elapsed))…"
@@ -6227,7 +6233,8 @@ struct ThreadResultReadProbe: NSViewRepresentable {
 
         var isReadableWindow: Bool {
             // Non-clipping NSViews can report visible space outside even zero-sized bounds.
-            guard !invalidated, superview != nil, NSApp.isActive, !NSApp.isHidden, let window,
+            guard !invalidated, superview != nil, let window,
+                  (NSApp.isActive && !NSApp.isHidden) || (window.isNonActivatingFloatingPanel && window.isVisible),
                   window.isVisible, !window.isMiniaturized,
                   window.occlusionState.contains(.visible),
                   !isHiddenOrHasHiddenAncestor,
@@ -6251,7 +6258,10 @@ struct ThreadResultReadProbe: NSViewRepresentable {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         if let changedWindowID, changedWindowID != self.window.map(ObjectIdentifier.init) { return }
-                        if !NSApp.isActive || NSApp.isHidden || self.window?.isMiniaturized == true {
+                        let nonActivatingVisible = self.window?.isNonActivatingFloatingPanel == true
+                            && self.window?.isVisible == true
+                        if (!nonActivatingVisible && (!NSApp.isActive || NSApp.isHidden))
+                            || self.window?.isMiniaturized == true {
                             self.cancelRead()
                         } else {
                             self.scheduleRead(restart: true)

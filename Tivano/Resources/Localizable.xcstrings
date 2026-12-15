@@ -8845,6 +8845,17 @@
         }
       }
     },
+    "A small orb waits above other apps so you can pick up a chat in a click. It steps aside whenever Tivano is in front.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在其他应用上方留一枚小球，点击即可继续对话。Tivano 在前台时自动隐去。"
+          }
+        }
+      }
+    },
     "A small window above the thread list: wind when waiting on you, sunlight when a turn finishes, rain when one fails.": {
       "extractionState": "manual",
       "localizations": {
@@ -14493,6 +14504,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "隨意提問，或將任務交給代理…"
+          }
+        }
+      }
+    },
+    "Ask anything, or pick up where you left off…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问点什么，或接着上次继续…"
           }
         }
       }
@@ -23515,6 +23537,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "收合排隊中的追問"
+          }
+        }
+      }
+    },
+    "Collapse to orb": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起为悬浮球"
           }
         }
       }
@@ -37467,6 +37500,17 @@
         }
       }
     },
+    "Floating chat orb": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悬浮对话球"
+          }
+        }
+      }
+    },
     "Floating panel content": {
       "extractionState": "manual",
       "localizations": {
@@ -50608,6 +50652,17 @@
         }
       }
     },
+    "New chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建对话"
+          }
+        }
+      }
+    },
     "New chats only": {
       "extractionState": "manual",
       "localizations": {
@@ -50790,6 +50845,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "換行"
+          }
+        }
+      }
+    },
+    "New reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新回复"
           }
         }
       }
@@ -56085,6 +56151,17 @@
         }
       }
     },
+    "Open Tivano": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Tivano"
+          }
+        }
+      }
+    },
     "Open Tivano Code": {
       "extractionState": "manual",
       "localizations": {
@@ -56162,6 +56239,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看推薦模型搭配"
+          }
+        }
+      }
+    },
+    "Open floating chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开悬浮对话"
           }
         }
       }
@@ -57549,6 +57637,28 @@
         }
       }
     },
+    "Original chat was archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原对话已归档。"
+          }
+        }
+      }
+    },
+    "Original chat was deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原对话已删除。"
+          }
+        }
+      }
+    },
     "Original checkpoint · Standard tier · 1M context": {
       "extractionState": "manual",
       "localizations": {
@@ -58879,6 +58989,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "釘選"
+          }
+        }
+      }
+    },
+    "Pin open": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定展开"
           }
         }
       }
@@ -65231,6 +65352,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复休眠…"
+          }
+        }
+      }
+    },
+    "Restore unsent draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复未发送草稿"
           }
         }
       }
@@ -71653,6 +71785,17 @@
         }
       }
     },
+    "Show over other apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在其他应用上方显示"
+          }
+        }
+      }
+    },
     "Show recent downloads": {
       "extractionState": "manual",
       "localizations": {
@@ -74864,6 +75007,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "開始對話"
+          }
+        }
+      }
+    },
+    "Start a new chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始新对话"
           }
         }
       }
@@ -78266,6 +78420,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "切換分支"
+          }
+        }
+      }
+    },
+    "Switch chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换对话"
           }
         }
       }
@@ -90759,6 +90924,17 @@
         }
       }
     },
+    "Turn off floating chat orb": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭悬浮对话球"
+          }
+        }
+      }
+    },
     "Turn on GitLab's MCP server": {
       "extractionState": "manual",
       "localizations": {
@@ -91978,6 +92154,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消釘選"
+          }
+        }
+      }
+    },
+    "Unpin open": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消固定"
           }
         }
       }
@@ -95144,6 +95331,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待任務中"
+          }
+        }
+      }
+    },
+    "Waiting for approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待审批"
           }
         }
       }
