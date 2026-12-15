@@ -60,6 +60,21 @@ enum FloatingOrbBrandPalette {
     static let darkPrimary = Color(hex: "#6AAAF2")
     static let azureDarkPrimary = darkPrimary
 
+    /// Luminous sky-ice caustic highlights and spherical depth chamber tokens.
+    static let causticLight = Color(hex: "#D8F2FF")
+    static let causticSky = Color(hex: "#B5E1FF")
+    static let deepChamberLight = Color(hex: "#3D88E6")
+    static let deepChamberDark = Color(hex: "#163973")
+    static let deepSapphire = Color(hex: "#1B4894")
+
+    /// Clear sky-tinted Liquid Glass / Texture washes (replaces neutral grey washes).
+    static let lightGlassTint = Color(hex: "#DCEEFF").opacity(0.20)
+    static let deepGlassTint = Color(hex: "#12243F").opacity(0.34)
+
+    /// Grounding drop shadow tints for the Liquid Glass sphere.
+    static let lightGlassShadow = Color(hex: "#1D4E9E").opacity(0.18)
+    static let darkGlassShadow = Color(hex: "#081633").opacity(0.42)
+
     // MARK: - Creation Warm Coral Clay (创作 · 暖珊瑚红)
 
     static let clay = Color(hex: "#B5654A")
@@ -67,12 +82,15 @@ enum FloatingOrbBrandPalette {
     static let claySoft = Color(hex: "#F2C5B4")
     static let clayUpper = Color(hex: "#CE7E64")
     static let clayDeep = Color(hex: "#914833")
+    static let clayChamber = Color(hex: "#E4BAA8")
 
     // MARK: - Approval Warm Amber (等待确认 · 暖琥珀)
 
     static let approvalAmber = Color(hex: "#C8943A")
     static let approvalAmberDark = Color(hex: "#D8A44A")
     static let approvalHighlight = Color(hex: "#FFF8DF")
+    static let approvalCaustic = Color(hex: "#FFE8B8")
+    static let approvalChamberDark = Color(hex: "#523514")
 
     private static let approvalSoft = Color(hex: "#FFE5B1")
     private static let approvalMid = Color(hex: "#E3B054")
@@ -81,15 +99,15 @@ enum FloatingOrbBrandPalette {
     // MARK: - Prebuilt 3x3 Mesh Node Arrays (Row-Major)
 
     private static let azureLightNodes: [Color] = [
-        skyLight, highlight, azureTop,
-        azureMid, skyLight, azureGlow,
-        cobaltRim, azureDeep, azureUpper,
+        azureTop, highlight, azureUpper,
+        azureMid, azureUpper, azureGlow,
+        cobaltRim, azureDeep, azureMid,
     ]
 
     private static let azureDarkNodes: [Color] = [
         azureTop, highlight, darkPrimary,
-        darkPrimary, skyLight, azureMid,
-        cobaltRim, azureGlow, darkPrimary,
+        azureMid, darkPrimary, azureGlow,
+        cobaltRim, azureDeep, azureMid,
     ]
 
     private static let creationClayNodes: [Color] = [
@@ -99,14 +117,14 @@ enum FloatingOrbBrandPalette {
     ]
 
     private static let approvalLightNodes: [Color] = [
-        approvalSoft, approvalHighlight, approvalSoft,
-        approvalAmber, approvalSoft, approvalMid,
-        approvalDeep, approvalAmber, approvalSoft,
+        approvalSoft, approvalHighlight, approvalMid,
+        approvalAmber, approvalMid, approvalAmber,
+        approvalDeep, approvalAmber, approvalMid,
     ]
 
     private static let approvalDarkNodes: [Color] = [
         approvalSoft, approvalHighlight, approvalMid,
-        approvalAmberDark, approvalSoft, approvalAmber,
+        approvalAmberDark, approvalMid, approvalAmber,
         approvalDeep, approvalAmberDark, approvalMid,
     ]
 

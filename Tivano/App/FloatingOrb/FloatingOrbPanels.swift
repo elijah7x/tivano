@@ -227,9 +227,15 @@ final class FloatingOrbInteractiveHostView: NSView {
     var onDisableOrb: (() -> Void)?
 
     /// Horizontal visual offset applied inside the 96pt panel for half-hidden edge docking.
-    /// Keeps hit-testing aligned with the visible portion of the orb while transparent padding
-    /// remains click-through.
-    var contentOffsetX: CGFloat = 0
+    /// Keeps hit-testing and hover tracking aligned with the visible portion of the orb while
+    /// transparent padding remains click-through.
+    var contentOffsetX: CGFloat = 0 {
+        didSet {
+            if abs(contentOffsetX - oldValue) > 0.5 {
+                refreshTrackingArea()
+            }
+        }
+    }
 
     private static let edgeDwellDuration: Duration = .milliseconds(360)
     private static let hitSlop: CGFloat = 4
@@ -286,12 +292,25 @@ final class FloatingOrbInteractiveHostView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        refreshTrackingArea()
+    }
+
+    private func refreshTrackingArea() {
         if let trackingArea {
             removeTrackingArea(trackingArea)
+            self.trackingArea = nil
         }
+        let radius = FloatingOrbGeometry.orbDiameter * 0.5 + Self.hitSlop
+        let hitRect = CGRect(
+            x: bounds.midX + contentOffsetX - radius,
+            y: bounds.midY - radius,
+            width: radius * 2,
+            height: radius * 2
+        ).intersection(bounds)
+        guard !hitRect.isNull, !hitRect.isEmpty else { return }
         let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            rect: hitRect,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
             owner: self,
             userInfo: nil
         )

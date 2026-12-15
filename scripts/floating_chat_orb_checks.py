@@ -10,16 +10,22 @@ Two layers; every anchor is required, and a missing or duplicated anchor fails e
      `QuickChatSettingsSection()`, and the section's switch binds to the setting.
    - Localizable.xcstrings: the new orb strings carry a translated zh-Hans value, every title/detail
      literal of FloatingOrbSettingsSection.swift is translated, and the existing "Unpin" still reads 取消置顶.
-   - FloatingOrbView.swift: hues come from FloatingOrbBrandPalette (never ThemeManager.spec.accent /
-     Chrome.accent), `.idle` and `.unread` mount no TimelineView, and the status badge is a sibling of
-     the glass shell rather than a view inside the clipped glass.
+   - FloatingOrbView.swift & FloatingOrbMotionLayer.swift: hues come from FloatingOrbBrandPalette (never
+     ThemeManager.spec.accent / Chrome.accent), zero TimelineView anywhere (zero main-thread per-frame
+     wakeups; .working/.approval animate exclusively via WindowServer Core Animation with Low Power Mode
+     and thermal gating, never gated on NSApp.isActive; .idle/.unread stay 0 fps at rest), Liquid Glass
+     uses isInteractive: false, and the status badge is a sibling of the glass shell outside its clip.
+   - FloatingOrbPodView.swift: FloatingOrbBoundThreadBody disables the 72pt main-window TimelineTopFade
+     (`usesTimelineTopFade: false`) and uses a compact scroll-gated top edge mask (`FloatingOrbPodTopFadeMask`).
    - FloatingOrbPanels.swift / FloatingOrbController.swift: a non-activating panel that survives
      deactivation and hiding and joins every application and full-screen auxiliaries
      (.nonactivatingPanel, hidesOnDeactivate = false, canHide = false, .canJoinAllApplications,
      .fullScreenAuxiliary); no collectionBehavior literal mixes .stationary with .transient or
      .canJoinAllSpaces with .moveToActiveSpace; FloatingOrbPodPanel subclasses DCDisplayCycleGuardedPanel;
-     a hidden pod unloads `contentView = nil` on a later run-loop turn; AppDelegate's
-     applicationShouldHandleReopen consults isMainVisible.
+     a hidden pod unloads `contentView = nil` on a later run-loop turn; hover tracking stays scoped to the
+     orb hit rect (no .inVisibleRect); animation pauses on Low Power Mode / thermal throttling; hidden
+     model changes defer thread scans until shown; AppDelegate's applicationShouldHandleReopen consults
+     isMainVisible.
 2. Behavior fixture: compiles the production FloatingOrbTypes.swift, FloatingOrbVisibilityPolicy.swift
    and FloatingOrbGeometry.swift together with a driver main.swift (`xcrun swiftc -O`, Swift 6, macOS 15
    target) inside a temporary directory and runs it. It covers every FloatingOrbVisibilityPolicy.evaluate
@@ -45,15 +51,18 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 
 APP_SETTINGS = 'Tivano/App/AppSettings.swift'
+APP_MODEL = 'Tivano/App/AppModel.swift'
 APP_DELEGATE = 'Tivano/App/AppDelegate.swift'
 CONVERSATION_PAGE = 'Tivano/App/Views/Settings/ConversationSettingsPage.swift'
 ORB_SETTINGS_SECTION = 'Tivano/App/Views/Settings/FloatingOrbSettingsSection.swift'
 CATALOG = 'Tivano/Resources/Localizable.xcstrings'
 ORB_TYPES = 'Tivano/UI/FloatingOrb/FloatingOrbTypes.swift'
 ORB_VIEW = 'Tivano/UI/FloatingOrb/FloatingOrbView.swift'
+ORB_MOTION_LAYER = 'Tivano/UI/FloatingOrb/FloatingOrbMotionLayer.swift'
 VISIBILITY_POLICY = 'Tivano/App/FloatingOrb/FloatingOrbVisibilityPolicy.swift'
 GEOMETRY = 'Tivano/App/FloatingOrb/FloatingOrbGeometry.swift'
 PANELS = 'Tivano/App/FloatingOrb/FloatingOrbPanels.swift'
+POD_VIEW = 'Tivano/App/FloatingOrb/FloatingOrbPodView.swift'
 CONTROLLER = 'Tivano/App/FloatingOrb/FloatingOrbController.swift'
 GUARDED_WINDOW_H = 'Tivano/App/Window/DCDisplayCycleGuardedWindow.h'
 GUARDED_WINDOW_M = 'Tivano/App/Window/DCDisplayCycleGuardedWindow.m'
@@ -61,8 +70,8 @@ GUARDED_WINDOW_M = 'Tivano/App/Window/DCDisplayCycleGuardedWindow.m'
 PANEL_FILES = (PANELS, CONTROLLER)
 FIXTURE_SOURCES = (ORB_TYPES, VISIBILITY_POLICY, GEOMETRY)
 STATIC_SOURCES = (
-    APP_SETTINGS, APP_DELEGATE, CONVERSATION_PAGE, ORB_SETTINGS_SECTION, CATALOG,
-    ORB_TYPES, ORB_VIEW, VISIBILITY_POLICY, GEOMETRY, PANELS, CONTROLLER,
+    APP_SETTINGS, APP_MODEL, APP_DELEGATE, CONVERSATION_PAGE, ORB_SETTINGS_SECTION, CATALOG,
+    ORB_TYPES, ORB_VIEW, ORB_MOTION_LAYER, VISIBILITY_POLICY, GEOMETRY, PANELS, POD_VIEW, CONTROLLER,
     GUARDED_WINDOW_H, GUARDED_WINDOW_M,
 )
 
@@ -271,14 +280,18 @@ def check_localizations(sources):
 
 CORE_CASES = ('.idle', '.working', '.unread', '.approval')
 STATIC_STATES = {'.idle': 'idleCore', '.unread': 'unreadCore'}
-ANIMATED_STATES = ('.working', '.approval')
 
 
 def check_orb_view(sources):
-    label = 'FloatingOrbView palette, timeline and badge invariants'
+    label = 'FloatingOrbView palette, GPU motion and badge invariants'
     masked = mask_strings_and_comments(sources[ORB_VIEW])
-    for pattern in (r'ThemeManager\s*\.\s*spec\s*\.\s*accent\b', r'\bChrome\s*\.\s*accent\b'):
-        require_absent(masked, pattern, label, ORB_VIEW)
+    motion_masked = mask_strings_and_comments(sources[ORB_MOTION_LAYER])
+    for path, content in ((ORB_VIEW, masked), (ORB_MOTION_LAYER, motion_masked)):
+        for pattern in (r'ThemeManager\s*\.\s*spec\s*\.\s*accent\b', r'\bChrome\s*\.\s*accent\b'):
+            require_absent(content, pattern, label, path)
+        # No SwiftUI TimelineView in any orb state: .idle/.unread stay 0 fps and
+        # .working/.approval run on WindowServer Core Animation with zero main-thread ticks.
+        require_absent(content, r'\bTimelineView\b', f'{label} (zero TimelineView wakeups)', path)
     references = len(re.findall(r'\bFloatingOrbBrandPalette\s*\.', masked))
     if references < PALETTE_REFERENCES_FLOOR:
         raise ValueError(f'{label}: {ORB_VIEW} references FloatingOrbBrandPalette {references} times, '
@@ -303,8 +316,11 @@ def check_orb_view(sources):
     shell = block(masked, 'private func orbShell(', label, ORB_VIEW)
     require_absent(shell, r'\bstatusBadge\b', label, ORB_VIEW)
     require_present(shell, r'\.floatingGlass\s*\(', label, ORB_VIEW)
+    glass_start = shell.index('.floatingGlass(')
+    glass_call = shell[glass_start:paren_end(shell, glass_start + len('.floatingGlass'), label, ORB_VIEW)]
+    require_present(glass_call, r'isInteractive\s*:\s*false\b', f'{label} (non-interactive floatingGlass)', ORB_VIEW)
 
-    # Only the animated states mount a TimelineView.
+    # Core state cases stay ordered and static states stay free of looping motion.
     core = block(masked, 'private func opticalCore(', label, ORB_VIEW)
     positions = {}
     for case in CORE_CASES:
@@ -317,16 +333,50 @@ def check_orb_view(sources):
     ordered = sorted(positions, key=positions.get)
     if ordered != list(CORE_CASES):
         raise ValueError(f'{label}: opticalCore case order in {ORB_VIEW} is {ordered}, expected {list(CORE_CASES)}')
-    segments = {}
-    for index, case in enumerate(ordered):
-        end = positions[ordered[index + 1]] if index + 1 < len(ordered) else len(core)
-        segments[case] = core[positions[case]:end]
-    for case in STATIC_STATES:
-        require_absent(segments[case], r'\bTimelineView\b', f'{label} ({case} state)', ORB_VIEW)
-        core_function = block(masked, f'private func {STATIC_STATES[case]}(', label, ORB_VIEW)
-        require_absent(core_function, r'\bTimelineView\b', f'{label} ({STATIC_STATES[case]})', ORB_VIEW)
-    for case in ANIMATED_STATES:
-        require_present(segments[case], r'\bTimelineView\s*\(', f'{label} ({case} state)', ORB_VIEW)
+    for case, fn_name in STATIC_STATES.items():
+        core_function = block(masked, f'private func {fn_name}(', label, ORB_VIEW)
+        require_absent(core_function, r'\bFloatingOrbMotionLayerView\b', f'{label} ({fn_name})', ORB_VIEW)
+    motion_gate = block(core, 'if state.usesTimeline {', label, ORB_VIEW)
+    require_present(motion_gate, r'\bFloatingOrbMotionLayerView\s*\(', label, ORB_VIEW)
+    require_absent(motion_masked, r'\bhoverSheen|\btriggerHoverSheen',
+                   f'{label} (idle orb must stay strictly static on hover)', ORB_MOTION_LAYER)
+
+    # Core Animation motion layer invariants: self-sized, no redraw policy, power/thermal/occlusion gates,
+    # and never gated on NSApp.isActive (the orb is visible while Tivano is backgrounded).
+    for pattern in (
+        r'\bfunc\s+sizeThatFits\s*\(',
+        r'\blayerContentsRedrawPolicy\s*=\s*\.never\b',
+        r'\bCABasicAnimation\s*\(',
+        r'\bCAKeyframeAnimation\s*\(',
+        r'\bCAAnimationGroup\s*\(',
+        r'\bremoveAnimation\s*\(',
+        r'\bisLowPowerModeEnabled\b',
+        r'\bthermalState\b',
+    ):
+        require_present(motion_masked, pattern, label, ORB_MOTION_LAYER)
+    can_animate = block(motion_masked, 'private var canAnimateNow: Bool {', label, ORB_MOTION_LAYER)
+    require_absent(can_animate, r'\bNSApp\s*\.\s*isActive\b',
+                   f'{label} (background orb must animate while inactive)', ORB_MOTION_LAYER)
+    sync_motion = block(motion_masked, 'private func syncMotionState(', label, ORB_MOTION_LAYER)
+    if 'case .idle, .unread:' not in sync_motion:
+        raise ValueError(f'{label}: syncMotionState in {ORB_MOTION_LAYER} must explicitly handle "case .idle, .unread:"')
+    idle_start = sync_motion.index('case .idle, .unread:')
+    working_start = sync_motion.index('case .working:')
+    idle_branch = sync_motion[idle_start:working_start]
+    require_present(idle_branch, r'\bremoveWorkingAnimations\s*\(', label, ORB_MOTION_LAYER)
+    require_present(idle_branch, r'\bremoveApprovalAnimations\s*\(', label, ORB_MOTION_LAYER)
+    require_absent(idle_branch, r'\binstallWorkingAnimations\b|\binstallApprovalAnimations\b',
+                   f'{label} (idle/unread must stay 0 fps at rest)', ORB_MOTION_LAYER)
+
+
+def check_pod_view(sources):
+    label = 'FloatingOrbPodView top edge fade'
+    masked = mask_strings_and_comments(sources[POD_VIEW])
+    body_struct = block(masked, 'private struct FloatingOrbBoundThreadBody: View {', label, POD_VIEW)
+    require_present(body_struct, r'\busesTimelineTopFade\s*:\s*false\b',
+                    f'{label} (stacked pod header must not enable 72pt main-window top fade)', POD_VIEW)
+    require_absent(body_struct, r'\busesTimelineTopFade\s*:\s*true\b', label, POD_VIEW)
+    require_present(body_struct, r'\bFloatingOrbPodTopFadeMask\s*\(', label, POD_VIEW)
 
 
 REQUIRED_PANEL_TOKENS = (
@@ -443,6 +493,29 @@ def check_panels_and_controller(sources):
         raise ValueError(f'{label}: the file unloading the pod content view does not hide the panel '
                          f'(orderOut / setIsVisible(false))')
 
+    # Resident performance invariants: narrow hover tracking rect (no .inVisibleRect),
+    # Low Power Mode / thermal / pod-visible animation pauses, and deferred hidden thread scans.
+    host_view = block(masked[PANELS], 'final class FloatingOrbInteractiveHostView: NSView {', label, PANELS)
+    require_present(host_view, r'\brefreshTrackingArea\s*\(', label, PANELS)
+    require_absent(host_view, r'\.inVisibleRect\b',
+                   f'{label} (hover tracking must stay scoped to the orb hit rect)', PANELS)
+    controller_masked = masked[CONTROLLER]
+    for pattern in (
+        r'\bNSProcessInfoPowerStateDidChange\b',
+        r'\bthermalStateDidChangeNotification\b',
+        r'\bisLowPowerModeEnabled\b',
+        r'\bisThermalThrottled\b',
+        r'\bneedsThreadStateRefresh\b',
+    ):
+        require_present(controller_masked, pattern, label, CONTROLLER)
+    pause_prop = block(controller_masked, 'var isOrbAnimationPaused: Bool {', label, CONTROLLER)
+    for token in (r'\bisPodVisible\b', r'\bisLowPowerModeEnabled\b', r'\bisThermalThrottled\b'):
+        require_present(pause_prop, token, label, CONTROLLER)
+    require_present(controller_masked, r'\bfunc\s+captureBoundDraftBeforeDiscard\s*\(', label, CONTROLLER)
+    app_model_masked = mask_strings_and_comments(sources[APP_MODEL])
+    discard_fn = block(app_model_masked, 'private func discardThreadState(', label, APP_MODEL)
+    require_present(discard_fn, r'\bcaptureBoundDraftBeforeDiscard\s*\(', label, APP_MODEL)
+
 
 def check_app_delegate_reopen(sources):
     label = 'applicationShouldHandleReopen shows the main window'
@@ -473,6 +546,7 @@ STATIC_CHECKS = (
     ('settings_section_order', check_settings_section_order),
     ('localizations', check_localizations),
     ('orb_view', check_orb_view),
+    ('pod_view', check_pod_view),
     ('panels_and_controller', check_panels_and_controller),
     ('app_delegate_reopen', check_app_delegate_reopen),
     ('guarded_panel', check_guarded_panel),

@@ -2756,6 +2756,9 @@ final class AppModel {
     }
 
     private func discardThreadState(_ thread: ChatThread, deletingDocument: Bool = true) {
+        if thread.id == floatingOrbThreadID, let runtime = runtimes[thread.id] {
+            FloatingOrbController.shared.captureBoundDraftBeforeDiscard(threadID: thread.id, draft: runtime.draft)
+        }
         hydraHeadRetries[thread.id] = nil
         runtimeLastAccess[thread.id] = nil
         idleSessionStops.removeValue(forKey: thread.id)?.cancel()

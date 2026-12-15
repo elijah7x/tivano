@@ -317,6 +317,7 @@ CHECKS = (
           ('Tivano/UI/FloatingOrb/', 'Tivano/App/FloatingOrb/',
            'Tivano/App/Views/Settings/FloatingOrbSettingsSection.swift',
            'Tivano/App/Views/Settings/ConversationSettingsPage.swift',
+           'Tivano/App/AppModel.swift',
            'Tivano/App/AppSettings.swift',
            'Tivano/App/AppDelegate.swift',
            'Tivano/App/Window/DCDisplayCycleGuardedWindow.h',
