@@ -559,6 +559,12 @@ struct AnthropicMessagesTransport: WireTransport {
                     ],
                 ])
 
+            case .video(_, _, let name):
+                output.append([
+                    "type": "text",
+                    "text": .string("[Attached video: \(name)]"),
+                ])
+
             case .toolCall(let id, let name, let argumentsJSON):
                 let inputObject: JSONValue
                 if let parsed = JSONValue.parse(argumentsJSON), case .object = parsed {
