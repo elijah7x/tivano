@@ -556,6 +556,79 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
         try rejects(.bounds, "validatedDraftAttachments rejects sparse PNG exceeding maxDraftAttachmentBytes", detail: "attachment_too_large") {
             _ = try AppControlService.validatedDraftAttachments([bigPNG.path], room: 1)
         }
+
+        // Videos (UTType.movie) share the image path with their own 50 MiB bound; a minimal
+        // ftyp box is enough because the type comes from the resolved file extension.
+        let mp4Header = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32])
+        let movHeader = Data([0x00, 0x00, 0x00, 0x10, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20])
+        let m4vHeader = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x56, 0x20])
+        let clipMP4 = directory.appendingPathComponent("clip.mp4")
+        let clipMOV = directory.appendingPathComponent("clip.mov")
+        let clipM4V = directory.appendingPathComponent("clip.m4v")
+        try mp4Header.write(to: clipMP4)
+        try movHeader.write(to: clipMOV)
+        try m4vHeader.write(to: clipM4V)
+        let videosResolved = try AppControlService.validatedDraftAttachments([clipMP4.path, clipMOV.path, clipM4V.path], room: 3)
+        try check(videosResolved.map { $0.resolvingSymlinksInPath() } == [clipMP4, clipMOV, clipM4V].map { $0.resolvingSymlinksInPath() },
+                  "validatedDraftAttachments accepts .mp4, .mov, and .m4v files within room and preserves order")
+        let singleMOV = try AppControlService.validatedDraftAttachments([clipMOV.path], room: 1)
+        try check(singleMOV.map { $0.resolvingSymlinksInPath() } == [clipMOV.resolvingSymlinksInPath()],
+                  "validatedDraftAttachments accepts a lone .mov file when room is one")
+        let mixedResolved = try AppControlService.validatedDraftAttachments([firstPNG.path, clipMP4.path, secondPNG.path, clipMOV.path], room: 4)
+        try check(mixedResolved.map { $0.resolvingSymlinksInPath() } == [firstPNG, clipMP4, secondPNG, clipMOV].map { $0.resolvingSymlinksInPath() },
+                  "validatedDraftAttachments accepts videos mixed with PNGs within room")
+        try rejects(.bounds, "validatedDraftAttachments rejects mixed videos and images beyond room", detail: "attachment_room=3") {
+            _ = try AppControlService.validatedDraftAttachments([firstPNG.path, clipMP4.path, clipMOV.path, clipM4V.path], room: 3)
+        }
+        let aliasVideoTXT = directory.appendingPathComponent("alias-video.txt")
+        try FileManager.default.createSymbolicLink(at: aliasVideoTXT, withDestinationURL: clipMP4)
+        let aliasVideoResolved = try AppControlService.validatedDraftAttachments([aliasVideoTXT.path], room: 1)
+        // Like the image alias, the returned URL names the target so Storage.importSource copies the video.
+        try check(aliasVideoResolved.map(\.lastPathComponent) == ["clip.mp4"]
+                  && aliasVideoResolved.map { $0.resolvingSymlinksInPath() } == [clipMP4.resolvingSymlinksInPath()],
+                  "validatedDraftAttachments accepts alias-video.txt symlink to clip.mp4 and returns resolved target URL")
+        let fakeMP4 = directory.appendingPathComponent("fake.mp4")
+        try FileManager.default.createSymbolicLink(at: fakeMP4, withDestinationURL: notesTXT)
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects fake.mp4 symlink pointing to notes.txt", detail: "attachment_not_image") {
+            _ = try AppControlService.validatedDraftAttachments([fakeMP4.path], room: 1)
+        }
+        let folderMP4 = directory.appendingPathComponent("folder.mp4", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderMP4, withIntermediateDirectories: true)
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects directory named folder.mp4", detail: "attachment_not_file") {
+            _ = try AppControlService.validatedDraftAttachments([folderMP4.path], room: 1)
+        }
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects relative video path", detail: "attachment_not_absolute") {
+            _ = try AppControlService.validatedDraftAttachments(["relative/clip.mp4"], room: 1)
+        }
+        try rejects(.invalidRequest, "validatedDraftAttachments rejects missing video", detail: "attachment_missing") {
+            _ = try AppControlService.validatedDraftAttachments([directory.appendingPathComponent("missing.mp4").path], room: 1)
+        }
+        try check(LocalControl.maxDraftVideoAttachmentBytes == 52_428_800 && LocalControl.maxDraftVideoAttachmentBytes > LocalControl.maxDraftAttachmentBytes,
+                  "video attachment bound is 50 MiB, larger than the 25 MiB image bound")
+        let exactMP4 = directory.appendingPathComponent("exact.mp4")
+        try mp4Header.write(to: exactMP4)
+        let exactMP4Handle = try FileHandle(forWritingTo: exactMP4)
+        try exactMP4Handle.truncate(atOffset: UInt64(LocalControl.maxDraftVideoAttachmentBytes))
+        try exactMP4Handle.close()
+        let exactMP4Resolved = try AppControlService.validatedDraftAttachments([exactMP4.path], room: 1)
+        try check(exactMP4Resolved.map { $0.resolvingSymlinksInPath() } == [exactMP4.resolvingSymlinksInPath()],
+                  "validatedDraftAttachments accepts sparse .mp4 at exact maxDraftVideoAttachmentBytes")
+        let bigMP4 = directory.appendingPathComponent("big.mp4")
+        try mp4Header.write(to: bigMP4)
+        let bigMP4Handle = try FileHandle(forWritingTo: bigMP4)
+        try bigMP4Handle.truncate(atOffset: UInt64(LocalControl.maxDraftVideoAttachmentBytes + 1))
+        try bigMP4Handle.close()
+        try rejects(.bounds, "validatedDraftAttachments rejects sparse .mp4 exceeding maxDraftVideoAttachmentBytes", detail: "attachment_too_large") {
+            _ = try AppControlService.validatedDraftAttachments([bigMP4.path], room: 1)
+        }
+        let videoSizedPNG = directory.appendingPathComponent("video-sized.png")
+        try pngHeader.write(to: videoSizedPNG)
+        let videoSizedHandle = try FileHandle(forWritingTo: videoSizedPNG)
+        try videoSizedHandle.truncate(atOffset: UInt64(LocalControl.maxDraftVideoAttachmentBytes))
+        try videoSizedHandle.close()
+        try rejects(.bounds, "validatedDraftAttachments still rejects a PNG at the video bound: images keep the 25 MiB limit", detail: "attachment_too_large") {
+            _ = try AppControlService.validatedDraftAttachments([videoSizedPNG.path], room: 1)
+        }
     }
 
     static func main() async throws {

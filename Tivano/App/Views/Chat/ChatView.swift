@@ -1286,12 +1286,18 @@ private struct ChatChromeRow: View {
                 }
             }
             ChromeCapsule {
-                ChromeIconButton(symbol: "gearshape", help: "Settings") {
+                ChromeIconButton(
+                    symbol: "gearshape",
+                    help: LidSleepController.shared.isSleepDisabled ? "Lid-close sleep is off" : "Settings"
+                ) {
                     WindowManager.shared.showSettings()
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if UpdateChecker.shared.updateAvailable {
+                if LidSleepController.shared.isSleepDisabled {
+                    LidSleepDisabledDot()
+                        .allowsHitTesting(false)
+                } else if UpdateChecker.shared.updateAvailable {
                     UpdateAvailableDot()
                         .allowsHitTesting(false)
                 }

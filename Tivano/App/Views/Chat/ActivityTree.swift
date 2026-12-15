@@ -203,7 +203,7 @@ private struct ActivityShimmer: ViewModifier {
                     if width != newWidth { width = newWidth }
                 }
                 .overlay {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !FrontMonitor.shared.isVisible)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !columnVisibility.isHostWindowVisible)) { context in
                         let centre = Self.bandCentre(at: context.date)
                         content
                             .foregroundStyle(Chrome.primaryText)
@@ -525,9 +525,10 @@ private struct ActivityThoughtStep: View {
 
 /// A line the agent said on its way to the next step, read as a step: small and quiet,
 /// in the column of the steps around it.
-private struct ActivityNarrationStep: View {
+struct ActivityNarrationStep: View {
     let entry: TimelineEntry
     let runtime: ThreadRuntime
+    var turnID: UUID? = nil
 
     var body: some View {
         if case .assistant(let message) = entry.item.content {
@@ -542,7 +543,7 @@ private struct ActivityNarrationStep: View {
                     .environment(\.markdownDimmed, true)
                     .padding(.trailing, 12)
             }
-            .messageMenu(text: message.text, runtime: runtime)
+            .messageMenu(text: message.text, runtime: runtime, turnID: turnID)
         }
     }
 }

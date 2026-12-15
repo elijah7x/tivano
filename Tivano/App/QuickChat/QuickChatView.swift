@@ -269,6 +269,21 @@ private struct QuickChatInput: View {
                 Text(verbatim: chipTitle)
                     .font(.ui(.subheadline))
                     .lineLimit(1)
+                if previewPair == nil && preview.chimeraEnabled {
+                    Text(verbatim: "·")
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .fixedSize()
+                    HStack(spacing: 3) {
+                        ChimeraMarkImage()
+                            .frame(width: 13, height: 11)
+                        Text(verbatim: Chrome.localized("Adaptive"))
+                            .font(.ui(.subheadline))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Chrome.accent)
+                    .fixedSize()
+                }
                 Image(systemName: "chevron.down")
                     .font(Chrome.chevronFont)
                     .foregroundStyle(Chrome.secondaryText)
@@ -282,16 +297,32 @@ private struct QuickChatInput: View {
         .buttonStyle(.plain)
         .chromeGlassCapsule()
         .popover(isPresented: $showsModelPicker) {
+            let effectiveSelection: NewThreadDefault? = state.modelOverride
+                ?? model.settings.newThreadDefault
+                ?? (previewPair == nil && preview.chimeraEnabled ? .adaptive(nil) : nil)
             NewThreadDefaultPicker(
-                selection: state.modelOverride,
-                selectedModelID: preview.model,
-                initialProvider: preview.provider
+                selection: effectiveSelection,
+                selectedModelID: effectiveSelection?.modelSelection?.modelID ?? preview.model,
+                initialProvider: effectiveSelection?.modelSelection?.provider ?? preview.provider
             ) { selection in
-                state.modelOverride = selection
+                let wasAdaptive = effectiveSelection?.isAdaptive == true
+                if selection == nil, wasAdaptive,
+                   model.settings.newThreadDefault?.isAdaptive == true || preview.chimeraEnabled,
+                   let modelID = preview.model ?? model.providers.defaultModel(for: preview.provider)?.id {
+                    state.modelOverride = .model(NewThreadModelSelection(
+                        provider: preview.provider,
+                        modelID: modelID,
+                        effort: preview.effort
+                    ))
+                } else {
+                    state.modelOverride = selection
+                }
                 switch selection {
-                case nil, .pair:
+                case .pair:
                     showsModelPicker = false
-                case .model:
+                case nil where !wasAdaptive:
+                    showsModelPicker = false
+                case nil, .model, .adaptive:
                     break
                 }
             }

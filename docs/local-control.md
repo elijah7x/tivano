@@ -252,14 +252,22 @@ printf '%s' 'Summarize the workspace.' | tivano-dev agent run [--json] \
   [--session SID] \
   [--system-prompt TEXT] \
   [--add-dir DIR]... \
+  [--image PATH]... \
+  [--video PATH]... \
   [--allow-shell] \
   [--strict-session]
 ```
 
 ### `agent models`
 
-Returns a single JSON object containing `version` (`1`), `models` (each with
-opaque `id`, `label`, `providerName`, `isDefault`), and `capabilities`:
+Returns a single JSON object containing `version` (`1`), `capabilities`, and
+`models`. `capabilities` advertises bridge-level feature support, including
+`"images": true` and `"videos": true` when `agent run` accepts local image and
+video file paths (older builds without those keys decode them as `false`). Each
+entry in `models` includes opaque `id`, `label`, `providerName`, and
+`isDefault`, plus additive optional capability fields `provider` (the provider
+identifier, such as `"claude"`, `"codex"`, `"antigravity"`, or `"tivanoCode"`),
+`supportsImages`, and `supportsVideo`:
 
 ```json
 {
@@ -267,10 +275,22 @@ opaque `id`, `label`, `providerName`, `isDefault`), and `capabilities`:
   "capabilities": {
     "addDir": true,
     "allowShell": true,
+    "images": true,
     "strictSession": true,
-    "systemPrompt": true
+    "systemPrompt": true,
+    "videos": true
   },
-  "models": [...]
+  "models": [
+    {
+      "id": "antigravity/gemini-2.5-pro",
+      "isDefault": true,
+      "label": "Gemini 2.5 Pro",
+      "provider": "antigravity",
+      "providerName": "Antigravity",
+      "supportsImages": true,
+      "supportsVideo": true
+    }
+  ]
 }
 ```
 
@@ -281,17 +301,53 @@ opaque `id`, `label`, `providerName`, `isDefault`), and `capabilities`:
 - `--model ID`: opaque `id` from `agent models`; omitted uses Tivano's default
   model (or the reused session's model when `--session` hits).
 - `--session SID`: reuse an existing in-memory ephemeral session when provider,
-  model, `cwd`, `systemPrompt`, canonicalized `addDirs`, and `allowShell` match.
+  model, `cwd`, `systemPrompt`, canonicalized `addDirs`, and `allowShell` match,
+  and any attached videos' parent directories are already covered by `cwd` or
+  the session's authorized directories.
 - `--system-prompt TEXT`: optional caller-supplied system instructions. Forwarded
   natively where supported and prepended in `<system_instructions>` on the first
   turn of a fresh session for providers without a native append-system-prompt hook.
 - `--add-dir DIR` (repeatable): additional existing directories allowed alongside
   `--cwd`. Invalid or missing directories fail with `bad_request`.
+- `--image PATH` (repeatable): attach up to `8` local image files (`public.image`,
+  at most `25 MiB` / `26,214,400` bytes each). Relative CLI paths are resolved
+  against the CLI's current directory; `ControlAgentRun.images` carries absolute
+  file paths rather than inline base64 to stay within the `1 MiB` (`1,048,576`-byte)
+  socket frame cap. Validated images are forwarded natively to vision-capable
+  providers (such as Claude Code, Antigravity ACP, Codex, Pi, and Tivano Code).
+  Missing, non-regular, non-image, oversized, or excessive files—or selecting a
+  model with `supportsImages: false`—fail with `bad_request`.
+- `--video PATH` (repeatable): attach up to `4` local video files (`public.movie`,
+  at most `100 MiB` / `104,857,600` bytes each). Like `--image`,
+  `ControlAgentRun.videos` uses path-based validation rather than inline base64
+  to stay within the `1 MiB` socket frame cap, and each video's symlink-resolved
+  parent directory is automatically authorized alongside `--add-dir` for the
+  session. Missing, non-regular, non-video, oversized, or excessive files fail
+  with `bad_request`.
 - `--allow-shell`: permits shell command execution in the headless session. By
   default shell execution and interactive prompts are disabled.
 - `--strict-session`: when `--session` is given and expired, unknown, or has a
   changed configuration, fail with `error` (`code: "session_expired"`) instead of
   starting a fresh session.
+
+When `--video` (or `ControlAgentRun.videos`) is supplied, `agent run` delivers
+each validated video according to the selected model's video capability rather
+than silently degrading to text-only execution:
+
+- **Native video protocol**: Where supported—such as Tivano Code configured with
+  a Google Gemini endpoint and a multimodal Gemini model—Tivano uploads the
+  video via the resumable Google Gemini Files API, streams the turn over native
+  `generateContent` (`fileData`), and automatically cleans up the remote uploaded
+  file.
+- **Local media context and directory authorization**: For video-capable CLI
+  engines that inspect local video files directly (such as Antigravity Gemini
+  models), Tivano authorizes each video's parent directory alongside `--add-dir`
+  and appends an explicit `<attached_videos>` context block listing the resolved
+  absolute file paths and MIME types so the agent reads the video directly via
+  its native file-reading tool.
+- **Unsupported models**: When the selected model cannot process video
+  (`supportsVideo: false`), `agent run` fails immediately with terminal `error`
+  `code: "unsupported_video_modality"`.
 
 ### NDJSON event stream
 
@@ -308,7 +364,7 @@ additive over v1.0:
 - `{"type":"done","stopReason":"end_turn"}` — terminal success event (`stopReason` optional).
 - `{"type":"error","code":"...","message":"..."}` — terminal error event. Error
   codes: `app_unavailable`, `model_unavailable`, `bad_request`, `internal`,
-  `session_expired`, `policy_denied`, `interrupted`.
+  `session_expired`, `policy_denied`, `interrupted`, `unsupported_video_modality`.
 
 When a headless policy auto-declines a tool call and the provider aborts or ends
 with no emitted text and no touched files, Tivano performs at most one automatic
@@ -319,7 +375,8 @@ still ends aborted or empty due to policy denial, it emits `error` with
 ## Drafts from local apps (`draftAppend`)
 
 Companion macOS apps running under the same user account (such as Markode) can
-stage prompt text and screenshot/image attachments into an ordinary chat's
+stage prompt text and media attachments—images (`public.image`) and videos
+(`public.movie`, such as `.mp4`, `.mov`, and `.m4v`)—into an ordinary chat's
 composer draft so you can inspect, edit, or switch chats before pressing Send.
 `draftAppend` **never** submits a turn, queues a follow-up, creates a thread, or
 reads conversation history. `tivano` / `tivano-dev` / `tivano-preview` expose no
@@ -427,9 +484,9 @@ has been accepted into `ControlLedger`:
 | Attachment path does not start with `"/"` | `invalidRequest` | `attachment_not_absolute` |
 | `resolvingSymlinksInPath` + `resourceValues` lookup fails | `invalidRequest` | `attachment_missing` |
 | Resolved attachment target is not a regular file | `invalidRequest` | `attachment_not_file` |
-| Resolved attachment `contentType` does not conform to `public.image` | `invalidRequest` | `attachment_not_image` |
-| Resolved attachment exceeds `26,214,400` bytes (25 MiB) | `bounds` | `attachment_too_large` |
-| An image could not be copied into Tivano's storage | `invalidRequest` | `attachment_unreadable` |
+| Resolved attachment `contentType` conforms to neither `public.image` nor `public.movie` (`.mp4` / `.mov` / `.m4v`) | `invalidRequest` | `attachment_not_image` |
+| Resolved attachment exceeds `26,214,400` bytes (25 MiB) for `public.image` or `52,428,800` bytes (50 MiB) for `public.movie` | `bounds` | `attachment_too_large` |
+| An attachment could not be copied into Tivano's storage | `invalidRequest` | `attachment_unreadable` |
 
 `requireOrdinaryThread(_:app:requireReady: false)` is used for target lookup, so
 a preparing or failed worktree can still accept a composer draft.
@@ -442,20 +499,20 @@ a preparing or failed worktree can still accept a composer draft.
   already in the draft), Tivano fails with `bounds` and
   `detail: "attachment_room=<free_slots>"` without touching the draft. Callers
   such as Markode use `<free_slots>` to re-plan once—keeping that many attached
-  images and moving the remaining screenshots to file-path references in `text`—
-  before sending a new ticket.
-- **Draft mutation**: Tivano first copies every symlink-resolved image into its
-  own storage with the composer's import routine (`Storage.importSource`), off
-  the main actor. If any copy fails (`attachment_unreadable`), or the target
-  chat, its message-edit state or its free slots changed meanwhile, it removes
-  the copies and fails without touching the draft. Otherwise it updates the
-  draft in one assignment: when the draft already contains non-whitespace
-  characters, Tivano strips trailing whitespace from `existing` and sets the
-  text to `existing + "\n\n" + trimmedText + "\n"` (otherwise
-  `trimmedText + "\n"`), leaving the caret on a new line ready for further
-  typing without stacking extra blank lines across repeated additions, and the
-  images are appended in their original order, so the text never shows, or is
-  sent, without its images.
+  media files and moving the remaining attachments to file-path references in
+  `text`—before sending a new ticket.
+- **Draft mutation**: Tivano first copies every symlink-resolved image or video
+  attachment into its own storage with the composer's import routine
+  (`Storage.importSource`), off the main actor. If any copy fails
+  (`attachment_unreadable`), or the target chat, its message-edit state or its
+  free slots changed meanwhile, it removes the copies and fails without touching
+  the draft. Otherwise it updates the draft in one assignment: when the draft
+  already contains non-whitespace characters, Tivano strips trailing whitespace
+  from `existing` and sets the text to `existing + "\n\n" + trimmedText + "\n"`
+  (otherwise `trimmedText + "\n"`), leaving the caret on a new line ready for
+  further typing without stacking extra blank lines across repeated additions,
+  and the attachments are appended in their original order, so the text never
+  shows, or is sent, without its attachments.
 - **Activation**: When `activate` is `nil` or `true`, Tivano closes Settings if
   open, brings the main window to the front, selects the target chat, leaves the
   tokens page and the voice stage (even when the chat was already selected), and
@@ -463,8 +520,10 @@ a preparing or failed worktree can still accept a composer draft.
   changing window focus or selection.
 - **Limits**: `maxText` = `65,536` UTF-8 bytes (64 KiB); `maxDraftAttachments` =
   `8` total attachments per draft; `maxDraftAttachmentBytes` = `26,214,400`
-  bytes (25 MiB) per image; `source` ≤ `256` UTF-8 bytes; non-streaming request
-  frame ≤ `maxRequest` (`131,072` bytes / 128 KiB).
+  bytes (25 MiB) per image (`public.image`); `maxDraftVideoAttachmentBytes` =
+  `52,428,800` bytes (50 MiB) per video (`public.movie`, `.mp4` / `.mov` /
+  `.m4v`); `source` ≤ `256` UTF-8 bytes; non-streaming request frame ≤
+  `maxRequest` (`131,072` bytes / 128 KiB).
 
 ## Transport and shutdown contract
 
@@ -512,7 +571,8 @@ framing), plus compiled-edition native CLI parser
 checks. The second injects selected production App/runtime/settings/draft
 declarations verbatim into synthetic framework/provider/disk dependencies
 (covering `validatedDraftText`, `joinedDraftText`, `validatedDraftAttachments`
-room/symlink/UTType/25 MiB checks, and structural assertions for switch-off
+room/symlink/UTType/25 MiB image and 50 MiB video checks, and structural
+assertions for switch-off
 local admission, Remote MCP refusal, pre-mutation validation order, and never
 sending from `appendDraft`). Its front-door and
 failure checks **do not execute a real provider or the full App**. Structural

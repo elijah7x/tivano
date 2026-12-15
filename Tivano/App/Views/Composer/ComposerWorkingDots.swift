@@ -219,8 +219,8 @@ final class DotFieldLayerView: NSView {
 
     private var canAnimate: Bool {
         guard animated, superview != nil, bounds.width > 0, let window else { return false }
-        return NSApp.isActive
-            && !NSApp.isHidden
+        let appVisible = (NSApp.isActive && !NSApp.isHidden) || window.isNonActivatingFloatingPanel
+        return appVisible
             && window.isVisible
             && window.occlusionState.contains(.visible)
             && !window.isMiniaturized

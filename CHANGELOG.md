@@ -8,7 +8,66 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+
+## [3.3.1-beta.2] - 2026-12-15
+
+### English
+
+### New features
+
+- Settings › Conversation offers an optional Floating chat orb above Quick chat that stays quietly above other apps in the background, reflects live progress, replies, and approvals, and opens a compact companion window.
+- Settings › Conversation adds an optional Compact replies toggle that folds mid-turn progress updates into the turn's steps, keeping only the final answer in view while leaving the full trace one click away.
+- Companion macOS apps can send images and videos to supported models in background agent runs, and add videos alongside images and text to a chat draft before you send.
+
+### Refinements
+
+- Inactive Other models slots in Settings › Sub-agent Modes stay blank until hovered, keeping your saved custom picks ready to restore with a click.
+- One-shot helper runs through Codex, Claude Code, and pi record aggregate token counts locally so companion usage trackers can include them without storing prompts or replies.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」在快速对话上方新增可选的「悬浮对话球」：Tivano 在后台时自动轻贴在其他应用上方，实时反映运行、新回复与待审批状态，轻点即可打开轻量伴随对话窗。
+- 「设置 › 对话」新增可选的「极简回复」开关，将工具调用前的过程旁白收进回合步骤折叠区，正文只保留最终答复，展开步骤随时可查看完整过程。
+- 本机配套应用在后台运行智能体时现可直接向支持的模型传入图片和视频，也支持把视频连同图片、文字一并加入草稿供你检查后发送。
+
+### 优化改进
+
+- 「设置 › 子代理模式」路由表右侧未启用的「其他模型」槽位默认留白、悬停显形，此前选过的自选模型仍会保留，点击圆点即可恢复。
+- 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用现会在本机记录聚合 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.3.1-beta.1] - 2026-12-14
+
+### English
+
+### New features
+
+- Settings › Conversation lets you turn on Adaptive sub-agents from the New thread defaults card, paired with Last selection or a fixed lead model. Quick chat supports the same toggle.
+- Settings › Conversation on MacBooks lets you temporarily disable lid-close sleep with administrator approval so tasks finish while closed, even on battery, with the screen off. A red dot on Settings and Conversation stays visible until sleep is restored.
+
+### Bug fixes
+
+- New threads set to Last selection now carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」的新对话默认配置卡片支持直接开启自适应子代理，可搭配「上一次选择」或固定主模型。「快速对话」的模型选择器也同步支持。
+- MacBook 可在「设置 › 对话」中经管理员授权临时关闭合盖休眠，不插电也能合盖跑完任务，并在合盖时自动熄屏。开启期间，设置按钮与「对话」标签会亮红点提醒及时恢复。
+
+### 问题修复
+
+- 新对话默认配置选为「上一次选择」时，现在会沿用当前对话的自适应子代理模式，重开应用后也能保持，不再退回同模型子代理。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.3.0] - 2026-12-14
 

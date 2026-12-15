@@ -225,6 +225,10 @@ IDENTITY_COUNT=$(printf '%s\n' "$IDENTITIES" | awk 'NF { n++ } END { print n+0 }
 }
 IDENTITY="$IDENTITIES"
 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" --output-format json > /dev/null
+
+# Stable, Beta and Preview all ship as the Release app: its build must top every published one.
+step "Checking the build number"
+python3 scripts/build_number.py check --fetch --exclude-tag "v$VERSION"
 if [ "$PREFLIGHT_ONLY" = 1 ]; then
   echo "Public release setup is usable; no app was built, submitted, installed or launched."
   exit 0

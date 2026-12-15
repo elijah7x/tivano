@@ -180,6 +180,9 @@ struct ComposerView: View {
     var takesFocusOnAppear = true
 
     @State private var controller = ComposerController()
+    @State private var hostViewBox = WeakHostViewBox()
+    @State private var mentionRegistrationID = UUID()
+    @State private var registeredMentionRuntime: ThreadRuntime?
     @State private var suggestions = SuggestionState()
     @State private var suggestionMenuBox = SuggestionMenuBox()
     /// Escape closed the list; the next caret move may open it again.
@@ -246,6 +249,7 @@ struct ComposerView: View {
         // own pass above ordinary siblings, so glass as a separate background layer
         // covered the composer instead of sitting under it.
         .background {
+            AttachmentAnchorCapture { hostViewBox.view = $0 }
             ComposerWorkingDotsSlot(runtime: runtime)
         }
         .modifier(ComposerSurface())
@@ -263,7 +267,7 @@ struct ComposerView: View {
         .onAppear { wireInsertMentionHandler() }
         .onDisappear {
             controller.tearDownSuggestions()
-            runtime.insertMentionHandler = nil
+            unwireInsertMentionHandler()
         }
         .onChange(of: runtime.threadID) { _, _ in
             wireInsertMentionHandler()
@@ -341,11 +345,25 @@ struct ComposerView: View {
     }
 
     private func wireInsertMentionHandler() {
-        let controller = self.controller
-        runtime.insertMentionHandler = { path in
-            controller.insertAtSelection("@\(path)")
-            controller.focus()
+        if let previous = registeredMentionRuntime, previous !== runtime {
+            previous.unregisterInsertMentionHandler(id: mentionRegistrationID)
         }
+        registeredMentionRuntime = runtime
+        let controller = self.controller
+        runtime.registerInsertMentionHandler(
+            id: mentionRegistrationID,
+            isPreferred: { [weak controller] in controller?.isInKeyWindow == true },
+            handler: { [weak controller] path in
+                controller?.insertAtSelection("@\(path)")
+                controller?.focus()
+            }
+        )
+    }
+
+    private func unwireInsertMentionHandler() {
+        registeredMentionRuntime?.unregisterInsertMentionHandler(id: mentionRegistrationID)
+        runtime.unregisterInsertMentionHandler(id: mentionRegistrationID)
+        registeredMentionRuntime = nil
     }
 
     private func blur() {
@@ -793,14 +811,39 @@ struct ComposerView: View {
         withAnimation(Chrome.panelSlide) { attachmentNotice = message }
     }
 
+    private var hostWindow: NSWindow? {
+        if let window = hostViewBox.view?.window {
+            return window
+        }
+        var current = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        while let parent = current?.parent {
+            current = parent
+        }
+        return current
+    }
+
     private func chooseFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = Chrome.localized("Attach")
+        if let hostWindow, hostWindow.isNonActivatingFloatingPanel {
+            FloatingOrbController.shared.beginPodFilePicker()
+            panel.beginSheetModal(for: hostWindow) { response in
+                defer { FloatingOrbController.shared.endPodFilePicker() }
+                guard response == .OK else { return }
+                attach(panel.urls.map(AttachmentSource.file))
+            }
+            return
+        }
         guard panel.runModal() == .OK else { return }
         attach(panel.urls.map(AttachmentSource.file))
     }
+}
+
+@MainActor
+private final class WeakHostViewBox {
+    weak var view: NSView?
 }
 
 // MARK: - Pill
