@@ -235,9 +235,12 @@ private struct FloatingOrbBoundThreadBody: View {
             supportsRewind: false,
             columnHeight: 0,
             showsMinimap: false,
-            usesTimelineTopFade: true
+            usesTimelineTopFade: false
         )
         .equatable()
+        .mask {
+            FloatingOrbPodTopFadeMask(model: scrollChrome)
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerArea(
                 runtime: runtime,
@@ -250,6 +253,39 @@ private struct FloatingOrbBoundThreadBody: View {
                 JumpToLatestButton(scrollState: scrollState)
             }
         }
+    }
+}
+
+/// Scroll-gated 12 pt top edge fade for the floating pod timeline. Observes `ChromeScrollModel`
+/// in isolation so scrolling never re-evaluates `FloatingOrbBoundThreadBody`, keeping unscrolled
+/// pods completely opaque while softening only the top 12 pt seam under `FloatingOrbPodHeader`.
+private struct FloatingOrbPodTopFadeMask: View {
+    let model: ChromeScrollModel
+
+    private static let fadeHeight: CGFloat = 12
+
+    var body: some View {
+        let progress = Double(model.progress)
+        VStack(spacing: 0) {
+            ZStack {
+                Self.fade
+                Color.black.opacity(1 - progress)
+            }
+            .frame(height: Self.fadeHeight)
+            Color.black
+        }
+    }
+
+    private static var fade: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .black.opacity(0.60), location: 0.45),
+                .init(color: .black, location: 1.0),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 }
 

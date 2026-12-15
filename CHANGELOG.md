@@ -9,6 +9,36 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
 
+## [3.3.1-beta.3] - 2026-12-15
+
+### English
+
+### Bug fixes
+
+- Messages near the top of the floating chat pod stay crisp and legible below the header, instead of fading out behind a tall white veil.
+- Unsent drafts typed in the main window for the floating orb's active chat are still rescued if that chat is deleted while the pod is closed.
+
+### Refinements
+
+- The floating chat orb now keeps its clear-sky blue depth, highlights, and layered reflections over both dark and light wallpapers instead of turning flat gray.
+- The orb stays completely still at rest and pauses motion when the pod is open or under Low Power Mode and thermal throttling, while working and approval animations run smoothly with minimal background overhead.
+
+### 简体中文
+
+### 问题修复
+
+- 悬浮对话窗顶部紧邻标题栏的正文现保持清晰可读，不再被过高的白色羽化遮挡。
+- 收起悬浮对话窗后，若在主窗口为同一对话输入草稿并删除该对话，未发送的草稿仍会被保留救援。
+
+### 优化改进
+
+- 悬浮对话球重塑了晴空蓝釉的通透层次、高光与折射反光，在深浅壁纸上都能保持饱满立体感，不再发灰发平。
+- 悬浮对话球在空闲与未读态保持完全静止，展开对话窗、开启低电量模式或机身偏热时自动暂停动效，运行中与待审批动效顺滑且显著降低常驻后台开销。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.3.1-beta.2] - 2026-12-15
 
 ### English

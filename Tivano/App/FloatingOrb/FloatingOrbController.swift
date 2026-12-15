@@ -55,6 +55,8 @@ final class FloatingOrbController {
     private(set) var isOrbVisible = false
     private(set) var isOrbOccluded = false
     private(set) var isDisplayOrSessionAsleep = false
+    private(set) var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private(set) var isThermalThrottled = FloatingOrbController.isThermalStateThrottled(ProcessInfo.processInfo.thermalState)
     private(set) var isPodVisible = false
     private(set) var isPodPinned = false
     private(set) var isPeekVisible = false
@@ -101,6 +103,8 @@ final class FloatingOrbController {
     @ObservationIgnored private var currentScreenUUID: String = ""
     @ObservationIgnored private weak var observedMainWindow: NSWindow?
     @ObservationIgnored private var cachedBoundRuntime: ThreadRuntime?
+    @ObservationIgnored private var capturedDeletedDraft: (threadID: UUID, draft: FloatingOrbRescuedDraft)?
+    @ObservationIgnored private var needsThreadStateRefresh = false
 
     @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
@@ -123,8 +127,17 @@ final class FloatingOrbController {
 
     private init() {}
 
+    private nonisolated static func isThermalStateThrottled(_ state: ProcessInfo.ThermalState) -> Bool {
+        state == .serious || state == .critical
+    }
+
     var isOrbAnimationPaused: Bool {
-        !isOrbVisible || isOrbOccluded || isDisplayOrSessionAsleep
+        !isOrbVisible
+            || isOrbOccluded
+            || isDisplayOrSessionAsleep
+            || isPodVisible
+            || isLowPowerModeEnabled
+            || isThermalThrottled
     }
 
     var orbVisualOffsetX: CGFloat {
@@ -182,13 +195,16 @@ final class FloatingOrbController {
     }
 
     private func activateFeature(model: AppModel) {
-        if !isFeatureActive {
+        let becameActive = !isFeatureActive
+        if becameActive {
             isFeatureActive = true
             installSystemObservers()
             attachMainWindowObserversIfNeeded()
             startModelObservation(model: model)
         }
-        refreshThreadState(autoSelectOnOpen: false)
+        if becameActive || needsThreadStateRefresh {
+            refreshThreadState(autoSelectOnOpen: false)
+        }
         if !isPreviewForced {
             evaluateVisibilityNow()
         }
@@ -222,6 +238,8 @@ final class FloatingOrbController {
         podFilePickerCount = 0
         dragCachedScreenInfos = nil
         cachedBoundRuntime = nil
+        capturedDeletedDraft = nil
+        needsThreadStateRefresh = false
 
         if isPodPinned { isPodPinned = false }
         if isOrbHovered { isOrbHovered = false }
@@ -284,6 +302,7 @@ final class FloatingOrbController {
 
     private func installSystemObservers() {
         removeAllObservers()
+        syncPowerAndThermalState()
         let center = NotificationCenter.default
         let workspaceCenter = NSWorkspace.shared.notificationCenter
 
@@ -334,6 +353,24 @@ final class FloatingOrbController {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.handleScreenParametersChanged()
+                }
+            },
+            center.addObserver(
+                forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.syncPowerAndThermalState()
+                }
+            },
+            center.addObserver(
+                forName: ProcessInfo.thermalStateDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.syncPowerAndThermalState()
                 }
             },
         ]
@@ -485,6 +522,17 @@ final class FloatingOrbController {
         }
     }
 
+    private func syncPowerAndThermalState() {
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if isLowPowerModeEnabled != lowPower {
+            isLowPowerModeEnabled = lowPower
+        }
+        let throttled = Self.isThermalStateThrottled(ProcessInfo.processInfo.thermalState)
+        if isThermalThrottled != throttled {
+            isThermalThrottled = throttled
+        }
+    }
+
     private func syncOrbOcclusionState() {
         let occluded: Bool
         if let orbPanel, isOrbVisible {
@@ -514,10 +562,43 @@ final class FloatingOrbController {
                 guard let self, let model,
                       self.isFeatureActive,
                       generation == self.modelObservationGeneration else { return }
-                self.refreshThreadState(autoSelectOnOpen: false)
+                if self.isOrbVisible || self.isPodVisible {
+                    self.refreshThreadState(autoSelectOnOpen: false)
+                } else {
+                    self.needsThreadStateRefresh = true
+                }
                 self.observeModel(model: model, generation: generation)
             }
         }
+    }
+
+    private func flushPendingThreadStateRefreshIfNeeded() {
+        guard needsThreadStateRefresh else { return }
+        needsThreadStateRefresh = false
+        refreshThreadState(autoSelectOnOpen: false)
+    }
+
+    private func releaseCachedBoundRuntimeIfEmpty() {
+        if cachedBoundRuntime?.draft.isEmpty != false {
+            cachedBoundRuntime = nil
+        }
+    }
+
+    /// Snapshots any unsent draft from the bound thread right before `AppModel` discards its
+    /// runtime on deletion, so deleting the bound thread after collapsing an empty-draft pod
+    /// still rescues a draft typed later in the main window without pinning idle runtimes.
+    func captureBoundDraftBeforeDiscard(threadID: UUID, draft: ComposerDraft) {
+        guard isFeatureActive, activeThreadID == threadID else { return }
+        let hasDraft = !draft.text.isEmpty || !draft.attachments.isEmpty || draft.command != nil
+        guard hasDraft else { return }
+        capturedDeletedDraft = (
+            threadID: threadID,
+            draft: FloatingOrbRescuedDraft(
+                text: draft.text,
+                attachments: draft.attachments,
+                command: draft.command
+            )
+        )
     }
 
     // MARK: - Visibility & Space Transitions
@@ -748,6 +829,7 @@ final class FloatingOrbController {
 
     private func showOrb() {
         guard let panel = ensureOrbPanel() else { return }
+        flushPendingThreadStateRefreshIfNeeded()
         if isOrbVisible && panel.isVisible && panel.isOnActiveSpace {
             return
         }
@@ -764,6 +846,9 @@ final class FloatingOrbController {
     private func hideOrb() {
         let hasVisiblePanel = orbPanel?.isVisible == true
         if !isOrbVisible && !isPeekVisible && !hasVisiblePanel && !isOrbHovered && !isOrbPressed && !isOrbDragging {
+            if !isPodVisible {
+                releaseCachedBoundRuntimeIfEmpty()
+            }
             return
         }
         hidePeek()
@@ -775,6 +860,9 @@ final class FloatingOrbController {
         dragCachedScreenInfos = nil
         orbHostView?.resetInteractionState()
         updateOrbHostOffset()
+        if !isPodVisible {
+            releaseCachedBoundRuntimeIfEmpty()
+        }
         if hasVisiblePanel {
             orbPanel?.orderOut(nil)
         }
@@ -852,9 +940,17 @@ final class FloatingOrbController {
         orbOrigin = clamped.origin
         currentScreenUUID = targetScreen.uuid
         let panelFrame = FloatingOrbGeometry.panelFrame(forOrbOrigin: clamped.origin)
-        orbPanel?.setFrame(panelFrame, display: true)
+        orbPanel?.setFrameOrigin(panelFrame.origin)
         if isPodVisible {
             positionPodPanel(screens: screens)
+        }
+
+        let visible = targetScreen.visibleFrame
+        let minX = visible.minX
+        let maxX = max(visible.minX, visible.maxX - FloatingOrbGeometry.orbDiameter)
+        let edgeProximity = FloatingOrbGeometry.edgeSnapThreshold + 4
+        if clamped.origin.x - minX > edgeProximity && maxX - clamped.origin.x > edgeProximity {
+            return .none
         }
 
         let snapPreview = FloatingOrbGeometry.clampedOrbOrigin(
@@ -1047,6 +1143,9 @@ final class FloatingOrbController {
         hidePeek()
 
         if let threadID, model.isFloatingOrbEligible(threadID) {
+            if needsThreadStateRefresh, activeThreadID != nil, activeThreadID != threadID {
+                flushPendingThreadStateRefreshIfNeeded()
+            }
             if pendingRescuedDraft == nil, fallbackNotice != nil {
                 fallbackNotice = nil
             }
@@ -1125,6 +1224,7 @@ final class FloatingOrbController {
             resumePinnedPodAfterReturn = false
         }
         updateOrbHostOffset()
+        releaseCachedBoundRuntimeIfEmpty()
 
         guard let panel = podPanel else { return }
         FloatingOrbPodPanel.closeVisiblePopovers(under: panel)
@@ -1376,11 +1476,17 @@ final class FloatingOrbController {
     private func bindThread(_ id: UUID?, model: AppModel) {
         if activeThreadID != id {
             activeThreadID = id
+            capturedDeletedDraft = nil
         }
         if model.floatingOrbThreadID != id {
             model.floatingOrbThreadID = id
         }
-        cachedBoundRuntime = id.flatMap { model.existingRuntime(for: $0) }
+        if let id, let existing = model.existingRuntime(for: id),
+           isPodVisible || !existing.draft.isEmpty {
+            cachedBoundRuntime = existing
+        } else {
+            cachedBoundRuntime = nil
+        }
     }
 
     private func markActiveThreadRead() {
@@ -1549,6 +1655,7 @@ final class FloatingOrbController {
 
     private func refreshThreadState(autoSelectOnOpen: Bool) {
         guard let model else { return }
+        needsThreadStateRefresh = false
         let scan = scanEligibleThreads(model: model, boundID: activeThreadID)
 
         if visualState != scan.aggregateState {
@@ -1577,7 +1684,12 @@ final class FloatingOrbController {
                     model.floatingOrbThreadID = target.id
                 }
                 if cachedBoundRuntime?.threadID != target.id {
-                    cachedBoundRuntime = model.existingRuntime(for: target.id)
+                    if let existing = model.existingRuntime(for: target.id),
+                       isPodVisible || !existing.draft.isEmpty {
+                        cachedBoundRuntime = existing
+                    } else {
+                        cachedBoundRuntime = nil
+                    }
                 }
                 resolvedBoundEntry = target
             }
@@ -1591,7 +1703,12 @@ final class FloatingOrbController {
                 model.floatingOrbThreadID = currentID
             }
             if cachedBoundRuntime?.threadID != currentID {
-                cachedBoundRuntime = model.existingRuntime(for: currentID)
+                if let existing = model.existingRuntime(for: currentID),
+                   isPodVisible || !existing.draft.isEmpty {
+                    cachedBoundRuntime = existing
+                }
+            } else if !isPodVisible {
+                releaseCachedBoundRuntimeIfEmpty()
             }
         }
 
@@ -1633,28 +1750,35 @@ final class FloatingOrbController {
         } else {
             model.existingRuntime(for: previousID)
         }
-        let rescuedText = sourceRuntime?.draft.text ?? ""
-        let rescuedAttachments = sourceRuntime?.draft.attachments ?? []
-        let rescuedCommand = sourceRuntime?.draft.command
-        let hasRescuedDraft = !rescuedText.isEmpty || !rescuedAttachments.isEmpty || rescuedCommand != nil
+        let captured = capturedDeletedDraft?.threadID == previousID ? capturedDeletedDraft?.draft : nil
+        capturedDeletedDraft = nil
+        let runtimeText = sourceRuntime?.draft.text ?? ""
+        let runtimeAttachments = sourceRuntime?.draft.attachments ?? []
+        let runtimeCommand = sourceRuntime?.draft.command
+        let hasRuntimeDraft = !runtimeText.isEmpty || !runtimeAttachments.isEmpty || runtimeCommand != nil
+        let rescuedDraft: FloatingOrbRescuedDraft? = if hasRuntimeDraft {
+            FloatingOrbRescuedDraft(
+                text: runtimeText,
+                attachments: runtimeAttachments,
+                command: runtimeCommand
+            )
+        } else {
+            captured
+        }
 
         bindThread(fallbackID, model: model)
         if let notice, fallbackNotice != notice {
             fallbackNotice = notice
         }
 
-        if hasRescuedDraft {
-            let rescued = FloatingOrbRescuedDraft(
-                text: rescuedText,
-                attachments: rescuedAttachments,
-                command: rescuedCommand
-            )
+        if let rescued = rescuedDraft {
             if let fallbackID {
                 let targetRuntime = model.runtime(for: fallbackID)
                 if targetRuntime.draft.isEmpty {
                     targetRuntime.draft.text = rescued.text
                     targetRuntime.draft.attachments = rescued.attachments
                     targetRuntime.draft.command = rescued.command
+                    cachedBoundRuntime = targetRuntime
                 } else if pendingRescuedDrafts.last != rescued {
                     pendingRescuedDrafts.append(rescued)
                 }
