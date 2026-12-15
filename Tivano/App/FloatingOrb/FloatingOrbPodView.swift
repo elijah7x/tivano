@@ -5,11 +5,15 @@ import SwiftUI
 struct FloatingOrbPodView: View {
     let controller: FloatingOrbController
 
+    static let outerShadowPadding: CGFloat = 16
     private static let cornerRadius: CGFloat = 24
 
     var body: some View {
         if let model = controller.model {
             podContent(model: model)
+                // Inner `.environment` modifiers win over `HostedEnvironment`'s outer
+                // `.environment(\.popoverHostEnvironment, popoverHost)` in SwiftUI's
+                // outer-to-inner environment flow.
                 .environment(\.chatColumnVisibility, controller.podColumnVisibility)
                 .environment(\.veilRenderScope, controller.podVeilScope)
                 .environment(\.popoverHostEnvironment, controller.podPopoverHost)
@@ -70,6 +74,7 @@ struct FloatingOrbPodView: View {
         .environment(\.isOnGlassPanel, true)
         .floatingGlass(shape)
         .floatingGlassContainer()
+        .padding(Self.outerShadowPadding)
     }
 }
 

@@ -493,13 +493,14 @@ struct FloatingOrbView: View {
                     .init(color: .white, location: 0.0),
                     .init(color: .white, location: fadeInnerStop),
                     .init(color: .white.opacity(fadeRimStopAlpha), location: 0.90),
-                    .init(color: .clear, location: 1.0),
+                    .init(color: .white.opacity(0), location: 1.0),
                 ],
                 center: .center,
                 startRadius: 0,
-                endRadius: radius
+                endRadius: radius * 0.99
             )
         }
+        .clipShape(Circle())
     }
 
     private func refractionRing(

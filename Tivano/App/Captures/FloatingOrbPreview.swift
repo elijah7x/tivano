@@ -2,6 +2,7 @@
 import AppKit
 import Darwin
 import Observation
+import ScreenCaptureKit
 import SwiftUI
 
 /// Isolated live preview (`--floating-orb-preview`), automated high-DPI screenshot runner
@@ -135,7 +136,7 @@ final class FloatingOrbPreview {
         await captureSettingsShot(model: model, stage: stage, recorder: recorder, output: output)
 
         // (6): Real FloatingOrbPodView seeded with a multi-turn long conversation + composer.
-        await capturePodShot(model: model, stage: stage, recorder: recorder, output: output)
+        let podSubrectOK = await capturePodShot(model: model, stage: stage, recorder: recorder, output: output)
 
         let expected = [
             "orb-states-liquid-light",
@@ -145,7 +146,7 @@ final class FloatingOrbPreview {
             "floating-orb-settings",
             "floating-orb-pod",
         ]
-        var allPresent = true
+        var allPresent = podSubrectOK
         for name in expected {
             let url = output.appendingPathComponent("\(name).png")
             let validation = validateCapturedPNG(at: url)
@@ -343,7 +344,7 @@ final class FloatingOrbPreview {
         stage: Stage,
         recorder: Recorder,
         output: URL
-    ) async {
+    ) async -> Bool {
         let seededIDs = await seedLongDemoThreads(in: model, turnsPerThread: 6)
         if let primaryID = seededIDs.first {
             model.selectedThreadID = primaryID
@@ -369,7 +370,8 @@ final class FloatingOrbPreview {
         var podWindow: NSWindow?
         let deadline = Date.now.addingTimeInterval(3.0)
         while Date.now < deadline {
-            podWindow = findPodPanel(excludingStageWindowNumber: stageWindowNumber, preExisting: preExisting)
+            podWindow = FloatingOrbController.shared.debugPodWindow()
+                ?? findPodPanel(excludingStageWindowNumber: stageWindowNumber, preExisting: preExisting)
             if podWindow != nil {
                 break
             }
@@ -378,23 +380,70 @@ final class FloatingOrbPreview {
         // Let timeline markdown layout, composer, and glass compositing settle.
         try? await Task.sleep(for: .milliseconds(750))
 
-        let resolvedPod = podWindow ?? findPodPanel(excludingStageWindowNumber: stageWindowNumber, preExisting: preExisting)
-        let orbWindow = findOrbPanel(
-            excludingStageWindowNumber: stageWindowNumber,
-            excludingPodWindowNumber: resolvedPod?.windowNumber ?? -1
-        )
+        let resolvedPod = FloatingOrbController.shared.debugPodWindow()
+            ?? podWindow
+            ?? findPodPanel(excludingStageWindowNumber: stageWindowNumber, preExisting: preExisting)
+        let orbWindow = FloatingOrbController.shared.debugOrbWindow()
+            ?? findOrbPanel(
+                excludingStageWindowNumber: stageWindowNumber,
+                excludingPodWindowNumber: resolvedPod?.windowNumber ?? -1
+            )
 
+        let scContent = try? await SCShareableContent.currentProcess
+        let scWindowIDs = Set(scContent?.windows.map(\.windowID) ?? [])
+        if let resolvedPod {
+            let inSCShareable = resolvedPod.windowNumber > 0
+                && scWindowIDs.contains(CGWindowID(resolvedPod.windowNumber))
+            let contentBounds = resolvedPod.contentView?.bounds ?? .zero
+            WebsiteCaptures.log(
+                "floating-orb-captures pod diagnostics "
+                    + "windowNumber=\(resolvedPod.windowNumber) "
+                    + "isVisible=\(resolvedPod.isVisible) "
+                    + "isOnActiveSpace=\(resolvedPod.isOnActiveSpace) "
+                    + "occlusionVisible=\(resolvedPod.occlusionState.contains(.visible)) "
+                    + "frame=\(NSStringFromRect(resolvedPod.frame)) "
+                    + "contentViewBounds=\(NSStringFromRect(contentBounds)) "
+                    + "inSCShareableContent=\(inSCShareable) "
+                    + "scWindowCount=\(scWindowIDs.count)"
+            )
+        } else {
+            WebsiteCaptures.log(
+                "floating-orb-captures pod diagnostics resolvedPod=nil scWindowCount=\(scWindowIDs.count)"
+            )
+        }
+        if let orbWindow {
+            let orbInSCShareable = orbWindow.windowNumber > 0
+                && scWindowIDs.contains(CGWindowID(orbWindow.windowNumber))
+            WebsiteCaptures.log(
+                "floating-orb-captures orb diagnostics "
+                    + "windowNumber=\(orbWindow.windowNumber) "
+                    + "isVisible=\(orbWindow.isVisible) "
+                    + "isOnActiveSpace=\(orbWindow.isOnActiveSpace) "
+                    + "occlusionVisible=\(orbWindow.occlusionState.contains(.visible)) "
+                    + "frame=\(NSStringFromRect(orbWindow.frame)) "
+                    + "inSCShareableContent=\(orbInSCShareable)"
+            )
+        }
+
+        let podVisualRect: NSRect?
         let captureRect: NSRect
         if let resolvedPod {
-            var union = resolvedPod.frame
+            let visualPod = resolvedPod.frame.insetBy(
+                dx: FloatingOrbPodView.outerShadowPadding,
+                dy: FloatingOrbPodView.outerShadowPadding
+            )
+            podVisualRect = visualPod
+            var union = visualPod
             if let orbWindow {
-                let candidate = union.union(orbWindow.frame)
+                let visualOrb = FloatingOrbGeometry.orbFrame(forPanelFrame: orbWindow.frame)
+                let candidate = union.union(visualOrb)
                 if candidate.width <= 760, candidate.height <= 780 {
                     union = candidate
                 }
             }
             captureRect = union.insetBy(dx: -44, dy: -44)
         } else {
+            podVisualRect = nil
             let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
             captureRect = NSRect(
                 x: screen.midX - 300,
@@ -404,7 +453,7 @@ final class FloatingOrbPreview {
             )
         }
 
-        await captureWithFallback(
+        let usedFallback = await captureWithFallback(
             name: "floating-orb-pod",
             rect: captureRect,
             fallbackView: resolvedPod?.contentView,
@@ -413,6 +462,28 @@ final class FloatingOrbPreview {
             output: output,
             activate: false
         )
+
+        let imageScreenRect: NSRect = if usedFallback {
+            resolvedPod?.frame ?? captureRect
+        } else if let visible = NSScreen.main?.visibleFrame {
+            captureRect.intersection(visible)
+        } else {
+            captureRect
+        }
+        let podURL = output.appendingPathComponent("floating-orb-pod.png")
+        let subrectValidation = validatePodSubrectPNG(
+            at: podURL,
+            podVisualRect: podVisualRect,
+            imageScreenRect: imageScreenRect,
+            minimumVariance: 15.0
+        )
+        WebsiteCaptures.log(
+            "floating-orb-captures pod-subrect validation ok=\(subrectValidation.ok) "
+                + "size=\(subrectValidation.width)x\(subrectValidation.height) "
+                + "variance=\(String(format: "%.2f", subrectValidation.variance)) "
+                + "minRequired=15.00 usedFallback=\(usedFallback) reason=\(subrectValidation.reason)"
+        )
+        return subrectValidation.ok
     }
 
     // MARK: - Automated Thor Stress (`--floating-orb-stress`)
@@ -624,6 +695,7 @@ final class FloatingOrbPreview {
 
     // MARK: - Window, Scroll & Capture Helpers
 
+    @discardableResult
     private static func captureWithFallback(
         name: String,
         rect: NSRect,
@@ -632,23 +704,24 @@ final class FloatingOrbPreview {
         recorder: Recorder,
         output: URL,
         activate: Bool
-    ) async {
+    ) async -> Bool {
         let targetURL = output.appendingPathComponent("\(name).png")
         try? FileManager.default.removeItem(at: targetURL)
 
         await recorder.still(name, rect, activate: activate)
 
         if validateCapturedPNG(at: targetURL).ok {
-            return
+            return false
         }
 
         WebsiteCaptures.log("floating-orb-captures fallback bitmap render for \(name)")
         guard let fallbackView,
               let data = renderHighDPIPNG(view: fallbackView, appearance: appearance) else {
             WebsiteCaptures.log("floating-orb-captures fallback failed for \(name)")
-            return
+            return true
         }
         try? data.write(to: targetURL, options: .atomic)
+        return true
     }
 
     private struct CapturedPNGValidation {
@@ -660,30 +733,12 @@ final class FloatingOrbPreview {
         let reason: String
     }
 
-    private static func validateCapturedPNG(at url: URL) -> CapturedPNGValidation {
-        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        guard bytes > 0 else {
-            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "empty-file")
-        }
-        guard let image = NSImage(contentsOf: url),
-              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "decode-failed")
-        }
-        let width = cgImage.width
-        let height = cgImage.height
-        guard width >= 200, height >= 200 else {
-            return CapturedPNGValidation(
-                ok: false,
-                bytes: bytes,
-                width: width,
-                height: height,
-                variance: 0,
-                reason: "dimensions-too-small"
-            )
-        }
-
-        let sampleWidth = min(width, 128)
-        let sampleHeight = min(height, 128)
+    private static func computePixelStats(
+        for cgImage: CGImage
+    ) -> (variance: Double, maxAlpha: UInt8, hasDifferentPixel: Bool)? {
+        let sampleWidth = min(cgImage.width, 128)
+        let sampleHeight = min(cgImage.height, 128)
+        guard sampleWidth > 0, sampleHeight > 0 else { return nil }
         let bytesPerRow = sampleWidth * 4
         var pixels = [UInt8](repeating: 0, count: sampleHeight * bytesPerRow)
         guard let context = CGContext(
@@ -695,14 +750,7 @@ final class FloatingOrbPreview {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
-            return CapturedPNGValidation(
-                ok: false,
-                bytes: bytes,
-                width: width,
-                height: height,
-                variance: 0,
-                reason: "bitmap-context-failed"
-            )
+            return nil
         }
         context.interpolationQuality = .none
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleWidth, height: sampleHeight))
@@ -755,25 +803,120 @@ final class FloatingOrbPreview {
         let varG = max(0, (sumG2 / n) - (sumG / n) * (sumG / n))
         let varB = max(0, (sumB2 / n) - (sumB / n) * (sumB / n))
         let varA = max(0, (sumA2 / n) - (sumA / n) * (sumA / n))
-        let totalVariance = varR + varG + varB + varA
+        return (varR + varG + varB + varA, maxAlpha, hasDifferentPixel)
+    }
 
-        guard maxAlpha > 0 else {
+    private static func validatePodSubrectPNG(
+        at url: URL,
+        podVisualRect: NSRect?,
+        imageScreenRect: NSRect,
+        minimumVariance: Double
+    ) -> CapturedPNGValidation {
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        guard let podVisualRect else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "missing-pod-window")
+        }
+        guard bytes > 0 else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "empty-file")
+        }
+        guard let image = NSImage(contentsOf: url),
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "decode-failed")
+        }
+        guard !imageScreenRect.isNull, !imageScreenRect.isEmpty,
+              imageScreenRect.width > 0, imageScreenRect.height > 0 else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: cgImage.width, height: cgImage.height, variance: 0, reason: "invalid-image-rect")
+        }
+
+        let visiblePod = podVisualRect.intersection(imageScreenRect)
+        guard !visiblePod.isNull, !visiblePod.isEmpty,
+              visiblePod.width > 1, visiblePod.height > 1 else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "pod-outside-capture")
+        }
+
+        let normX = (visiblePod.minX - imageScreenRect.minX) / imageScreenRect.width
+        let normY = (imageScreenRect.maxY - visiblePod.maxY) / imageScreenRect.height
+        let normW = visiblePod.width / imageScreenRect.width
+        let normH = visiblePod.height / imageScreenRect.height
+
+        let imgW = CGFloat(cgImage.width)
+        let imgH = CGFloat(cgImage.height)
+        let cropMinX = max(0, Int((normX * imgW).rounded(.down)))
+        let cropMinY = max(0, Int((normY * imgH).rounded(.down)))
+        let cropMaxX = min(cgImage.width, Int(((normX + normW) * imgW).rounded(.up)))
+        let cropMaxY = min(cgImage.height, Int(((normY + normH) * imgH).rounded(.up)))
+        let cropW = cropMaxX - cropMinX
+        let cropH = cropMaxY - cropMinY
+        guard cropW >= 16, cropH >= 16 else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: cropW, height: cropH, variance: 0, reason: "pod-subrect-too-small")
+        }
+
+        let cropRect = CGRect(x: cropMinX, y: cropMinY, width: cropW, height: cropH)
+        guard let cropped = cgImage.cropping(to: cropRect) else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: cropW, height: cropH, variance: 0, reason: "subrect-crop-failed")
+        }
+        guard let stats = computePixelStats(for: cropped) else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: cropW, height: cropH, variance: 0, reason: "bitmap-context-failed")
+        }
+        guard stats.maxAlpha > 0 else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: cropW, height: cropH, variance: stats.variance, reason: "pod-subrect-transparent")
+        }
+        guard stats.hasDifferentPixel, stats.variance > minimumVariance else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: cropW, height: cropH, variance: stats.variance, reason: "pod-subrect-blank-or-missing")
+        }
+        return CapturedPNGValidation(ok: true, bytes: bytes, width: cropW, height: cropH, variance: stats.variance, reason: "ok")
+    }
+
+    private static func validateCapturedPNG(at url: URL) -> CapturedPNGValidation {
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        guard bytes > 0 else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "empty-file")
+        }
+        guard let image = NSImage(contentsOf: url),
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return CapturedPNGValidation(ok: false, bytes: bytes, width: 0, height: 0, variance: 0, reason: "decode-failed")
+        }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width >= 200, height >= 200 else {
             return CapturedPNGValidation(
                 ok: false,
                 bytes: bytes,
                 width: width,
                 height: height,
-                variance: totalVariance,
+                variance: 0,
+                reason: "dimensions-too-small"
+            )
+        }
+
+        guard let stats = computePixelStats(for: cgImage) else {
+            return CapturedPNGValidation(
+                ok: false,
+                bytes: bytes,
+                width: width,
+                height: height,
+                variance: 0,
+                reason: "bitmap-context-failed"
+            )
+        }
+
+        guard stats.maxAlpha > 0 else {
+            return CapturedPNGValidation(
+                ok: false,
+                bytes: bytes,
+                width: width,
+                height: height,
+                variance: stats.variance,
                 reason: "fully-transparent"
             )
         }
-        guard hasDifferentPixel, totalVariance > 1.0 else {
+        guard stats.hasDifferentPixel, stats.variance > 1.0 else {
             return CapturedPNGValidation(
                 ok: false,
                 bytes: bytes,
                 width: width,
                 height: height,
-                variance: totalVariance,
+                variance: stats.variance,
                 reason: "uniform-color"
             )
         }
@@ -782,7 +925,7 @@ final class FloatingOrbPreview {
             bytes: bytes,
             width: width,
             height: height,
-            variance: totalVariance,
+            variance: stats.variance,
             reason: "ok"
         )
     }

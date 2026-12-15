@@ -60,7 +60,8 @@ final class FloatingOrbController {
     private(set) var isPeekVisible = false
     private(set) var activeThreadID: UUID?
     private(set) var fallbackNotice: FloatingOrbFallbackNotice?
-    private(set) var pendingRescuedDraft: FloatingOrbRescuedDraft?
+    private(set) var pendingRescuedDrafts: [FloatingOrbRescuedDraft] = []
+    var pendingRescuedDraft: FloatingOrbRescuedDraft? { pendingRescuedDrafts.last }
     private(set) var peekItems: [FloatingOrbPeekItem] = []
     private(set) var quickSwitchItems: [FloatingOrbPeekItem] = []
     private(set) var badgeOnLeading = false
@@ -221,7 +222,7 @@ final class FloatingOrbController {
         if isOrbOccluded { isOrbOccluded = false }
         if isDisplayOrSessionAsleep { isDisplayOrSessionAsleep = false }
         if fallbackNotice != nil { fallbackNotice = nil }
-        if pendingRescuedDraft != nil { pendingRescuedDraft = nil }
+        if !pendingRescuedDrafts.isEmpty { pendingRescuedDrafts.removeAll() }
         if !emptyDraftText.isEmpty { emptyDraftText = "" }
         if !emptyDraftAttachments.isEmpty { emptyDraftAttachments = [] }
         if emptyDraftCommand != nil { emptyDraftCommand = nil }
@@ -1064,9 +1065,12 @@ final class FloatingOrbController {
         updateOrbHostOffset()
 
         if panel.contentView == nil {
+            let container = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
             let hosting = FloatingOrbPodHostingView(rootView: AnyView(FloatingOrbPodView(controller: self)))
-            hosting.frame = NSRect(origin: .zero, size: panel.frame.size)
-            panel.contentView = hosting
+            hosting.frame = container.bounds
+            hosting.autoresizingMask = [.width, .height]
+            container.addSubview(hosting)
+            panel.contentView = container
         }
 
         positionPodPanel()
@@ -1152,9 +1156,15 @@ final class FloatingOrbController {
 
     private func ensurePodPanel() -> FloatingOrbPodPanel {
         if let podPanel { return podPanel }
-        let panel = FloatingOrbPodPanel(
-            contentRect: NSRect(origin: .zero, size: FloatingOrbGeometry.podPreferredSize)
+        let padding = FloatingOrbPodView.outerShadowPadding
+        let initialRect = NSRect(
+            origin: .zero,
+            size: NSSize(
+                width: FloatingOrbGeometry.podPreferredSize.width + 2 * padding,
+                height: FloatingOrbGeometry.podPreferredSize.height + 2 * padding
+            )
         )
+        let panel = FloatingOrbPodPanel(contentRect: initialRect)
         panel.onEscape = { [weak self] in
             self?.collapsePod(force: true)
         }
@@ -1201,7 +1211,9 @@ final class FloatingOrbController {
             orbFrame: orbRect,
             visibleFrame: screen.visibleFrame
         )
-        panel.setFrame(layout.frame, display: true)
+        let padding = FloatingOrbPodView.outerShadowPadding
+        let paddedFrame = layout.frame.insetBy(dx: -padding, dy: -padding)
+        panel.setFrame(paddedFrame, display: true)
     }
 
     // MARK: - Thread State, Switching & Empty-State Send
@@ -1232,10 +1244,10 @@ final class FloatingOrbController {
     }
 
     func restorePendingRescuedDraft() {
-        guard let model, let rescued = pendingRescuedDraft else { return }
+        guard let model, let rescued = pendingRescuedDrafts.last else { return }
         guard let thread = model.newThread(affiliation: .current, selectInMainWindow: false) else { return }
-        pendingRescuedDraft = nil
-        if fallbackNotice != nil {
+        _ = pendingRescuedDrafts.popLast()
+        if pendingRescuedDrafts.isEmpty, fallbackNotice != nil {
             fallbackNotice = nil
         }
         bindThread(thread.id, model: model)
@@ -1251,8 +1263,8 @@ final class FloatingOrbController {
         if fallbackNotice != nil {
             fallbackNotice = nil
         }
-        if pendingRescuedDraft != nil {
-            pendingRescuedDraft = nil
+        if !pendingRescuedDrafts.isEmpty {
+            pendingRescuedDrafts.removeAll()
         }
     }
 
@@ -1614,11 +1626,8 @@ final class FloatingOrbController {
                     targetRuntime.draft.text = rescued.text
                     targetRuntime.draft.attachments = rescued.attachments
                     targetRuntime.draft.command = rescued.command
-                    if pendingRescuedDraft != nil {
-                        pendingRescuedDraft = nil
-                    }
-                } else if pendingRescuedDraft != rescued {
-                    pendingRescuedDraft = rescued
+                } else if pendingRescuedDrafts.last != rescued {
+                    pendingRescuedDrafts.append(rescued)
                 }
             } else {
                 let emptyIsEmpty = emptyDraftAttachments.isEmpty
@@ -1628,11 +1637,8 @@ final class FloatingOrbController {
                     emptyDraftText = rescued.text
                     emptyDraftAttachments = rescued.attachments
                     emptyDraftCommand = rescued.command
-                    if pendingRescuedDraft != nil {
-                        pendingRescuedDraft = nil
-                    }
-                } else if pendingRescuedDraft != rescued {
-                    pendingRescuedDraft = rescued
+                } else if pendingRescuedDrafts.last != rescued {
+                    pendingRescuedDrafts.append(rescued)
                 }
             }
         }
@@ -1794,6 +1800,9 @@ private struct FloatingOrbHostContent: View {
 
 #if DEBUG
 extension FloatingOrbController {
+    func debugPodWindow() -> NSWindow? { podPanel }
+    func debugOrbWindow() -> NSWindow? { orbPanel }
+
     func showForPreview(model: AppModel, openPod: Bool) {
         bind(model: model)
         isPreviewForced = true
@@ -1891,10 +1900,18 @@ extension FloatingOrbController {
                 appIsActive: false,
                 mainWindow: mainWindow
             )
+            let backgroundDecision = FloatingOrbVisibilityPolicy.evaluate(probeBackground)
             let backgroundOK = !probeBackground.appIsActive
                 && probeBackground.mainWindowVisible == mainWindow.isVisible
                 && (probeBackground.stageManagerEnabled
-                    || FloatingOrbVisibilityPolicy.evaluate(probeBackground) == .visible)
+                    || backgroundDecision == .visible)
+            let probeSummary = "FloatingOrbWindowProbe(background): "
+                + "stageManagerEnabled=\(probeBackground.stageManagerEnabled), "
+                + "isFullScaleOnStage=\(probeBackground.mainWindowFullScaleOnStage), "
+                + "mainWindowVisible=\(probeBackground.mainWindowVisible), "
+                + "decision=\(backgroundDecision)"
+            notes.append(probeSummary)
+            WebsiteCaptures.log("floating-orb-stress \(probeSummary)")
 
             let probeNilWindow = FloatingOrbWindowProbe.probe(
                 isEnabled: true,
@@ -2109,6 +2126,75 @@ extension FloatingOrbController {
                 let noticePreserved = fallbackNotice == .archived
                 let rescuedHeld = pendingRescuedDraft?.text == collidedDraftText
                     && pendingRescuedDraft?.command == collidedCommand
+                    && pendingRescuedDrafts.count == 1
+
+                // Archiving a second Thread B whose draft fits into an empty fallback must NOT
+                // wipe Thread A's pending rescued draft from pendingRescuedDrafts.
+                var threadASurvivedSecondaryArchive = false
+                if let emptyFallback = model.newThread(affiliation: .standalone, selectInMainWindow: false),
+                   let secondary = model.newThread(affiliation: .standalone, selectInMainWindow: false) {
+                    temporaryThreadIDs.append(emptyFallback.id)
+                    temporaryThreadIDs.append(secondary.id)
+                    model.updateThread(emptyFallback.id) {
+                        $0.updatedAt = Date.now.addingTimeInterval(120)
+                        $0.hasUnread = false
+                    }
+                    model.runtime(for: emptyFallback.id).draft = ComposerDraft()
+
+                    selectThread(secondary.id)
+                    let secondaryDraftText = "Secondary draft fitting into empty fallback"
+                    model.runtime(for: secondary.id).draft.text = secondaryDraftText
+
+                    let remainingAfterSecondary = model.floatingOrbEligibleThreads
+                        .filter { $0.id != secondary.id }
+                        .map { thread -> FloatingOrbThreadCandidate in
+                            let runtime = model.existingRuntime(for: thread.id)
+                            return FloatingOrbThreadCandidate(
+                                id: thread.id,
+                                needsAttention: model.attentionThreadIDs.contains(thread.id) || (runtime?.needsUserAttention == true),
+                                hasUnread: thread.hasUnread,
+                                isRunning: model.activeTaskThreadIDs.contains(thread.id) || (runtime?.isRunning == true),
+                                updatedAt: thread.updatedAt
+                            )
+                        }
+                    if let expectedSecondFallbackID = FloatingOrbThreadSelector.targetThreadID(
+                        candidates: remainingAfterSecondary,
+                        boundThreadID: nil
+                    ) {
+                        let secondFallbackRuntime = model.runtime(for: expectedSecondFallbackID)
+                        let savedSecondFallbackDraft = (expectedSecondFallbackID == expectedFallbackID)
+                            ? nil
+                            : secondFallbackRuntime.draft
+                        if expectedSecondFallbackID != expectedFallbackID {
+                            secondFallbackRuntime.draft = ComposerDraft()
+                        }
+
+                        model.archive(secondary.id)
+                        refreshThreadState(autoSelectOnOpen: false)
+
+                        let secondSwitched = activeThreadID == expectedSecondFallbackID
+                        let secondDraftMoved = secondFallbackRuntime.draft.text == secondaryDraftText
+                        let firstStillHeld = pendingRescuedDraft?.text == collidedDraftText
+                            && pendingRescuedDraft?.command == collidedCommand
+                            && pendingRescuedDrafts.count == 1
+                            && fallbackNotice == .archived
+                        threadASurvivedSecondaryArchive = secondSwitched && secondDraftMoved && firstStillHeld
+                        if !threadASurvivedSecondaryArchive {
+                            notes.append(
+                                "Secondary non-colliding archive check failed "
+                                    + "(secondSwitched=\(secondSwitched), secondDraftMoved=\(secondDraftMoved), "
+                                    + "firstStillHeld=\(firstStillHeld), stackCount=\(pendingRescuedDrafts.count))."
+                            )
+                        }
+                        if let savedSecondFallbackDraft {
+                            secondFallbackRuntime.draft = savedSecondFallbackDraft
+                        }
+                    } else {
+                        notes.append("No fallback thread available for secondary archive check.")
+                    }
+                } else {
+                    notes.append("Could not create secondary threads for rescued-draft stack check.")
+                }
 
                 restorePendingRescuedDraft()
                 let restoredID = activeThreadID
@@ -2121,6 +2207,7 @@ extension FloatingOrbController {
                     && restoredID != collidable.id
                     && restoredRuntime?.draft.text == collidedDraftText
                     && restoredRuntime?.draft.command == collidedCommand
+                    && pendingRescuedDrafts.isEmpty
                     && pendingRescuedDraft == nil
                     && fallbackNotice == nil
                     && fallbackRuntime.draft.text == existingFallbackText
@@ -2130,12 +2217,14 @@ extension FloatingOrbController {
                     && fallbackUntouched
                     && noticePreserved
                     && rescuedHeld
+                    && threadASurvivedSecondaryArchive
                     && restoredCleanly
                 if !draftCollisionRescued {
                     notes.append(
                         "Draft collision rescue check failed "
                             + "(switched=\(switchedToFallback), fallbackUntouched=\(fallbackUntouched), "
-                            + "notice=\(noticePreserved), rescuedHeld=\(rescuedHeld), restored=\(restoredCleanly))."
+                            + "notice=\(noticePreserved), rescuedHeld=\(rescuedHeld), "
+                            + "survivedSecondary=\(threadASurvivedSecondaryArchive), restored=\(restoredCleanly))."
                     )
                 }
                 fallbackRuntime.draft = savedFallbackDraft
@@ -2203,11 +2292,11 @@ extension FloatingOrbController {
 
         emptyDraftText = "Teardown pending empty draft"
         emptyDraftCommand = DraftCommand(name: "test", detail: "stress", isBuiltIn: true)
-        pendingRescuedDraft = FloatingOrbRescuedDraft(
+        pendingRescuedDrafts.append(FloatingOrbRescuedDraft(
             text: "Teardown pending rescued draft",
             attachments: [],
             command: nil
-        )
+        ))
         @MainActor final class CancelProbe {
             var cancelled = false
         }
@@ -2247,6 +2336,7 @@ extension FloatingOrbController {
             && emptyDraftText.isEmpty
             && emptyDraftAttachments.isEmpty
             && emptyDraftCommand == nil
+            && pendingRescuedDrafts.isEmpty
             && pendingRescuedDraft == nil
             && fallbackNotice == nil
             && podPanel == nil

@@ -49,10 +49,9 @@ final class FloatingOrbNSPanel: DCDisplayCycleGuardedPanel {
 /// Non-activating display-cycle-guarded panel hosting the expanded floating chat pod.
 final class FloatingOrbPodPanel: DCDisplayCycleGuardedPanel {
     static let podCollectionBehavior: NSWindow.CollectionBehavior = [
-        .moveToActiveSpace,
+        .canJoinAllSpaces,
         .fullScreenAuxiliary,
         .canJoinAllApplications,
-        .transient,
         .ignoresCycle,
         .fullScreenDisallowsTiling,
     ]
@@ -146,10 +145,9 @@ final class FloatingOrbPodPanel: DCDisplayCycleGuardedPanel {
 /// Non-activating display-cycle-guarded floating panel hosting the hover peek card beside the orb.
 final class FloatingOrbPeekPanel: DCDisplayCycleGuardedPanel {
     static let peekCollectionBehavior: NSWindow.CollectionBehavior = [
-        .moveToActiveSpace,
+        .canJoinAllSpaces,
         .fullScreenAuxiliary,
         .canJoinAllApplications,
-        .transient,
         .ignoresCycle,
         .fullScreenDisallowsTiling,
     ]
