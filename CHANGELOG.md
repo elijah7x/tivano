@@ -23,6 +23,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Bug fixes
 
 - New threads set to Last selection now remember and carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
+- Adaptive sub-agent dispatches now appear as the compact dispatch card while streaming and stay out of copied replies, matching same-model and combo sub-agents instead of showing raw JSON.
 
 ### Refinements
 
@@ -42,6 +43,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 问题修复
 
 - 新对话默认配置选为「上一次选择」时，现会正确沿用当前对话或上次选择的自适应子代理模式（含重开应用后），不再自动退回同模型子代理。
+- 自适应子代理在流式派发时现已与其他子代理模式一样显示为紧凑派发卡片，复制回复时也会自动略过，不再在正文中露出原始派发 JSON。
 
 ### 优化改进
 

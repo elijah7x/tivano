@@ -574,6 +574,7 @@ CHECKS = (
     check('hydra_prompt_checks', 'fast', (), 120, SWIFT,
           (*paths(MODELS, 'Hydra.swift Hydra2.swift HydraPrompts+V2.swift HydraFileClaims.swift HydraDelegationStream.swift Chimera.swift'),
            *paths(SUPPORT, 'Coding.swift JSONValue.swift Formatting.swift PathIdentity.swift'),
+           'Tivano/UI/Markdown/MarkdownParser.swift', 'Tivano/UI/Markdown/MarkdownView.swift', 'Tivano/UI/Markdown/MessageText.swift',
            'Tivano/App/Views/Chat/HydraButton.swift', 'Tivano/App/Runtime/ThreadRuntime.swift',
            'Tivano/Services/Providers/CodexSession.swift')),
     check('mcp_bridge_content_checks', 'fast', (), 60, ('macOS', '/usr/bin/osascript'),
