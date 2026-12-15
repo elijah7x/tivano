@@ -21,6 +21,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - New threads set to Last selection now remember and carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
 
+### Refinements
+
+- Inactive Other models slots in the Settings › Sub-agent Modes routing table stay blank until hovered, keeping your saved custom picks ready to restore with a click.
+
 ### 简体中文
 
 ### 新功能
@@ -31,6 +35,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 问题修复
 
 - 新对话默认配置选为「上一次选择」时，现会正确沿用当前对话或上次选择的自适应子代理模式（含重开应用后），不再自动退回同模型子代理。
+
+### 优化改进
+
+- 「设置 › 子代理模式」路由表右侧未启用的「其他模型」槽位现改为默认留白、悬停显形，减少视觉干扰；此前选过的自选模型仍会保留，点击圆点即可恢复。
 
 ## [3.3.0] - 2026-12-14
 
