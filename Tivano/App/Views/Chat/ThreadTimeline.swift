@@ -1115,7 +1115,8 @@ struct ThreadTimeline: View, Equatable {
             chronological: false,
             continuableTurnID: continuableTurnID,
             continuationDisabled: runtime.isRunning || runtime.isReverting,
-            turnHasOutput: turnHasOutput
+            turnHasOutput: turnHasOutput,
+            compactReplies: model.settings.compactReplies
         )
         // Captured for this mount. A later rebuild uses the next `stackGeneration`, and the
         // row this one leaves behind must not clear that mount's visibility.
@@ -5305,6 +5306,7 @@ struct RowContext: Equatable {
     var continuableTurnID: UUID? = nil
     var continuationDisabled = true
     var turnHasOutput = false
+    var compactReplies = false
 }
 
 private struct DisplayBlockView: View, Equatable {
@@ -5367,7 +5369,8 @@ private struct DisplayBlockView: View, Equatable {
                         chronological: context.chronological,
                         continueAction: continueAction,
                         continueDisabled: context.continuationDisabled,
-                        turnHasOutput: context.turnHasOutput
+                        turnHasOutput: context.turnHasOutput,
+                        compactReplies: context.compactReplies
                     )
                     .transition(.identity)
                 }
@@ -5408,9 +5411,17 @@ private struct TurnRunningBlock: View {
         if case .heads? = groups.last {
             heads = groups.removeLast()
         }
+        let supersededNarration: Set<ObjectIdentifier>
+        if context.compactReplies {
+            let indices = TurnReplyPartition.liveSupersededNarrationIndices(in: entries.map(\.unobservedItem))
+            supersededNarration = Set(indices.map { ObjectIdentifier(entries[$0]) })
+        } else {
+            supersededNarration = []
+        }
         var liveWork: [TimelineEntry] = []
         do {
-            // Only the tool steps go into the working card. What the agent says, with the
+            // Only the tool steps go into the working card (plus superseded intermediate
+            // narration when compact replies are enabled). What the agent says, with the
             // heads it sends out in it, is the conversation and stays a row of its own, as
             // do the prompt, a steer, a notice and a plan: behind the card's chevron a lead
             // that was sending out heads read as nothing but "ran commands".
@@ -5420,6 +5431,8 @@ private struct TurnRunningBlock: View {
                 switch group {
                 case .work(_, let entries, _):
                     liveWork.append(contentsOf: entries)
+                case .single(let entry) where supersededNarration.contains(ObjectIdentifier(entry)):
+                    liveWork.append(entry)
                 default:
                     rows.append(group)
                 }

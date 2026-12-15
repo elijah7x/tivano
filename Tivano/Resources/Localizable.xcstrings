@@ -24440,6 +24440,17 @@
         }
       }
     },
+    "Compact replies": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "极简回复"
+          }
+        }
+      }
+    },
     "Compacting context.": {
       "extractionState": "manual",
       "localizations": {
@@ -37603,6 +37614,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在聚焦…"
+          }
+        }
+      }
+    },
+    "Fold progress updates written before tool calls into the turn's steps, leaving only the final answer in view.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将工具调用前的过程旁白收进步骤折叠区，正文只保留最终回复；展开步骤仍可查看完整过程。"
           }
         }
       }
