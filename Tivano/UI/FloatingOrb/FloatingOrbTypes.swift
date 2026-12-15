@@ -75,6 +75,25 @@ enum FloatingOrbBrandPalette {
     static let lightGlassShadow = Color(hex: "#1D4E9E").opacity(0.18)
     static let darkGlassShadow = Color(hex: "#081633").opacity(0.42)
 
+    // MARK: - 1C Clear-Sky Ice Azure Silky Mist & Crystal Glass Vessel
+
+    static let mistGlow = Color(hex: "#ECFAFF")
+    static let mistIce = Color(hex: "#B5E3FF")
+    static let mistSky = Color(hex: "#5FA2E4")
+    static let mistDeep = Color(hex: "#2C6BC2")
+    static let mistCobalt = Color(hex: "#1F4F9E")
+
+    static let crystalEdgeMid = Color(hex: "#9DC2E8")
+    static let crystalEdgeDeep = Color(hex: "#789ED0")
+    static let crystalEdgeBright = Color(hex: "#F2F9FF")
+    static let crystalOuterRim = Color(hex: "#52749C")
+    static let crystalInnerShadow = Color(hex: "#2B5694")
+    static let crystalRimCyanBounce = Color(hex: "#BCE6FF")
+    static let crystalRimWarmBounce = Color(hex: "#FFF0E6")
+    static let crystalDarkShell = Color(hex: "#10223A")
+    static let crystalLightShadow = Color(hex: "#1F3F5E")
+    static let crystalDarkShadow = Color(hex: "#040D18")
+
     // MARK: - Creation Warm Coral Clay (创作 · 暖珊瑚红)
 
     static let clay = Color(hex: "#B5654A")
@@ -84,6 +103,30 @@ enum FloatingOrbBrandPalette {
     static let clayDeep = Color(hex: "#914833")
     static let clayChamber = Color(hex: "#E4BAA8")
 
+    static let creationPorcelainShell = Color(hex: "#F8F3EB")
+    static let creationPorcelainCrest = Color(.sRGB, red: 0.996, green: 0.988, blue: 0.976, opacity: 1.0)
+    static let creationPorcelainMid = Color(.sRGB, red: 0.974, green: 0.955, blue: 0.930, opacity: 1.0)
+    static let creationPorcelainEdge = Color(.sRGB, red: 0.936, green: 0.908, blue: 0.876, opacity: 1.0)
+    static let creationMistGlow = Color(hex: "#FFFAF3")
+    static let creationMistIce = Color(hex: "#F5D9C9")
+    static let creationMistSky = Color(hex: "#D98E72")
+    static let creationMistDeep = Color(hex: "#B5654A")
+    static let creationMistCobalt = Color(hex: "#8C4732")
+
+    // MARK: - Plan A Optical Grounding Shadow & Transmitted Caustics
+
+    /// Deep oceanic-slate grounding contact shadow tints projected beneath the crystal sphere.
+    static let opticalShadowCore = Color(.sRGB, red: 0.05, green: 0.14, blue: 0.25, opacity: 1.0)
+    static let opticalShadowOuter = Color(.sRGB, red: 0.07, green: 0.18, blue: 0.30, opacity: 1.0)
+
+    /// Transmitted sky-azure refracted caustic light pool projected beneath the lower-right rim.
+    static let transmittedCausticCore = Color(.sRGB, red: 0.40, green: 0.82, blue: 1.00, opacity: 1.0)
+    static let transmittedCausticOuter = Color(.sRGB, red: 0.24, green: 0.68, blue: 0.98, opacity: 1.0)
+
+    /// Transmitted warm-amber refracted caustic light pool projected in `.approval`.
+    static let transmittedApprovalCausticCore = Color(.sRGB, red: 1.00, green: 0.80, blue: 0.36, opacity: 1.0)
+    static let transmittedApprovalCausticOuter = Color(.sRGB, red: 0.98, green: 0.72, blue: 0.24, opacity: 1.0)
+
     // MARK: - Approval Warm Amber (等待确认 · 暖琥珀)
 
     static let approvalAmber = Color(hex: "#C8943A")
@@ -91,6 +134,8 @@ enum FloatingOrbBrandPalette {
     static let approvalHighlight = Color(hex: "#FFF8DF")
     static let approvalCaustic = Color(hex: "#FFE8B8")
     static let approvalChamberDark = Color(hex: "#523514")
+    static let approvalRing = Color(hex: "#D99837")
+    static let approvalRingHalo = Color(hex: "#FFE2AA")
 
     private static let approvalSoft = Color(hex: "#FFE5B1")
     private static let approvalMid = Color(hex: "#E3B054")
