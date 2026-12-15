@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         #endif
         syncQuickChatHotKey()
+        FloatingOrbController.shared.bind(model: windows.model)
         WhatsNew.recordLaunch()
         AppIconManager.shared.apply(choice: windows.model.settings.appIconChoice, style: windows.model.settings.themeStyle)
         let updater = AppUpdater.shared
@@ -91,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { WindowManager.shared.showMain() }
+        if !flag || !WindowManager.shared.isMainVisible { WindowManager.shared.showMain() }
         return true
     }
 
@@ -149,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let threadIDString = notification.request.content.userInfo["threadID"] as? String
         if let threadIDString, let notifiedID = UUID(uuidString: threadIDString) {
             let isOpenChat = await MainActor.run {
-                NSApp.isActive && self.model?.selectedThreadID == notifiedID
+                (NSApp.isActive && self.model?.selectedThreadID == notifiedID)
+                    || (self.model?.isFloatingOrbPodVisible == true && self.model?.floatingOrbThreadID == notifiedID)
             }
             if isOpenChat { return [] }
         }

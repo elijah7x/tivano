@@ -24,6 +24,7 @@ import Foundation
         let cwd: String
         let systemPrompt: String?
         let addDirs: [String]
+        let effectiveAddDirs: Set<String>
         let allowShell: Bool
         let session: any ProviderSession
         var lastUsed: Date
@@ -36,6 +37,7 @@ import Foundation
             cwd: String,
             systemPrompt: String?,
             addDirs: [String],
+            effectiveAddDirs: Set<String>,
             allowShell: Bool,
             session: any ProviderSession,
             lastUsed: Date = .now,
@@ -47,6 +49,7 @@ import Foundation
             self.cwd = cwd
             self.systemPrompt = systemPrompt
             self.addDirs = addDirs
+            self.effectiveAddDirs = effectiveAddDirs
             self.allowShell = allowShell
             self.session = session
             self.lastUsed = lastUsed
@@ -509,6 +512,9 @@ import Foundation
             candidates[0].isDefault = true
         }
 
+        let byokEndpoints = app.settings.byokEndpoints.isEmpty
+            ? BYOKCatalog.defaultEndpoints()
+            : app.settings.byokEndpoints
         let peersByProvider = Dictionary(grouping: candidates, by: \.provider).mapValues { $0.map(\.option) }
         let models = candidates.map { item in
             let peers = peersByProvider[item.provider] ?? []
@@ -516,7 +522,10 @@ import Foundation
                 id: ControlAgentModel.encode(provider: item.provider.rawValue, model: item.option.id),
                 label: item.option.label(among: peers),
                 providerName: item.provider.displayName,
-                isDefault: item.isDefault
+                isDefault: item.isDefault,
+                provider: item.provider.rawValue,
+                supportsImages: Self.supportsImages(provider: item.provider, option: item.option),
+                supportsVideo: Self.supportsVideo(provider: item.provider, option: item.option, byokEndpoints: byokEndpoints)
             )
         }
         return ControlAgentModels(models: models, capabilities: .current)
@@ -555,6 +564,24 @@ import Foundation
         switch Self.canonicalizeDirectories(request.addDirs, cwdPath: cwdURL.path) {
         case .success(let dirs):
             addDirs = dirs
+        case .failure(let failure):
+            emit(.error(failure.code, failure.message))
+            return
+        }
+
+        let validatedImages: [Attachment]
+        switch Self.validateImageAttachments(request.images) {
+        case .success(let images):
+            validatedImages = images
+        case .failure(let failure):
+            emit(.error(failure.code, failure.message))
+            return
+        }
+
+        let validatedVideos: [Attachment]
+        switch Self.validateVideoAttachments(request.videos) {
+        case .success(let videos):
+            validatedVideos = videos
         case .failure(let failure):
             emit(.error(failure.code, failure.message))
             return
@@ -605,11 +632,50 @@ import Foundation
 
         let provider = resolved.provider
         let option = resolved.option
+        let byokEndpoints = app.settings.byokEndpoints.isEmpty
+            ? BYOKCatalog.defaultEndpoints()
+            : app.settings.byokEndpoints
+
+        if !validatedImages.isEmpty && !Self.supportsImages(provider: provider, option: option) {
+            emit(.error(.bad_request, "The selected model does not support image input."))
+            return
+        }
+
+        let videoDeliveryMode: AgentVideoDeliveryMode
+        if !validatedVideos.isEmpty {
+            videoDeliveryMode = Self.videoDeliveryMode(
+                provider: provider,
+                option: option,
+                byokEndpoints: byokEndpoints
+            )
+            if videoDeliveryMode == .unsupported {
+                emit(.error(.unsupportedVideoModality, "The selected model does not support video input."))
+                return
+            }
+        } else {
+            videoDeliveryMode = .unsupported
+        }
+
+        let videoParentDirs = Self.videoParentDirectories(for: validatedVideos)
+        let launchAddDirs: [String]
+        if videoParentDirs.isEmpty {
+            launchAddDirs = addDirs
+        } else {
+            switch Self.canonicalizeDirectories(addDirs + videoParentDirs, cwdPath: cwdURL.path) {
+            case .success(let dirs):
+                launchAddDirs = dirs
+            case .failure(let failure):
+                emit(.error(failure.code, failure.message))
+                return
+            }
+        }
+
         let preference = app.settings.preference(for: provider, model: option.id)
         let effort = preference.effort.flatMap { option.efforts.contains($0) ? $0 : nil } ?? option.defaultEffort
         let fastMode = option.supportsFast && preference.fastMode
         let serviceTier: String? = (provider == .codex && option.fastTier != nil) ? (fastMode ? option.fastTier : "default") : nil
 
+        let cwdCanonical = cwdURL.standardizedFileURL.resolvingSymlinksInPath().path
         var reusedEntry: Entry?
         if let requestedID = requestedSession,
            let existing = entries[requestedID],
@@ -618,6 +684,7 @@ import Foundation
            existing.cwd == cwdURL.path,
            existing.systemPrompt == normalizedSystemPrompt,
            existing.addDirs == addDirs,
+           videoParentDirs.allSatisfy({ $0 == cwdCanonical || existing.effectiveAddDirs.contains($0) }),
            existing.allowShell == allowShell {
             if existing.isBusy {
                 emit(.error(.bad_request, "session_busy"))
@@ -659,6 +726,7 @@ import Foundation
                 systemPrompt: normalizedSystemPrompt,
                 effectiveSystemPrompt: effectiveSystemPrompt,
                 addDirs: addDirs,
+                launchAddDirs: launchAddDirs,
                 allowShell: allowShell,
                 app: app,
                 emit: emit
@@ -677,17 +745,23 @@ import Foundation
             finishEntry(entry)
         }
 
-        let initialPrompt = Self.initialTurnPrompt(
+        let basePrompt = Self.initialTurnPrompt(
             request.prompt,
             provider: provider,
             effectiveSystemPrompt: effectiveSystemPrompt,
             isResumed: isResumed
         )
+        let initialPrompt = (videoDeliveryMode == .localReadFile && !validatedVideos.isEmpty)
+            ? Self.appendLocalVideoContext(basePrompt, videos: validatedVideos)
+            : basePrompt
+        let nativeVideos = videoDeliveryMode == .nativeProtocol ? validatedVideos : []
 
         let firstResult = await executeTurn(
             entry: entry,
             cwdURL: cwdURL,
             prompt: initialPrompt,
+            images: validatedImages,
+            videos: nativeVideos,
             modelID: option.id,
             effort: effort,
             serviceTier: serviceTier,
@@ -725,6 +799,8 @@ import Foundation
         entry: Entry,
         cwdURL: URL,
         prompt: String,
+        images: [Attachment] = [],
+        videos: [Attachment] = [],
         modelID: String,
         effort: String?,
         serviceTier: String?,
@@ -762,7 +838,7 @@ import Foundation
 
         let input = TurnInput(
             text: prompt,
-            images: [],
+            images: images,
             model: modelID,
             effort: effort,
             serviceTier: serviceTier,
@@ -770,7 +846,8 @@ import Foundation
             runtimeMode: .autoAcceptEdits,
             interactionMode: .build,
             isFinalReport: false,
-            command: nil
+            command: nil,
+            videos: videos
         )
 
         await withTaskCancellationHandler {
@@ -858,6 +935,7 @@ import Foundation
         systemPrompt: String?,
         effectiveSystemPrompt: String?,
         addDirs: [String],
+        launchAddDirs: [String],
         allowShell: Bool,
         app: AppModel,
         emit: @escaping @MainActor (ControlAgentEvent) -> Void
@@ -892,7 +970,7 @@ import Foundation
                 fastMode: fastMode,
                 cwdURL: cwdURL,
                 effectiveSystemPrompt: effectiveSystemPrompt,
-                addDirs: addDirs,
+                addDirs: launchAddDirs,
                 allowShell: allowShell,
                 app: app
             )
@@ -973,6 +1051,7 @@ import Foundation
             cwd: cwdURL.path,
             systemPrompt: systemPrompt,
             addDirs: addDirs,
+            effectiveAddDirs: Set(launchAddDirs),
             allowShell: allowShell,
             session: session,
             lastUsed: .now,
@@ -1217,7 +1296,7 @@ import Foundation
 
     // MARK: - Model resolution & availability
 
-    private struct ResolutionFailure: Error {
+    struct ResolutionFailure: Error, Sendable {
         var code: ControlAgentErrorCode
         var message: String
     }

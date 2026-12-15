@@ -1,0 +1,1022 @@
+#!/usr/bin/env python3
+"""Offline regression checks for compact replies (the pure render-layer reply fold).
+
+Part A: static wiring guards over the files that carry the feature. Every failure names the
+file and the missing marker.
+- `AppSettings.swift` persists `compactReplies` under `Key.compactReplies` and defaults to false.
+- `ConversationSettingsPage.swift` binds one `ChromeRow` switch to `$settings.compactReplies`.
+- `Localizable.xcstrings` carries both strings with non-empty zh-Hans translations.
+- `ThreadTimeline.swift` threads `model.settings.compactReplies` through `RowContext` into
+  `TurnFinishedBlock`, and gates `TurnRunningBlock`'s live partition, which reads
+  `unobservedItem` so streaming text never re-partitions a running turn.
+- `TimelineRows.swift` keys `TurnFinishedBlock.DerivedCache` on the fold, derives it through
+  `TurnReplyPartition.foldedNarrationIndices`, routes folded narration through
+  `TurnStepGroupRow` -> `ActivityNarrationStep`, and expands `WorkSteps` without animation
+  while skipping blank `.assistant` rows.
+- `ActivityTree.swift` passes `turnID` through `ActivityNarrationStep` to `.messageMenu`.
+- Render-layer guard: `compactReplies` stays out of `ThreadRuntime.swift` (so out of
+  `SessionSignature`), out of every provider session / prompt file, and out of everything
+  else outside the four files above.
+Thirteen of these guards and both catalog guards are proven by self-mutation negative controls.
+
+Part B: compiled Swift 6 behavioral tests. `Tivano/Core/Models/Timeline.swift` and
+`Tivano/Core/Models/TurnReplyPartition.swift` compile with their minimal Core dependencies
+(`Coding.swift`, `Text.swift`, `FileChangeSummary.swift`, `TokenSpend.swift`,
+`ThreadContinuation.swift`) and two stub types into a temporary directory, then run against
+every fold boundary: plain replies, multi-step turns, trailing replies, turns ending on a
+tool, interruptions, blank streaming stubs, plans, inline-image pseudo-tools, picture-returning
+tools, sub-agent calls, and the live running partition.
+
+100% offline: no app launch, network, Keychain or user data is touched.
+"""
+from __future__ import annotations
+
+import copy
+from functools import lru_cache
+import json
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[1]
+
+TURN_REPLY_PARTITION = "Tivano/Core/Models/TurnReplyPartition.swift"
+TIMELINE = "Tivano/Core/Models/Timeline.swift"
+ACTIVITY_TREE = "Tivano/App/Views/Chat/ActivityTree.swift"
+TIMELINE_ROWS = "Tivano/App/Views/Chat/TimelineRows.swift"
+THREAD_TIMELINE = "Tivano/App/Views/Chat/ThreadTimeline.swift"
+APP_SETTINGS = "Tivano/App/AppSettings.swift"
+CONVERSATION_SETTINGS = "Tivano/App/Views/Settings/ConversationSettingsPage.swift"
+CATALOG = "Tivano/Resources/Localizable.xcstrings"
+THREAD_RUNTIME = "Tivano/App/Runtime/ThreadRuntime.swift"
+PROVIDER_SESSION = "Tivano/Services/Providers/ProviderSession.swift"
+SWIFT_TREE = "Tivano"
+
+# Part B compiles the two files under test plus the Core files they reach into; `ProviderKind`
+# and `HydraPrompts` (the only non-Core reach) are stubbed in SHIMS_SWIFT.
+COMPILE_SOURCES = (
+    TURN_REPLY_PARTITION,
+    TIMELINE,
+    "Tivano/Core/Models/FileChangeSummary.swift",
+    "Tivano/Core/Models/TokenSpend.swift",
+    "Tivano/Core/Models/ThreadContinuation.swift",
+    "Tivano/Core/Support/Coding.swift",
+    "Tivano/Core/Support/Text.swift",
+)
+
+# The only Swift files allowed to mention the setting: persistence, the toggle, the render layer.
+COMPACT_REPLIES_FILES = frozenset({APP_SETTINGS, CONVERSATION_SETTINGS, THREAD_TIMELINE, TIMELINE_ROWS})
+
+GUARDED_SOURCES = (
+    APP_SETTINGS,
+    CONVERSATION_SETTINGS,
+    THREAD_TIMELINE,
+    TIMELINE_ROWS,
+    ACTIVITY_TREE,
+    THREAD_RUNTIME,
+    PROVIDER_SESSION,
+    *COMPILE_SOURCES,
+)
+
+SETTINGS_TITLE = "Compact replies"
+SETTINGS_DETAIL = (
+    "Fold progress updates written before tool calls into the turn's steps, "
+    "leaving only the final answer in view."
+)
+REQUIRED_LOCALIZATION_KEYS = (SETTINGS_TITLE, SETTINGS_DETAIL)
+
+# (file, brace-block scope pattern or None for the whole file, old text, replacement, label)
+NEGATIVE_CONTROLS = (
+    (
+        APP_SETTINGS, None,
+        "compactReplies = defaults.object(forKey: Key.compactReplies) as? Bool ?? false",
+        "compactReplies = defaults.object(forKey: Key.compactReplies) as? Bool ?? true",
+        "compactReplies defaulting to true",
+    ),
+    (
+        APP_SETTINGS, None,
+        'static let compactReplies = "compactReplies"',
+        'static let compactReplies = "compactReply"',
+        "renamed compactReplies defaults key",
+    ),
+    (
+        CONVERSATION_SETTINGS, None,
+        "$settings.compactReplies",
+        "$settings.threadCuesEnabled",
+        "Compact replies switch bound to another setting",
+    ),
+    (
+        THREAD_TIMELINE, None,
+        "compactReplies: model.settings.compactReplies",
+        "compactReplies: false",
+        "RowContext no longer reading the setting",
+    ),
+    (
+        THREAD_TIMELINE, r"\bstruct\s+DisplayBlockView\b[^{]*\{",
+        "compactReplies: context.compactReplies",
+        "compactReplies: false",
+        "TurnFinishedBlock no longer receiving the fold",
+    ),
+    (
+        THREAD_TIMELINE, r"\bstruct\s+TurnRunningBlock\b[^{]*\{",
+        "entries.map(\\.unobservedItem))",
+        "entries.map(\\.item))",
+        "live partition reading observed items",
+    ),
+    (
+        TIMELINE_ROWS, r"\bfinal\s+class\s+DerivedCache\b[^{]*\{",
+        "compactReplies == self.compactReplies, ",
+        "",
+        "DerivedCache key dropping the fold",
+    ),
+    (
+        TIMELINE_ROWS, r"\bstruct\s+Derived\b[^{]*\{",
+        "? TurnReplyPartition.foldedNarrationIndices(in: content.map(\\.item))",
+        "? []",
+        "Derived no longer partitioning narration",
+    ),
+    (
+        TIMELINE_ROWS, r"\bstruct\s+TurnStepGroupRow\b[^{]*\{",
+        "ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)",
+        "ActivityNarrationStep(entry: entry, runtime: runtime)",
+        "TurnStepGroupRow dropping turnID",
+    ),
+    (
+        TIMELINE_ROWS, r"\bstruct\s+WorkSteps\b[^{]*\{",
+        "transaction.disablesAnimations = true",
+        "transaction.disablesAnimations = false",
+        "WorkSteps expanding with animation",
+    ),
+    (
+        ACTIVITY_TREE, r"\bstruct\s+ActivityNarrationStep\b[^{]*\{",
+        ".messageMenu(text: message.text, runtime: runtime, turnID: turnID)",
+        ".messageMenu(text: message.text, runtime: runtime, turnID: nil)",
+        "ActivityNarrationStep dropping turnID from the message menu",
+    ),
+    (
+        THREAD_RUNTIME, r"\bstruct\s+SessionSignature\b[^{]*\{",
+        "struct SessionSignature: Equatable {",
+        "struct SessionSignature: Equatable {\n        var compactReplies = false",
+        "compactReplies leaking into SessionSignature",
+    ),
+    (
+        PROVIDER_SESSION, None,
+        "import Foundation\n",
+        'import Foundation\n\nlet compactRepliesPromptProbe = "compactReplies"\n',
+        "compactReplies leaking into the provider session layer",
+    ),
+)
+
+
+def fail(message: str) -> None:
+    print(f"FAIL: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+# ---------------------------------------------------------------------------
+# Swift source reading helpers
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=None)
+def mask_swift(source: str, *, mask_strings: bool = True) -> str:
+    """Blanks Swift comments (always) and string literals (with `mask_strings`) with spaces,
+    keeping every offset and newline so blocks sliced from the result line up with the
+    original. Interpolations are walked as code, so quotes nested inside `\\(...)` and braces
+    inside strings never disturb brace or parenthesis matching."""
+    out = list(source)
+    length = len(source)
+
+    def blank(start: int, end: int) -> None:
+        for position in range(start, min(end, length)):
+            if out[position] != "\n":
+                out[position] = " "
+
+    # Frames: ("str", hashes, triple) for an open literal, ("interp", depth) inside \\(...).
+    stack: list[tuple] = []
+    i = 0
+    while i < length:
+        frame = stack[-1] if stack else None
+        if frame is not None and frame[0] == "str":
+            _, hashes, triple = frame
+            closer = ('"""' if triple else '"') + "#" * hashes
+            if source.startswith(closer, i):
+                if mask_strings:
+                    blank(i, i + len(closer))
+                stack.pop()
+                i += len(closer)
+                continue
+            if source[i] == "\\":
+                escape = "\\" + "#" * hashes
+                if source.startswith(escape + "(", i):
+                    if mask_strings:
+                        blank(i, i + len(escape) + 1)
+                    stack.append(("interp", 0))
+                    i += len(escape) + 1
+                    continue
+                if source.startswith(escape, i):
+                    i += len(escape) + 1
+                    continue
+            i += 1
+            continue
+        if source.startswith("//", i):
+            end = source.find("\n", i)
+            end = length if end < 0 else end
+            blank(i, end)
+            i = end
+            continue
+        if source.startswith("/*", i):
+            depth = 1
+            j = i + 2
+            while j < length and depth:
+                if source.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif source.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+            continue
+        if source[i] in "\"#":
+            hashes = 0
+            while source.startswith("#", i + hashes):
+                hashes += 1
+            quote = i + hashes
+            triple = source.startswith('"""', quote)
+            single = not triple and quote < length and source[quote] == '"'
+            if triple or single:
+                if mask_strings:
+                    blank(i, quote + (3 if triple else 1))
+                stack.append(("str", hashes, triple))
+                i = quote + (3 if triple else 1)
+                continue
+            if source[i] == "#":
+                i += 1
+                continue
+        if frame is not None and frame[0] == "interp":
+            if source[i] == "(":
+                stack[-1] = ("interp", frame[1] + 1)
+                i += 1
+                continue
+            if source[i] == ")":
+                if frame[1] > 0:
+                    stack[-1] = ("interp", frame[1] - 1)
+                else:
+                    if mask_strings:
+                        blank(i, i + 1)
+                    stack.pop()
+                i += 1
+                continue
+        i += 1
+    return "".join(out)
+
+
+def strip_comments(source: str) -> str:
+    """The source with comments blanked and string literals kept, for markers that quote text."""
+    return mask_swift(source, mask_strings=False)
+
+
+def _balanced(text: str, masked: str, start: int, open_index: int, open_ch: str, close_ch: str, label: str) -> str:
+    depth = 0
+    for position in range(open_index, len(masked)):
+        char = masked[position]
+        if char == open_ch:
+            depth += 1
+        elif char == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[start:position + 1]
+    raise ValueError(f"{label}: unbalanced {open_ch}{close_ch} from offset {open_index}")
+
+
+def find_block(text: str, pattern: str, label: str) -> str:
+    """The brace-balanced declaration whose header `pattern` (the text up to its `{`) matches exactly once."""
+    masked = mask_swift(text)
+    matches = list(re.finditer(pattern, masked))
+    if len(matches) != 1:
+        raise ValueError(f"{label}: expected exactly 1 declaration matching {pattern!r}, found {len(matches)}")
+    open_index = masked.find("{", matches[0].start())
+    if open_index < 0:
+        raise ValueError(f"{label}: no '{{' after {pattern!r}")
+    return _balanced(text, masked, matches[0].start(), open_index, "{", "}", label)
+
+
+def find_call(text: str, pattern: str, label: str) -> str:
+    """The parenthesis-balanced call whose opening token `pattern` matches exactly once."""
+    masked = mask_swift(text)
+    matches = list(re.finditer(pattern, masked))
+    if len(matches) != 1:
+        raise ValueError(f"{label}: expected exactly 1 call matching {pattern!r}, found {len(matches)}")
+    open_index = masked.find("(", matches[0].start())
+    if open_index < 0:
+        raise ValueError(f"{label}: no '(' after {pattern!r}")
+    return _balanced(text, masked, matches[0].start(), open_index, "(", ")", label)
+
+
+# ---------------------------------------------------------------------------
+# Part A: static wiring guards
+# ---------------------------------------------------------------------------
+
+def check_structure(sources: dict, catalog) -> list:
+    """Every static guard. Returns one message per missing marker, each naming its file."""
+    failures: list = []
+
+    def guard(code, rel: str, pattern: str, description: str) -> None:
+        # A block that could not be found was reported already; nothing more to say about it.
+        if code is not None and re.search(pattern, code) is None:
+            failures.append(f"{rel}: missing {description}")
+
+    def block(code, rel: str, pattern: str, label: str):
+        if code is None:
+            return None
+        try:
+            return find_block(code, pattern, f"{rel} {label}")
+        except ValueError as error:
+            failures.append(str(error))
+            return None
+
+    def call(code, rel: str, pattern: str, label: str):
+        if code is None:
+            return None
+        try:
+            return find_call(code, pattern, f"{rel} {label}")
+        except ValueError as error:
+            failures.append(str(error))
+            return None
+
+    # --- AppSettings.swift: key, property, persistence, default false ---
+    code = strip_comments(sources[APP_SETTINGS])
+    guard(code, APP_SETTINGS, r"\bvar\s+compactReplies\s*:\s*Bool\b", "`var compactReplies: Bool`")
+    property_block = block(code, APP_SETTINGS, r"\bvar\s+compactReplies\s*:\s*Bool\b[^{]*\{", "var compactReplies")
+    guard(property_block, APP_SETTINGS,
+          r"\bdefaults\s*\.\s*set\s*\(\s*compactReplies\s*,\s*forKey\s*:\s*Key\s*\.\s*compactReplies\s*\)",
+          "`defaults.set(compactReplies, forKey: Key.compactReplies)` in its `didSet`")
+    key_block = block(code, APP_SETTINGS, r"\benum\s+Key\b[^{]*\{", "enum Key")
+    guard(key_block, APP_SETTINGS, r'\bstatic\s+let\s+compactReplies\s*=\s*"compactReplies"',
+          '`static let compactReplies = "compactReplies"`')
+    guard(code, APP_SETTINGS,
+          r"\bcompactReplies\s*=\s*defaults\s*\.\s*object\s*\(\s*forKey\s*:\s*Key\s*\.\s*compactReplies\s*\)\s*as\?\s*Bool\s*\?\?\s*false\b",
+          "`compactReplies = defaults.object(forKey: Key.compactReplies) as? Bool ?? false` in `init`")
+    if re.search(r"\bcompactReplies\s*=\s*defaults\s*\.\s*object\s*\(\s*forKey\s*:\s*Key\s*\.\s*compactReplies\s*\)\s*as\?\s*Bool\s*\?\?\s*true\b", code):
+        failures.append(f"{APP_SETTINGS}: `compactReplies` must default to false, not true")
+
+    # --- ConversationSettingsPage.swift: one row, title + detail + switch binding ---
+    code = strip_comments(sources[CONVERSATION_SETTINGS])
+    title_literal = re.escape(json.dumps(SETTINGS_TITLE))
+    detail_literal = re.escape(json.dumps(SETTINGS_DETAIL, ensure_ascii=False))
+    guard(code, CONVERSATION_SETTINGS, r"\btitle\s*:\s*" + title_literal, f'`title: "Compact replies"`')
+    guard(code, CONVERSATION_SETTINGS, r"\bdetail\s*:\s*" + detail_literal, f"the detail string {SETTINGS_DETAIL!r}")
+    guard(code, CONVERSATION_SETTINGS, r"\$settings\s*\.\s*compactReplies\b", "`$settings.compactReplies`")
+    guard(code, CONVERSATION_SETTINGS,
+          r"\bChromeRow\s*\(\s*title\s*:\s*" + title_literal + r"\s*,\s*"
+          r"detail\s*:\s*" + detail_literal + r"\s*\)\s*\{\s*"
+          r"SettingsSwitch\s*\(\s*isOn\s*:\s*\$settings\s*\.\s*compactReplies\s*\)",
+          'a single `ChromeRow(title: "Compact replies", detail: ...) { SettingsSwitch(isOn: $settings.compactReplies) }` '
+          "wiring the switch to the setting")
+
+    # --- Localizable.xcstrings: both keys with non-empty zh-Hans ---
+    if catalog is None:
+        failures.append(f"{CATALOG}: could not be read as a JSON string catalog")
+    else:
+        strings = catalog.get("strings") if isinstance(catalog, dict) else None
+        if not isinstance(strings, dict):
+            failures.append(f'{CATALOG}: missing the "strings" object')
+        else:
+            for key in REQUIRED_LOCALIZATION_KEYS:
+                entry = strings.get(key)
+                localizations = entry.get("localizations") if isinstance(entry, dict) else None
+                zh_hans = localizations.get("zh-Hans") if isinstance(localizations, dict) else None
+                unit = zh_hans.get("stringUnit") if isinstance(zh_hans, dict) else None
+                value = unit.get("value") if isinstance(unit, dict) else None
+                if not isinstance(value, str) or not value.strip():
+                    failures.append(f"{CATALOG}: key {key!r} needs a non-empty zh-Hans stringUnit value")
+
+    # --- ThreadTimeline.swift: RowContext, DisplayBlockView -> TurnFinishedBlock, TurnRunningBlock ---
+    code = strip_comments(sources[THREAD_TIMELINE])
+    row_context = block(code, THREAD_TIMELINE, r"\bstruct\s+RowContext\b[^{]*\{", "struct RowContext")
+    guard(row_context, THREAD_TIMELINE, r"\bvar\s+compactReplies\s*(?::\s*Bool)?\s*=\s*false\b",
+          "`var compactReplies = false` on `RowContext`")
+    context_call = call(code, THREAD_TIMELINE, r"\bRowContext\s*\(", "RowContext(...)")
+    guard(context_call, THREAD_TIMELINE, r"\bcompactReplies\s*:\s*model\s*\.\s*settings\s*\.\s*compactReplies\b",
+          "`compactReplies: model.settings.compactReplies` passed into `RowContext(...)`")
+    display = block(code, THREAD_TIMELINE, r"\bstruct\s+DisplayBlockView\b[^{]*\{", "struct DisplayBlockView")
+    finished_call = call(display, THREAD_TIMELINE, r"\bTurnFinishedBlock\s*\(", "DisplayBlockView TurnFinishedBlock(...)")
+    guard(finished_call, THREAD_TIMELINE, r"\bcompactReplies\s*:\s*context\s*\.\s*compactReplies\b",
+          "`compactReplies: context.compactReplies` passed into `TurnFinishedBlock(...)`")
+    running = block(code, THREAD_TIMELINE, r"\bstruct\s+TurnRunningBlock\b[^{]*\{", "struct TurnRunningBlock")
+    guard(running, THREAD_TIMELINE, r"\bif\s+context\s*\.\s*compactReplies\s*\{",
+          "the `if context.compactReplies {` gate in `TurnRunningBlock`")
+    guard(running, THREAD_TIMELINE,
+          r"\bTurnReplyPartition\s*\.\s*liveSupersededNarrationIndices\s*\(\s*in\s*:\s*entries\s*\.\s*map\s*\(\s*\\\.\s*unobservedItem\s*\)\s*\)",
+          "`TurnReplyPartition.liveSupersededNarrationIndices(in: entries.map(\\.unobservedItem))` in `TurnRunningBlock` "
+          "(reading `unobservedItem` keeps streaming text out of the partition)")
+    guard(running, THREAD_TIMELINE,
+          r"\bcase\s+\.single\s*\(\s*let\s+entry\s*\)\s+where\s+supersededNarration\s*\.\s*contains\s*\(\s*ObjectIdentifier\s*\(\s*entry\s*\)\s*\)\s*:\s*"
+          r"liveWork\s*\.\s*append\s*\(\s*entry\s*\)",
+          "superseded narration rows joining the working card "
+          "(`case .single(let entry) where supersededNarration.contains(ObjectIdentifier(entry)): liveWork.append(entry)`)")
+
+    # --- TimelineRows.swift: TurnFinishedBlock, DerivedCache, Derived, TurnStepGroupRow, WorkSteps ---
+    code = strip_comments(sources[TIMELINE_ROWS])
+    finished = block(code, TIMELINE_ROWS, r"\bstruct\s+TurnFinishedBlock\b[^{]*\{", "struct TurnFinishedBlock")
+    guard(finished, TIMELINE_ROWS, r"\blet\s+compactReplies\s*:\s*Bool\b", "`let compactReplies: Bool` on `TurnFinishedBlock`")
+    init_call = call(finished, TIMELINE_ROWS, r"\binit\s*\(\s*runtime\s*:", "TurnFinishedBlock.init(...)")
+    guard(init_call, TIMELINE_ROWS, r"\bcompactReplies\s*:\s*Bool\s*=\s*false\s*\)\s*$",
+          "`compactReplies: Bool = false` as the last `init` parameter")
+    init_body = block(finished, TIMELINE_ROWS, r"\binit\s*\(\s*runtime\s*:[^{]*\{", "TurnFinishedBlock.init body")
+    guard(init_body, TIMELINE_ROWS, r"\bself\s*\.\s*compactReplies\s*=\s*compactReplies\b",
+          "`self.compactReplies = compactReplies` in `init`")
+    cache = block(finished, TIMELINE_ROWS, r"\bfinal\s+class\s+DerivedCache\b[^{]*\{", "TurnFinishedBlock.DerivedCache")
+    guard(cache, TIMELINE_ROWS, r"\bprivate\s+var\s+compactReplies\s*(?::\s*Bool)?\s*=\s*false\b",
+          "`private var compactReplies = false` in the `DerivedCache` key")
+    guard(cache, TIMELINE_ROWS,
+          r"\bfunc\s+resolve\s*\(\s*content\s*:\s*\[TimelineEntry\]\s*,\s*expanded\s*:\s*Bool\s*,\s*stepLimit\s*:\s*Int\s*,\s*"
+          r"compactReplies\s*:\s*Bool\s*\)\s*->\s*Derived\b",
+          "`resolve(content:expanded:stepLimit:compactReplies:) -> Derived`")
+    guard(cache, TIMELINE_ROWS, r"\bcompactReplies\s*==\s*self\s*\.\s*compactReplies\b",
+          "`compactReplies == self.compactReplies` in the cache hit test")
+    guard(cache, TIMELINE_ROWS, r"\bself\s*\.\s*compactReplies\s*=\s*compactReplies\b",
+          "`self.compactReplies = compactReplies` stored on a cache miss")
+    guard(cache, TIMELINE_ROWS,
+          r"\bDerived\s*\(\s*content\s*:\s*content\s*,\s*expanded\s*:\s*expanded\s*,\s*stepLimit\s*:\s*stepLimit\s*,\s*"
+          r"compactReplies\s*:\s*compactReplies\s*\)",
+          "`Derived(content:expanded:stepLimit:compactReplies:)` built with the fold")
+    derived = block(finished, TIMELINE_ROWS, r"\bstruct\s+Derived\b[^{]*\{", "TurnFinishedBlock.Derived")
+    guard(derived, TIMELINE_ROWS,
+          r"@\s*MainActor\s+init\s*\(\s*content\s*:\s*\[TimelineEntry\]\s*,\s*expanded\s*:\s*Bool\s*,\s*stepLimit\s*:\s*Int\s*,\s*"
+          r"compactReplies\s*:\s*Bool\s*\)",
+          "`Derived.init(content:expanded:stepLimit:compactReplies:)`")
+    guard(derived, TIMELINE_ROWS,
+          r"\blet\s+foldedIndices\s*:\s*Set<Int>\s*=\s*compactReplies\s*\?\s*"
+          r"TurnReplyPartition\s*\.\s*foldedNarrationIndices\s*\(\s*in\s*:\s*content\s*\.\s*map\s*\(\s*\\\.\s*item\s*\)\s*\)\s*:\s*\[\s*\]",
+          "`TurnReplyPartition.foldedNarrationIndices(in: content.map(\\.item))` gated on `compactReplies`")
+    guard(derived, TIMELINE_ROWS,
+          r"\bif\s+foldedIndices\s*\.\s*contains\s*\(\s*index\s*\)\s*\{\s*"
+          r"foldedNarration\s*\.\s*insert\s*\(\s*ObjectIdentifier\s*\(\s*entry\s*\)\s*\)\s*continue\s*\}",
+          "folded rows collected into `foldedNarration` when `foldedIndices.contains(index)`")
+    guard(derived, TIMELINE_ROWS,
+          r"entry\s*\.\s*kind\s*!=\s*\.assistant\s*\|\|\s*foldedNarration\s*\.\s*contains\s*\(\s*ObjectIdentifier\s*\(\s*entry\s*\)\s*\)",
+          "folded narration kept reachable among the expanded steps "
+          "(`entry.kind != .assistant || foldedNarration.contains(ObjectIdentifier(entry))`)")
+    guard(derived, TIMELINE_ROWS, r"\bvar\s+hiddenStepCount\s*=\s*0\b",
+          "`var hiddenStepCount = 0` on `TurnFinishedBlock.Derived`")
+    guard(derived, TIMELINE_ROWS,
+          r"\bhiddenStepCount\s*=\s*max\s*\(\s*0\s*,\s*stepIndices\s*\.\s*count\s*-\s*stepLimit\s*\)",
+          "paginating `TurnFinishedBlock.Derived` over actual foldable steps (`stepIndices`)")
+    guard(finished, TIMELINE_ROWS,
+          r"\blet\s+showsSteps\s*=\s*isExpanded\s*&&\s*\(\s*!derived\s*\.\s*detailGroups\s*\.\s*isEmpty\s*\|\|\s*derived\s*\.\s*hiddenStepCount\s*>\s*0\s*\)",
+          "`showsSteps` checking `!derived.detailGroups.isEmpty || derived.hiddenStepCount > 0`")
+    guard(finished, TIMELINE_ROWS,
+          r"\bSelf\s*\.\s*earlierStepsLabel\s*\(\s*hidden\s*:\s*derived\s*\.\s*hiddenStepCount\s*\)",
+          "earlier-steps pager button displaying `derived.hiddenStepCount`")
+    guard(finished, TIMELINE_ROWS,
+          r"\bderivedCache\s*\.\s*resolve\s*\(\s*content\s*:\s*content\s*,\s*expanded\s*:\s*isExpanded\s*,\s*"
+          r"stepLimit\s*:\s*currentStepLimit\s*,\s*compactReplies\s*:\s*compactReplies\s*\)",
+          "`derivedCache.resolve(content:expanded:stepLimit:compactReplies:)` in `body`")
+    step_call = call(finished, TIMELINE_ROWS, r"\bTurnStepGroupRow\s*\(", "TurnFinishedBlock TurnStepGroupRow(...)")
+    guard(step_call, TIMELINE_ROWS, r"\bturnID\s*:\s*turnID\b", "`turnID: turnID` passed into `TurnStepGroupRow(...)`")
+    guard(step_call, TIMELINE_ROWS, r"\bstyleAssistantAsNarration\s*:\s*compactReplies\b",
+          "`styleAssistantAsNarration: compactReplies` passed into `TurnStepGroupRow(...)`")
+    step_row = block(code, TIMELINE_ROWS, r"\bstruct\s+TurnStepGroupRow\b[^{]*\{", "struct TurnStepGroupRow")
+    guard(step_row, TIMELINE_ROWS, r"\bvar\s+turnID\s*:\s*UUID\?\s*=\s*nil\b", "`var turnID: UUID? = nil` on `TurnStepGroupRow`")
+    guard(step_row, TIMELINE_ROWS, r"\bvar\s+styleAssistantAsNarration\s*(?::\s*Bool)?\s*=\s*false\b",
+          "`var styleAssistantAsNarration = false` on `TurnStepGroupRow`")
+    guard(step_row, TIMELINE_ROWS,
+          r"\bif\s+styleAssistantAsNarration\s*\{\s*"
+          r"ActivityNarrationStep\s*\(\s*entry\s*:\s*entry\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*turnID\s*\)",
+          "`ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)` under `if styleAssistantAsNarration`")
+    work_steps = block(code, TIMELINE_ROWS, r"\bstruct\s+WorkSteps\b[^{]*\{", "struct WorkSteps")
+    guard(work_steps, TIMELINE_ROWS, r"\btransaction\s*\.\s*disablesAnimations\s*=\s*true\b",
+          "`transaction.disablesAnimations = true` when expanding earlier steps in `WorkSteps`")
+    guard(work_steps, TIMELINE_ROWS,
+          r"\bif\s+case\s+\.assistant\s*\(\s*let\s+message\s*\)\s*=\s*entry\s*\.\s*item\s*\.\s*content\s*\{\s*"
+          r"if\s+message\s*\.\s*text\s*\.\s*contains\s*\(\s*where\s*:\s*\{\s*!\$0\s*\.\s*isWhitespace\s*\}\s*\)\s*\{",
+          "blank `.assistant` rows skipped in `WorkSteps` (`message.text.contains(where: { !$0.isWhitespace })`)")
+    guard(work_steps, TIMELINE_ROWS,
+          r"\.\s*messageMenu\s*\(\s*text\s*:\s*message\s*\.\s*text\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*entry\s*\.\s*turnID\s*\)",
+          "`.messageMenu(text: message.text, runtime: runtime, turnID: entry.turnID)` on live-folded narration in `WorkSteps`")
+
+    # --- ActivityTree.swift: ActivityNarrationStep passes turnID to the message menu ---
+    code = strip_comments(sources[ACTIVITY_TREE])
+    narration = block(code, ACTIVITY_TREE, r"\bstruct\s+ActivityNarrationStep\b[^{]*\{", "struct ActivityNarrationStep")
+    guard(narration, ACTIVITY_TREE, r"\bvar\s+turnID\s*:\s*UUID\?\s*=\s*nil\b", "`var turnID: UUID? = nil` on `ActivityNarrationStep`")
+    guard(narration, ACTIVITY_TREE,
+          r"\.\s*messageMenu\s*\(\s*text\s*:\s*message\s*\.\s*text\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*turnID\s*\)",
+          "`.messageMenu(text: message.text, runtime: runtime, turnID: turnID)` passing `turnID` through")
+
+    # --- Render-layer guard: the setting never leaves the four files above ---
+    for rel in sorted(sources):
+        if not rel.endswith(".swift") or rel in COMPACT_REPLIES_FILES or "compactReplies" not in sources[rel]:
+            continue
+        count = strip_comments(sources[rel]).count("compactReplies")
+        if count:
+            failures.append(
+                f"{rel}: {count} `compactReplies` reference(s); compact replies are a pure render layer, so the setting "
+                f"must stay out of the runtime (`{THREAD_RUNTIME}` and its `SessionSignature`), provider sessions and prompts; "
+                f"only {', '.join(sorted(COMPACT_REPLIES_FILES))} may mention it"
+            )
+
+    return failures
+
+
+def mutate(sources: dict, rel: str, scope, old: str, new: str, label: str) -> dict:
+    """`sources` with exactly one `old` replaced by `new` in `rel` (inside `scope` when given)."""
+    text = sources[rel]
+    if scope is None:
+        if text.count(old) != 1:
+            fail(f"negative control {label!r}: expected exactly 1 occurrence of {old!r} in {rel}, found {text.count(old)}")
+        return {**sources, rel: text.replace(old, new, 1)}
+    code = strip_comments(text)
+    try:
+        scoped = find_block(code, scope, f"{rel} negative control {label!r}")
+    except ValueError as error:
+        fail(f"negative control {label!r}: {error}")
+    if scoped.count(old) != 1:
+        fail(f"negative control {label!r}: expected exactly 1 occurrence of {old!r} inside {scope!r} in {rel}, found {scoped.count(old)}")
+    start = code.index(scoped)
+    mutated = code[:start] + scoped.replace(old, new, 1) + code[start + len(scoped):]
+    return {**sources, rel: mutated}
+
+
+def run_negative_controls(sources: dict, catalog) -> None:
+    """Prove the structural checker fails loudly when each guarded marker regresses."""
+    caught = 0
+    for rel, scope, old, new, label in NEGATIVE_CONTROLS:
+        failures = check_structure(mutate(sources, rel, scope, old, new, label), catalog)
+        if not any(rel in message for message in failures):
+            fail(f"negative control failed: structural checker did not catch {label!r} ({len(failures)} failures)")
+        caught += 1
+
+    blanked = copy.deepcopy(catalog)
+    blanked["strings"][SETTINGS_TITLE]["localizations"]["zh-Hans"]["stringUnit"]["value"] = "   "
+    if not any(CATALOG in message for message in check_structure(sources, blanked)):
+        fail("negative control failed: structural checker did not catch a blank zh-Hans 'Compact replies' translation")
+    caught += 1
+
+    dropped = copy.deepcopy(catalog)
+    del dropped["strings"][SETTINGS_DETAIL]
+    if not any(CATALOG in message for message in check_structure(sources, dropped)):
+        fail("negative control failed: structural checker did not catch the missing zh-Hans fold description")
+    caught += 1
+
+    print(f"PASS {caught} negative-control mutations caught")
+
+
+# ---------------------------------------------------------------------------
+# Part B: compiled Swift behavioral tests
+# ---------------------------------------------------------------------------
+
+SHIMS_SWIFT = r'''import Foundation
+
+/// Stand-ins for the two types the compiled Core files reach into outside the compile set.
+/// Nothing in `TurnReplyPartition` touches them; they only let the real `Timeline.swift`
+/// dependencies compile unmodified.
+enum ProviderKind: String, Codable, Hashable, Sendable {
+    case codex, claude
+}
+
+enum HydraPrompts {
+    static func withoutDelegationBlock(_ text: String) -> String { text }
+}
+'''
+
+MAIN_SWIFT = r'''import Foundation
+import Darwin
+
+struct CheckFailure: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
+func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+    if !condition() { throw CheckFailure(message) }
+}
+
+// MARK: - Fixtures
+
+let turnID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+func item(_ index: Int, _ content: TimelineItem.Content) -> TimelineItem {
+    TimelineItem(id: "item-\(index)", turnID: turnID, date: baseDate.addingTimeInterval(Double(index)), content: content)
+}
+
+/// One assistant message; `a<index>` in the layouts below.
+func say(_ index: Int, _ text: String, streaming: Bool = false) -> TimelineItem {
+    item(index, .assistant(AssistantMessage(text: text, isStreaming: streaming)))
+}
+
+/// One finished tool call that did real work; `tool(<kind>)` below.
+func work(
+    _ index: Int,
+    _ kind: ToolCall.Kind = .command,
+    title: String = "Step",
+    detail: String? = "did work",
+    output: String = "ok",
+    edits: [FileEdit] = [],
+    exitCode: Int? = nil,
+    images: [Attachment]? = nil
+) -> TimelineItem {
+    let call = ToolCall(kind: kind, title: title, detail: detail, output: output, status: .completed, exitCode: exitCode, edits: edits, images: images)
+    return item(index, .tool(call))
+}
+
+func picture() -> Attachment {
+    Attachment(name: "shot.png", path: "/tmp/shot.png", mimeType: "image/png")
+}
+
+/// The inline-image pseudo-tool: an `.other` row that only carries a picture.
+func inlineImage(_ index: Int) -> TimelineItem {
+    work(index, .other, title: "Image", detail: nil, output: "", edits: [], exitCode: nil, images: [picture()])
+}
+
+func plan(_ index: Int, _ markdown: String = "1. Do the thing") -> TimelineItem {
+    item(index, .plan(ProposedPlan(markdown: markdown, state: .proposed)))
+}
+
+func thought(_ index: Int) -> TimelineItem {
+    item(index, .reasoning(ReasoningBlock(text: "Thinking")))
+}
+
+func blankTexts() -> [String] { ["", " ", "\n", " \t\n "] }
+
+func tag(_ entry: TimelineItem) -> String {
+    switch entry.content {
+    case .user: return "user"
+    case .assistant(let message): return message.text.contains(where: { !$0.isWhitespace }) ? "a" : "blank"
+    case .reasoning: return "think"
+    case .tool(let call): return call.images?.isEmpty == false ? "tool(\(call.kind.rawValue)+img)" : "tool(\(call.kind.rawValue))"
+    case .plan: return "plan"
+    case .todos: return "todos"
+    case .notice: return "notice"
+    case .turnEnd: return "end"
+    }
+}
+
+func layout(_ items: [TimelineItem]) -> String {
+    "[" + items.indices.map { "\($0):\(tag(items[$0]))" }.joined(separator: " ") + "]"
+}
+
+func isPlan(_ entry: TimelineItem) -> Bool {
+    if case .plan = entry.content { return true }
+    return false
+}
+
+func isAssistant(_ entry: TimelineItem) -> Bool {
+    if case .assistant = entry.content { return true }
+    return false
+}
+
+// MARK: - Invariants every partition must hold to
+
+func checkFoldInvariants(_ items: [TimelineItem], folded: Set<Int>) throws {
+    let shown = layout(items)
+    guard let lastWork = items.lastIndex(where: TurnReplyPartition.isWorkBoundary) else {
+        try require(folded.isEmpty, "folded \(folded.sorted()) with no work boundary in \(shown)")
+        return
+    }
+    for index in folded {
+        try require(items.indices.contains(index), "folded index \(index) is out of range in \(shown)")
+        try require(TurnReplyPartition.isSubstantiveAssistant(items[index]), "folded \(index) is not substantive narration in \(shown)")
+        try require(index < lastWork, "folded \(index) sits at or after the last work boundary \(lastWork) in \(shown)")
+    }
+    if !folded.isEmpty {
+        let visible = items.indices.contains { index in
+            !folded.contains(index) && (TurnReplyPartition.isSubstantiveAssistant(items[index]) || isPlan(items[index]))
+        }
+        try require(visible, "folding \(folded.sorted()) would leave the turn blank in \(shown)")
+    }
+}
+
+func expectFolded(_ items: [TimelineItem], _ expected: Set<Int>, _ label: String) throws {
+    let folded = TurnReplyPartition.foldedNarrationIndices(in: items)
+    try require(
+        folded == expected,
+        "foldedNarrationIndices \(label) \(layout(items)): expected \(expected.sorted()), got \(folded.sorted())"
+    )
+    try checkFoldInvariants(items, folded: folded)
+}
+
+func expectLive(_ items: [TimelineItem], _ expected: Set<Int>, _ label: String) throws {
+    let live = TurnReplyPartition.liveSupersededNarrationIndices(in: items)
+    try require(
+        live == expected,
+        "liveSupersededNarrationIndices \(label) \(layout(items)): expected \(expected.sorted()), got \(live.sorted())"
+    )
+    if let lastWork = items.lastIndex(where: TurnReplyPartition.isWorkBoundary) {
+        for index in live {
+            try require(
+                items.indices.contains(index) && isAssistant(items[index]) && index < lastWork,
+                "live \(index) must be an assistant row before the last work boundary \(lastWork) in \(layout(items))"
+            )
+        }
+    } else {
+        try require(live.isEmpty, "live \(live.sorted()) with no work boundary in \(layout(items))")
+    }
+}
+
+// MARK: - Predicates
+
+func testPredicates() throws {
+    let shot = picture()
+    try require(!TurnReplyPartition.isWorkBoundary(inlineImage(0)), "an inline-image pseudo-tool is not a work boundary")
+    try require(TurnReplyPartition.isWorkBoundary(work(0, .other, title: "Image", detail: "rendered shot.png", output: "", images: [shot])), "an .other image tool with detail is work")
+    try require(TurnReplyPartition.isWorkBoundary(work(0, .other, title: "Image", detail: nil, output: "wrote shot.png", images: [shot])), "an .other image tool with output is work")
+    try require(TurnReplyPartition.isWorkBoundary(work(0, .other, title: "Image", detail: nil, output: "", edits: [FileEdit(path: "shot.png", diff: nil)], images: [shot])), "an .other image tool with edits is work")
+    try require(TurnReplyPartition.isWorkBoundary(work(0, .other, title: "Image", detail: nil, output: "", exitCode: 0, images: [shot])), "an .other image tool with an exit code is work")
+    try require(TurnReplyPartition.isWorkBoundary(work(0, .other, title: "Image", detail: nil, output: "", images: [])), "an .other tool with an empty picture list is work")
+    try require(TurnReplyPartition.isWorkBoundary(work(0, .other, title: "Image", detail: nil, output: "")), "an .other tool without pictures is work")
+    for kind in [ToolCall.Kind.command, .read, .edit, .search, .web, .mcp, .agent] {
+        try require(TurnReplyPartition.isWorkBoundary(work(0, kind)), "a \(kind.rawValue) tool is work")
+    }
+    try require(!TurnReplyPartition.isWorkBoundary(say(0, "hi")), "an assistant row is not work")
+    try require(!TurnReplyPartition.isWorkBoundary(item(0, .user(UserMessage(text: "hi")))), "a user row is not work")
+    try require(!TurnReplyPartition.isWorkBoundary(plan(0)), "a plan is not work")
+    try require(!TurnReplyPartition.isWorkBoundary(thought(0)), "reasoning is not work")
+    try require(!TurnReplyPartition.isWorkBoundary(item(0, .notice(Notice(level: .warning, message: "careful")))), "a notice is not work")
+    for blank in blankTexts() {
+        try require(!TurnReplyPartition.isSubstantiveAssistant(say(0, blank, streaming: true)), "whitespace-only text \(blank.debugDescription) is not substantive")
+    }
+    for text in ["x", " good", ".", "Done."] {
+        try require(TurnReplyPartition.isSubstantiveAssistant(say(0, text)), "text \(text.debugDescription) is substantive")
+    }
+    try require(!TurnReplyPartition.isSubstantiveAssistant(work(0)), "a tool row is not narration")
+    try require(!TurnReplyPartition.isSubstantiveAssistant(plan(0)), "a plan is not narration")
+    print("PASS predicates: only the inline-image pseudo-tool is excluded from work; narration needs non-whitespace text")
+}
+
+// MARK: - (1) Plain replies, no tool call
+
+func testPlainReplies() throws {
+    try expectFolded([say(0, "Hello")], [], "(1) single reply")
+    try expectFolded([say(0, "First paragraph."), say(1, "Second paragraph."), say(2, "Third paragraph.")], [], "(1) three replies")
+    try expectFolded([say(0, "Done."), say(1, " \n", streaming: true)], [], "(1) reply then a blank streaming stub")
+    try expectFolded([say(0, " \n", streaming: true), say(1, "Done.")], [], "(1) blank streaming stub then reply")
+    try expectFolded([item(0, .user(UserMessage(text: "hi"))), say(1, "Hello")], [], "(1) user then reply")
+    try expectFolded([plan(0), say(1, "As planned.")], [], "(1) plan then reply")
+    try expectFolded(
+        [say(0, "Lena, take the checks; Bo, review."),
+         item(1, .user(UserMessage(text: "Report", hydraHeads: [1]))),
+         say(2, "Both reported back.")],
+        [], "(1) Hydra dispatch narration with no tool row")
+    try expectFolded([], [], "(1) empty turn")
+    print("PASS (1) plain replies without tool calls never fold")
+}
+
+// MARK: - (2) Multi-step turn
+
+func testMultiStepTurn() throws {
+    let edit = FileEdit(path: "App.swift", diff: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1)
+    try expectFolded(
+        [say(0, "Let me look."),
+         work(1, .read, title: "Read App.swift", detail: "App.swift"),
+         say(2, "Found it; editing now."),
+         work(3, .edit, title: "Edit App.swift", detail: "App.swift", output: "applied", edits: [edit]),
+         say(4, "Done: fixed.")],
+        [0, 2], "(2) [a0, tool1, a2, tool3, a4]")
+    try expectFolded([say(0, "Looking."), work(1), work(2, .edit), say(3, "Done.")], [0], "(2) consecutive tools count as one boundary")
+    try expectFolded([work(0), say(1, "Looking."), work(2), say(3, "Done.")], [1], "(2) a turn that opens with a tool")
+    print("PASS (2) a multi-step turn folds every narration before the last tool call and keeps the answer")
+}
+
+// MARK: - (3) Several replies after the last tool
+
+func testTrailingReplies() throws {
+    try expectFolded([say(0, "Checking."), work(1), say(2, "First part."), say(3, "Second part.")], [0], "(3) [a0, tool1, a2, a3]")
+    try expectFolded([say(0, "Checking."), work(1), say(2, "First part."), say(3, "Second part."), say(4, "Third part.")], [0], "(3) three replies after the tool")
+    try expectFolded([say(0, "Checking."), work(1), say(2, "", streaming: true), say(3, "The answer.")], [0], "(3) blank streaming stub between tool and answer")
+    try expectFolded([say(0, "Checking."), work(1), say(2, "First part.", streaming: true), say(3, "Second part.")], [0], "(3) answer still flagged streaming")
+    print("PASS (3) every reply after the last tool call stays as the answer; only earlier narration folds")
+}
+
+// MARK: - (4) The turn ends on a tool call
+
+func testTrailingWorkWithoutReply() throws {
+    try expectFolded([say(0, "Starting the build."), work(1)], [], "(4) [a0, tool1]")
+    try expectFolded([say(0, "Starting the build."), work(1, .command, title: "Run build", output: "")], [], "(4) still-running tool")
+    try expectFolded([say(0, "Starting."), work(1), thought(2)], [], "(4) tool then reasoning only")
+    try expectFolded([say(0, "Starting."), work(1), plan(2), work(3)], [], "(4) plan between two tools, no reply")
+    try expectFolded([work(0)], [], "(4) tool only")
+    try expectFolded([item(0, .user(UserMessage(text: "go"))), work(1)], [], "(4) user then tool only")
+    print("PASS (4) a turn ending on a tool call keeps its last narration; the turn never goes blank")
+}
+
+// MARK: - (5) Interrupted mid-way
+
+func testInterruptedMidWay() throws {
+    try expectFolded([say(0, "Looking."), work(1), say(2, "Found it; running the tests now."), work(3)], [0], "(5) [a0, tool1, a2, tool3]")
+    try expectFolded([say(0, "Looking."), work(1), say(2, "Found it."), work(3), work(4)], [0], "(5) interrupted after two more tools")
+    try expectFolded([say(0, "Looking."), work(1), say(2, "Found it."), work(3), say(4, " \t", streaming: true)], [0], "(5) blank streaming stub last")
+    try expectFolded([say(0, "Looking."), work(1), say(2, "Found it."), work(3), thought(4)], [0], "(5) reasoning last")
+    try expectFolded([say(0, "Looking."), work(1), say(2, "Found it."), plan(3), work(4)], [0], "(5) plan between tools, interrupted")
+    print("PASS (5) an interrupted turn keeps its latest state and folds only the earlier narration")
+}
+
+// MARK: - (6) Blank streaming stub after the last tool
+
+func testBlankStreamingAfterWork() throws {
+    for blank in blankTexts() {
+        try expectFolded([say(0, "Running the build."), work(1), say(2, blank, streaming: true)], [], "(6) [a0, tool1, blank] \(blank.debugDescription)")
+    }
+    try expectFolded([say(0, "Looking."), work(1), say(2, "Building now."), work(3), say(4, "", streaming: true)], [0], "(6) interrupted, blank stub last")
+    print("PASS (6) a whitespace-only streaming stub after the last tool never folds the last real reply")
+}
+
+// MARK: - (7) A plan after the tool
+
+func testPlanAfterWork() throws {
+    try expectFolded([say(0, "Here is what I propose."), work(1, .read, title: "Read spec.md", detail: "spec.md"), plan(2)], [0], "(7) [a0, tool1, plan]")
+    try expectFolded([say(0, "Here is what I propose."), work(1), plan(2), plan(3, "1. Revised plan")], [0], "(7) two plans after the tool")
+    try expectFolded([say(0, "Here is what I propose."), work(1), say(2, "Details below."), plan(3)], [0], "(7) reply and plan after the tool")
+    try expectFolded([say(0, "Here is what I propose."), work(1), work(2), plan(3)], [0], "(7) plan after two tools")
+    try expectFolded([say(0, "Proposing."), plan(1), work(2)], [], "(7) a plan before the last tool keeps a0")
+    try expectFolded([plan(0), work(1)], [], "(7) plan then tool only")
+    print("PASS (7) a plan after the last tool counts as the turn's result")
+}
+
+// MARK: - (8) Inline-image pseudo-tools
+
+func testInlineImagePseudoTool() throws {
+    try expectFolded([say(0, "Here you go."), inlineImage(1)], [], "(8) [a0, inlineImage]")
+    try expectFolded([say(0, "Generating"), inlineImage(1), say(2, "Here you go.")], [], "(8) [a0, inlineImage, a2]")
+    try expectFolded([inlineImage(0)], [], "(8) inline image only")
+    // Were the picture a boundary, a0 would fold and the turn would go blank.
+    try expectFolded([say(0, "Here you go."), work(1), inlineImage(2)], [], "(8) tool, answer, then inline picture")
+    try expectFolded([say(0, "Rendering"), inlineImage(1), work(2), say(3, "Here you go.")], [0], "(8) a real tool after the picture still folds earlier narration")
+    try expectFolded([say(0, "Rendering"), work(1), say(2, "Here you go."), inlineImage(3)], [0], "(8) picture after the answer")
+    print("PASS (8) inline-image pseudo-tools are never work boundaries")
+}
+
+// MARK: - (9) Real tools that return pictures
+
+func testRealToolsWithImages() throws {
+    let shot = picture()
+    let screenshot = work(1, .mcp, title: "Screenshot", detail: nil, output: "", images: [shot])
+    try expectFolded([say(0, "Taking a screenshot."), screenshot, say(2, "Here it is.")], [0], "(9) [a0, mcpImageTool, a2]")
+    let rendered = work(1, .other, title: "Render", detail: "rendered chart.png", output: "", images: [shot])
+    try expectFolded([say(0, "Rendering the chart."), rendered, say(2, "Here it is.")], [0], "(9) .other tool with detail and a picture")
+    try expectFolded([say(0, "Taking a screenshot."), screenshot], [], "(9) picture tool with no reply keeps its narration")
+    let secondScreenshot = work(3, .mcp, title: "Screenshot", detail: nil, output: "", images: [shot])
+    try expectFolded([say(0, "First."), screenshot, say(2, "Second."), secondScreenshot, say(4, "Done.")], [0, 2], "(9) two picture tools")
+    print("PASS (9) tools that ran and returned pictures count as work boundaries")
+}
+
+// MARK: - (10) Sub-agent calls
+
+func testSubAgentTools() throws {
+    let lena = work(1, .agent, title: "Lena", detail: "write the checks")
+    let bo = work(3, .agent, title: "Bo", detail: "review")
+    try expectFolded([say(0, "Lena, Bo, go."), lena, say(2, "Both reported; merging.")], [0], "(10) heads then a final answer")
+    try expectFolded([say(0, "Lena, Bo, go."), lena, say(2, "Working."), bo, say(4, "Done.")], [0, 2], "(10) two rounds of heads")
+    try expectFolded([say(0, "Lena, Bo, go."), lena], [], "(10) heads still running: narration stays")
+    try expectFolded([say(0, "Lena, Bo, go."), lena, say(2, "", streaming: true)], [], "(10) heads then a blank streaming stub")
+    print("PASS (10) sub-agent calls fold earlier narration only when a final answer follows")
+}
+
+// MARK: - (11) Live partition of a running turn
+
+func testLiveSupersededNarration() throws {
+    try expectLive([say(0, "Looking."), work(1)], [0], "(11) [a0, tool1]")
+    try expectLive([say(0, "Looking."), work(1), say(2, "Found it; editing.", streaming: true)], [0], "(11) [a0, tool1, a2] keeps the streaming a2")
+    try expectLive([say(0, "Lena, Bo, go.")], [], "(11) [a0] Hydra dispatch with no tool after it")
+    try expectLive([say(0, "Here you go."), inlineImage(1)], [], "(11) [a0, inlineImage]")
+    try expectLive([], [], "(11) empty")
+    try expectLive([say(0, "One."), say(1, "Two."), work(2), say(3, "Three.", streaming: true), work(4)], [0, 1, 3], "(11) two narrations, a reply, then another tool")
+    try expectLive([item(0, .user(UserMessage(text: "go"))), work(1), say(2, "Working.", streaming: true)], [], "(11) user, tool, streaming reply")
+    try expectLive([say(0, "Looking."), work(1), say(2, " \n", streaming: true)], [0], "(11) blank streaming stub after the tool is not superseded")
+    try expectLive([say(0, "Looking."), work(1), say(2, "Answer.", streaming: true), inlineImage(3)], [0], "(11) picture after the streaming answer")
+
+    // The live partition never reads text: the same shape yields the same set whatever has streamed.
+    var shapes: [Set<Int>] = []
+    for text in ["", "P", "Partial ans", "\n", "The whole answer."] {
+        shapes.append(TurnReplyPartition.liveSupersededNarrationIndices(in: [say(0, "Looking."), work(1), say(2, text, streaming: true)]))
+    }
+    let stable = shapes.allSatisfy { $0 == [0] }
+    let described = shapes.map { $0.sorted() }
+    try require(stable, "live partition must ignore streaming text; got \(described)")
+    // A finished turn's fold cares about blank-or-not only, never about length.
+    for text in ["P", "Partial ans", "The whole answer."] {
+        try expectFolded([say(0, "Looking."), work(1), say(2, text, streaming: true)], [0], "(11) fold stable across streaming lengths")
+    }
+    print("PASS (11) live superseded narration tracks work boundaries only, never streaming text")
+}
+
+do {
+    try testPredicates()
+    try testPlainReplies()
+    try testMultiStepTurn()
+    try testTrailingReplies()
+    try testTrailingWorkWithoutReply()
+    try testInterruptedMidWay()
+    try testBlankStreamingAfterWork()
+    try testPlanAfterWork()
+    try testInlineImagePseudoTool()
+    try testRealToolsWithImages()
+    try testSubAgentTools()
+    try testLiveSupersededNarration()
+    print("OK: compact replies partition checks passed")
+} catch {
+    fputs("FAIL: \(error)\n", stderr)
+    exit(1)
+}
+'''
+
+
+def run_swift_checks() -> None:
+    for rel in COMPILE_SOURCES:
+        if not (ROOT / rel).is_file():
+            fail(f"missing required Swift source for the harness: {rel}")
+    if sys.platform != "darwin":
+        fail("macOS and xcrun swiftc are required")
+    try:
+        swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True, timeout=30).strip()
+        sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True, timeout=30).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        fail(f"could not locate swiftc / macOS SDK via xcrun: {error}")
+    if not swiftc or not sdk:
+        fail("xcrun returned an empty swiftc or macosx SDK path")
+
+    with tempfile.TemporaryDirectory(prefix="tivano-compact-replies-checks-") as temp:
+        directory = Path(temp)
+        shims_path = directory / "Shims.swift"
+        main_path = directory / "main.swift"
+        binary = directory / "compact-replies-checks"
+        shims_path.write_text(SHIMS_SWIFT, encoding="utf-8")
+        main_path.write_text(MAIN_SWIFT, encoding="utf-8")
+
+        compile_cmd = [
+            swiftc,
+            "-swift-version", "6",
+            "-sdk", sdk,
+            "-j", "4",
+            "-module-cache-path", str(directory / "ModuleCache"),
+            *[str(ROOT / rel) for rel in COMPILE_SOURCES],
+            str(shims_path),
+            str(main_path),
+            "-o", str(binary),
+        ]
+        compiled = subprocess.run(compile_cmd, cwd=directory, capture_output=True, text=True, timeout=150)
+        if compiled.returncode != 0:
+            detail = (compiled.stderr or compiled.stdout).strip()
+            fail(f"swiftc failed (exit {compiled.returncode}):\n{detail}")
+
+        ran = subprocess.run([str(binary)], cwd=directory, capture_output=True, text=True, timeout=60)
+        if ran.stdout:
+            print(ran.stdout, end="")
+        if ran.stderr:
+            print(ran.stderr, end="", file=sys.stderr)
+        if ran.returncode != 0:
+            fail(f"compiled compact-replies-checks exited with status {ran.returncode}")
+
+
+def main() -> int:
+    if sys.flags.optimize:
+        fail("run without -O or PYTHONOPTIMIZE; assertions must remain enabled")
+
+    for rel in (*GUARDED_SOURCES, CATALOG):
+        if not (ROOT / rel).is_file():
+            fail(f"missing required source file: {rel}")
+
+    # Every Swift file under Tivano/, for the render-layer guard.
+    sources: dict = {}
+    for path in sorted((ROOT / SWIFT_TREE).rglob("*.swift")):
+        try:
+            sources[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            fail(f"could not read {path.relative_to(ROOT).as_posix()}: {error}")
+    for rel in GUARDED_SOURCES:
+        if rel not in sources:
+            fail(f"{rel}: not found under {SWIFT_TREE}/")
+
+    try:
+        catalog = json.loads((ROOT / CATALOG).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        fail(f"{CATALOG}: not a readable JSON string catalog ({error})")
+
+    failures = check_structure(sources, catalog)
+    if failures:
+        for item in failures:
+            print(f"FAIL: {item}", file=sys.stderr)
+        return 1
+    print(f"PASS static wiring guards across AppSettings, ConversationSettingsPage, ThreadTimeline, TimelineRows, "
+          f"ActivityTree and {len(REQUIRED_LOCALIZATION_KEYS)} zh-Hans keys")
+    print(f"PASS render-layer guard: `compactReplies` appears only in {', '.join(sorted(COMPACT_REPLIES_FILES))}; "
+          f"{THREAD_RUNTIME} (`SessionSignature`) and every provider session stay clean")
+
+    run_negative_controls(sources, catalog)
+    run_swift_checks()
+
+    print(f"OK: compact_replies_checks passed (static wiring guards, negative controls, "
+          f"TurnReplyPartition Swift harness on {platform.machine() or 'arm64'})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

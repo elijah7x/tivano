@@ -13,9 +13,9 @@ extension AppControlService {
         guard request.source.utf8.count <= 256 else { throw ControlFailure(code: .bounds, detail: "source_too_long") }
         guard let id = request.threadID ?? app.selectedThreadID else { throw ControlFailure(code: .notFound, detail: "no_selected_thread") }
         let files = try Self.validatedDraftAttachments(request.attachments, room: draftRoom(id, app: app))
-        // Every image is copied into Tivano's storage, off the main actor, before the draft
+        // Every attachment is copied into Tivano's storage, off the main actor, before the draft
         // changes: a copy that fails rejects the request instead of leaving the text short
-        // of an image it lists.
+        // of an attachment it lists.
         let imported = await Task.detached(priority: .userInitiated) { files.map { Storage.importSource(.file($0)) } }.value
         let attachments = imported.compactMap { $0 }
         do {
@@ -27,7 +27,7 @@ extension AppControlService {
             var draft = runtime.draft
             draft.text = Self.joinedDraftText(draft.text, text)
             draft.attachments += attachments
-            // One assignment: the text never shows, or goes out, without its images.
+            // One assignment: the text never shows, or goes out, without its attachments.
             runtime.draft = draft
         } catch {
             for attachment in attachments { try? FileManager.default.removeItem(at: attachment.url) }
@@ -99,10 +99,15 @@ extension AppControlService {
             guard values.isRegularFile == true else {
                 throw ControlFailure(code: .invalidRequest, detail: "attachment_not_file")
             }
-            guard values.contentType?.conforms(to: .image) == true else {
+            let maxBytes: Int
+            if let contentType = values.contentType, contentType.conforms(to: .image) {
+                maxBytes = LocalControl.maxDraftAttachmentBytes
+            } else if let contentType = values.contentType, contentType.conforms(to: .movie) {
+                maxBytes = LocalControl.maxDraftVideoAttachmentBytes
+            } else {
                 throw ControlFailure(code: .invalidRequest, detail: "attachment_not_image")
             }
-            guard let fileSize = values.fileSize, fileSize <= LocalControl.maxDraftAttachmentBytes else {
+            guard let fileSize = values.fileSize, fileSize <= maxBytes else {
                 throw ControlFailure(code: .bounds, detail: "attachment_too_large")
             }
             resolved.append(url)

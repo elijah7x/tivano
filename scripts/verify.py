@@ -191,9 +191,16 @@ CHECKS = (
     check('ephemeral_agent_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/LocalControl.swift',
            'Tivano/Core/Support/PathIdentity.swift',
+           'Tivano/Core/Support/Coding.swift',
+           'Tivano/Core/Support/Text.swift',
+           'Tivano/Core/Models/BYOKConfig.swift',
+           'Tivano/Core/Models/Provider.swift',
+           'Tivano/Services/Store/Storage.swift',
            'Tivano/App/AppModel.swift',
            'Tivano/App/Control/AppControlService.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift',
+           'Tivano/App/Control/EphemeralAgentRunner+Media.swift',
+           *paths(PROVIDERS, 'TivanoCode/GeminiNativeTransport.swift TivanoCode/WireTransport.swift'),
            'TivanoCLI/main.swift',
            *paths(PROVIDERS, 'ProviderSession.swift ACPSession.swift ClaudeSession.swift '
                   'CodexSession.swift TivanoCode/TivanoCodeSession.swift NativeFileTools.swift '
@@ -207,6 +214,7 @@ CHECKS = (
     check('dsh_patch_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'DshPatches.swift DshMarketplaceBootstrap.swift ACPSession.swift'),), 'none (read-only)'),
     check('codex_protocol_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'CodexSession.swift'),), 'none (read-only)'),
     check('codex_one_shot_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'CodexSession.swift TextGeneration.swift'),), 'none (read-only)'),
+    check('one_shot_usage_checks', 'fast', (), 180, SWIFT, (*paths(PROVIDERS, 'OneShotUsageLedger.swift TextGeneration.swift'), *paths(SUPPORT, 'StoragePaths.swift Shell.swift'))),
     check('text_generation_cli_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'TextGeneration.swift ProviderRegistry.swift AntigravitySession.swift'),), 'none (read-only)'),
     check('zcode_protocol_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZCodeCLI.swift ZCodeSession.swift'),), 'none (read-only)'),
     check('zai_model_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZaiAPI.swift TivanoCode/BYOKCatalog.swift'),), 'none (read-only)'),
@@ -305,6 +313,15 @@ CHECKS = (
            'Tivano/App/Views/Composer/ComposerView.swift',
            'scripts/floating_panel_checks.py'),
           'none (read-only)'),
+    check('floating_chat_orb_checks', 'fast', (), 360, SWIFT,
+          ('Tivano/UI/FloatingOrb/', 'Tivano/App/FloatingOrb/',
+           'Tivano/App/Views/Settings/FloatingOrbSettingsSection.swift',
+           'Tivano/App/Views/Settings/ConversationSettingsPage.swift',
+           'Tivano/App/AppSettings.swift',
+           'Tivano/App/AppDelegate.swift',
+           'Tivano/App/Window/DCDisplayCycleGuardedWindow.h',
+           'Tivano/App/Window/DCDisplayCycleGuardedWindow.m',
+           'Tivano/Resources/Localizable.xcstrings')),
     check('markdown_link_checks', 'fast', (), 240, SWIFT,
           ('Tivano/UI/Markdown/MarkdownLinkTarget.swift',
            'Tivano/UI/Markdown/MarkdownView.swift',
@@ -606,14 +623,14 @@ CHECKS = (
           ('Tivano/Core/Models/BYOKConfig.swift',
            *paths(PROVIDERS, 'TivanoCode/AgentMessage.swift TivanoCode/ContextCompactor.swift '
                   'TivanoCode/MessageTransformer.swift TivanoCode/ThreadTranscriptStore.swift '
-                  'TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift'))),
+                  'TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift TivanoCode/GeminiNativeTransport.swift'))),
     check('tivano_code_transport_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',
            *paths(SUPPORT, 'SSEByteFramer.swift JSONValue.swift'),
            *paths(PROVIDERS, 'TivanoCode/WireTransport.swift TivanoCode/OpenAIChatTransport.swift '
                   'TivanoCode/OpenAIResponsesTransport.swift TivanoCode/AnthropicMessagesTransport.swift '
                   'TivanoCode/AgentMessage.swift TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift '
-                  'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift'))),
+                  'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift TivanoCode/GeminiNativeTransport.swift'))),
     check('tivano_code_tools_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',
            'Tivano/Core/Models/Provider.swift',
@@ -718,6 +735,7 @@ CHECKS = (
            'Tivano/App/Views/Chat/ChatView.swift',
            'Tivano/App/Views/RootView.swift',
            'Tivano/Resources/Localizable.xcstrings')),
+    check('compact_replies_checks', 'fast', (), 240, SWIFT, ('Tivano/',)),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),

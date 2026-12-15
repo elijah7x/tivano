@@ -1113,6 +1113,18 @@ enum WebsiteCaptures {
             await WeatherPreview.runCaptures(model: model)
             return
         }
+        if FloatingOrbPreview.isPreviewRequested {
+            await FloatingOrbPreview.runPreview(model: model)
+            return
+        }
+        if FloatingOrbPreview.isCapturesRequested {
+            await FloatingOrbPreview.runCaptures(model: model)
+            return
+        }
+        if FloatingOrbPreview.isStressRequested {
+            await FloatingOrbPreview.runStress(model: model)
+            return
+        }
         // Interactive: an empty isolated library left open, to look at the blank first launch.
         if CaptureRun.isEnabled, CommandLine.arguments.contains("--blank-home") {
             await model.bootstrap()

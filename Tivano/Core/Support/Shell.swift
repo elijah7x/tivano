@@ -41,7 +41,8 @@ enum Shell {
         environment: [String: String]? = nil,
         input: Data? = nil,
         timeout: TimeInterval = 120,
-        outputLimit: Int? = nil
+        outputLimit: Int? = nil,
+        onCancellation: (@Sendable (ShellResult) -> Void)? = nil
     ) async throws -> ShellResult {
         let process = Process()
         process.executableURL = executable
@@ -107,10 +108,20 @@ enum Shell {
             }
         }
         deadline?.cancel()
-        try Task.checkCancellation()
+        if Task.isCancelled {
+            if let onCancellation {
+                let output = await Task.detached { await collector.finished(within: 0.25) }.value
+                onCancellation(ShellResult(status: status, stdout: output.stdout, stderr: output.stderr, timedOut: timedOut.withLock { $0 }))
+            }
+            throw CancellationError()
+        }
         let output = await collector.finished(within: 3)
-        try Task.checkCancellation()
-        return ShellResult(status: status, stdout: output.stdout, stderr: output.stderr, timedOut: timedOut.withLock { $0 })
+        let result = ShellResult(status: status, stdout: output.stdout, stderr: output.stderr, timedOut: timedOut.withLock { $0 })
+        if Task.isCancelled {
+            onCancellation?(result)
+            throw CancellationError()
+        }
+        return result
     }
 
     /// Runs a named tool found on the login PATH.

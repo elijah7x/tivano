@@ -11,6 +11,8 @@ enum LocalControl {
     static let maxDraftAttachments = 8
     /// Maximum byte size of a single draft image attachment (25 MiB).
     static let maxDraftAttachmentBytes = 26_214_400
+    /// Maximum byte size of a single draft video attachment (50 MiB).
+    static let maxDraftVideoAttachmentBytes = 52_428_800
     static let maxConnections = 8
     static let maxOperations = 256
     static let maxPendingOperations = 16
@@ -19,6 +21,14 @@ enum LocalControl {
     /// An agent run's prompt (BeRead block context included) may exceed `maxText`;
     /// its request frame is bounded by `maxFrame` instead of `maxRequest`.
     static let maxAgentPrompt = 900_000
+    /// Maximum number of image attachments per `agent.run` request.
+    static let maxAgentImages = 8
+    /// Maximum number of video attachments per `agent.run` request.
+    static let maxAgentVideos = 4
+    /// Maximum byte size of a single `agent.run` image attachment (25 MiB).
+    static let maxAgentImageBytes = 26_214_400
+    /// Maximum byte size of a single `agent.run` video attachment (100 MiB).
+    static let maxAgentVideoBytes = 104_857_600
 
     static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
@@ -234,10 +244,10 @@ struct ControlBranch: Codable, Sendable {
     var mode: ControlBranchMode = .through
 }
 
-/// Appends text and image attachments to a chat's composer draft for the owner to review;
-/// never sends a message, creates a chat, or reads history. A nil `threadID` targets the
-/// chat selected in the front window; `source` names the calling app (at most 256 UTF-8
-/// bytes); when `activate` is nil or true, Tivano selects the chat, brings its window to
+/// Appends text and media (image or video) attachments to a chat's composer draft for the
+/// owner to review; never sends a message, creates a chat, or reads history. A nil `threadID`
+/// targets the chat selected in the front window; `source` names the calling app (at most 256
+/// UTF-8 bytes); when `activate` is nil or true, Tivano selects the chat, brings its window to
 /// the front, and focuses the composer input.
 struct ControlDraftAppend: Codable, Equatable, Sendable {
     var ticket: ControlTicket
@@ -383,21 +393,61 @@ struct ControlAgentCapabilities: Codable, Sendable, Equatable {
     var strictSession: Bool
     var addDir: Bool
     var allowShell: Bool
+    var images: Bool
+    var videos: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case systemPrompt, strictSession, addDir, allowShell, images, videos
+    }
+
+    init(
+        systemPrompt: Bool,
+        strictSession: Bool,
+        addDir: Bool,
+        allowShell: Bool,
+        images: Bool = false,
+        videos: Bool = false
+    ) {
+        self.systemPrompt = systemPrompt
+        self.strictSession = strictSession
+        self.addDir = addDir
+        self.allowShell = allowShell
+        self.images = images
+        self.videos = videos
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        systemPrompt = try container.decode(Bool.self, forKey: .systemPrompt)
+        strictSession = try container.decode(Bool.self, forKey: .strictSession)
+        addDir = try container.decode(Bool.self, forKey: .addDir)
+        allowShell = try container.decode(Bool.self, forKey: .allowShell)
+        images = try container.decodeIfPresent(Bool.self, forKey: .images) ?? false
+        videos = try container.decodeIfPresent(Bool.self, forKey: .videos) ?? false
+    }
 
     static let current = ControlAgentCapabilities(
         systemPrompt: true,
         strictSession: true,
         addDir: true,
-        allowShell: true
+        allowShell: true,
+        images: true,
+        videos: true
     )
 }
 
-struct ControlAgentModel: Codable, Sendable {
+struct ControlAgentModel: Codable, Sendable, Equatable {
     /// Opaque to clients: `ControlAgentModel.encode(provider:model:)`.
     var id: String
     var label: String
     var providerName: String
     var isDefault: Bool
+    /// Provider identifier (e.g. `"claude"`, `"codex"`, `"antigravity"`).
+    var provider: String? = nil
+    /// Whether this model accepts image attachments over the agent bridge.
+    var supportsImages: Bool? = nil
+    /// Whether this model accepts video attachments over the agent bridge.
+    var supportsVideo: Bool? = nil
 
     static func encode(provider: String, model: String?) -> String { model.map { provider + "/" + $0 } ?? provider }
     static func decode(_ id: String) -> (provider: String, model: String?) {
@@ -429,6 +479,10 @@ struct ControlAgentRun: Codable, Sendable {
     var allowShell: Bool? = nil
     /// When true, an expired/unknown/mismatched `session` fails with `session_expired` instead of starting a new session.
     var strictSession: Bool? = nil
+    /// Optional absolute paths to local image files attached to this turn.
+    var images: [String]? = nil
+    /// Optional absolute paths to local video files attached to this turn.
+    var videos: [String]? = nil
 }
 
 /// One NDJSON event line, already encoded as a single-line JSON object (no newline),
@@ -446,6 +500,7 @@ enum ControlAgentErrorCode: String, Sendable {
     case sessionExpired = "session_expired"
     case policyDenied = "policy_denied"
     case interrupted = "interrupted"
+    case unsupportedVideoModality = "unsupported_video_modality"
 }
 
 enum ControlAgentEvent {

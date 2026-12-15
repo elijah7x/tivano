@@ -10,9 +10,8 @@
 - (void)_postWindowNeedsLayout;
 - (void)_postWindowNeedsUpdateConstraints;
 - (void)_postWindowNeedsToResetDragMargins;
+- (void)_postWindowNeedsUpdateStructuralRegions;
 @end
-
-@implementation DCDisplayCycleGuardedWindow
 
 static os_log_t DCWindowLog(void) {
     static os_log_t log;
@@ -25,7 +24,7 @@ static os_log_t DCWindowLog(void) {
 /// window has views, runs it once more on the next run loop turn, where the count starts
 /// over. A second raise is logged and dropped: a fresh cycle that overruns at once is a
 /// runaway this net cannot end.
-- (void)dc_post:(void (^)(void))post {
+static void DCDisplayCyclePost(void (^post)(void)) {
     @try {
         post();
     } @catch (NSException *exception) {
@@ -42,6 +41,12 @@ static os_log_t DCWindowLog(void) {
     }
 }
 
+@implementation DCDisplayCycleGuardedWindow
+
+- (void)dc_post:(void (^)(void))post {
+    DCDisplayCyclePost(post);
+}
+
 - (void)_postWindowNeedsDisplay {
     [self dc_post:^{ [super _postWindowNeedsDisplay]; }];
 }
@@ -56,6 +61,44 @@ static os_log_t DCWindowLog(void) {
 
 - (void)_postWindowNeedsToResetDragMargins {
     [self dc_post:^{ [super _postWindowNeedsToResetDragMargins]; }];
+}
+
+- (void)_postWindowNeedsUpdateStructuralRegions {
+    if (![NSWindow instancesRespondToSelector:@selector(_postWindowNeedsUpdateStructuralRegions)]) {
+        return;
+    }
+    [self dc_post:^{ [super _postWindowNeedsUpdateStructuralRegions]; }];
+}
+
+@end
+
+@implementation DCDisplayCycleGuardedPanel
+
+- (void)dc_post:(void (^)(void))post {
+    DCDisplayCyclePost(post);
+}
+
+- (void)_postWindowNeedsDisplay {
+    [self dc_post:^{ [super _postWindowNeedsDisplay]; }];
+}
+
+- (void)_postWindowNeedsLayout {
+    [self dc_post:^{ [super _postWindowNeedsLayout]; }];
+}
+
+- (void)_postWindowNeedsUpdateConstraints {
+    [self dc_post:^{ [super _postWindowNeedsUpdateConstraints]; }];
+}
+
+- (void)_postWindowNeedsToResetDragMargins {
+    [self dc_post:^{ [super _postWindowNeedsToResetDragMargins]; }];
+}
+
+- (void)_postWindowNeedsUpdateStructuralRegions {
+    if (![NSPanel instancesRespondToSelector:@selector(_postWindowNeedsUpdateStructuralRegions)]) {
+        return;
+    }
+    [self dc_post:^{ [super _postWindowNeedsUpdateStructuralRegions]; }];
 }
 
 @end

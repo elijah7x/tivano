@@ -71,6 +71,14 @@ struct ConversationSettingsPage: View {
                 .opacity(textGenOff ? 0.5 : 1)
                 ChromeRowDivider()
                 ChromeRow(
+                    title: "Compact replies",
+                    detail: "Fold progress updates written before tool calls into the turn's steps, leaving only the final answer in view."
+                ) {
+                    SettingsSwitch(isOn: $settings.compactReplies)
+                        .accessibilityLabel(Text("Compact replies"))
+                }
+                ChromeRowDivider()
+                ChromeRow(
                     title: "Prevent sleep while tasks are running",
                     detail: lidSleep.isSleepDisabled
                         ? "Prevents idle sleep while tasks run. System lid-close sleep is currently turned off below."
@@ -109,6 +117,8 @@ struct ConversationSettingsPage: View {
                 .onChange(of: settings.autoShelveDays) { model.autoShelveIdleProjects() }
             }
         }
+
+        FloatingOrbSettingsSection()
 
         QuickChatSettingsSection()
 
