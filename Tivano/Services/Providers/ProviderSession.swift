@@ -17,6 +17,7 @@ struct TurnInput: Sendable {
     /// with no tools, where the session can arrange that.
     var isFinalReport = false
     var command: SlashCommand?
+    var videos: [Attachment] = []
 }
 
 /// Everything a provider session needs to launch.

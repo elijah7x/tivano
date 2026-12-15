@@ -191,9 +191,16 @@ CHECKS = (
     check('ephemeral_agent_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/LocalControl.swift',
            'Tivano/Core/Support/PathIdentity.swift',
+           'Tivano/Core/Support/Coding.swift',
+           'Tivano/Core/Support/Text.swift',
+           'Tivano/Core/Models/BYOKConfig.swift',
+           'Tivano/Core/Models/Provider.swift',
+           'Tivano/Services/Store/Storage.swift',
            'Tivano/App/AppModel.swift',
            'Tivano/App/Control/AppControlService.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift',
+           'Tivano/App/Control/EphemeralAgentRunner+Media.swift',
+           *paths(PROVIDERS, 'TivanoCode/GeminiNativeTransport.swift TivanoCode/WireTransport.swift'),
            'TivanoCLI/main.swift',
            *paths(PROVIDERS, 'ProviderSession.swift ACPSession.swift ClaudeSession.swift '
                   'CodexSession.swift TivanoCode/TivanoCodeSession.swift NativeFileTools.swift '
@@ -606,14 +613,14 @@ CHECKS = (
           ('Tivano/Core/Models/BYOKConfig.swift',
            *paths(PROVIDERS, 'TivanoCode/AgentMessage.swift TivanoCode/ContextCompactor.swift '
                   'TivanoCode/MessageTransformer.swift TivanoCode/ThreadTranscriptStore.swift '
-                  'TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift'))),
+                  'TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift TivanoCode/GeminiNativeTransport.swift'))),
     check('tivano_code_transport_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',
            *paths(SUPPORT, 'SSEByteFramer.swift JSONValue.swift'),
            *paths(PROVIDERS, 'TivanoCode/WireTransport.swift TivanoCode/OpenAIChatTransport.swift '
                   'TivanoCode/OpenAIResponsesTransport.swift TivanoCode/AnthropicMessagesTransport.swift '
                   'TivanoCode/AgentMessage.swift TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift '
-                  'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift'))),
+                  'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift TivanoCode/GeminiNativeTransport.swift'))),
     check('tivano_code_tools_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',
            'Tivano/Core/Models/Provider.swift',

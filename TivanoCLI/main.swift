@@ -34,7 +34,7 @@ private enum CLIText {
     static let agentUsage = """
     Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):
       agent models [--json]
-      agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)
+      agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)
     """
 }
 
@@ -261,6 +261,8 @@ private enum CLI {
         let session: String?
         let systemPrompt: String?
         let addDirs: [String]
+        let images: [String]
+        let videos: [String]
         let allowShell: Bool
         let strictSession: Bool
     }
@@ -402,7 +404,9 @@ private enum CLI {
                 systemPrompt: options.systemPrompt,
                 addDirs: options.addDirs.isEmpty ? nil : options.addDirs,
                 allowShell: options.allowShell ? true : nil,
-                strictSession: options.strictSession ? true : nil
+                strictSession: options.strictSession ? true : nil,
+                images: options.images.isEmpty ? nil : options.images,
+                videos: options.videos.isEmpty ? nil : options.videos
             )
             do {
                 try client.stream(.agentRun(runRequest)) { response in
@@ -447,7 +451,8 @@ private enum CLI {
 
     private static let agentRunKnownFlags: Set<String> = [
         "--json", "--cwd", "--model", "--session",
-        "--system-prompt", "--add-dir", "--allow-shell", "--strict-session",
+        "--system-prompt", "--add-dir", "--image", "--video",
+        "--allow-shell", "--strict-session",
     ]
 
     private static func parseAgentRunOptions(_ args: [String]) throws -> AgentRunOptions {
@@ -457,6 +462,8 @@ private enum CLI {
         var session: String?
         var systemPrompt: String?
         var rawAddDirs: [String] = []
+        var rawImages: [String] = []
+        var rawVideos: [String] = []
         var allowShell = false
         var strictSession = false
         var index = 0
@@ -503,6 +510,18 @@ private enum CLI {
                 guard !value.isEmpty, !value.hasPrefix("--") else { throw AgentCLIError(code: .bad_request, message: "Invalid value for '--add-dir'.") }
                 rawAddDirs.append(value)
                 index += 2
+            case "--image":
+                guard index + 1 < args.count else { throw AgentCLIError(code: .bad_request, message: "Missing value for '--image'.") }
+                let value = args[index + 1]
+                guard !value.isEmpty, !value.hasPrefix("--") else { throw AgentCLIError(code: .bad_request, message: "Invalid value for '--image'.") }
+                rawImages.append(value)
+                index += 2
+            case "--video":
+                guard index + 1 < args.count else { throw AgentCLIError(code: .bad_request, message: "Missing value for '--video'.") }
+                let value = args[index + 1]
+                guard !value.isEmpty, !value.hasPrefix("--") else { throw AgentCLIError(code: .bad_request, message: "Invalid value for '--video'.") }
+                rawVideos.append(value)
+                index += 2
             case "--allow-shell":
                 guard !allowShell else { throw AgentCLIError(code: .bad_request, message: "Duplicate flag '--allow-shell'.") }
                 allowShell = true
@@ -519,18 +538,20 @@ private enum CLI {
             throw AgentCLIError(code: .bad_request, message: "Missing required '--cwd' option.")
         }
         let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        let resolveDirectory: (String) -> String = { raw in
+        let resolvePath: (String) -> String = { raw in
             let url = raw.hasPrefix("/")
                 ? URL(fileURLWithPath: raw).standardizedFileURL
                 : URL(fileURLWithPath: raw, relativeTo: base).standardizedFileURL
             return url.path
         }
         return AgentRunOptions(
-            cwd: resolveDirectory(rawCwd),
+            cwd: resolvePath(rawCwd),
             model: model,
             session: session,
             systemPrompt: systemPrompt,
-            addDirs: rawAddDirs.map(resolveDirectory),
+            addDirs: rawAddDirs.map(resolvePath),
+            images: rawImages.map(resolvePath),
+            videos: rawVideos.map(resolvePath),
             allowShell: allowShell,
             strictSession: strictSession
         )
