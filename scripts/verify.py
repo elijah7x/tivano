@@ -214,6 +214,7 @@ CHECKS = (
     check('dsh_patch_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'DshPatches.swift DshMarketplaceBootstrap.swift ACPSession.swift'),), 'none (read-only)'),
     check('codex_protocol_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'CodexSession.swift'),), 'none (read-only)'),
     check('codex_one_shot_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'CodexSession.swift TextGeneration.swift'),), 'none (read-only)'),
+    check('one_shot_usage_checks', 'fast', (), 180, SWIFT, (*paths(PROVIDERS, 'OneShotUsageLedger.swift TextGeneration.swift'), *paths(SUPPORT, 'StoragePaths.swift'))),
     check('text_generation_cli_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'TextGeneration.swift ProviderRegistry.swift AntigravitySession.swift'),), 'none (read-only)'),
     check('zcode_protocol_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZCodeCLI.swift ZCodeSession.swift'),), 'none (read-only)'),
     check('zai_model_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'ZaiAPI.swift TivanoCode/BYOKCatalog.swift'),), 'none (read-only)'),

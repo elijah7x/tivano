@@ -25,7 +25,7 @@ enum TextGeneration {
         Request:
         \(message.prefix(4_000))
         """
-        guard let text = await run(prompt, engine: engine, directory: FileManager.default.temporaryDirectory) else {
+        guard let text = await run(prompt, engine: engine, directory: FileManager.default.temporaryDirectory, kind: .title) else {
             return nil
         }
         return cleanedTitle(text)
@@ -47,7 +47,7 @@ enum TextGeneration {
         Conversation:
         \(context.prefix(3_000))
         """
-        guard let text = await run(prompt, engine: engine, directory: FileManager.default.temporaryDirectory) else {
+        guard let text = await run(prompt, engine: engine, directory: FileManager.default.temporaryDirectory, kind: .title) else {
             return nil
         }
         let marker = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
@@ -73,7 +73,7 @@ enum TextGeneration {
         }
         let clock = ContinuousClock()
         let started = clock.now
-        let result = await runDetailed(prompt, engine: engine, directory: FileManager.default.temporaryDirectory)
+        let result = await runDetailed(prompt, engine: engine, directory: FileManager.default.temporaryDirectory, kind: .prediction)
         let elapsed = started.duration(to: clock.now).components
         let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
         guard let output = result.text else {
@@ -198,7 +198,7 @@ enum TextGeneration {
         }
         let clock = ContinuousClock()
         let started = clock.now
-        let result = await runDetailed(prompt, engine: engine, directory: FileManager.default.temporaryDirectory)
+        let result = await runDetailed(prompt, engine: engine, directory: FileManager.default.temporaryDirectory, kind: .cue)
         let elapsed = started.duration(to: clock.now).components
         let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
         guard let output = result.text else {
@@ -432,7 +432,7 @@ enum TextGeneration {
         Patch:
         \(patch.prefix(40_000))
         """
-        guard let text = await run(prompt, engine: engine, directory: directory) else { return nil }
+        guard let text = await run(prompt, engine: engine, directory: directory, kind: .commit) else { return nil }
         let message = text
             .replacingOccurrences(of: "```", with: "")
             .trimmed
@@ -468,7 +468,7 @@ enum TextGeneration {
             switch engine {
             case .claude(let executable, let environment, let model, let effort):
                 var arguments = [
-                    "-p", "--output-format", "text",
+                    "-p", "--output-format", "json",
                     "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
                     "--disable-slash-commands", "--strict-mcp-config", "--permission-mode", "dontAsk",
                     "--no-session-persistence",
@@ -483,23 +483,28 @@ enum TextGeneration {
                 if let model, !model.isEmpty, model != "default" { arguments += ["--model", model] }
                 if let effort, !effort.isEmpty { arguments += ["--effort", effort] }
                 let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 900)
+                let parsed = OneShotUsageLedger.parseClaudeJSON(result.output, fallbackModel: model ?? "haiku", kind: .review)
+                OneShotUsageLedger.append(parsed.entries)
                 if result.timedOut { return .failure(.timedOut) }
-                guard result.succeeded else { return .failure(.exit(result.status)) }
-                guard let text = result.trimmedOutput.nilIfEmpty else { return .failure(.emptyOutput) }
+                guard result.succeeded, !parsed.isError else { return .failure(.exit(result.succeeded ? 1 : result.status)) }
+                guard let text = parsed.text?.trimmed.nilIfEmpty else { return .failure(.emptyOutput) }
                 return .success(text)
             case .codex(let executable, let environment, let model, let effort):
                 let output = FileManager.default.temporaryDirectory.appendingPathComponent("tivano-\(UUID().uuidString).txt")
                 defer { try? FileManager.default.removeItem(at: output) }
                 var arguments = [
-                    "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--model", model,
+                    "exec", "--ephemeral", "--json", "--skip-git-repo-check", "-s", "read-only", "--model", model,
                 ]
                 if let effort, !effort.isEmpty { arguments += ["--config", "model_reasoning_effort=\"\(effort)\""] }
                 arguments += CodexSession.oneShotConfigArguments
                 arguments += ["--output-last-message", output.path, "-"]
                 let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 900)
+                let parsed = OneShotUsageLedger.parseCodexJSONL(result.output, requestedModel: model, kind: .review)
+                OneShotUsageLedger.append(parsed.entries)
                 if result.timedOut { return .failure(.timedOut) }
                 guard result.succeeded else { return .failure(.exit(result.status)) }
-                guard let text = (try? String(contentsOf: output, encoding: .utf8))?.trimmed.nilIfEmpty else {
+                let fileText = (try? String(contentsOf: output, encoding: .utf8))?.trimmed.nilIfEmpty
+                guard let text = fileText ?? parsed.fallbackText?.trimmed.nilIfEmpty else {
                     return .failure(.emptyOutput)
                 }
                 return .success(text)
@@ -523,7 +528,7 @@ enum TextGeneration {
                 return .success(text)
             case .pi(let executable, let environment, let model, let effort):
                 var arguments = [
-                    "-p", "--no-session", "--tools", "read,grep,find,ls", "--no-skills",
+                    "-p", "--mode", "json", "--no-session", "--tools", "read,grep,find,ls", "--no-skills",
                     "--no-context-files", "--no-prompt-templates", "--no-themes",
                 ]
                 appendPiModelAndEffort(to: &arguments, model: model, effort: effort)
@@ -543,9 +548,12 @@ enum TextGeneration {
                     """
                 }
                 let result = try await Shell.run(executable, arguments, in: directory, environment: launchEnvironment, input: Data(effectivePrompt.utf8), timeout: 900)
+                let parsed = OneShotUsageLedger.parsePiJSONL(result.output, fallbackModel: model, kind: .review)
+                OneShotUsageLedger.append(parsed.entries)
                 if result.timedOut { return .failure(.timedOut) }
                 guard result.succeeded else { return .failure(.exit(result.status)) }
-                guard let text = result.trimmedOutput.nilIfEmpty else { return .failure(.emptyOutput) }
+                if parsed.terminalFailure != nil { return .failure(.exit(1)) }
+                guard let text = parsed.text?.trimmed.nilIfEmpty else { return .failure(.emptyOutput) }
                 return .success(text)
             case .antigravity(let executable, let environment, let model, let effort):
                 guard await NetworkPath.isUsable() else { return .failure(.launchFailed) }
@@ -619,8 +627,8 @@ enum TextGeneration {
         }
     }
 
-    private static func run(_ prompt: String, engine: Engine, directory: URL) async -> String? {
-        await runDetailed(prompt, engine: engine, directory: directory).text
+    private static func run(_ prompt: String, engine: Engine, directory: URL, kind: OneShotUsageKind) async -> String? {
+        await runDetailed(prompt, engine: engine, directory: directory, kind: kind).text
     }
 
     /// A failed run's reason with the first line of the CLI's error, such as "Not logged in".
@@ -630,30 +638,36 @@ enum TextGeneration {
         return firstLine.isEmpty ? "exit \(result.status)" : "exit \(result.status): \(firstLine)"
     }
 
-    private static func runDetailed(_ prompt: String, engine: Engine, directory: URL) async -> (text: String?, failure: String?) {
+    private static func runDetailed(_ prompt: String, engine: Engine, directory: URL, kind: OneShotUsageKind) async -> (text: String?, failure: String?) {
         do {
             switch engine {
             case .claude(let executable, let environment, let model, let effort):
                 var arguments = [
-                    "-p", "--output-format", "text", "--model", model ?? "haiku", "--tools", "",
+                    "-p", "--output-format", "json", "--model", model ?? "haiku", "--tools", "",
                     "--disable-slash-commands", "--strict-mcp-config", "--permission-mode", "dontAsk",
                     "--no-session-persistence",
                 ]
                 if let effort, !effort.isEmpty { arguments += ["--effort", effort] }
                 let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 120)
+                let parsed = OneShotUsageLedger.parseClaudeJSON(result.output, fallbackModel: model ?? "haiku", kind: kind)
+                OneShotUsageLedger.append(parsed.entries)
                 guard !result.timedOut, result.succeeded else { return (nil, failure(result)) }
-                guard let text = result.trimmedOutput.nilIfEmpty else { return (nil, "empty output") }
+                if parsed.isError { return (nil, parsed.errorMessage ?? "claude error") }
+                guard let text = parsed.text?.trimmed.nilIfEmpty else { return (nil, "empty output") }
                 return (text, nil)
             case .codex(let executable, let environment, let model, let effort):
                 let output = FileManager.default.temporaryDirectory.appendingPathComponent("tivano-\(UUID().uuidString).txt")
                 defer { try? FileManager.default.removeItem(at: output) }
-                var arguments = ["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--model", model]
+                var arguments = ["exec", "--ephemeral", "--json", "--skip-git-repo-check", "-s", "read-only", "--model", model]
                 if let effort, !effort.isEmpty { arguments += ["--config", "model_reasoning_effort=\"\(effort)\""] }
                 arguments += CodexSession.oneShotConfigArguments
                 arguments += ["--output-last-message", output.path, "-"]
                 let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 180)
+                let parsed = OneShotUsageLedger.parseCodexJSONL(result.output, requestedModel: model, kind: kind)
+                OneShotUsageLedger.append(parsed.entries)
                 guard !result.timedOut, result.succeeded else { return (nil, failure(result)) }
-                guard let text = (try? String(contentsOf: output, encoding: .utf8))?.trimmed.nilIfEmpty else {
+                let fileText = (try? String(contentsOf: output, encoding: .utf8))?.trimmed.nilIfEmpty
+                guard let text = fileText ?? parsed.fallbackText?.trimmed.nilIfEmpty else {
                     return (nil, "empty output")
                 }
                 return (text, nil)
@@ -673,15 +687,18 @@ enum TextGeneration {
                 return (text, nil)
             case .pi(let executable, let environment, let model, let effort):
                 var arguments = [
-                    "-p", "--no-session", "--no-tools", "--no-skills",
+                    "-p", "--mode", "json", "--no-session", "--no-tools", "--no-skills",
                     "--no-context-files", "--no-prompt-templates", "--no-themes",
                 ]
                 appendPiModelAndEffort(to: &arguments, model: model, effort: effort)
                 var launchEnvironment = environment
                 launchEnvironment["PI_SKIP_VERSION_CHECK"] = "1"
                 let result = try await Shell.run(executable, arguments, in: directory, environment: launchEnvironment, input: Data(prompt.utf8), timeout: 120)
+                let parsed = OneShotUsageLedger.parsePiJSONL(result.output, fallbackModel: model, kind: kind)
+                OneShotUsageLedger.append(parsed.entries)
                 guard !result.timedOut, result.succeeded else { return (nil, failure(result)) }
-                guard let text = result.trimmedOutput.nilIfEmpty else { return (nil, "empty output") }
+                if let stop = parsed.terminalFailure { return (nil, "pi stopped: \(stop)") }
+                guard let text = parsed.text?.trimmed.nilIfEmpty else { return (nil, "empty output") }
                 return (text, nil)
             case .antigravity:
                 return (nil, "Antigravity is not offered for background text")

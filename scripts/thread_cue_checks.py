@@ -47,6 +47,7 @@ COMPILE_SOURCES = (
     "Tivano/Core/Support/Coding.swift",
     "Tivano/Core/Support/Text.swift",
     "Tivano/Services/Store/Storage+ThreadCue.swift",
+    "Tivano/Services/Providers/OneShotUsageLedger.swift",
     "Tivano/Services/Providers/TextGeneration.swift",
 )
 
@@ -713,6 +714,14 @@ SHIMS_SWIFT = r'''import Foundation
 
 enum IsolatedStorage {
     nonisolated(unsafe) static var root: URL = FileManager.default.temporaryDirectory
+}
+
+enum StoragePaths {
+    nonisolated static var oneShotUsageLedgerURL: URL {
+        IsolatedStorage.root
+            .appendingPathComponent("token-usage", isDirectory: true)
+            .appendingPathComponent("one-shot-usage.jsonl")
+    }
 }
 
 enum Storage {
