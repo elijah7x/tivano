@@ -12,6 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / 'Tivano/Services/Providers/OneShotUsageLedger.swift'
 TEXT_GENERATION = ROOT / 'Tivano/Services/Providers/TextGeneration.swift'
+SHELL_SOURCE = ROOT / 'Tivano/Core/Support/Shell.swift'
 RELATIVE_LEDGER = 'Tivano/Services/Providers/OneShotUsageLedger.swift'
 RELATIVE_TEXT_GENERATION = 'Tivano/Services/Providers/TextGeneration.swift'
 
@@ -44,9 +45,9 @@ INIT_DECLARATION = re.compile(r'^\s*(?:(?:nonisolated|public|internal|private|fi
 LEDGER_REFERENCE = 'OneShotUsageLedger'
 FUNCTION_MARKERS = (('review', 'static func review('), ('runDetailed', 'private static func runDetailed('))
 REQUIRED_BRANCH_LITERALS = (
-    ('codex', ('"--ephemeral"', '"--json"')),
-    ('claude', ('"--no-session-persistence"', '"--output-format", "json"')),
-    ('pi', ('"--no-session"', '"--mode", "json"')),
+    ('codex', ('"--ephemeral"', '"--json"', 'onCancellation:')),
+    ('claude', ('"--no-session-persistence"', '"--output-format", "json"', 'onCancellation:')),
+    ('pi', ('"--no-session"', '"--mode", "json"', 'onCancellation:')),
 )
 UNRECORDED_ENGINES = ('grok', 'antigravity')
 
@@ -56,6 +57,91 @@ STORAGE_PATHS_STUB = (
     '    nonisolated static var oneShotUsageLedgerURL: URL { URL(fileURLWithPath: "/nonexistent") }\n'
     '}\n'
 )
+
+SHELL_CANCEL_STUB = r'''
+import Darwin
+import Foundation
+import Synchronization
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+enum StdioProcess {
+    final class DescendantTracker: Sendable {
+        private let pid = Mutex<Int32?>(nil)
+        func start(_ processID: Int32) {
+            pid.withLock { $0 = processID }
+        }
+        func terminate() {
+            if let processID = pid.withLock({ $0 }) {
+                kill(processID, SIGTERM)
+            }
+        }
+    }
+}
+'''
+
+SHELL_CANCEL_DRIVER = r'''
+import Foundation
+
+@main
+struct ShellCancelProbe {
+    static func main() async {
+        let args = CommandLine.arguments
+        guard args.count == 3 else {
+            fputs("usage: cancel-probe <dir> <payload-file>\n", stderr)
+            exit(2)
+        }
+        let dir = URL(fileURLWithPath: args[1], isDirectory: true)
+        let payloadPath = args[2]
+        let ready = dir.appendingPathComponent("ready")
+        let ledger = dir.appendingPathComponent("cancelled.jsonl")
+        let script = """
+        cat "$1"
+        : > "$2"
+        exec sleep 30
+        """
+        let task = Task<ShellResult, Error> {
+            try await Shell.run(
+                URL(fileURLWithPath: "/bin/sh"),
+                ["-c", script, "_", payloadPath, ready.path],
+                in: dir,
+                timeout: 15,
+                onCancellation: { partial in
+                    let parsed = OneShotUsageLedger.parsePiJSONL(
+                        partial.output,
+                        fallbackModel: "cancel-model",
+                        kind: .review,
+                        now: Date(timeIntervalSince1970: 1_700_000_000),
+                        idGenerator: { "cancel-id-1" }
+                    )
+                    OneShotUsageLedger.append(parsed.entries, to: ledger)
+                }
+            )
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while !FileManager.default.fileExists(atPath: ready.path), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            fputs("FAIL: Shell.run returned normally after cancellation\n", stderr)
+            exit(1)
+        } catch is CancellationError {
+            guard let raw = try? String(contentsOf: ledger, encoding: .utf8) else {
+                fputs("FAIL: cancelled ledger file was not written\n", stderr)
+                exit(1)
+            }
+            print(raw, terminator: "")
+        } catch {
+            fputs("FAIL: unexpected error after cancellation: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+}
+'''
 
 # The driver only reports what the production parser and ledger produce; every assertion lives in Python.
 # `try` and `try?` stay in front of the production calls so a throwing or non-throwing signature both compile.
@@ -446,6 +532,33 @@ def claude_fixtures():
             result='ok',
             usage={'input_tokens': 0, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0, 'output_tokens': 0},
         )),
+        # Real Claude CLI responses often omit per-model 1h cache breakdown while reporting it in top-level usage.
+        dict(name='claude_model_usage_top_level_1h_single', **common, stdout=claude_result(
+            result='Reviewed',
+            usage={'input_tokens': 25, 'cache_creation_input_tokens': 300, 'cache_read_input_tokens': 500, 'output_tokens': 80,
+                   'cache_creation': {'ephemeral_1h_input_tokens': 180, 'ephemeral_5m_input_tokens': 120}},
+            model_usage={
+                'claude-sonnet-4-5': claude_model_usage(25, 80, 500, 300),
+            },
+        )),
+        dict(name='claude_model_usage_top_level_1h_ambiguous', **common, stdout=claude_result(
+            result='Reviewed',
+            usage={'input_tokens': 30, 'cache_creation_input_tokens': 600, 'cache_read_input_tokens': 0, 'output_tokens': 90,
+                   'cache_creation': {'ephemeral_1h_input_tokens': 180, 'ephemeral_5m_input_tokens': 420}},
+            model_usage={
+                'claude-haiku-4-5': claude_model_usage(10, 40, 0, 300),
+                'claude-sonnet-4-5': claude_model_usage(20, 50, 0, 300),
+            },
+        )),
+        dict(name='claude_model_usage_top_level_1h_all_1h', **common, stdout=claude_result(
+            result='Reviewed',
+            usage={'input_tokens': 30, 'cache_creation_input_tokens': 500, 'cache_read_input_tokens': 0, 'output_tokens': 90,
+                   'cache_creation': {'ephemeral_1h_input_tokens': 500, 'ephemeral_5m_input_tokens': 0}},
+            model_usage={
+                'claude-haiku-4-5': claude_model_usage(10, 40, 0, 200),
+                'claude-sonnet-4-5': claude_model_usage(20, 50, 0, 300),
+            },
+        )),
     ]
 
 
@@ -537,6 +650,14 @@ def pi_fixtures():
             pi_event('agent_end', messages=[message], willRetry=False),
             pi_event('agent_settled', aborted=stop == 'aborted'),
         )})
+    alias_usage = {
+        'inputTokens': 110, 'outputTokens': 260, 'cacheReadTokens': 400, 'cacheWriteTokens': 150,
+        'cacheWrite1hTokens': 90, 'reasoningTokens': 60, 'totalTokens': 920,
+    }
+    fixtures.append({'name': 'pi_token_key_aliases', 'fallbackModel': PI_FALLBACK, 'kind': 'review', 'stdout': jsonl(
+        session,
+        pi_event('message_end', message=pi_assistant(text='Alias OK', usage=alias_usage, model='alias-model')),
+    )})
     return fixtures
 
 
@@ -609,6 +730,7 @@ def source_inspection_negative_controls():
         '            case .pi:\n'
         '                var arguments = ["-p",\n'
         '                                 "--no-session", "--mode", "json"]\n'
+        '                let _ = Shell.run(onCancellation: { _ in })\n'
         '            case .antigravity:\n'
         '                return .failure(.launchFailed)\n'
         '            }\n'
@@ -825,6 +947,28 @@ def verify_parse_reports(failures, reports):
         check_entries(failures, 'claude_zero_tokens', claude_zero.get('entries'), 'review', 'claude', count=0)
         check_field(failures, 'claude_zero_tokens', claude_zero, 'isError', False)
         check_field(failures, 'claude_zero_tokens', claude_zero, 'text', 'ok')
+    claude_top1h_single = result('claude', 'claude_model_usage_top_level_1h_single')
+    if claude_top1h_single is not None:
+        check_entries(failures, 'claude_model_usage_top_level_1h_single', claude_top1h_single.get('entries'), 'review', 'claude',
+                      models=('claude-sonnet-4-5',), count=1, reasoning_known=False,
+                      per_entry=[{'model': 'claude-sonnet-4-5', 'input': 25, 'cacheRead': 500, 'cacheWrite': 300,
+                                  'cacheWrite1h': 180, 'output': 80, 'reasoning': 0, 'totalTokens': 905}])
+    claude_top1h_ambig = result('claude', 'claude_model_usage_top_level_1h_ambiguous')
+    if claude_top1h_ambig is not None:
+        check_entries(failures, 'claude_model_usage_top_level_1h_ambiguous', claude_top1h_ambig.get('entries'), 'review', 'claude',
+                      models=('claude-haiku-4-5', 'claude-sonnet-4-5'), count=2, reasoning_known=False,
+                      per_entry=[
+                          {'model': 'claude-haiku-4-5', 'input': 10, 'cacheRead': 0, 'cacheWrite': 300, 'cacheWrite1h': 0, 'output': 40, 'reasoning': 0, 'totalTokens': 350},
+                          {'model': 'claude-sonnet-4-5', 'input': 20, 'cacheRead': 0, 'cacheWrite': 300, 'cacheWrite1h': 0, 'output': 50, 'reasoning': 0, 'totalTokens': 370},
+                      ])
+    claude_top1h_all = result('claude', 'claude_model_usage_top_level_1h_all_1h')
+    if claude_top1h_all is not None:
+        check_entries(failures, 'claude_model_usage_top_level_1h_all_1h', claude_top1h_all.get('entries'), 'review', 'claude',
+                      models=('claude-haiku-4-5', 'claude-sonnet-4-5'), count=2, reasoning_known=False,
+                      per_entry=[
+                          {'model': 'claude-haiku-4-5', 'input': 10, 'cacheRead': 0, 'cacheWrite': 200, 'cacheWrite1h': 200, 'output': 40, 'reasoning': 0, 'totalTokens': 250},
+                          {'model': 'claude-sonnet-4-5', 'input': 20, 'cacheRead': 0, 'cacheWrite': 300, 'cacheWrite1h': 300, 'output': 50, 'reasoning': 0, 'totalTokens': 370},
+                      ])
 
     multi = result('pi', 'pi_multi_event')
     if multi is not None:
@@ -872,6 +1016,14 @@ def verify_parse_reports(failures, reports):
             failures.append(f'pi_stop_{stop}: terminalFailure {stopped.get("terminalFailure")!r} must report stopReason {stop!r}')
         check_entries(failures, f'pi_stop_{stop}', stopped.get('entries'), 'commit', 'pi', model_contains=('fixture-model',),
                       reasoning_known=True, sums=PI_STOP_SUMS)
+    alias_report = result('pi', 'pi_token_key_aliases')
+    if alias_report is not None:
+        check_entries(failures, 'pi_token_key_aliases', alias_report.get('entries'), 'review', 'pi',
+                      models=('alias-model',), count=1, reasoning_known=True,
+                      per_entry=[{'input': 110, 'cacheRead': 400, 'cacheWrite': 150, 'cacheWrite1h': 90,
+                                  'output': 200, 'reasoning': 60, 'totalTokens': 920}])
+        check_text_contains(failures, 'pi_token_key_aliases', alias_report, ('Alias OK',))
+        check_field(failures, 'pi_token_key_aliases', alias_report, 'terminalFailure', None)
 
 
 def ledger_lines(failures, label, report, key_count):
@@ -1041,6 +1193,73 @@ def parse_reports(stdout, failures):
     return reports
 
 
+def run_shell_cancellation_check(directory, ledger_copy, stub, failures):
+    if not SHELL_SOURCE.is_file():
+        failures.append('Tivano/Core/Support/Shell.swift is missing')
+        return
+    cancel_dir = directory / 'shell-cancel'
+    cancel_dir.mkdir(exist_ok=True)
+    cancel_stub = cancel_dir / 'ShellCancelStub.swift'
+    cancel_driver = cancel_dir / 'ShellCancelProbe.swift'
+    payload_file = cancel_dir / 'payload.jsonl'
+    binary = cancel_dir / 'cancel-probe'
+    cancel_stub.write_text(SHELL_CANCEL_STUB, encoding='utf-8')
+    cancel_driver.write_text(SHELL_CANCEL_DRIVER, encoding='utf-8')
+    payload = jsonl(
+        pi_event('message_end', message=pi_assistant(
+            text='Mid-review note',
+            usage=pi_usage(input=120, output=80, reasoning=20),
+            stop='toolUse',
+            model='cancel-model',
+        )),
+    )
+    payload_file.write_text(payload, encoding='utf-8')
+    try:
+        compiled = subprocess.run(
+            ['xcrun', 'swiftc', '-swift-version', '6', '-parse-as-library',
+             '-module-cache-path', str(directory / 'module-cache'),
+             str(stub), str(cancel_stub), str(SHELL_SOURCE), str(ledger_copy), str(cancel_driver),
+             '-o', str(binary)],
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        failures.append(f'shell cancel check swiftc did not finish: {error}')
+        return
+    if compiled.returncode != 0:
+        detail = (compiled.stderr or compiled.stdout).strip()
+        failures.append(f'shell cancel check swiftc exited {compiled.returncode}:\n{detail[:4000]}')
+        return
+    try:
+        ran = subprocess.run(
+            [str(binary), str(cancel_dir), str(payload_file)],
+            cwd=cancel_dir,
+            env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(cancel_dir), 'TMPDIR': str(cancel_dir)},
+            capture_output=True, text=True, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        failures.append(f'shell cancel probe did not finish: {error}')
+        return
+    if ran.returncode != 0:
+        detail = (ran.stderr or ran.stdout).strip()
+        failures.append(f'shell cancel probe exited {ran.returncode}:\n{detail[:4000]}')
+        return
+    lines = [line for line in ran.stdout.split('\n') if line.strip()]
+    if len(lines) != 1:
+        failures.append(f'shell cancel probe wrote {len(lines)} rows, expected 1: {ran.stdout!r}')
+        return
+    try:
+        row = json.loads(lines[0])
+    except ValueError as error:
+        failures.append(f'shell cancel probe row is not valid JSON ({error}): {lines[0]!r}')
+        return
+    expected = {'source': 'pi', 'model': 'cancel-model', 'kind': 'review',
+                'input': 120, 'cacheRead': 0, 'cacheWrite': 0, 'cacheWrite1h': 0,
+                'output': 60, 'reasoning': 20, 'reasoningKnown': True}
+    for key, value in expected.items():
+        if row.get(key) != value:
+            failures.append(f'shell cancel probe row[{key!r}] = {row.get(key)!r}, expected {value!r}')
+
+
 def main():
     started = time.monotonic()
     if sys.flags.optimize:
@@ -1083,6 +1302,7 @@ def main():
         fixture_file.write_text(json.dumps(fixtures), encoding='utf-8')
         stdout = compile_and_run(directory, [stub, ledger_copy, driver], [str(fixture_file), str(directory)], failures)
         reports = parse_reports(stdout, failures) if stdout is not None else {}
+        run_shell_cancellation_check(directory, ledger_copy, stub, failures)
     if stdout is not None:
         verify_parse_reports(failures, reports)
         verify_append_reports(failures, reports, key_count)

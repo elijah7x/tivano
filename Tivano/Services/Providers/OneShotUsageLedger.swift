@@ -147,7 +147,11 @@ enum OneShotUsageLedger {
         }
 
         let timestamp = formatTimestamp(now)
+        let topLevelUsage = root["usage"] as? [String: Any]
+        let topLevelCacheCreation = topLevelUsage?["cache_creation"] as? [String: Any]
+        let topLevelCacheWrite1h = max(0, int64Value(topLevelCacheCreation?["ephemeral_1h_input_tokens"]) ?? 0)
         var entries: [OneShotUsageEntry] = []
+        var hasExplicitCacheWrite1h: [Bool] = []
 
         if let modelUsage = root["modelUsage"] as? [String: Any] {
             for rawModel in modelUsage.keys.sorted() {
@@ -159,10 +163,9 @@ enum OneShotUsageLedger {
                 let cacheRead = max(0, int64Value(stats["cacheReadInputTokens"]) ?? 0)
                 let cacheWrite = max(0, int64Value(stats["cacheCreationInputTokens"]) ?? 0)
                 let nestedCacheCreation = stats["cacheCreation"] as? [String: Any]
-                let rawCacheWrite1h = int64Value(stats["cacheCreationEphemeral1hInputTokens"])
+                let explicitCacheWrite1h = int64Value(stats["cacheCreationEphemeral1hInputTokens"])
                     ?? int64Value(nestedCacheCreation?["ephemeral_1h_input_tokens"])
-                    ?? 0
-                let cacheWrite1h = min(cacheWrite, max(0, rawCacheWrite1h))
+                let cacheWrite1h = min(cacheWrite, max(0, explicitCacheWrite1h ?? 0))
                 let output = max(0, int64Value(stats["outputTokens"]) ?? 0)
                 let total = input + cacheRead + cacheWrite + output
                 guard total > 0 else { continue }
@@ -184,18 +187,38 @@ enum OneShotUsageLedger {
                         reasoningKnown: false
                     )
                 )
+                hasExplicitCacheWrite1h.append(explicitCacheWrite1h != nil)
+            }
+        }
+
+        if !entries.isEmpty, topLevelCacheWrite1h > 0 {
+            let explicitSum = entries.indices
+                .filter { hasExplicitCacheWrite1h[$0] }
+                .reduce(Int64(0)) { $0 + entries[$1].cacheWrite1h }
+            let remaining1h = topLevelCacheWrite1h > explicitSum ? topLevelCacheWrite1h - explicitSum : 0
+            let candidates = entries.indices.filter { !hasExplicitCacheWrite1h[$0] && entries[$0].cacheWrite > 0 }
+            if remaining1h > 0, !candidates.isEmpty {
+                if candidates.count == 1 {
+                    let index = candidates[0]
+                    entries[index].cacheWrite1h = min(entries[index].cacheWrite, remaining1h)
+                } else {
+                    let candidateCacheWriteTotal = candidates.reduce(Int64(0)) { $0 + entries[$1].cacheWrite }
+                    if remaining1h >= candidateCacheWriteTotal {
+                        for index in candidates {
+                            entries[index].cacheWrite1h = entries[index].cacheWrite
+                        }
+                    }
+                }
             }
         }
 
         if entries.isEmpty,
-           let usage = root["usage"] as? [String: Any],
+           let usage = topLevelUsage,
            let resolvedModel = trimmedNonEmpty(fallbackModel) {
             let input = max(0, int64Value(usage["input_tokens"]) ?? 0)
             let cacheRead = max(0, int64Value(usage["cache_read_input_tokens"]) ?? 0)
             let cacheWrite = max(0, int64Value(usage["cache_creation_input_tokens"]) ?? 0)
-            let cacheCreation = usage["cache_creation"] as? [String: Any]
-            let rawCacheWrite1h = int64Value(cacheCreation?["ephemeral_1h_input_tokens"]) ?? 0
-            let cacheWrite1h = min(cacheWrite, max(0, rawCacheWrite1h))
+            let cacheWrite1h = min(cacheWrite, topLevelCacheWrite1h)
             let output = max(0, int64Value(usage["output_tokens"]) ?? 0)
             let total = input + cacheRead + cacheWrite + output
             if total > 0 {
@@ -253,12 +276,12 @@ enum OneShotUsageLedger {
                 ?? trimmedFallback
                 ?? "unknown"
 
-            let inputTokens = max(0, int64Value(usage["input"]) ?? 0)
-            let cacheRead = max(0, int64Value(usage["cacheRead"]) ?? 0)
-            let cacheWrite = max(0, int64Value(usage["cacheWrite"]) ?? 0)
-            let cacheWrite1h = min(cacheWrite, max(0, int64Value(usage["cacheWrite1h"]) ?? 0))
-            let rawOut = max(0, int64Value(usage["output"]) ?? 0)
-            let reasoningOpt = int64Value(usage["reasoning"])
+            let inputTokens = max(0, int64Value(usage["input"]) ?? int64Value(usage["inputTokens"]) ?? 0)
+            let cacheRead = max(0, int64Value(usage["cacheRead"]) ?? int64Value(usage["cacheReadTokens"]) ?? 0)
+            let cacheWrite = max(0, int64Value(usage["cacheWrite"]) ?? int64Value(usage["cacheWriteTokens"]) ?? 0)
+            let cacheWrite1h = min(cacheWrite, max(0, int64Value(usage["cacheWrite1h"]) ?? int64Value(usage["cacheWrite1hTokens"]) ?? 0))
+            let rawOut = max(0, int64Value(usage["output"]) ?? int64Value(usage["outputTokens"]) ?? 0)
+            let reasoningOpt = int64Value(usage["reasoning"]) ?? int64Value(usage["reasoningTokens"])
             let reasoning = max(0, reasoningOpt ?? 0)
             let nonReasoningOut = rawOut > reasoning ? rawOut - reasoning : 0
 

@@ -783,7 +783,8 @@ enum Shell {
         in directory: URL,
         environment: [String: String] = [:],
         input: Data? = nil,
-        timeout: TimeInterval = 60
+        timeout: TimeInterval = 60,
+        onCancellation: (@Sendable (ShellResult) -> Void)? = nil
     ) async throws -> ShellResult {
         ShellResult(status: 1, output: "", errorOutput: "offline check shim: CLI execution disabled", timedOut: false)
     }

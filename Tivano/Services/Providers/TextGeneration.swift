@@ -482,7 +482,12 @@ enum TextGeneration {
                 }
                 if let model, !model.isEmpty, model != "default" { arguments += ["--model", model] }
                 if let effort, !effort.isEmpty { arguments += ["--effort", effort] }
-                let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 900)
+                let result = try await Shell.run(
+                    executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 900,
+                    onCancellation: { partial in
+                        OneShotUsageLedger.append(OneShotUsageLedger.parseClaudeJSON(partial.output, fallbackModel: model ?? "haiku", kind: .review).entries)
+                    }
+                )
                 let parsed = OneShotUsageLedger.parseClaudeJSON(result.output, fallbackModel: model ?? "haiku", kind: .review)
                 OneShotUsageLedger.append(parsed.entries)
                 if result.timedOut { return .failure(.timedOut) }
@@ -498,7 +503,12 @@ enum TextGeneration {
                 if let effort, !effort.isEmpty { arguments += ["--config", "model_reasoning_effort=\"\(effort)\""] }
                 arguments += CodexSession.oneShotConfigArguments
                 arguments += ["--output-last-message", output.path, "-"]
-                let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 900)
+                let result = try await Shell.run(
+                    executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 900,
+                    onCancellation: { partial in
+                        OneShotUsageLedger.append(OneShotUsageLedger.parseCodexJSONL(partial.output, requestedModel: model, kind: .review).entries)
+                    }
+                )
                 let parsed = OneShotUsageLedger.parseCodexJSONL(result.output, requestedModel: model, kind: .review)
                 OneShotUsageLedger.append(parsed.entries)
                 if result.timedOut { return .failure(.timedOut) }
@@ -547,7 +557,12 @@ enum TextGeneration {
                     \(directoryList)
                     """
                 }
-                let result = try await Shell.run(executable, arguments, in: directory, environment: launchEnvironment, input: Data(effectivePrompt.utf8), timeout: 900)
+                let result = try await Shell.run(
+                    executable, arguments, in: directory, environment: launchEnvironment, input: Data(effectivePrompt.utf8), timeout: 900,
+                    onCancellation: { partial in
+                        OneShotUsageLedger.append(OneShotUsageLedger.parsePiJSONL(partial.output, fallbackModel: model, kind: .review).entries)
+                    }
+                )
                 let parsed = OneShotUsageLedger.parsePiJSONL(result.output, fallbackModel: model, kind: .review)
                 OneShotUsageLedger.append(parsed.entries)
                 if result.timedOut { return .failure(.timedOut) }
@@ -648,7 +663,12 @@ enum TextGeneration {
                     "--no-session-persistence",
                 ]
                 if let effort, !effort.isEmpty { arguments += ["--effort", effort] }
-                let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 120)
+                let result = try await Shell.run(
+                    executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 120,
+                    onCancellation: { partial in
+                        OneShotUsageLedger.append(OneShotUsageLedger.parseClaudeJSON(partial.output, fallbackModel: model ?? "haiku", kind: kind).entries)
+                    }
+                )
                 let parsed = OneShotUsageLedger.parseClaudeJSON(result.output, fallbackModel: model ?? "haiku", kind: kind)
                 OneShotUsageLedger.append(parsed.entries)
                 guard !result.timedOut, result.succeeded else { return (nil, failure(result)) }
@@ -662,7 +682,12 @@ enum TextGeneration {
                 if let effort, !effort.isEmpty { arguments += ["--config", "model_reasoning_effort=\"\(effort)\""] }
                 arguments += CodexSession.oneShotConfigArguments
                 arguments += ["--output-last-message", output.path, "-"]
-                let result = try await Shell.run(executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 180)
+                let result = try await Shell.run(
+                    executable, arguments, in: directory, environment: environment, input: Data(prompt.utf8), timeout: 180,
+                    onCancellation: { partial in
+                        OneShotUsageLedger.append(OneShotUsageLedger.parseCodexJSONL(partial.output, requestedModel: model, kind: kind).entries)
+                    }
+                )
                 let parsed = OneShotUsageLedger.parseCodexJSONL(result.output, requestedModel: model, kind: kind)
                 OneShotUsageLedger.append(parsed.entries)
                 guard !result.timedOut, result.succeeded else { return (nil, failure(result)) }
@@ -693,7 +718,12 @@ enum TextGeneration {
                 appendPiModelAndEffort(to: &arguments, model: model, effort: effort)
                 var launchEnvironment = environment
                 launchEnvironment["PI_SKIP_VERSION_CHECK"] = "1"
-                let result = try await Shell.run(executable, arguments, in: directory, environment: launchEnvironment, input: Data(prompt.utf8), timeout: 120)
+                let result = try await Shell.run(
+                    executable, arguments, in: directory, environment: launchEnvironment, input: Data(prompt.utf8), timeout: 120,
+                    onCancellation: { partial in
+                        OneShotUsageLedger.append(OneShotUsageLedger.parsePiJSONL(partial.output, fallbackModel: model, kind: kind).entries)
+                    }
+                )
                 let parsed = OneShotUsageLedger.parsePiJSONL(result.output, fallbackModel: model, kind: kind)
                 OneShotUsageLedger.append(parsed.entries)
                 guard !result.timedOut, result.succeeded else { return (nil, failure(result)) }
