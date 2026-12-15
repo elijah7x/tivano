@@ -877,7 +877,7 @@ private struct HydraShimmer: ViewModifier {
                     // Thirty frames a second is enough for a band this soft, a quarter of the
                     // display's rate; and it holds still while the reader scrolls anywhere, so
                     // the mask pass below never lands on a scrolled frame.
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !FrontMonitor.shared.isVisible)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !columnVisibility.isHostWindowVisible)) { context in
                         let phase = CGFloat(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.sweep) / Self.sweep)
                         Color.clear
                             .overlay(alignment: .leading) {

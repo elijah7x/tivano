@@ -110,6 +110,8 @@ struct ConversationSettingsPage: View {
             }
         }
 
+        FloatingOrbSettingsSection()
+
         QuickChatSettingsSection()
 
         ChromeSection(title: "Realtime voice") {

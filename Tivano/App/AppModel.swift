@@ -394,6 +394,28 @@ final class AppModel {
     var sidebarRevealThreadID: UUID?
 
     var isCommandPalettePresented = false
+    var floatingOrbThreadID: UUID? {
+        didSet {
+            guard oldValue != floatingOrbThreadID else { return }
+            if settings.floatingChatOrbEnabled, isFloatingOrbPodVisible, let id = floatingOrbThreadID {
+                idleSessionStops.removeValue(forKey: id)?.cancel()
+            }
+            if let oldValue, oldValue != selectedThreadID {
+                scheduleIdleSessionStop(leaving: oldValue)
+            }
+        }
+    }
+    var isFloatingOrbPodVisible: Bool = false {
+        didSet {
+            guard oldValue != isFloatingOrbPodVisible else { return }
+            guard let id = floatingOrbThreadID else { return }
+            if isFloatingOrbPodVisible, settings.floatingChatOrbEnabled {
+                idleSessionStops.removeValue(forKey: id)?.cancel()
+            } else if !isFloatingOrbPodVisible, id != selectedThreadID {
+                scheduleIdleSessionStop(leaving: id)
+            }
+        }
+    }
     var alert: AppAlert?
 
     /// True while any chat still has work in flight — a running turn, voice, a merge,
@@ -1089,6 +1111,28 @@ final class AppModel {
         threads.filter(\.isArchived).sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// O(1) eligibility check for a single thread without scanning or sorting the full library.
+    func isFloatingOrbEligible(_ id: UUID) -> Bool {
+        guard let thread = thread(id) else { return false }
+        return Self.isFloatingOrbEligibleThread(thread)
+    }
+
+    private static func isFloatingOrbEligibleThread(_ thread: ChatThread) -> Bool {
+        !thread.isArchived && !thread.isHelper && !thread.isInPanel && !thread.isHydraHead
+    }
+
+    /// Eligible top-level conversations for the floating chat orb, newest activity first:
+    /// excludes archived threads, floating-panel threads, Hydra heads, and helpers.
+    var floatingOrbEligibleThreads: [ChatThread] {
+        threads
+            .filter(Self.isFloatingOrbEligibleThread)
+            .sorted { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+    }
+
     /// Threads in the order the sidebar shows them, for keyboard navigation: each thread
     /// followed by the helpers under it, unless they are folded away.
     var sidebarThreads: [ChatThread] {
@@ -1289,7 +1333,9 @@ final class AppModel {
     }
 
     private func canStopSessionForMemoryPressure(_ id: UUID) -> Bool {
-        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id) else {
+        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id,
+              !(settings.floatingChatOrbEnabled && isFloatingOrbPodVisible && floatingOrbThreadID == id),
+              let thread = thread(id) else {
             return false
         }
         let isFinishedHead = thread.isHydraHead && thread.hydra?.status != .running
@@ -1353,6 +1399,10 @@ final class AppModel {
             idleSessionStops.removeValue(forKey: selectedThreadID)?.cancel()
         }
         guard let id, runtimes[id] != nil else { return }
+        if settings.floatingChatOrbEnabled, isFloatingOrbPodVisible, floatingOrbThreadID == id {
+            idleSessionStops.removeValue(forKey: id)?.cancel()
+            return
+        }
         if thread(id)?.provider == .tivanoCode {
             idleSessionStops.removeValue(forKey: id)?.cancel()
             return
@@ -1367,7 +1417,8 @@ final class AppModel {
                     return
                 }
                 // A turn still working or waiting on background tasks keeps its session; check again after the next interval.
-                guard !runtime.isRunning, runtime.backgroundTasks.isEmpty, self.voice.threadID != id else { continue }
+                guard !runtime.isRunning, runtime.backgroundTasks.isEmpty, self.voice.threadID != id,
+                      !(self.settings.floatingChatOrbEnabled && self.isFloatingOrbPodVisible && self.floatingOrbThreadID == id) else { continue }
                 runtime.stopSession()
                 if self.releaseIdleRuntime(id) { return }
                 for _ in 0..<3 {
@@ -1383,7 +1434,9 @@ final class AppModel {
     }
 
     private func canReleaseIdleRuntime(_ id: UUID) -> Bool {
-        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id) else {
+        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id,
+              !(settings.floatingChatOrbEnabled && isFloatingOrbPodVisible && floatingOrbThreadID == id),
+              let thread = thread(id) else {
             return false
         }
         // Finished heads off the panel can be released even while their lead is selected;
@@ -1598,12 +1651,12 @@ final class AppModel {
     }
 
     @discardableResult
-    func newThread(in project: Project? = nil, workspace: WorkspaceMode? = nil) -> ChatThread? {
-        newThread(affiliation: project.map { .project($0.id) } ?? .current, workspace: workspace)
+    func newThread(in project: Project? = nil, workspace: WorkspaceMode? = nil, selectInMainWindow: Bool = true) -> ChatThread? {
+        newThread(affiliation: project.map { .project($0.id) } ?? .current, workspace: workspace, selectInMainWindow: selectInMainWindow)
     }
 
     @discardableResult
-    func newThread(affiliation choice: NewThreadAffiliation, workspace: WorkspaceMode? = nil, overridingModel: NewThreadDefault? = nil) -> ChatThread? {
+    func newThread(affiliation choice: NewThreadAffiliation, workspace: WorkspaceMode? = nil, overridingModel: NewThreadDefault? = nil, selectInMainWindow: Bool = true) -> ChatThread? {
         let affiliation: ThreadAffiliation
         switch choice {
         case .current:
@@ -1636,7 +1689,9 @@ final class AppModel {
         unshelveForWork(project?.id)
         if let project { updateProject(project.id) { $0.isExpanded = true } }
         rememberAffiliation(affiliation)
-        selectedThreadID = thread.id
+        if selectInMainWindow {
+            selectedThreadID = thread.id
+        }
         scheduleSave()
         if project != nil, (workspace ?? settings.defaultWorkspaceMode) == .worktree {
             Task { await createWorktree(for: thread.id, explicit: workspace == .worktree) }
@@ -3106,8 +3161,15 @@ final class AppModel {
     @ObservationIgnored var threadViewVisibility: [UUID: (threadID: UUID, visible: () -> Bool)] = [:]
 
     func isOnScreen(_ thread: ChatThread) -> Bool {
-        NSApp?.isActive == true && threadViewVisibility.values.contains {
-            $0.threadID == thread.id && $0.visible()
+        isOnScreen(threadID: thread.id)
+    }
+
+    func isOnScreen(threadID: UUID) -> Bool {
+        if isFloatingOrbPodVisible && floatingOrbThreadID == threadID {
+            return true
+        }
+        return NSApp?.isActive == true && threadViewVisibility.values.contains {
+            $0.threadID == threadID && $0.visible()
         }
     }
 
@@ -3122,7 +3184,7 @@ final class AppModel {
         setThreadAttention(id, needs: existingRuntime(for: id)?.needsUserAttention == true)
         guard !CaptureRun.isEnabled, let thread = thread(id) else { return }
         // Visible requests need no banner; opening them does not resolve the request.
-        if NSApp?.isActive == true && isOnScreen(thread) {
+        if isOnScreen(threadID: id) {
             return
         }
         notify(threadID: id, title: thread.displayTitle, body: Chrome.localized("Waiting for your decision."))
@@ -3136,7 +3198,7 @@ final class AppModel {
             if let parentID = thread(id)?.parentThreadID { publishDeferredResult(parentID) }
         }
         guard thread(id)?.lastAttentionTurnID != turnID else { return }
-        let isVisible = thread(id).map(isOnScreen) ?? false
+        let isVisible = isOnScreen(threadID: id)
         let isHead = thread(id)?.isHydraHead == true
         autoContinue.turnFinished(id, turnID: turnID, status: status, continues: continues, userStopped: userStopped)
         let runtime = existingRuntime(for: id)
@@ -3198,7 +3260,7 @@ final class AppModel {
 
     func notify(threadID: UUID, title: String, body: String, sound: UNNotificationSound? = .default) {
         guard !CaptureRun.isEnabled else { return }
-        if NSApp?.isActive == true, let thread = thread(threadID), isOnScreen(thread) { return }
+        if isOnScreen(threadID: threadID) { return }
         requestNotificationPermission()
         let content = UNMutableNotificationContent()
         content.title = title

@@ -945,7 +945,7 @@ struct HydraWorkingTitle: View {
     private static let breath: TimeInterval = 3.2
 
     var body: some View {
-        let animates = columnVisibility.isShown && isRunning && FrontMonitor.shared.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animates = columnVisibility.isShown && isRunning && columnVisibility.isHostWindowVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let title = Text(verbatim: text)
             .font(.ui(.body, weight: .medium))
             .foregroundStyle(Chrome.primaryText)
@@ -1092,7 +1092,7 @@ struct HydraElapsedTime: View {
 #if DEBUG
             if ProbeKnobs.isOff("elapsed") {
                 Text(verbatim: RelativeTime.duration((finishedAt ?? .now).timeIntervalSince(startedAt)))
-            } else if isRunning && columnVisibility.isShown && FrontMonitor.shared.isVisible {
+            } else if isRunning && columnVisibility.isShown && columnVisibility.isHostWindowVisible {
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
                     Text(verbatim: RelativeTime.duration(context.date.timeIntervalSince(startedAt)))
                 }
@@ -1100,7 +1100,7 @@ struct HydraElapsedTime: View {
                 Text(verbatim: RelativeTime.duration((finishedAt ?? .now).timeIntervalSince(startedAt)))
             }
 #else
-            if isRunning && columnVisibility.isShown && FrontMonitor.shared.isVisible {
+            if isRunning && columnVisibility.isShown && columnVisibility.isHostWindowVisible {
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
                     Text(verbatim: RelativeTime.duration(context.date.timeIntervalSince(startedAt)))
                 }

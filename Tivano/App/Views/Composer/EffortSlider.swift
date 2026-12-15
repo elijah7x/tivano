@@ -3047,7 +3047,7 @@ struct TrackEffect: View {
         let kind = look.kind
         let spark = look.spark
         let pair = look.pair
-        let paused = reduceMotion || ScrollActivity.shared.isScrolling || !FrontMonitor.shared.isVisible || !columnVisibility.isShown
+        let paused = reduceMotion || ScrollActivity.shared.isScrolling || !columnVisibility.isHostWindowVisible || !columnVisibility.isShown
         TimelineView(.animation(minimumInterval: 1.0 / (kind == .supercharged && pair == nil ? 30 : 60), paused: paused)) { timeline in
             let time = timeline.date.timeIntervalSince(startedAt)
             Canvas { context, size in
