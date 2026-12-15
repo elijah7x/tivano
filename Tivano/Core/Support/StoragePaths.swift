@@ -38,6 +38,11 @@ enum StoragePaths {
         threadRefsRoot.appendingPathComponent(ownerThreadID.uuidString.lowercased(), isDirectory: true)
     }
 
+    /// Append-only JSONL ledger of aggregate token usage from ephemeral one-shot CLI runs.
+    nonisolated static var oneShotUsageLedgerURL: URL {
+        root.appendingPathComponent("token-usage", isDirectory: true).appendingPathComponent("one-shot-usage.jsonl")
+    }
+
     /// A folder under the root, created on first use.
     nonisolated static func directory(_ name: String) -> URL {
         let url = root.appendingPathComponent(name, isDirectory: true)

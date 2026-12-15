@@ -264,6 +264,7 @@ remove_owned_worktree() {
 }
 assert_main_at "$MAIN_START"
 
+PREPARE=full
 if [ "$(version_in main release)" = "$VERSION" ] \
   && [ "$(version_in main dev)" = "$VERSION" ] \
   && git show main:CHANGELOG.md | awk -v prefix="## [$VERSION]" 'index($0, prefix) == 1 { found = 1 } END { exit !found }'; then
@@ -279,7 +280,16 @@ sys.exit(0 if m and re.search(r"^### ", m.group(1), re.M) else 1)'; then
     || { [ -n "$TAG_COMMIT" ] && [ "$TAG_COMMIT" = "$MAIN_START" ]; } \
     || fail "main advanced past Prepare Tivano $VERSION without changing version. Advance the version or pass a newer X.Y.Z before shipping."
   step "main already prepared for $VERSION"
-else
+  PREPARE=""
+  # A Beta or Preview published after this Prepare (so publishing refused its build) leaves an
+  # untagged Prepare whose build is no longer the highest: take the next one in a new Prepare
+  # commit, which this check accepts on the next run. Tags are fresh from the fetch above.
+  if [ -z "$TAG_COMMIT" ] \
+    && ! python3 "$MAIN_CHECKOUT/scripts/build_number.py" check --exclude-tag "$TAG" > /dev/null 2>&1; then
+    PREPARE=build
+  fi
+fi
+if [ "$PREPARE" = full ]; then
   step "Preparing $VERSION on main"
   git show main:CHANGELOG.md | python3 -c '
 import re, sys
@@ -287,6 +297,10 @@ text = sys.stdin.read()
 m = re.search(r"^## \[Unreleased\]\n(.*?)(?=^## \[)", text, re.S | re.M)
 sys.exit(0 if m and re.search(r"^### ", m.group(1), re.M) else 1)' \
     || fail "CHANGELOG.md has nothing under ## [Unreleased]. Add release notes there before shipping."
+elif [ "$PREPARE" = build ]; then
+  step "Taking a newer build number for $VERSION on main"
+fi
+if [ -n "$PREPARE" ]; then
   assert_unused_path "$PREP_WORK"
   assert_main_at "$MAIN_START"
   PREP_BASE=$MAIN_START
@@ -295,6 +309,13 @@ sys.exit(0 if m and re.search(r"^### ", m.group(1), re.M) else 1)' \
   PREP_ID=$(worktree_identity "$PREP_WORK" detached) || fail "Invalid preparation worktree."
   (
     cd "$PREP_WORK"
+    if [ "$PREPARE" = build ]; then
+      python3 scripts/set_version.py release "$VERSION"
+      git add config/release.xcconfig
+      git commit --quiet -m "Prepare Tivano $VERSION" \
+        -m "Release takes the next build number; a newer build was published after $VERSION was prepared."
+      exit 0
+    fi
     if [ "$(version_in HEAD dev)" != "$VERSION" ]; then
       python3 scripts/set_version.py dev "$VERSION"
     fi

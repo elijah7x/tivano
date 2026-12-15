@@ -91,9 +91,11 @@ extension CLI {
                 && minimalAgent.session == nil
                 && minimalAgent.systemPrompt == nil
                 && minimalAgent.addDirs.isEmpty
+                && minimalAgent.images.isEmpty
+                && minimalAgent.videos.isEmpty
                 && !minimalAgent.allowShell
                 && !minimalAgent.strictSession,
-            "agent run defaults keep v1.1 flags off"
+            "agent run defaults keep v1.1 flags off and media lists empty"
         )
         let fullAgent = try parseAgentRunOptions([
             "--json",
@@ -123,6 +125,46 @@ extension CLI {
         try rejectsAgent(["--cwd", "/tmp/work", "--add-dir", "--strict-session"], "agent run rejects flag token as --add-dir value")
         try rejectsAgent(["--cwd", "/tmp/work", "--allow-shell", "--allow-shell"], "agent run rejects duplicate --allow-shell")
         try rejectsAgent(["--cwd", "/tmp/work", "--strict-session", "--strict-session"], "agent run rejects duplicate --strict-session")
+
+        // Agent run v1.2 multimodal options: repeatable --image / --video, paths resolved like --cwd / --add-dir.
+        let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let mediaAgent = try parseAgentRunOptions([
+            "--cwd", "/tmp/work",
+            "--image", "/abs/one.png",
+            "--image", "rel/two.png",
+            "--video", "/abs/clip.mp4",
+            "--video", "rel/clip.mov",
+        ])
+        try check(
+            mediaAgent.images.count == 2 && mediaAgent.videos.count == 2
+                && mediaAgent.images[0] == "/abs/one.png" && mediaAgent.videos[0] == "/abs/clip.mp4",
+            "agent run accepts repeatable --image and --video flags keeping absolute paths"
+        )
+        try check(
+            mediaAgent.images[1] == workingDirectory.appendingPathComponent("rel/two.png").standardizedFileURL.path
+                && mediaAgent.videos[1] == workingDirectory.appendingPathComponent("rel/clip.mov").standardizedFileURL.path,
+            "agent run resolves relative --image and --video paths against the working directory"
+        )
+        let mixedMediaAgent = try parseAgentRunOptions([
+            "--json", "--cwd", "/tmp/work", "--video", "/abs/clip.mp4", "--add-dir", "/tmp/dir-a",
+            "--image", "/abs/one.png", "--allow-shell", "--image", "/abs/two.png", "--strict-session",
+        ])
+        try check(
+            mixedMediaAgent.images == ["/abs/one.png", "/abs/two.png"] && mixedMediaAgent.videos == ["/abs/clip.mp4"]
+                && mixedMediaAgent.addDirs == ["/tmp/dir-a"] && mixedMediaAgent.allowShell && mixedMediaAgent.strictSession,
+            "agent run keeps --image / --video order and coexists with --add-dir, --allow-shell, and --strict-session"
+        )
+        try rejectsAgent(["--cwd", "/tmp/work", "--image"], "agent run rejects missing --image value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--image", "--video"], "agent run rejects flag token as --image value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--image", "--allow-shell"], "agent run rejects --allow-shell token as --image value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--image", ""], "agent run rejects empty --image value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--image", "/abs/one.png", "--image"], "agent run rejects missing repeated --image value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--video"], "agent run rejects missing --video value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--video", "--image"], "agent run rejects flag token as --video value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--video", "--strict-session"], "agent run rejects --strict-session token as --video value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--video", ""], "agent run rejects empty --video value")
+        try rejectsAgent(["--cwd", "/tmp/work", "--video", "/abs/clip.mp4", "--video"], "agent run rejects missing repeated --video value")
+        try rejectsAgent(["--image", "/abs/one.png", "--video", "/abs/clip.mp4"], "agent run still requires --cwd with media flags")
         print("CLI PARSER CHECKS COMPLETE: \(count)")
     }
 }

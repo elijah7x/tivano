@@ -47,6 +47,7 @@ COMPILE_SOURCES = (
     "Tivano/Core/Support/Coding.swift",
     "Tivano/Core/Support/Text.swift",
     "Tivano/Services/Store/Storage+ThreadCue.swift",
+    "Tivano/Services/Providers/OneShotUsageLedger.swift",
     "Tivano/Services/Providers/TextGeneration.swift",
 )
 
@@ -715,6 +716,14 @@ enum IsolatedStorage {
     nonisolated(unsafe) static var root: URL = FileManager.default.temporaryDirectory
 }
 
+enum StoragePaths {
+    nonisolated static var oneShotUsageLedgerURL: URL {
+        IsolatedStorage.root
+            .appendingPathComponent("token-usage", isDirectory: true)
+            .appendingPathComponent("one-shot-usage.jsonl")
+    }
+}
+
 enum Storage {
     nonisolated static var root: URL { IsolatedStorage.root }
 
@@ -774,7 +783,8 @@ enum Shell {
         in directory: URL,
         environment: [String: String] = [:],
         input: Data? = nil,
-        timeout: TimeInterval = 60
+        timeout: TimeInterval = 60,
+        onCancellation: (@Sendable (ShellResult) -> Void)? = nil
     ) async throws -> ShellResult {
         ShellResult(status: 1, output: "", errorOutput: "offline check shim: CLI execution disabled", timedOut: false)
     }

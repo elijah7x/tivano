@@ -8,6 +8,7 @@ enum MessageTransformer {
         var model: ModelSpec
         var wireProtocol: WireProtocol
         var compat: WireCompat
+        var supportsNativeVideo: Bool = false
     }
 
     private static let interruptedToolOutput = "[Interrupted before tool completed]"
@@ -79,6 +80,13 @@ enum MessageTransformer {
                     outputBlocks.append(block)
                 } else {
                     outputBlocks.append(.text("[Attached image (model cannot see it): \(name)]"))
+                }
+
+            case .video(_, let fileURI, let name):
+                if target.supportsNativeVideo, let fileURI, !fileURI.isEmpty {
+                    outputBlocks.append(block)
+                } else {
+                    outputBlocks.append(.text("[Attached video: \(name)]"))
                 }
 
             case .toolCall, .toolResult:

@@ -54,6 +54,8 @@ REMOTE_MAIN=$(git ls-remote --exit-code origin refs/heads/main | awk '{print $1}
 # Fetch its object if main advanced while the notarized build was running.
 git fetch --quiet origin "$REMOTE_MAIN"
 assert_beta
+# Another channel may have published while this one built; recheck against this DMG.
+python3 scripts/build_number.py check --fetch --exclude-tag "$TAG" --dmg "build.noindex/Tivano-$VERSION.dmg"
 PUBLIC_COMMIT=$(printf '%s\n' "$TITLE" | git commit-tree "$TREE" -p "$REMOTE_MAIN")
 git tag -a "$TAG" "$PUBLIC_COMMIT" -m "$TITLE"
 step "Pushing $TAG to $PROJECT"

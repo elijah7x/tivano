@@ -23,6 +23,7 @@ enum AgentContentBlock: Codable, Hashable, Sendable {
     case text(String)
     case thinking(text: String, signature: String?, redactedData: String?)
     case image(mimeType: String, base64: String, name: String)
+    case video(mimeType: String, fileURI: String?, name: String)
     case toolCall(id: String, name: String, argumentsJSON: String)
     case toolResult(callID: String, name: String, output: String, isError: Bool)
 }
