@@ -32,8 +32,11 @@ struct FloatingOrbPodView: View {
     }
 
     private func podContent(model: AppModel) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         let activeThread = controller.activeThreadID.flatMap { model.thread($0) }
+        let _ = model.settings.themeStyle
+        let _ = model.settings.theme
+        let backdropOpacity = model.settings.backdropOpacity
+        let wallpaper = WallpaperStore.shared.image
 
         return VStack(spacing: 0) {
             FloatingOrbPodHeader(
@@ -73,9 +76,198 @@ struct FloatingOrbPodView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.isOnGlassPanel, true)
-        .floatingGlass(shape)
-        .floatingGlassContainer()
-        .padding(Self.outerShadowPadding)
+        .modifier(
+            FloatingOrbPodSurface(
+                opacity: backdropOpacity,
+                wallpaper: wallpaper,
+                cornerRadius: Self.cornerRadius,
+                outerShadowPadding: Self.outerShadowPadding
+            )
+        )
+    }
+}
+
+private struct FloatingOrbPodSurface: ViewModifier {
+    let opacity: Double
+    let wallpaper: NSImage?
+    let cornerRadius: CGFloat
+    let outerShadowPadding: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.solidSurfaces) private var solid
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
+        content
+            .background {
+                FloatingOrbPodBackdrop(
+                    opacity: opacity,
+                    wallpaper: wallpaper,
+                    cornerRadius: cornerRadius
+                )
+            }
+            .clipShape(shape)
+            .overlay {
+                shape
+                    .strokeBorder(
+                        solid?.hairline ?? Chrome.floatingGlassRim(isDark: isDark),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            }
+            .pointerStyle(.default)
+            .padding(outerShadowPadding)
+            .background {
+                if !reduceTransparency {
+                    shape
+                        .fill(Color.black)
+                        .padding(outerShadowPadding)
+                        .shadow(
+                            color: solid != nil
+                                ? .black.opacity(0.08)
+                                : .black.opacity(isDark ? 0.34 : 0.12),
+                            radius: 6,
+                            x: 0,
+                            y: 3
+                        )
+                        .mask {
+                            FloatingOrbPodExteriorShadowMask(
+                                inset: outerShadowPadding,
+                                cornerRadius: cornerRadius
+                            )
+                            .fill(style: FillStyle(eoFill: true))
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+/// Even-odd cutout mask leaving only the region strictly outside the pod's rounded rectangle,
+/// so the pod's drop shadow is drawn outside the clip with zero fill or wash inside.
+private struct FloatingOrbPodExteriorShadowMask: Shape {
+    let inset: CGFloat
+    let cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        let inner = rect.insetBy(dx: inset, dy: inset)
+        if inner.width > 0, inner.height > 0 {
+            path.addPath(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .path(in: inner)
+            )
+        }
+        return path
+    }
+}
+
+/// Mirrors `WindowBackdrop` inside the floating pod's 24pt continuous rounded rect so the pod
+/// matches the main window's active theme, style, transparency slider, and wallpaper.
+private struct FloatingOrbPodBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.solidSurfaces) private var solid
+    @State private var themeRevision = 0
+
+    let opacity: Double
+    let wallpaper: NSImage?
+    let cornerRadius: CGFloat
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    private func wallpaperImage(_ image: NSImage) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fill)
+    }
+
+    private var solidBackdrop: some View {
+        shape
+            .fill(colorScheme == .dark ? Color.black : Color.white)
+            .overlay {
+                shape.fill(Chrome.glassTint.opacity(0.12))
+            }
+    }
+
+    var body: some View {
+        let _ = themeRevision
+        let isDark = colorScheme == .dark
+        let isSolid = opacity >= 0.98
+        Group {
+            if let solid {
+                shape.fill(solid.canvas)
+            } else if (isSolid || reduceTransparency) && wallpaper == nil {
+                solidBackdrop
+            } else {
+                Group {
+                    if let wallpaper, ThemeManager.style == .texture {
+                        BehindWindowBlur()
+                            .overlay {
+                                wallpaperImage(wallpaper)
+                                    .opacity(WindowBackdrop.textureWallpaperOpacity(for: opacity))
+                            }
+                            .overlay {
+                                shape
+                                    .fill(isDark ? Color.black : Color.white)
+                                    .opacity(WindowBackdrop.wallpaperVeil(isDark: isDark))
+                            }
+                            .clipShape(shape)
+                            .transition(.opacity)
+                    } else if let wallpaper {
+                        shape
+                            .fill(.clear)
+                            .overlay {
+                                wallpaperImage(wallpaper)
+                                    .opacity(opacity)
+                            }
+                            .clipShape(shape)
+                            .overlay {
+                                if !isSolid {
+                                    shape
+                                        .fill(.clear)
+                                        .chromeGlassEffect(.regular, in: shape)
+                                        .materialActiveAppearance(.active)
+                                }
+                            }
+                            .transition(.opacity)
+                    } else {
+                        Group {
+                            switch ThemeManager.style {
+                            case .liquidGlass:
+                                shape
+                                    .fill(.clear)
+                                    .chromeGlassEffect(.regular, in: shape)
+                                    .materialActiveAppearance(.active)
+                            case .texture, .create:
+                                BehindWindowBlur()
+                                    .clipShape(shape)
+                            }
+                        }
+                        .overlay {
+                            shape
+                                .fill(isDark ? Color.black : Color.white)
+                                .opacity(WindowBackdrop.scrim(for: opacity, isDark: isDark))
+                        }
+                    }
+                }
+                .animation(.easeInOut(duration: 0.3), value: wallpaper != nil)
+                .overlay {
+                    shape.fill(Chrome.glassTint.opacity(0.12))
+                }
+            }
+        }
+        .clipShape(shape)
+        .allowsHitTesting(false)
+        .onReceive(NotificationCenter.default.publisher(for: ThemeManager.didChange)) { _ in
+            themeRevision &+= 1
+        }
     }
 }
 
@@ -85,7 +277,12 @@ private struct FloatingOrbPodHeader: View {
 
     @State private var showsSwitchPopover = false
 
+    private static let switchPopoverMaxHeight: CGFloat = 340
+    private static let switchPopoverRowHeight: CGFloat = 26
+    private static let switchPopoverVerticalPadding: CGFloat = 12
+
     var body: some View {
+        let switchItems = controller.switchableThreads
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: thread?.displayTitle ?? Chrome.localized("New chat"))
@@ -105,7 +302,7 @@ private struct FloatingOrbPodHeader: View {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 2) {
-                if controller.quickSwitchItems.count >= 2 {
+                if switchItems.count >= 2 {
                     Button {
                         showsSwitchPopover.toggle()
                     } label: {
@@ -131,31 +328,30 @@ private struct FloatingOrbPodHeader: View {
                     .accessibilityLabel(Text(verbatim: Chrome.localized("Switch chat")))
                     .pointerStyle(.default)
                     .anchoredPopover(isPresented: $showsSwitchPopover, arrowEdge: .bottom) {
-                        PopoverMenu(scrolls: false) {
-                            ForEach(controller.quickSwitchItems.prefix(2)) { item in
-                                PopoverItem(
-                                    item.title,
-                                    detail: item.statusLabel,
-                                    isChecked: item.id == thread?.id,
-                                    localizesTitle: false
-                                ) {
-                                    controller.selectThread(item.id)
+                        let idealHeight = min(
+                            CGFloat(switchItems.count) * Self.switchPopoverRowHeight + Self.switchPopoverVerticalPadding,
+                            Self.switchPopoverMaxHeight
+                        )
+                        PopoverMenu(
+                            maxHeight: Self.switchPopoverMaxHeight,
+                            idealHeight: idealHeight,
+                            scrolls: true
+                        ) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(switchItems) { item in
+                                    PopoverItem(
+                                        item.title,
+                                        detail: item.statusLabel,
+                                        isChecked: item.id == thread?.id,
+                                        localizesTitle: false
+                                    ) {
+                                        showsSwitchPopover = false
+                                        controller.selectThread(item.id)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-
-                ChromeIconButton(symbol: "plus.bubble", help: "New chat") {
-                    controller.startNewThread()
-                }
-
-                ChromeIconButton(
-                    symbol: controller.isPodPinned ? "pin.fill" : "pin",
-                    isActive: controller.isPodPinned,
-                    help: controller.isPodPinned ? "Unpin open" : "Pin open"
-                ) {
-                    controller.togglePin()
                 }
 
                 ChromeIconButton(
@@ -173,6 +369,11 @@ private struct FloatingOrbPodHeader: View {
         .padding(.horizontal, 14)
         .padding(.top, 12)
         .padding(.bottom, 6)
+        .onChange(of: switchItems.count) { _, count in
+            if count < 2 && showsSwitchPopover {
+                showsSwitchPopover = false
+            }
+        }
     }
 }
 

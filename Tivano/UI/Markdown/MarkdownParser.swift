@@ -10,7 +10,7 @@ enum MarkdownTableAlignment: Hashable, Sendable {
 enum MarkdownBlock: Hashable, Sendable {
     case heading(level: Int, text: String)
     case paragraph(String)
-    case code(language: String?, code: String)
+    case code(language: String?, code: String, fence: String = "```")
     case list(ordered: Bool, start: Int, items: [MarkdownListItem])
     case quote([MarkdownBlock])
     case table(header: [String], alignments: [MarkdownTableAlignment], rows: [[String]])
@@ -78,7 +78,7 @@ enum MarkdownParser {
                 let partial = fence.partial.hasSuffix("\r") ? String(fence.partial.dropLast()) : fence.partial
                 let code = fence.completed + (fence.completedLines > 0 ? "\n" : "") + partial
                 var result = previous.parse
-                result.blocks[result.blocks.count - 1] = .code(language: fence.language, code: code)
+                result.blocks[result.blocks.count - 1] = .code(language: fence.language, code: code, fence: fence.marker)
                 result.openFence = fence
                 return result
             }
@@ -170,7 +170,7 @@ enum MarkdownParser {
         // The last block that starts at least two lines above the last line: the decisions
         // that end everything before it never read the line still being written.
         var openFence: OpenFence?
-        if let opening = parsed.blockLines.last, let lastBlock = parsed.blocks.last, case .code(let language, _) = lastBlock,
+        if let opening = parsed.blockLines.last, let lastBlock = parsed.blocks.last, case .code(let language, _, _) = lastBlock,
            opening + 1 < lines.count, let marker = fenceMarker(trimmed(lines[opening])) {
             let body = lines[(opening + 1)...]
             let hasClosure = body.contains { line in
@@ -233,7 +233,7 @@ enum MarkdownParser {
                     code.append(lines[index])
                     index += 1
                 }
-                blocks.append(.code(language: language.isEmpty ? nil : language, code: code.joined(separator: "\n")))
+                blocks.append(.code(language: language.isEmpty ? nil : language, code: code.joined(separator: "\n"), fence: fence))
                 continue
             }
 

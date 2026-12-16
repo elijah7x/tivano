@@ -32,6 +32,9 @@ OTHER_SWIFT_SOURCES = (
 HYDRA_BUTTON_SOURCE = ROOT / "Tivano/App/Views/Chat/HydraButton.swift"
 RUNTIME_SOURCE = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
 CODEX_SOURCE = ROOT / "Tivano/Services/Providers/CodexSession.swift"
+MARKDOWN_PARSER_SOURCE = ROOT / "Tivano/UI/Markdown/MarkdownParser.swift"
+MARKDOWN_VIEW_SOURCE = ROOT / "Tivano/UI/Markdown/MarkdownView.swift"
+MESSAGE_TEXT_SOURCE = ROOT / "Tivano/UI/Markdown/MessageText.swift"
 
 ALL_REQUIRED_FILES = (
     HYDRA_SOURCE,
@@ -39,6 +42,9 @@ ALL_REQUIRED_FILES = (
     HYDRA_BUTTON_SOURCE,
     RUNTIME_SOURCE,
     CODEX_SOURCE,
+    MARKDOWN_PARSER_SOURCE,
+    MARKDOWN_VIEW_SOURCE,
+    MESSAGE_TEXT_SOURCE,
 )
 
 HYDRA_TEST_ACCESSOR_SWIFT = r'''
@@ -607,6 +613,81 @@ func testDelegationBlockRemoval() throws {
     print("PASS delegation block removal keeps trailing text/snippets and preserves quoted-snippet and unreadable fallbacks")
 }
 
+@MainActor
+func testMarkdownDelegationRoutingAndClipboard() throws {
+    for active in ["hydra", "chimera"] {
+        try require(MarkdownView.isDelegationInfo(active), "isDelegationInfo must accept \(active)")
+        try require(!MarkdownView.isSentDelegationInfo(active), "isSentDelegationInfo must be false while \(active) is streaming")
+        try require(!MarkdownView.isLeavingDelegationInfo(active), "isLeavingDelegationInfo must be false for \(active)")
+    }
+    for sent in ["hydra-sent", "chimera-sent"] {
+        try require(MarkdownView.isDelegationInfo(sent), "isDelegationInfo must accept \(sent)")
+        try require(MarkdownView.isSentDelegationInfo(sent), "isSentDelegationInfo must be true for \(sent)")
+        try require(!MarkdownView.isLeavingDelegationInfo(sent), "isLeavingDelegationInfo must be false for \(sent)")
+    }
+    for leaving in ["hydra-leaving", "chimera-leaving"] {
+        try require(MarkdownView.isDelegationInfo(leaving), "isDelegationInfo must accept \(leaving)")
+        try require(MarkdownView.isSentDelegationInfo(leaving), "isSentDelegationInfo must be true for \(leaving)")
+        try require(MarkdownView.isLeavingDelegationInfo(leaving), "isLeavingDelegationInfo must be true for \(leaving)")
+    }
+    for nonDelegation in ["", "json", "swift", "chimera-roles", "hydra2", "chimeras"] {
+        try require(!MarkdownView.isDelegationInfo(nonDelegation), "isDelegationInfo must reject \(nonDelegation.debugDescription)")
+        try require(!MarkdownView.isSentDelegationInfo(nonDelegation), "isSentDelegationInfo must reject \(nonDelegation.debugDescription)")
+        try require(!MarkdownView.isLeavingDelegationInfo(nonDelegation), "isLeavingDelegationInfo must reject \(nonDelegation.debugDescription)")
+    }
+    try require(MarkdownView.isDelegationFence(info: "chimera", fence: "```"), "triple-backtick chimera must match isDelegationFence")
+    try require(MarkdownView.isDelegationFence(info: "hydra", fence: "```"), "triple-backtick hydra must match isDelegationFence")
+    try require(!MarkdownView.isDelegationFence(info: "chimera", fence: "~~~"), "tilde chimera example must not match isDelegationFence")
+    try require(!MarkdownView.isDelegationFence(info: "hydra", fence: "~~~"), "tilde hydra example must not match isDelegationFence")
+    try require(!MarkdownView.isDelegationFence(info: "chimera", fence: "````"), "four-backtick chimera example must not match isDelegationFence")
+
+    // Verify MarkdownParser preserves the fence marker so ~~~chimera and ````chimera stay ordinary code blocks.
+    let parsedTilde = MarkdownParser.parse("~~~chimera\n[{\"role\":\"Scout\",\"task\":\"t\",\"prompt\":\"p\",\"files\":[]}]\n~~~")
+    if case .code(let lang, _, let fence)? = parsedTilde.first {
+        try require(lang == "chimera" && fence == "~~~", "MarkdownParser must preserve tilde fence: lang=\(String(describing: lang)) fence=\(fence)")
+        try require(!MarkdownView.isDelegationFence(info: lang!.lowercased(), fence: fence), "parsed tilde chimera must not render as delegation card")
+    } else {
+        throw CheckFailure("MarkdownParser failed to parse ~~~chimera block")
+    }
+    let parsedBacktick = MarkdownParser.parse("```chimera\n[{\"role\":\"Scout\",\"task\":\"t\",\"prompt\":\"p\",\"files\":[]}]\n```")
+    if case .code(let lang, _, let fence)? = parsedBacktick.first {
+        try require(lang == "chimera" && fence == "```", "MarkdownParser must preserve backtick fence: lang=\(String(describing: lang)) fence=\(fence)")
+        try require(MarkdownView.isDelegationFence(info: lang!.lowercased(), fence: fence), "parsed triple-backtick chimera must render as delegation card")
+    } else {
+        throw CheckFailure("MarkdownParser failed to parse ```chimera block")
+    }
+
+    let chimeraReply = """
+    Working on the fix now.
+
+    ```chimera
+    [{"role": "Builder", "identity": 6, "task": "Fix fence", "prompt": "Update MarkdownView", "files": ["MarkdownView.swift"]}]
+    ```
+    """
+    let copiedChimera = MessageText.markdown(chimeraReply)
+    try require(copiedChimera == "Working on the fix now.", "MessageText.markdown must strip chimera delegation fence: got \(copiedChimera.debugDescription)")
+
+    let crlfChimera = "Before.\r\n\r\n``` CHIMERA \r\n[{\"role\":\"Scout\",\"task\":\"Check\",\"prompt\":\"Read\",\"files\":[]}]\r\n```\r\n\r\n```json\n{\"keep\":true}\n```"
+    let copiedCRLF = MessageText.markdown(crlfChimera)
+    try require(!copiedCRLF.contains("\"role\":\"Scout\""), "MessageText.markdown must strip CRLF/spaced CHIMERA fence: got \(copiedCRLF.debugDescription)")
+    try require(copiedCRLF.contains("{\"keep\":true}"), "MessageText.markdown must keep ordinary json code blocks: got \(copiedCRLF.debugDescription)")
+
+    // Nested chimera examples inside 4-backtick or tilde fences must be preserved on copy,
+    // while a following top-level triple-backtick chimera block is still stripped.
+    let nestedFourBacktick = "Example:\n````markdown\n```chimera\n[{\"role\":\"Scout\",\"task\":\"Keep\",\"prompt\":\"Inner\",\"files\":[]}]\n```\n````\n\n```chimera\n[{\"role\":\"Builder\",\"task\":\"Strip\",\"prompt\":\"Top\",\"files\":[]}]\n```"
+    let copiedNestedFour = MessageText.markdown(nestedFourBacktick)
+    try require(copiedNestedFour.contains("\"task\":\"Keep\""), "MessageText.markdown must preserve chimera example inside 4-backtick fence: got \(copiedNestedFour.debugDescription)")
+    try require(!copiedNestedFour.contains("\"task\":\"Strip\""), "MessageText.markdown must still strip top-level chimera block after 4-backtick fence: got \(copiedNestedFour.debugDescription)")
+
+    let nestedTilde = "Tilde example:\n~~~\n```chimera\n[{\"role\":\"Scout\",\"task\":\"KeepTilde\",\"prompt\":\"Inner\",\"files\":[]}]\n```\n~~~\n\n~~~chimera\n[{\"role\":\"Scout\",\"task\":\"KeepTildeDirect\",\"prompt\":\"Direct\",\"files\":[]}]\n~~~"
+    let copiedNestedTilde = MessageText.markdown(nestedTilde)
+    try require(copiedNestedTilde.contains("\"task\":\"KeepTilde\""), "MessageText.markdown must preserve chimera example inside tilde fence: got \(copiedNestedTilde.debugDescription)")
+    try require(copiedNestedTilde.contains("\"task\":\"KeepTildeDirect\""), "MessageText.markdown must preserve top-level ~~~chimera block: got \(copiedNestedTilde.debugDescription)")
+
+    print("PASS MarkdownView delegation predicates, fence matching, and MessageText clipboard stripping cover both hydra and chimera")
+}
+
+@MainActor
 @main
 enum HydraPromptChecks {
     static func main() {
@@ -616,6 +697,7 @@ enum HydraPromptChecks {
             try testReportNote()
             try testDelegationOpenerMatching()
             try testDelegationBlockRemoval()
+            try testMarkdownDelegationRoutingAndClipboard()
             print("OK: hydra prompt checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -762,6 +844,48 @@ def check_static_markers(failures: list[str]) -> None:
         if "with a hydra block;" in line:
             failures.append("Tivano/Services/Providers/CodexSession.swift: ordinaryThreadInstructions still says 'with a hydra block;'")
 
+    markdown_text = MARKDOWN_VIEW_SOURCE.read_text(encoding="utf-8")
+    for helper_marker in (
+        "static func isDelegationInfo(_ info: String) -> Bool",
+        "static func isDelegationFence(info: String, fence: String) -> Bool",
+        "static func isSentDelegationInfo(_ info: String) -> Bool",
+        "static func isLeavingDelegationInfo(_ info: String) -> Bool",
+    ):
+        if function_body(markdown_text, helper_marker) is None:
+            failures.append(f"Tivano/UI/Markdown/MarkdownView.swift: missing helper {helper_marker!r}")
+    code_case_marker = "case .code(let language, let code, let fence):"
+    if code_case_marker not in markdown_text:
+        failures.append(f"Tivano/UI/Markdown/MarkdownView.swift: missing marker {code_case_marker!r}")
+    else:
+        case_start = markdown_text.index(code_case_marker)
+        next_case = markdown_text.find("case .list(", case_start)
+        case_slice = markdown_text[case_start:] if next_case < 0 else markdown_text[case_start:next_case]
+        if "MarkdownView.isDelegationFence(info: info, fence: fence)" not in case_slice:
+            failures.append("Tivano/UI/Markdown/MarkdownView.swift: .code renderer must gate cards via MarkdownView.isDelegationFence(info: info, fence: fence)")
+        if "MarkdownView.isSentDelegationInfo(info)" not in case_slice:
+            failures.append("Tivano/UI/Markdown/MarkdownView.swift: .code renderer must derive sent state via MarkdownView.isSentDelegationInfo(info)")
+        if "MarkdownView.isLeavingDelegationInfo(info)" not in case_slice:
+            failures.append("Tivano/UI/Markdown/MarkdownView.swift: .code renderer must derive leaving state via MarkdownView.isLeavingDelegationInfo(info)")
+        if 'info != "hydra"' in case_slice:
+            failures.append("Tivano/UI/Markdown/MarkdownView.swift: .code renderer must not hardcode info != \"hydra\" (treats streaming chimera as sent)")
+
+
+def extract_markdown_delegation_helpers(failures: list[str]) -> str | None:
+    markdown_text = MARKDOWN_VIEW_SOURCE.read_text(encoding="utf-8")
+    helpers = []
+    for marker in (
+        "static func isDelegationInfo(_ info: String) -> Bool",
+        "static func isDelegationFence(info: String, fence: String) -> Bool",
+        "static func isSentDelegationInfo(_ info: String) -> Bool",
+        "static func isLeavingDelegationInfo(_ info: String) -> Bool",
+    ):
+        body = function_body(markdown_text, marker)
+        if body is None:
+            failures.append(f"Tivano/UI/Markdown/MarkdownView.swift: could not extract {marker!r}")
+            return None
+        helpers.append(body)
+    return "enum MarkdownView {\n" + "\n\n".join(helpers) + "\n}\n"
+
 
 def run_swift_checks(failures: list[str]) -> None:
     try:
@@ -779,14 +903,20 @@ def run_swift_checks(failures: list[str]) -> None:
         tmp_dir.mkdir(mode=0o700)
 
         hydra_copy_path = directory / "Hydra.swift"
+        markdown_helpers_path = directory / "MarkdownViewHelpers.swift"
         shims_path = directory / "Shims.swift"
         main_path = directory / "ChecksMain.swift"
         binary = directory / "hydra-prompt-checks"
+
+        markdown_helpers = extract_markdown_delegation_helpers(failures)
+        if markdown_helpers is None:
+            return
 
         hydra_copy_path.write_text(
             HYDRA_SOURCE.read_text(encoding="utf-8") + "\n" + HYDRA_TEST_ACCESSOR_SWIFT,
             encoding="utf-8",
         )
+        markdown_helpers_path.write_text(markdown_helpers, encoding="utf-8")
         shims_path.write_text(SHIMS_SWIFT, encoding="utf-8")
         main_path.write_text(CHECKS_MAIN_SWIFT, encoding="utf-8")
 
@@ -798,6 +928,9 @@ def run_swift_checks(failures: list[str]) -> None:
             "-j", "4",
             "-module-cache-path", str(directory / "ModuleCache"),
             str(hydra_copy_path),
+            str(MARKDOWN_PARSER_SOURCE),
+            str(markdown_helpers_path),
+            str(MESSAGE_TEXT_SOURCE),
             *[str(path) for path in OTHER_SWIFT_SOURCES],
             str(shims_path),
             str(main_path),

@@ -22,6 +22,14 @@ struct FloatingOrbRescuedDraft: Equatable, Sendable {
     let command: DraftCommand?
 }
 
+struct FloatingOrbQuickSwitchItem: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let title: String
+    let status: FloatingOrbVisualState
+    let statusLabel: String
+    let isCurrent: Bool
+}
+
 #if DEBUG
 struct FloatingOrbStressReport: Codable, Sendable {
     let passed: Bool
@@ -58,7 +66,6 @@ final class FloatingOrbController {
     private(set) var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
     private(set) var isThermalThrottled = FloatingOrbController.isThermalStateThrottled(ProcessInfo.processInfo.thermalState)
     private(set) var isPodVisible = false
-    private(set) var isPodPinned = false
     private(set) var isPeekVisible = false
     private(set) var activeThreadID: UUID?
     private(set) var fallbackNotice: FloatingOrbFallbackNotice?
@@ -66,6 +73,7 @@ final class FloatingOrbController {
     var pendingRescuedDraft: FloatingOrbRescuedDraft? { pendingRescuedDrafts.last }
     private(set) var peekItems: [FloatingOrbPeekItem] = []
     private(set) var quickSwitchItems: [FloatingOrbPeekItem] = []
+    private(set) var switchableThreads: [FloatingOrbQuickSwitchItem] = []
     private(set) var badgeOnLeading = false
     private(set) var shouldFocusComposerOnOpen = false
 
@@ -93,7 +101,6 @@ final class FloatingOrbController {
 
     @ObservationIgnored private var isFeatureActive = false
     @ObservationIgnored private var isPreviewForced = false
-    @ObservationIgnored private var resumePinnedPodAfterReturn = false
     @ObservationIgnored private var isPeekHovered = false
     @ObservationIgnored private var isScreensAsleep = false
     @ObservationIgnored private var isSessionResigned = false
@@ -104,6 +111,9 @@ final class FloatingOrbController {
     @ObservationIgnored private weak var observedMainWindow: NSWindow?
     @ObservationIgnored private var cachedBoundRuntime: ThreadRuntime?
     @ObservationIgnored private var capturedDeletedDraft: (threadID: UUID, draft: FloatingOrbRescuedDraft)?
+    @ObservationIgnored private var lastObservedMainSelectedThreadID: UUID?
+    @ObservationIgnored private var deferredMainSelectedThreadID: UUID?
+    @ObservationIgnored private var pendingMainSelectionAfterIneligible: UUID?
     @ObservationIgnored private var needsThreadStateRefresh = false
 
     @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
@@ -198,6 +208,9 @@ final class FloatingOrbController {
         let becameActive = !isFeatureActive
         if becameActive {
             isFeatureActive = true
+            lastObservedMainSelectedThreadID = model.selectedThreadID
+            deferredMainSelectedThreadID = nil
+            pendingMainSelectionAfterIneligible = nil
             installSystemObservers()
             attachMainWindowObserversIfNeeded()
             startModelObservation(model: model)
@@ -231,7 +244,6 @@ final class FloatingOrbController {
         cancelAllTasks()
         removeAllObservers()
         observedMainWindow = nil
-        resumePinnedPodAfterReturn = false
         isPeekHovered = false
         isScreensAsleep = false
         isSessionResigned = false
@@ -239,9 +251,11 @@ final class FloatingOrbController {
         dragCachedScreenInfos = nil
         cachedBoundRuntime = nil
         capturedDeletedDraft = nil
+        lastObservedMainSelectedThreadID = nil
+        deferredMainSelectedThreadID = nil
+        pendingMainSelectionAfterIneligible = nil
         needsThreadStateRefresh = false
 
-        if isPodPinned { isPodPinned = false }
         if isOrbHovered { isOrbHovered = false }
         if isOrbPressed { isOrbPressed = false }
         if isOrbDragging { isOrbDragging = false }
@@ -255,6 +269,7 @@ final class FloatingOrbController {
         if activeThreadID != nil { activeThreadID = nil }
         if !peekItems.isEmpty { peekItems = [] }
         if !quickSwitchItems.isEmpty { quickSwitchItems = [] }
+        if !switchableThreads.isEmpty { switchableThreads = [] }
         if visualState != .idle { visualState = .idle }
 
         if podColumnVisibility.isShown {
@@ -555,19 +570,90 @@ final class FloatingOrbController {
         guard isFeatureActive, generation == modelObservationGeneration else { return }
         withObservationTracking {
             _ = model.threadsRevision
+            _ = model.projectsRevision
             _ = model.attentionThreadIDs
             _ = model.activeTaskThreadIDs
+            _ = model.selectedThreadID
         } onChange: { [weak self, weak model] in
             Task { @MainActor [weak self, weak model] in
                 guard let self, let model,
                       self.isFeatureActive,
                       generation == self.modelObservationGeneration else { return }
+                self.syncMainWindowSelectionIfNeeded(model: model)
                 if self.isOrbVisible || self.isPodVisible {
                     self.refreshThreadState(autoSelectOnOpen: false)
                 } else {
                     self.needsThreadStateRefresh = true
                 }
                 self.observeModel(model: model, generation: generation)
+            }
+        }
+    }
+
+    private func syncMainWindowSelectionIfNeeded(model: AppModel) {
+        let currentMainSelected = model.selectedThreadID
+        if currentMainSelected != lastObservedMainSelectedThreadID {
+            lastObservedMainSelectedThreadID = currentMainSelected
+            if let selectedID = currentMainSelected,
+               model.isFloatingOrbEligible(selectedID) {
+                deferredMainSelectedThreadID = selectedID
+            } else {
+                deferredMainSelectedThreadID = nil
+            }
+        }
+        applyDeferredMainSelectionIfUnblocked(model: model, requireVisibleForBoundDraft: true)
+    }
+
+    private func hasBlockingPodDraft(
+        model: AppModel,
+        targetID: UUID,
+        requireVisibleForBoundDraft: Bool
+    ) -> Bool {
+        if activeThreadID == nil {
+            return hasUnsentEmptyDraft
+        }
+        if let boundID = activeThreadID,
+           boundID != targetID,
+           (!requireVisibleForBoundDraft || isPodVisible) {
+            let runtime = (cachedBoundRuntime?.threadID == boundID ? cachedBoundRuntime : nil)
+                ?? model.existingRuntime(for: boundID)
+            if let runtime, !runtime.draft.isEmpty || !runtime.draft.quotes.isEmpty {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func applyDeferredMainSelectionIfUnblocked(
+        model: AppModel,
+        requireVisibleForBoundDraft: Bool
+    ) {
+        guard let selectedID = deferredMainSelectedThreadID else { return }
+        guard model.isFloatingOrbEligible(selectedID) else {
+            deferredMainSelectedThreadID = nil
+            return
+        }
+        if let boundID = activeThreadID, !model.isFloatingOrbEligible(boundID) {
+            pendingMainSelectionAfterIneligible = selectedID
+            deferredMainSelectedThreadID = nil
+            return
+        }
+        if hasBlockingPodDraft(
+            model: model,
+            targetID: selectedID,
+            requireVisibleForBoundDraft: requireVisibleForBoundDraft
+        ) {
+            return
+        }
+        deferredMainSelectedThreadID = nil
+        if activeThreadID != selectedID {
+            if pendingRescuedDraft == nil, fallbackNotice != nil {
+                fallbackNotice = nil
+            }
+            bindThread(selectedID, model: model)
+            if isPodVisible {
+                cachedBoundRuntime = model.runtime(for: selectedID)
+                markActiveThreadRead()
             }
         }
     }
@@ -709,8 +795,7 @@ final class FloatingOrbController {
     private func applyVisibilityDecision(_ decision: FloatingOrbVisibilityDecision) {
         switch decision {
         case .visible:
-            let needsPinnedResume = resumePinnedPodAfterReturn && isPodPinned
-            if isOrbVisible && !needsPinnedResume {
+            if isOrbVisible {
                 if let orbPanel, !orbPanel.isVisible || !orbPanel.isOnActiveSpace {
                     orbPanel.reinforceWindowBehavior(force: !orbPanel.isOnActiveSpace)
                     orbPanel.orderFrontRegardless()
@@ -723,10 +808,7 @@ final class FloatingOrbController {
                 return
             }
             showOrb()
-            if needsPinnedResume {
-                resumePinnedPodAfterReturn = false
-                openPod(focusInput: false)
-            } else if isPodVisible, let podPanel, !podPanel.isVisible || !podPanel.isOnActiveSpace {
+            if isPodVisible, let podPanel, !podPanel.isVisible || !podPanel.isOnActiveSpace {
                 podPanel.reinforceWindowBehavior(force: !podPanel.isOnActiveSpace)
                 podPanel.orderFrontRegardless()
             }
@@ -735,10 +817,7 @@ final class FloatingOrbController {
                 return
             }
             if isPodVisible {
-                if isPodPinned {
-                    resumePinnedPodAfterReturn = true
-                }
-                hidePod(preservePin: true)
+                hidePod()
             }
             hidePeek()
             hideOrb()
@@ -1143,6 +1222,7 @@ final class FloatingOrbController {
         hidePeek()
 
         if let threadID, model.isFloatingOrbEligible(threadID) {
+            deferredMainSelectedThreadID = nil
             if needsThreadStateRefresh, activeThreadID != nil, activeThreadID != threadID {
                 flushPendingThreadStateRefreshIfNeeded()
             }
@@ -1153,8 +1233,13 @@ final class FloatingOrbController {
             markActiveThreadRead()
             refreshThreadState(autoSelectOnOpen: false)
         } else {
-            refreshThreadState(autoSelectOnOpen: true)
-            markActiveThreadRead()
+            applyDeferredMainSelectionIfUnblocked(model: model, requireVisibleForBoundDraft: false)
+            let preserveEmptyDraft = activeThreadID == nil && hasUnsentEmptyDraft
+            refreshThreadState(autoSelectOnOpen: !preserveEmptyDraft)
+            if let id = activeThreadID, let thread = model.thread(id), thread.hasUnread {
+                model.markRead(id, revision: thread.unreadRevision)
+                refreshThreadState(autoSelectOnOpen: false)
+            }
         }
         if let activeThreadID {
             cachedBoundRuntime = model.runtime(for: activeThreadID)
@@ -1202,10 +1287,11 @@ final class FloatingOrbController {
     }
 
     func collapsePod(force: Bool) {
-        hidePod(preservePin: !force)
+        _ = force
+        hidePod()
     }
 
-    private func hidePod(preservePin: Bool) {
+    private func hidePod() {
         if podColumnVisibility.isShown {
             podColumnVisibility.isShown = false
         }
@@ -1216,12 +1302,19 @@ final class FloatingOrbController {
         if shouldFocusComposerOnOpen {
             shouldFocusComposerOnOpen = false
         }
-        if let model, model.isFloatingOrbPodVisible {
-            model.isFloatingOrbPodVisible = false
-        }
-        if !preservePin {
-            if isPodPinned { isPodPinned = false }
-            resumePinnedPodAfterReturn = false
+        if let model {
+            if model.isFloatingOrbPodVisible {
+                model.isFloatingOrbPodVisible = false
+            }
+            let previousActiveID = activeThreadID
+            applyDeferredMainSelectionIfUnblocked(model: model, requireVisibleForBoundDraft: false)
+            if activeThreadID != previousActiveID {
+                if isOrbVisible {
+                    refreshThreadState(autoSelectOnOpen: false)
+                } else {
+                    needsThreadStateRefresh = true
+                }
+            }
         }
         updateOrbHostOffset()
         releaseCachedBoundRuntimeIfEmpty()
@@ -1239,23 +1332,15 @@ final class FloatingOrbController {
         }
     }
 
-    func togglePin() {
-        isPodPinned.toggle()
-        if !isPodPinned {
-            resumePinnedPodAfterReturn = false
-        }
-    }
-
     func openInMainWindow() {
         visibilityDebounceTask?.cancel()
         visibilityDebounceTask = nil
         settleRecheckTask?.cancel()
         settleRecheckTask = nil
-        resumePinnedPodAfterReturn = false
 
         let targetID = activeThreadID
         hidePeek()
-        hidePod(preservePin: false)
+        hidePod()
         hideOrb()
 
         NSApp.unhide(nil)
@@ -1305,17 +1390,23 @@ final class FloatingOrbController {
     private func handlePodDidResignKey() {
         guard isPodVisible,
               !isPreviewForced,
-              !isPodPinned,
               let panel = podPanel,
               !panel.isKeyWindow else { return }
-        if isFilePickerExempt { return }
 
-        var current = NSApp?.keyWindow
-        while let window = current {
-            if window === panel || window.className.contains("Popover") { return }
-            current = window.parent
-        }
-        if FloatingOrbPodPanel.hasVisiblePopover(under: panel) { return }
+        let hasVisiblePopover: Bool = {
+            if FloatingOrbPodPanel.hasVisiblePopover(under: panel) {
+                return true
+            }
+            var current = NSApp?.keyWindow
+            while let window = current {
+                if window === panel || window.className.contains("Popover") {
+                    return true
+                }
+                current = window.parent
+            }
+            return false
+        }()
+        guard !hasVisiblePopover, !isFilePickerExempt else { return }
         collapsePod(force: false)
     }
 
@@ -1341,6 +1432,7 @@ final class FloatingOrbController {
 
     func selectThread(_ id: UUID) {
         guard let model, model.isFloatingOrbEligible(id) else { return }
+        deferredMainSelectedThreadID = nil
         if pendingRescuedDraft == nil, fallbackNotice != nil {
             fallbackNotice = nil
         }
@@ -1355,25 +1447,11 @@ final class FloatingOrbController {
         refreshThreadState(autoSelectOnOpen: false)
     }
 
-    func startNewThread() {
-        guard let model, let thread = model.newThread(affiliation: .current, selectInMainWindow: false) else { return }
-        if pendingRescuedDraft == nil, fallbackNotice != nil {
-            fallbackNotice = nil
-        }
-        if isPodVisible && podPanel?.isKeyWindow == true && !shouldFocusComposerOnOpen {
-            shouldFocusComposerOnOpen = true
-        }
-        bindThread(thread.id, model: model)
-        if isPodVisible {
-            cachedBoundRuntime = model.runtime(for: thread.id)
-        }
-        refreshThreadState(autoSelectOnOpen: false)
-    }
-
     func restorePendingRescuedDraft() {
         guard let model, let rescued = pendingRescuedDrafts.last else { return }
         guard let thread = model.newThread(affiliation: .current, selectInMainWindow: false) else { return }
         _ = pendingRescuedDrafts.popLast()
+        deferredMainSelectedThreadID = nil
         if pendingRescuedDrafts.isEmpty, fallbackNotice != nil {
             fallbackNotice = nil
         }
@@ -1411,6 +1489,7 @@ final class FloatingOrbController {
         guard !trimmed.isEmpty || !attachments.isEmpty || command != nil else { return }
         guard let thread = model.newThread(affiliation: .current, selectInMainWindow: false) else { return }
 
+        deferredMainSelectedThreadID = nil
         if pendingRescuedDraft == nil, fallbackNotice != nil {
             fallbackNotice = nil
         }
@@ -1461,16 +1540,42 @@ final class FloatingOrbController {
     func statusLabel(for threadID: UUID) -> String {
         guard let model else { return Chrome.localized("Ready") }
         let state = visualState(for: threadID, model: model)
+        return Self.localizedStatusLabel(for: state)
+    }
+
+    private static func localizedStatusLabel(for state: FloatingOrbVisualState) -> String {
         switch state {
         case .approval:
-            return Chrome.localized("Waiting for approval")
+            Chrome.localized("Waiting for approval")
         case .unread:
-            return Chrome.localized("New reply")
+            Chrome.localized("New reply")
         case .working:
-            return Chrome.localized("Working…")
+            Chrome.localized("Working…")
         case .idle:
-            return Chrome.localized("Ready")
+            Chrome.localized("Ready")
         }
+    }
+
+    private static func switchableStatusLabel(
+        for state: FloatingOrbVisualState,
+        projectName: String?,
+        includeScope: Bool
+    ) -> String {
+        guard includeScope else {
+            return localizedStatusLabel(for: state)
+        }
+        let scope = projectName ?? Chrome.localized("Standalone")
+        let status: String = switch state {
+        case .approval:
+            Chrome.localized("Waiting for approval")
+        case .unread:
+            Chrome.localized("New reply")
+        case .working:
+            Chrome.localized("Working")
+        case .idle:
+            Chrome.localized("Ready")
+        }
+        return "\(scope) · \(status)"
     }
 
     private func bindThread(_ id: UUID?, model: AppModel) {
@@ -1498,6 +1603,8 @@ final class FloatingOrbController {
 
     private struct ThreadScanEntry {
         let id: UUID
+        let projectID: UUID?
+        let title: String
         let status: FloatingOrbVisualState
         let updatedAt: Date
         let createdAt: Date
@@ -1546,24 +1653,34 @@ final class FloatingOrbController {
     private struct ThreadScanResult {
         let aggregateState: FloatingOrbVisualState
         let boundEntry: ThreadScanEntry?
+        let mainSelectedEntry: ThreadScanEntry?
         let topAttention: TopTwoEntries
         let topUnread: TopTwoEntries
         let topRunning: TopTwoEntries
         let topOverall: TopTwoEntries
+        let sortedEntries: [ThreadScanEntry]
 
-        func targetEntry(boundID: UUID?, boundEntry: ThreadScanEntry?) -> ThreadScanEntry? {
+        func peekPrimaryEntry(boundID: UUID?, boundEntry: ThreadScanEntry?) -> ThreadScanEntry? {
             if let chosen = topAttention.first { return chosen }
             if let chosen = topUnread.first { return chosen }
             if let boundID, let boundEntry, boundEntry.id == boundID { return boundEntry }
             return topOverall.first
         }
 
+        func openTargetEntry(boundEntry: ThreadScanEntry?) -> ThreadScanEntry? {
+            boundEntry ?? mainSelectedEntry ?? fallbackEntry()
+        }
+
         func fallbackEntry() -> ThreadScanEntry? {
             topAttention.first ?? topUnread.first ?? topOverall.first
         }
 
+        func entry(for id: UUID) -> ThreadScanEntry? {
+            sortedEntries.first { $0.id == id }
+        }
+
         func quickSwitchEntries(boundEntry: ThreadScanEntry?) -> [ThreadScanEntry] {
-            guard let primary = targetEntry(boundID: boundEntry?.id, boundEntry: boundEntry) else {
+            guard let primary = peekPrimaryEntry(boundID: boundEntry?.id, boundEntry: boundEntry) else {
                 return []
             }
             let secondary: ThreadScanEntry?
@@ -1585,14 +1702,21 @@ final class FloatingOrbController {
         }
     }
 
-    private func scanEligibleThreads(model: AppModel, boundID: UUID?) -> ThreadScanResult {
+    private func scanEligibleThreads(
+        model: AppModel,
+        boundID: UUID?,
+        mainSelectedID: UUID?
+    ) -> ThreadScanResult {
         let attentionIDs = model.attentionThreadIDs
         let activeTaskIDs = model.activeTaskThreadIDs
         var boundEntry: ThreadScanEntry?
+        var mainSelectedEntry: ThreadScanEntry?
         var topAttention = TopTwoEntries()
         var topUnread = TopTwoEntries()
         var topRunning = TopTwoEntries()
         var topOverall = TopTwoEntries()
+        var sortedEntries: [ThreadScanEntry] = []
+        sortedEntries.reserveCapacity(min(model.threadsUnobserved.count, 128))
 
         for thread in model.threadsUnobserved {
             guard !thread.isArchived, !thread.isHelper, !thread.isInPanel, !thread.isHydraHead else {
@@ -1614,12 +1738,18 @@ final class FloatingOrbController {
             }
             let entry = ThreadScanEntry(
                 id: id,
+                projectID: thread.projectID,
+                title: thread.displayTitle,
                 status: status,
                 updatedAt: thread.updatedAt,
                 createdAt: thread.createdAt
             )
+            sortedEntries.append(entry)
             if id == boundID {
                 boundEntry = entry
+            }
+            if id == mainSelectedID {
+                mainSelectedEntry = entry
             }
             if needsAttention {
                 topAttention.insert(entry)
@@ -1632,6 +1762,8 @@ final class FloatingOrbController {
             }
             topOverall.insert(entry)
         }
+
+        sortedEntries.sort(by: TopTwoEntries.isNewer)
 
         let aggregateState: FloatingOrbVisualState = if topAttention.first != nil {
             .approval
@@ -1646,17 +1778,24 @@ final class FloatingOrbController {
         return ThreadScanResult(
             aggregateState: aggregateState,
             boundEntry: boundEntry,
+            mainSelectedEntry: mainSelectedEntry,
             topAttention: topAttention,
             topUnread: topUnread,
             topRunning: topRunning,
-            topOverall: topOverall
+            topOverall: topOverall,
+            sortedEntries: sortedEntries
         )
     }
 
     private func refreshThreadState(autoSelectOnOpen: Bool) {
         guard let model else { return }
         needsThreadStateRefresh = false
-        let scan = scanEligibleThreads(model: model, boundID: activeThreadID)
+        syncMainWindowSelectionIfNeeded(model: model)
+        let scan = scanEligibleThreads(
+            model: model,
+            boundID: activeThreadID,
+            mainSelectedID: model.selectedThreadID
+        )
 
         if visualState != scan.aggregateState {
             visualState = scan.aggregateState
@@ -1664,61 +1803,65 @@ final class FloatingOrbController {
 
         var resolvedBoundEntry = scan.boundEntry
         if let previousID = activeThreadID, scan.boundEntry == nil {
-            let fallbackEntry = scan.fallbackEntry()
+            let preferredAfterIneligible = pendingMainSelectionAfterIneligible.flatMap { scan.entry(for: $0) }
+            pendingMainSelectionAfterIneligible = nil
+            let fallbackEntry = preferredAfterIneligible ?? scan.fallbackEntry()
             handleBoundThreadBecameIneligible(
                 previousID: previousID,
                 fallbackID: fallbackEntry?.id,
                 model: model
             )
             resolvedBoundEntry = fallbackEntry
-        } else if autoSelectOnOpen {
-            let target = scan.targetEntry(boundID: activeThreadID, boundEntry: scan.boundEntry)
-            if target?.id != activeThreadID {
-                if pendingRescuedDraft == nil, fallbackNotice != nil {
-                    fallbackNotice = nil
+        } else {
+            pendingMainSelectionAfterIneligible = nil
+            if autoSelectOnOpen {
+                let target = scan.openTargetEntry(boundEntry: scan.boundEntry)
+                if target?.id != activeThreadID {
+                    if pendingRescuedDraft == nil, fallbackNotice != nil {
+                        fallbackNotice = nil
+                    }
+                    bindThread(target?.id, model: model)
+                    resolvedBoundEntry = target
+                } else if let target {
+                    if model.floatingOrbThreadID != target.id {
+                        model.floatingOrbThreadID = target.id
+                    }
+                    if cachedBoundRuntime?.threadID != target.id {
+                        if let existing = model.existingRuntime(for: target.id),
+                           isPodVisible || !existing.draft.isEmpty {
+                            cachedBoundRuntime = existing
+                        } else {
+                            cachedBoundRuntime = nil
+                        }
+                    }
+                    resolvedBoundEntry = target
                 }
-                bindThread(target?.id, model: model)
+            } else if activeThreadID == nil,
+                      !hasUnsentEmptyDraft,
+                      let target = scan.openTargetEntry(boundEntry: nil) {
+                bindThread(target.id, model: model)
                 resolvedBoundEntry = target
-            } else if let target {
-                if model.floatingOrbThreadID != target.id {
-                    model.floatingOrbThreadID = target.id
+            } else if let currentID = activeThreadID {
+                if model.floatingOrbThreadID != currentID {
+                    model.floatingOrbThreadID = currentID
                 }
-                if cachedBoundRuntime?.threadID != target.id {
-                    if let existing = model.existingRuntime(for: target.id),
+                if cachedBoundRuntime?.threadID != currentID {
+                    if let existing = model.existingRuntime(for: currentID),
                        isPodVisible || !existing.draft.isEmpty {
                         cachedBoundRuntime = existing
-                    } else {
-                        cachedBoundRuntime = nil
                     }
+                } else if !isPodVisible {
+                    releaseCachedBoundRuntimeIfEmpty()
                 }
-                resolvedBoundEntry = target
-            }
-        } else if activeThreadID == nil,
-                  !(isPodVisible && hasUnsentEmptyDraft),
-                  let target = scan.targetEntry(boundID: nil, boundEntry: nil) {
-            bindThread(target.id, model: model)
-            resolvedBoundEntry = target
-        } else if let currentID = activeThreadID {
-            if model.floatingOrbThreadID != currentID {
-                model.floatingOrbThreadID = currentID
-            }
-            if cachedBoundRuntime?.threadID != currentID {
-                if let existing = model.existingRuntime(for: currentID),
-                   isPodVisible || !existing.draft.isEmpty {
-                    cachedBoundRuntime = existing
-                }
-            } else if !isPodVisible {
-                releaseCachedBoundRuntimeIfEmpty()
             }
         }
 
         let orderedQuick = scan.quickSwitchEntries(boundEntry: resolvedBoundEntry)
         let currentActiveID = activeThreadID
-        let builtItems = orderedQuick.compactMap { entry -> FloatingOrbPeekItem? in
-            guard let thread = model.thread(entry.id) else { return nil }
-            return FloatingOrbPeekItem(
+        let builtItems = orderedQuick.map { entry in
+            FloatingOrbPeekItem(
                 id: entry.id,
-                title: thread.displayTitle,
+                title: entry.title,
                 status: entry.status,
                 isCurrent: entry.id == currentActiveID
             )
@@ -1728,6 +1871,40 @@ final class FloatingOrbController {
         }
         if quickSwitchItems != builtItems {
             quickSwitchItems = builtItems
+        }
+
+        let selectedSwitchable = scan.sortedEntries
+        let projectsByID: [UUID: String] = Dictionary(
+            model.projects.compactMap { project in
+                let trimmed = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : (project.id, trimmed)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var distinctScopes = Set<UUID?>()
+        for entry in selectedSwitchable {
+            let resolvedProjectID = entry.projectID.flatMap { projectsByID[$0] != nil ? $0 : nil }
+            distinctScopes.insert(resolvedProjectID)
+            if distinctScopes.count > 1 { break }
+        }
+        let spansMultipleProjects = distinctScopes.count > 1
+        let builtSwitchable = selectedSwitchable.map { entry in
+            let projectName = entry.projectID.flatMap { projectsByID[$0] }
+            let detail = Self.switchableStatusLabel(
+                for: entry.status,
+                projectName: projectName,
+                includeScope: spansMultipleProjects
+            )
+            return FloatingOrbQuickSwitchItem(
+                id: entry.id,
+                title: entry.title,
+                status: entry.status,
+                statusLabel: detail,
+                isCurrent: entry.id == currentActiveID
+            )
+        }
+        if switchableThreads != builtSwitchable {
+            switchableThreads = builtSwitchable
         }
     }
 
@@ -1965,7 +2142,7 @@ extension FloatingOrbController {
         if openPod {
             self.openPod(focusInput: false)
         } else {
-            hidePod(preservePin: false)
+            hidePod()
         }
     }
 
@@ -2495,6 +2672,7 @@ extension FloatingOrbController {
             && pendingRescuedDrafts.isEmpty
             && pendingRescuedDraft == nil
             && fallbackNotice == nil
+            && switchableThreads.isEmpty
             && podPanel == nil
             && orbPanel == nil
             && peekPanel == nil

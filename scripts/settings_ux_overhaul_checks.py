@@ -2046,6 +2046,8 @@ def check_subagent_modes_rename_and_extensions(
         failures.append("ExtensionsSettingsPage.swift: must bind $settings.extensionsConnectionsEnabled")
     if not re.search(r"\$settings\.extensionsTokenUsageEnabled\b", ext_masked):
         failures.append("ExtensionsSettingsPage.swift: must bind $settings.extensionsTokenUsageEnabled")
+    if re.search(r'\bButton\s*\(\s*"Open"\s*\)', ext_no_comments):
+        failures.append('ExtensionsSettingsPage.swift: must not render a misleading Button("Open") beside the extension switch')
 
     for filename, source_text in (
         ("HydraIntroPopover.swift", hydra_intro_text),
@@ -2788,6 +2790,15 @@ def run_case_c_negative_controls(
         )
     ):
         fail("Case C negative control failed: did not catch missing $settings.extensionsTokenUsageEnabled binding")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_once(
+            extensions_page_text,
+            "SettingsSwitch(isOn: $settings.extensionsConnectionsEnabled)",
+            'Button("Open") {} ; SettingsSwitch(isOn: $settings.extensionsConnectionsEnabled)',
+            "Extensions Open button regression",
+        )
+    ):
+        fail('Case C negative control failed: did not catch re-added Button("Open") in ExtensionsSettingsPage')
     if not run_rename_extensions_check(
         hydra_intro_text=mutate_all(
             hydra_intro_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "HydraIntroPopover rename"

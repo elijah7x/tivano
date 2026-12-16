@@ -9,6 +9,36 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
 
+## [3.3.1-beta.4] - 2026-12-16
+
+### English
+
+### Bug fixes
+
+- Adaptive sub-agent dispatches now appear as the compact dispatch card while streaming and stay out of copied replies, matching same-model and combo sub-agents instead of showing raw JSON. Code examples inside replies stay untouched.
+
+### Refinements
+
+- The floating chat orb now uses a clear single-rim crystal glass shell with a luminous porcelain core and swirling mist layers, eliminating the double-ring bezel, plastic sheen, and dark outer shadow halo while keeping low background overhead.
+- The floating chat window now matches your active theme, wallpaper, and transparency setting, simplifies its header by removing the New chat and Pin buttons, follows the main window's active conversation without discarding unsent drafts, and lets you switch across all eligible chats in a scrollable list.
+- Settings › Extensions rows now show only the toggle switch without a neighboring Open button, avoiding confusion next to the switch.
+
+### 简体中文
+
+### 问题修复
+
+- 自适应子代理在流式派发时现已与其他子代理模式一样显示为紧凑派发卡片，复制回复时也会自动略过，不再在正文中露出原始派发内容，正文里的代码示例不受影响。
+
+### 优化改进
+
+- 悬浮对话球升级为通透单边水晶壁搭配凝脂白瓷光核与流动丝雾，消除双层外圈、塑料反光与外圈暗影环，同时保持极低后台开销。
+- 悬浮对话窗现与当前主题材质、壁纸及透明度设置保持一致；顶栏去掉新建对话与钉住按钮更简洁，默认跟随主窗口当前对话且不丢失未发送草稿，并支持在可滚动列表中切换全部可用对话。
+- 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.3.1-beta.3] - 2026-12-15
 
 ### English

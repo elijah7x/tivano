@@ -10,11 +10,13 @@ Two layers; every anchor is required, and a missing or duplicated anchor fails e
      `QuickChatSettingsSection()`, and the section's switch binds to the setting.
    - Localizable.xcstrings: the new orb strings carry a translated zh-Hans value, every title/detail
      literal of FloatingOrbSettingsSection.swift is translated, and the existing "Unpin" still reads 取消置顶.
-   - FloatingOrbView.swift & FloatingOrbMotionLayer.swift: hues come from FloatingOrbBrandPalette (never
-     ThemeManager.spec.accent / Chrome.accent), zero TimelineView anywhere (zero main-thread per-frame
-     wakeups; .working/.approval animate exclusively via WindowServer Core Animation with Low Power Mode
-     and thermal gating, never gated on NSApp.isActive; .idle/.unread stay 0 fps at rest), Liquid Glass
-     uses isInteractive: false, and the status badge is a sibling of the glass shell outside its clip.
+   - FloatingOrbView.swift, FloatingOrbMotionLayer.swift & FloatingOrbMistEngine.swift: hues come from
+     FloatingOrbBrandPalette (never ThemeManager.spec.accent / Chrome.accent), zero TimelineView anywhere
+     (zero main-thread per-frame wakeups; pre-baked 3-layer silky mist textures are cached once and
+     rotated exclusively via WindowServer Core Animation with Low Power Mode, thermal, occlusion, and
+     Reduce Motion pausing, never gated on NSApp.isActive), the crystal glass sphere avoids Glass.regular
+     `.floatingGlass(` muddying over dark wallpapers, and the status badge is a sibling of the shell
+     outside its circular clip.
    - FloatingOrbPodView.swift: FloatingOrbBoundThreadBody disables the 72pt main-window TimelineTopFade
      (`usesTimelineTopFade: false`) and uses a compact scroll-gated top edge mask (`FloatingOrbPodTopFadeMask`).
    - FloatingOrbPanels.swift / FloatingOrbController.swift: a non-activating panel that survives
@@ -58,6 +60,7 @@ ORB_SETTINGS_SECTION = 'Tivano/App/Views/Settings/FloatingOrbSettingsSection.swi
 CATALOG = 'Tivano/Resources/Localizable.xcstrings'
 ORB_TYPES = 'Tivano/UI/FloatingOrb/FloatingOrbTypes.swift'
 ORB_VIEW = 'Tivano/UI/FloatingOrb/FloatingOrbView.swift'
+ORB_MIST_ENGINE = 'Tivano/UI/FloatingOrb/FloatingOrbMistEngine.swift'
 ORB_MOTION_LAYER = 'Tivano/UI/FloatingOrb/FloatingOrbMotionLayer.swift'
 VISIBILITY_POLICY = 'Tivano/App/FloatingOrb/FloatingOrbVisibilityPolicy.swift'
 GEOMETRY = 'Tivano/App/FloatingOrb/FloatingOrbGeometry.swift'
@@ -71,15 +74,14 @@ PANEL_FILES = (PANELS, CONTROLLER)
 FIXTURE_SOURCES = (ORB_TYPES, VISIBILITY_POLICY, GEOMETRY)
 STATIC_SOURCES = (
     APP_SETTINGS, APP_MODEL, APP_DELEGATE, CONVERSATION_PAGE, ORB_SETTINGS_SECTION, CATALOG,
-    ORB_TYPES, ORB_VIEW, ORB_MOTION_LAYER, VISIBILITY_POLICY, GEOMETRY, PANELS, POD_VIEW, CONTROLLER,
+    ORB_TYPES, ORB_VIEW, ORB_MIST_ENGINE, ORB_MOTION_LAYER, VISIBILITY_POLICY, GEOMETRY, PANELS, POD_VIEW, CONTROLLER,
     GUARDED_WINDOW_H, GUARDED_WINDOW_M,
 )
 
 REQUIRED_ORB_STRINGS = (
     'Floating chat orb',
     'Show over other apps',
-    'Pin open',
-    'Unpin open',
+    'Switch chat',
     'Collapse to orb',
     'Open Tivano',
     'Turn off floating chat orb',
@@ -279,25 +281,25 @@ def check_localizations(sources):
 
 
 CORE_CASES = ('.idle', '.working', '.unread', '.approval')
-STATIC_STATES = {'.idle': 'idleCore', '.unread': 'unreadCore'}
 
 
 def check_orb_view(sources):
-    label = 'FloatingOrbView palette, GPU motion and badge invariants'
+    label = 'FloatingOrbView palette, pre-baked mist GPU motion and badge invariants'
     masked = mask_strings_and_comments(sources[ORB_VIEW])
     motion_masked = mask_strings_and_comments(sources[ORB_MOTION_LAYER])
-    for path, content in ((ORB_VIEW, masked), (ORB_MOTION_LAYER, motion_masked)):
+    mist_masked = mask_strings_and_comments(sources[ORB_MIST_ENGINE])
+    for path, content in ((ORB_VIEW, masked), (ORB_MOTION_LAYER, motion_masked), (ORB_MIST_ENGINE, mist_masked)):
         for pattern in (r'ThemeManager\s*\.\s*spec\s*\.\s*accent\b', r'\bChrome\s*\.\s*accent\b'):
             require_absent(content, pattern, label, path)
-        # No SwiftUI TimelineView in any orb state: .idle/.unread stay 0 fps and
-        # .working/.approval run on WindowServer Core Animation with zero main-thread ticks.
+        # Zero SwiftUI TimelineView in any orb state: pre-baked mist layers rotate purely via
+        # WindowServer Core Animation with zero main-thread per-frame ticks.
         require_absent(content, r'\bTimelineView\b', f'{label} (zero TimelineView wakeups)', path)
     references = len(re.findall(r'\bFloatingOrbBrandPalette\s*\.', masked))
     if references < PALETTE_REFERENCES_FLOOR:
         raise ValueError(f'{label}: {ORB_VIEW} references FloatingOrbBrandPalette {references} times, '
                          f'fewer than the {PALETTE_REFERENCES_FLOOR} the brand hues need')
 
-    # The badge is a sibling of the glass shell inside the outer ZStack, never inside the clipped shell.
+    # The badge is a sibling of the crystal shell inside the outer ZStack, never inside the clipped shell.
     body = block(masked, 'var body: some View {', label, ORB_VIEW)
     stack_marker = 'ZStack(alignment: badgeOnLeading ? .topLeading : .topTrailing) {'
     stack = block(body, stack_marker, label, ORB_VIEW)
@@ -306,21 +308,28 @@ def check_orb_view(sources):
     call_start = stack.index('orbShell(')
     call_end = paren_end(stack, call_start + len('orbShell'), label, ORB_VIEW)
     if 'statusBadge' in stack[call_start:call_end]:
-        raise ValueError(f'{label}: statusBadge is mounted inside the glass shell of {ORB_VIEW}, where the '
-                         f'glass clip shape cuts it off')
+        raise ValueError(f'{label}: statusBadge is mounted inside the orb shell of {ORB_VIEW}, where the '
+                         f'circular clip shape cuts it off')
     after_shell = stack[call_end:]
     if after_shell.count('statusBadge(') != 1:
-        raise ValueError(f'{label}: expected the badge once as a sibling after the glass shell in {ORB_VIEW}')
+        raise ValueError(f'{label}: expected the badge once as a sibling after the orb shell in {ORB_VIEW}')
     badge_gate = block(after_shell, 'if state.showsBadge {', label, ORB_VIEW)
     require_present(badge_gate, r'\bstatusBadge\s*\(', label, ORB_VIEW)
     shell = block(masked, 'private func orbShell(', label, ORB_VIEW)
     require_absent(shell, r'\bstatusBadge\b', label, ORB_VIEW)
-    require_present(shell, r'\.floatingGlass\s*\(', label, ORB_VIEW)
-    glass_start = shell.index('.floatingGlass(')
-    glass_call = shell[glass_start:paren_end(shell, glass_start + len('.floatingGlass'), label, ORB_VIEW)]
-    require_present(glass_call, r'isInteractive\s*:\s*false\b', f'{label} (non-interactive floatingGlass)', ORB_VIEW)
+    # The crystal droplet avoids Glass.regular (.floatingGlass) frosting over dark wallpapers
+    # and routes clear behind-window glass through ChromeMaterial (.chromeGlassEffect(.clear, ...)).
+    require_absent(shell, r'\.floatingGlass\s*\(',
+                   f'{label} (crystal orb must not wrap in Glass.regular .floatingGlass)', ORB_VIEW)
+    require_absent(masked, r'\.glassEffect\s*\(',
+                   f'{label} (raw .glassEffect must live in ChromeMaterial.swift)', ORB_VIEW)
+    vessel = block(masked, 'private func vesselGround(', label, ORB_VIEW)
+    require_present(vessel, r'\.chromeGlassEffect\s*\(\s*\.clear\s*,\s*in:\s*Circle\s*\(\s*\)\s*\)',
+                    label, ORB_VIEW)
+    require_absent(masked, r'\binnerRefractiveRing\b',
+                   f'{label} (no 5pt inner compass ring around the crystal sphere)', ORB_VIEW)
 
-    # Core state cases stay ordered and static states stay free of looping motion.
+    # Core state cases stay ordered and mount the pre-baked GPU motion layer.
     core = block(masked, 'private func opticalCore(', label, ORB_VIEW)
     positions = {}
     for case in CORE_CASES:
@@ -333,23 +342,34 @@ def check_orb_view(sources):
     ordered = sorted(positions, key=positions.get)
     if ordered != list(CORE_CASES):
         raise ValueError(f'{label}: opticalCore case order in {ORB_VIEW} is {ordered}, expected {list(CORE_CASES)}')
-    for case, fn_name in STATIC_STATES.items():
-        core_function = block(masked, f'private func {fn_name}(', label, ORB_VIEW)
-        require_absent(core_function, r'\bFloatingOrbMotionLayerView\b', f'{label} ({fn_name})', ORB_VIEW)
-    motion_gate = block(core, 'if state.usesTimeline {', label, ORB_VIEW)
-    require_present(motion_gate, r'\bFloatingOrbMotionLayerView\s*\(', label, ORB_VIEW)
-    require_absent(motion_masked, r'\bhoverSheen|\btriggerHoverSheen',
-                   f'{label} (idle orb must stay strictly static on hover)', ORB_MOTION_LAYER)
+    require_present(core, r'\bFloatingOrbMotionLayerView\s*\(', label, ORB_VIEW)
 
-    # Core Animation motion layer invariants: self-sized, no redraw policy, power/thermal/occlusion gates,
-    # and never gated on NSApp.isActive (the orb is visible while Tivano is backgrounded).
+    # Pre-baked Plan A 3D optical engine invariants: bounded cache, smoothstep fBM,
+    # unwarped 3D porcelain pearl nucleus, single-wall Fresnel crystal shell, meniscus cues, Gaussian softening.
+    for pattern in (
+        r'\bmaxCachedBuckets\b',
+        r'\bsmoothFBM\s*\(',
+        r'\bbakeBackVapor\s*\(',
+        r'\bbakeFrontSilk\s*\(',
+        r'\bbakeNucleus\s*\(',
+        r'\bbakeCrystalShell\s*\(',
+        r'\bbakeWorkingComet\s*\(',
+        r'\bbakeApprovalGlow\s*\(',
+        r'\bgaussianSoften\s*\(',
+    ):
+        require_present(mist_masked, pattern, label, ORB_MIST_ENGINE)
+
+    # Core Animation motion layer invariants: self-sized, no redraw policy, pre-baked assets,
+    # power/thermal/occlusion gates, clean pause teardown, and never gated on NSApp.isActive.
     for pattern in (
         r'\bfunc\s+sizeThatFits\s*\(',
         r'\blayerContentsRedrawPolicy\s*=\s*\.never\b',
+        r'\bFloatingOrbMistEngine\s*\.\s*layers\s*\(',
         r'\bCABasicAnimation\s*\(',
         r'\bCAKeyframeAnimation\s*\(',
         r'\bCAAnimationGroup\s*\(',
         r'\bremoveAnimation\s*\(',
+        r'\bremoveMistAnimations\s*\(',
         r'\bisLowPowerModeEnabled\b',
         r'\bthermalState\b',
     ):
@@ -365,18 +385,37 @@ def check_orb_view(sources):
     idle_branch = sync_motion[idle_start:working_start]
     require_present(idle_branch, r'\bremoveWorkingAnimations\s*\(', label, ORB_MOTION_LAYER)
     require_present(idle_branch, r'\bremoveApprovalAnimations\s*\(', label, ORB_MOTION_LAYER)
+    require_present(idle_branch, r'\bapplyMistRestingFrame\s*\(', label, ORB_MOTION_LAYER)
     require_absent(idle_branch, r'\binstallWorkingAnimations\b|\binstallApprovalAnimations\b',
-                   f'{label} (idle/unread must stay 0 fps at rest)', ORB_MOTION_LAYER)
+                   f'{label} (idle/unread must not run active working/approval ring cues)', ORB_MOTION_LAYER)
 
 
 def check_pod_view(sources):
-    label = 'FloatingOrbPodView top edge fade'
+    label = 'FloatingOrbPodView top fade, trimmed header, full switcher and theme backdrop'
     masked = mask_strings_and_comments(sources[POD_VIEW])
+    code_with_strings = mask_comments(sources[POD_VIEW])
     body_struct = block(masked, 'private struct FloatingOrbBoundThreadBody: View {', label, POD_VIEW)
     require_present(body_struct, r'\busesTimelineTopFade\s*:\s*false\b',
                     f'{label} (stacked pod header must not enable 72pt main-window top fade)', POD_VIEW)
     require_absent(body_struct, r'\busesTimelineTopFade\s*:\s*true\b', label, POD_VIEW)
     require_present(body_struct, r'\bFloatingOrbPodTopFadeMask\s*\(', label, POD_VIEW)
+
+    # Pod header removes New Thread and Pin controls and exposes a scrollable full switcher.
+    header_code = block(code_with_strings, 'private struct FloatingOrbPodHeader: View {', label, POD_VIEW)
+    for forbidden in (r'"plus\.bubble"', r'"pin(?:\.fill)?"', r'\btogglePin\b', r'\bstartNewThread\b', r'\.prefix\s*\(\s*2\s*\)'):
+        require_absent(header_code, forbidden,
+                       f'{label} (pod header must omit New Thread/Pin and must not cap switcher at 2)', POD_VIEW)
+    require_present(header_code, r'\bcontroller\s*\.\s*switchableThreads\b', label, POD_VIEW)
+    require_present(header_code, r'\bscrolls\s*:\s*true\b', label, POD_VIEW)
+    require_present(header_code, r'\bLazyVStack\s*\(', label, POD_VIEW)
+
+    # Pod surface matches the main window's WindowBackdrop theme/transparency rather than washed .floatingGlass.
+    require_absent(masked, r'\.floatingGlass\s*\(',
+                   f'{label} (pod must match WindowBackdrop instead of washed 35% white .floatingGlass)', POD_VIEW)
+    backdrop = block(masked, 'private struct FloatingOrbPodBackdrop: View {', label, POD_VIEW)
+    for token in (r'\bWindowBackdrop\s*\.\s*scrim\s*\(', r'\bWindowBackdrop\s*\.\s*wallpaperVeil\s*\(',
+                  r'\bWindowBackdrop\s*\.\s*textureWallpaperOpacity\s*\(', r'\bBehindWindowBlur\s*\('):
+        require_present(backdrop, token, label, POD_VIEW)
 
 
 REQUIRED_PANEL_TOKENS = (
@@ -512,6 +551,18 @@ def check_panels_and_controller(sources):
     for token in (r'\bisPodVisible\b', r'\bisLowPowerModeEnabled\b', r'\bisThermalThrottled\b'):
         require_present(pause_prop, token, label, CONTROLLER)
     require_present(controller_masked, r'\bfunc\s+captureBoundDraftBeforeDiscard\s*\(', label, CONTROLLER)
+    observe_fn = block(controller_masked, 'private func observeModel(', label, CONTROLLER)
+    require_present(observe_fn, r'\bmodel\s*\.\s*selectedThreadID\b',
+                    f'{label} (pod must track main-window selectedThreadID)', CONTROLLER)
+    require_present(controller_masked, r'\bvar\s+switchableThreads\b', label, CONTROLLER)
+    require_present(controller_masked, r'\bdeferredMainSelectedThreadID\b', label, CONTROLLER)
+    draft_guard = block(controller_masked, 'private func hasBlockingPodDraft(', label, CONTROLLER)
+    require_present(draft_guard, r'\bhasUnsentEmptyDraft\b',
+                    f'{label} (empty pod unsent draft must block main-window selection override)', CONTROLLER)
+    require_absent(controller_masked, r'\bswitchableThreadsCap\b',
+                   f'{label} (switcher must expose all eligible threads without arbitrary cap)', CONTROLLER)
+    for retired in (r'\bisPodPinned\b', r'\btogglePin\b', r'\bstartNewThread\b'):
+        require_absent(controller_masked, retired, f'{label} (retired pod controls removed)', CONTROLLER)
     app_model_masked = mask_strings_and_comments(sources[APP_MODEL])
     discard_fn = block(app_model_masked, 'private func discardThreadState(', label, APP_MODEL)
     require_present(discard_fn, r'\bcaptureBoundDraftBeforeDiscard\s*\(', label, APP_MODEL)
