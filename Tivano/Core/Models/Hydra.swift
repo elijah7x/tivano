@@ -1265,10 +1265,10 @@ enum HydraPrompts {
     // Sendable, but a built one is only read when matching, so sharing it is safe.
     nonisolated(unsafe) private static let hydraBlockOpener = #/```[ \t]*hydra(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase()
     nonisolated(unsafe) private static let chimeraBlockOpener = #/```[ \t]*(?:hydra|chimera)(?:-sent|-leaving)?[ \t]*\r?\n/#.ignoresCase()
-    nonisolated(unsafe) private static let sentBlockOpener = #/```[ \t]*hydra-(?:sent|leaving)[ \t]*\r?\n/#.ignoresCase()
-    nonisolated(unsafe) private static let leavingBlockOpener = #/```[ \t]*hydra-leaving[ \t]*\r?\n/#.ignoresCase()
+    nonisolated(unsafe) private static let sentBlockOpener = #/```[ \t]*(?:hydra|chimera)-(?:sent|leaving)[ \t]*\r?\n/#.ignoresCase()
+    nonisolated(unsafe) private static let leavingBlockOpener = #/```[ \t]*(?:hydra|chimera)-leaving[ \t]*\r?\n/#.ignoresCase()
 
-    /// Whether some fence's info string starts with an h, after spaces or tabs: every
+    /// Whether some fence's info string starts with an h or c, after spaces or tabs: every
     /// delegation opener does, so a reply without one skips the regex.
     private static func mayOpenDelegationFence(_ text: String) -> Bool {
         var text = text
@@ -1279,7 +1279,10 @@ enum HydraPrompts {
                 if bytes[index] == backtick, bytes[index + 1] == backtick, bytes[index + 2] == backtick {
                     var after = index + 3
                     while after < bytes.count, bytes[after] == UInt8(ascii: " ") || bytes[after] == UInt8(ascii: "\t") { after += 1 }
-                    if after < bytes.count, bytes[after] | 0x20 == UInt8(ascii: "h") { return true }
+                    if after < bytes.count {
+                        let initial = bytes[after] | 0x20
+                        if initial == UInt8(ascii: "h") || initial == UInt8(ascii: "c") { return true }
+                    }
                 }
                 index += 1
             }

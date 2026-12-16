@@ -528,26 +528,11 @@ final class ThreadRuntime {
     var hydraPanelDock: PanelDockCorner = .bottomTrailing
     /// The head whose timeline the Hydra panel shows.
     var hydraSelectedHeadID: UUID?
-    /// The head popped out of the Hydra panel into a second panel of its own, if any, and
-    /// the corner that panel sits in.
-    var hydraPoppedHeadID: UUID?
-    var hydraPoppedPanelDock: PanelDockCorner = .bottomLeading
-    /// Heads whose automatic panel the user closed, so they stay in the team panel while
-    /// the others fill the room.
-    var hydraAutoPopHeld: Set<UUID> = []
-    /// The order the user gave the panels inside their corners by dragging; a panel not
-    /// listed comes after the listed ones, in the built-in order: helper, team, popped
-    /// head, heads popped out automatically.
+    /// Heads popped out of the Hydra panel into their own panels in the right column, in order.
+    var hydraPoppedHeadIDs: [UUID] = []
+    /// The order the user gave the panels in the right column by dragging (bottom to top);
+    /// panels not listed follow in the default order.
     var panelStackOrder: [FloatingPanelID] = []
-    /// Heads whose automatic panel the user dragged: they keep that corner and count
-    /// against its room.
-    var hydraAutoPanelDocks: [UUID: PanelDockCorner] = [:]
-    /// The corner each automatic panel was first given, with the team panel's corner and
-    /// whether the pane held both sides then. A head keeps it while that corner has room and
-    /// the team panel and the pane's width class are unchanged, so a new head arriving or
-    /// another leaving never moves a panel already on screen. Not observed: it records what
-    /// is on screen and never decides a render alone.
-    @ObservationIgnored var hydraAutoPanelPlaced: [UUID: (corner: PanelDockCorner, team: PanelDockCorner, bothSides: Bool)] = [:]
     /// The Hydra panel was dismissed; the next head to start brings it back.
     var isHydraPanelHidden = false
     /// Heads by the tool row that stands for them in this timeline, so the row can show

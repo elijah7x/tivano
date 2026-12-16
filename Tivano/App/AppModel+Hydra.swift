@@ -1074,11 +1074,8 @@ extension AppModel {
             if let parentID = head.parentThreadID {
                 let leadRuntime = self.runtime(for: parentID)
                 if leadRuntime.hydraSelectedHeadID == id { leadRuntime.hydraSelectedHeadID = nil }
-                if leadRuntime.hydraPoppedHeadID == id { leadRuntime.hydraPoppedHeadID = nil }
-                leadRuntime.hydraAutoPopHeld.remove(id)
-                leadRuntime.hydraAutoPanelDocks[id] = nil
-                leadRuntime.hydraAutoPanelPlaced[id] = nil
-                leadRuntime.panelStackOrder.removeAll { $0 == .auto(id) }
+                leadRuntime.hydraPoppedHeadIDs.removeAll { $0 == id }
+                leadRuntime.panelStackOrder.removeAll { $0 == .popped(id) }
             }
             if let status = self.thread(head.id)?.hydra?.status,
                status == .completed || status == .failed || status == .stopped {
@@ -1677,16 +1674,17 @@ extension AppModel {
         let leadRuntime = runtime(for: parentID)
         leadRuntime.isHydraPanelHidden = true
         leadRuntime.hydraSelectedHeadID = nil
-        leadRuntime.hydraPoppedHeadID = nil
-        leadRuntime.hydraAutoPopHeld.removeAll()
-        leadRuntime.hydraAutoPanelDocks.removeAll()
-        leadRuntime.panelStackOrder.removeAll { if case .auto = $0 { return true }; return false }
+        leadRuntime.hydraPoppedHeadIDs.removeAll()
+        leadRuntime.panelStackOrder.removeAll { if case .popped = $0 { return true }; return false }
     }
 
     /// Clears finished heads from the panel and gives their copies back.
     func clearFinishedHydraHeads(of parentID: UUID) {
+        let leadRuntime = existingRuntime(for: parentID)
         for head in hydraHeads(of: parentID) where head.hydra?.isFinished == true {
             updateThread(head.id) { $0.isInPanel = false }
+            leadRuntime?.hydraPoppedHeadIDs.removeAll { $0 == head.id }
+            leadRuntime?.panelStackOrder.removeAll { $0 == .popped(head.id) }
             if !hydraHeadIsInOpenJob(head) {
                 releaseHydraCopy(of: head.id)
             }

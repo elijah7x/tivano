@@ -29,6 +29,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
+- Floating sub-agent panels now stack in a single column on the right side of the chat, starting with one panel and letting the pop-out button add more panels as vertical room allows before disabling once the column is full. The Settings › Sub-agent Modes floating panel layout option has been removed, each card now moves its status and elapsed timer below the activity counts so the close button never clips, and the running sub-agents list shows each sub-agent's model beside its name instead of repeating "working".
+- The Floating chat orb companion pod now matches the main window's elevated composer card surface for clearer visual separation and uses distinct list and open-window icons in its header.
 - Settings › Extensions rows now show only the toggle switch without a neighboring Open button, avoiding confusion next to the switch.
 - Inactive Other models slots in the Settings › Sub-agent Modes routing table stay blank until hovered, keeping your saved custom picks ready to restore with a click.
 - One-shot helper runs through Codex, Claude Code, and pi—such as title generation, follow-up suggestions, thread cues, commit messages, and reviews—now record aggregate-only token counts locally so companion usage trackers can include them without storing prompts or replies.
@@ -52,6 +54,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
+- 子代理悬浮面板现固定在对话右侧单列排布：默认显示单个面板，点击底部面板的弹出箭头可按纵向空间继续弹出更多完整面板，排不下时自动置灰按钮，并移除「设置 › 子代理模式」中的「悬浮面板排布」开关；面板卡片内的状态与计时移至命令/读取统计下方以彻底避免右侧关闭按钮被裁切，运行中子代理列表则改为在名称后直接展示模型名称，省去重复的「工作中」。
+- 悬浮对话球展开窗的输入框卡片现与主界面保持一致的悬浮材质与边框分离感，顶栏「切换对话」与「在 Tivano 中打开」改为清晰区分的列表与窗口图标，减少误触。
 - 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
 - 「设置 › 子代理模式」路由表右侧未启用的「其他模型」槽位现改为默认留白、悬停显形，减少视觉干扰；此前选过的自选模型仍会保留，点击圆点即可恢复。
 - 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用（如生成标题、续写建议、线程提示、提交说明和评审）现会在本机记录仅含聚合数字的 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。

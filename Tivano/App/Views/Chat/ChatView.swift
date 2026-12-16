@@ -20,15 +20,13 @@ struct ChatView: View {
     /// The chat box with its tabs and cards, so a helper panel above it clears them.
     @State private var composerAreaHeight: CGFloat = 0
     /// The helper panel under the pointer while its handle is held; the same for the Hydra
-    /// panel, and for the head popped out of it. Objects, so a move re-lays out one panel.
+    /// panel and any popped-out head panels. Objects, so a move re-lays out one panel.
     @State private var subagentDrag = PanelDragState()
     @State private var hydraDrag = PanelDragState()
-    @State private var poppedDrag = PanelDragState()
-    /// The automatic panels never move (their spot is the layout's), so one resting
-    /// drag state serves them all.
-    @State private var autoDrag = PanelDragState()
-    /// One drag state per head with its own panel, made as they appear.
-    @State private var autoDrags: [UUID: PanelDragState] = [:]
+    /// One drag state per popped-out head panel, keyed by head ID.
+    @State private var poppedDrags: [UUID: PanelDragState] = [:]
+    /// Resting fallback drag state before a newly popped panel's entry is registered.
+    @State private var fallbackPoppedDrag = PanelDragState()
     /// One grip held at a time, whichever panel it is on.
     @State private var panelResize = PanelResizeState()
     /// Whether a panel is under the pointer right now, on any of the drag states above.
@@ -45,8 +43,8 @@ struct ChatView: View {
     /// so for the length of the drag it does not.
     private var isMovingAPanel: Bool {
         subagentDrag.isDragging || hydraDrag.isDragging
-            || poppedDrag.isDragging
-            || autoDrags.values.contains { $0.isDragging }
+            || fallbackPoppedDrag.isDragging
+            || poppedDrags.values.contains { $0.isDragging }
     }
     /// When the team's panel came on screen, and whether it is lingering past its heads.
     /// Heads that go out and fall at the door leave the panel within a frame or two of
@@ -93,7 +91,7 @@ struct ChatView: View {
         let initialTimelineWidth = max(0, currentPaneSize.width - scene.reserve.leading - scene.reserve.trailing)
         // The team's panel as the model has it, before the linger below: what decides
         // whether the panel is held on a beat after its heads leave.
-        let hydraPresent = !members.heads.isEmpty && scene.isMeasured
+        let hydraPresent = !members.teamHeads.isEmpty && scene.isMeasured
         let canSlideBase = scene.isMeasured && !liveResize.isActive && !threadSwitching
         VStack(spacing: 0) {
             ThreadTimeline(
@@ -165,11 +163,11 @@ struct ChatView: View {
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     // Not before the pane has a size: the panel's spot comes from it.
-                    if let subagent = scene.subagent, scene.isMeasured {
+                    if let subagent = scene.subagent, scene.showsSubagent, scene.isMeasured {
                         subagentPanel(subagent, scene: scene, project: project)
                     }
                 }
-                .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.subagent?.id))
+                .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.showsSubagent ? scene.subagent?.id : nil))
             }
             .overlay(alignment: .topLeading) {
                 let showsHydraPanel = scene.showsHydra
@@ -226,19 +224,11 @@ struct ChatView: View {
             }
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
-                    if let popped = scene.popped, scene.showsPopped {
+                    ForEach(scene.popped) { popped in
                         poppedPanel(popped, scene: scene, workingDirectory: workingDirectory, project: project)
                     }
                 }
-                .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.popped?.id))
-            }
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    ForEach(scene.autoPopped) { auto in
-                        autoPoppedPanel(auto, scene: scene, workingDirectory: workingDirectory, project: project)
-                    }
-                }
-                .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.autoPopped.map(\.id)))
+                .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.popped.map(\.id)))
             }
             .overlay(alignment: .topTrailing) {
                 ZStack(alignment: .topTrailing) {
@@ -270,8 +260,8 @@ struct ChatView: View {
                 let layout = scene.layout
                 subagentDrag.reclamp(in: layout)
                 hydraDrag.reclamp(in: layout)
-                poppedDrag.reclamp(in: layout)
-                for drag in autoDrags.values { drag.reclamp(in: layout) }
+                fallbackPoppedDrag.reclamp(in: layout)
+                for drag in poppedDrags.values { drag.reclamp(in: layout) }
             }
             // A sidebar or terminal-divider drag reshapes the pane per frame the way a
             // live resize does; the sidebar's toggle slide reshapes the pane per frame too;
@@ -283,21 +273,12 @@ struct ChatView: View {
                 guard !resizing else { return }
                 subagentDrag.reclamp(in: scene.layout)
                 hydraDrag.reclamp(in: scene.layout)
-                poppedDrag.reclamp(in: scene.layout)
-                for drag in autoDrags.values { drag.reclamp(in: scene.layout) }
+                fallbackPoppedDrag.reclamp(in: scene.layout)
+                for drag in poppedDrags.values { drag.reclamp(in: scene.layout) }
             }
-            .onChange(of: scene.autoPopped.map(\.id), initial: true) { _, ids in
-                for id in ids where autoDrags[id] == nil { autoDrags[id] = PanelDragState() }
-                for id in autoDrags.keys where !ids.contains(id) { autoDrags[id] = nil }
-            }
-            // Each automatic panel keeps the corner it was first shown in (see
-            // `ThreadRuntime.hydraAutoPanelPlaced`).
-            .onChange(of: AutoPlacement(scene: scene), initial: true) { _, placement in
-                for (id, corner) in placement.corners {
-                    let kept = runtime.hydraAutoPanelPlaced[id]
-                    guard kept?.corner != corner || kept?.team != placement.team || kept?.bothSides != placement.fitsBothSides else { continue }
-                    runtime.hydraAutoPanelPlaced[id] = (corner, placement.team, placement.fitsBothSides)
-                }
+            .onChange(of: scene.popped.map(\.id), initial: true) { _, ids in
+                for id in ids where poppedDrags[id] == nil { poppedDrags[id] = PanelDragState() }
+                for id in poppedDrags.keys where !ids.contains(id) { poppedDrags[id] = nil }
             }
 
             if runtime.isTerminalVisible {
@@ -331,9 +312,14 @@ struct ChatView: View {
             scrollState.reset()
             subagentDrag.reset()
             hydraDrag.reset()
-            poppedDrag.reset()
-            autoDrag.reset()
-            if !autoDrags.isEmpty { autoDrags = [:] }
+            fallbackPoppedDrag.reset()
+            for drag in poppedDrags.values { drag.reset() }
+            let activePopped = scene.popped.map(\.id)
+            if activePopped.isEmpty {
+                if !poppedDrags.isEmpty { poppedDrags = [:] }
+            } else {
+                poppedDrags = Dictionary(uniqueKeysWithValues: activePopped.map { ($0, PanelDragState()) })
+            }
             panelResize.reset()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -347,11 +333,11 @@ struct ChatView: View {
 
     // MARK: - Floating panels
 
-    /// The helper's panel, in its corner.
+    /// The helper's panel in the single right column.
     private func subagentPanel(_ subagent: ChatThread, scene: PanelScene, project: Project?) -> some View {
-        let slot = scene.slots[.subagent] ?? PanelScene.PanelSlot(corner: runtime.subagentPanelDock, below: 0)
-        let rest = Self.rest(for: slot, scene: scene)
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: subagentDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(for: runtime.subagentPanelDock, scene: scene)) {
+        let index = scene.columnIndexByID[.subagent] ?? 0
+        let rest = scene.layout.rightColumnOrigin(indexFromBottom: index, reserve: scene.reserve)
+        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: subagentDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
             SubagentPanel(
                 thread: subagent,
                 size: scene.layout.panelSize,
@@ -359,13 +345,11 @@ struct ChatView: View {
                 projectName: model.project(subagent.projectID)?.name ?? (subagent.affiliation == .standalone ? Chrome.localized("Task") : nil),
                 onDrag: { translation in
                     let position = subagentDrag.move(by: translation, from: rest, in: scene.layout)
-                    dock(.subagent, \.subagentPanelDock, nearest: position, scene: scene)
-                    reorder(.subagent, at: position, corner: runtime.subagentPanelDock, scene: scene)
+                    reorder(.subagent, at: position, scene: scene)
                 },
                 onDragEnd: {
                     if let heading = subagentDrag.release() {
-                        dock(.subagent, \.subagentPanelDock, nearest: heading, scene: scene)
-                        reorder(.subagent, at: heading, corner: runtime.subagentPanelDock, scene: scene)
+                        reorder(.subagent, at: heading, scene: scene)
                     }
                 },
                 close: {
@@ -381,12 +365,11 @@ struct ChatView: View {
         }
     }
 
-    /// The team's panel: next to the helper panel when that one is in the same corner.
+    /// The team's panel at the base of the single right column.
     private func hydraPanel(scene: PanelScene, workingDirectory: String?, project: Project?) -> some View {
-        let slot = scene.slots[.hydra] ?? PanelScene.PanelSlot(corner: runtime.hydraPanelDock, below: 0)
-        let corner = slot.corner
-        let rest = Self.rest(for: slot, scene: scene)
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: hydraDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(for: corner, scene: scene)) {
+        let index = scene.columnIndexByID[.hydra] ?? 0
+        let rest = scene.layout.rightColumnOrigin(indexFromBottom: index, reserve: scene.reserve)
+        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: hydraDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
             HydraPanel(
                 runtime: runtime,
                 heads: scene.heads,
@@ -395,25 +378,23 @@ struct ChatView: View {
                 projectName: project?.name,
                 onDrag: { translation in
                     let position = hydraDrag.move(by: translation, from: rest, in: scene.layout)
-                    dock(.hydra, \.hydraPanelDock, nearest: position, scene: scene)
-                    reorder(.hydra, at: position, corner: runtime.hydraPanelDock, scene: scene)
+                    reorder(.hydra, at: position, scene: scene)
                 },
                 onDragEnd: {
                     if let heading = hydraDrag.release() {
-                        dock(.hydra, \.hydraPanelDock, nearest: heading, scene: scene)
-                        reorder(.hydra, at: heading, corner: runtime.hydraPanelDock, scene: scene)
+                        reorder(.hydra, at: heading, scene: scene)
                     }
                 },
                 popOut: { id in
+                    guard scene.canPopOutMore, !runtime.hydraPoppedHeadIDs.contains(id) else { return }
                     model.markRead(id, revision: model.thread(id)?.unreadRevision)
-                    // The head's own panel opens docked across the column from the team
-                    // panel, so the two sit apart.
+                    if poppedDrags[id] == nil { poppedDrags[id] = PanelDragState() }
                     withAnimation(Chrome.panelSlide) {
-                        runtime.hydraPoppedHeadID = id
-                        runtime.hydraPoppedPanelDock = runtime.hydraPanelDock.acrossTheColumn
+                        runtime.hydraPoppedHeadIDs.append(id)
                         if runtime.hydraSelectedHeadID == id { runtime.hydraSelectedHeadID = nil }
                     }
                 },
+                canPopOut: scene.canPopOutMore,
                 dismiss: {
                     withAnimation(Chrome.panelSlide) {
                         model.dismissHydraHeads(of: runtime.threadID)
@@ -449,12 +430,12 @@ struct ChatView: View {
         }
     }
 
-    /// The popped-out head's panel: beyond whichever panels are in the same corner.
+    /// A popped-out head's panel stacked in the single right column.
     private func poppedPanel(_ popped: ChatThread, scene: PanelScene, workingDirectory: String?, project: Project?) -> some View {
-        let slot = scene.slots[.popped] ?? PanelScene.PanelSlot(corner: runtime.hydraPoppedPanelDock, below: 0)
-        let corner = slot.corner
-        let rest = Self.rest(for: slot, scene: scene)
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: poppedDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(for: corner, scene: scene)) {
+        let index = scene.columnIndexByID[.popped(popped.id)] ?? 0
+        let rest = scene.layout.rightColumnOrigin(indexFromBottom: index, reserve: scene.reserve)
+        let drag = poppedDrags[popped.id] ?? fallbackPoppedDrag
+        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: drag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
             HydraPanel(
                 runtime: runtime,
                 heads: [popped],
@@ -463,22 +444,21 @@ struct ChatView: View {
                 projectName: project?.name,
                 isPoppedOut: true,
                 onDrag: { translation in
-                    let position = poppedDrag.move(by: translation, from: rest, in: scene.layout)
-                    dock(.popped, \.hydraPoppedPanelDock, nearest: position, scene: scene)
-                    reorder(.popped, at: position, corner: runtime.hydraPoppedPanelDock, scene: scene)
+                    let position = drag.move(by: translation, from: rest, in: scene.layout)
+                    reorder(.popped(popped.id), at: position, scene: scene)
                 },
                 onDragEnd: {
-                    if let heading = poppedDrag.release() {
-                        dock(.popped, \.hydraPoppedPanelDock, nearest: heading, scene: scene)
-                        reorder(.popped, at: heading, corner: runtime.hydraPoppedPanelDock, scene: scene)
+                    if let heading = drag.release() {
+                        reorder(.popped(popped.id), at: heading, scene: scene)
                     }
                 },
                 dismiss: {
                     // Back into the team panel, and onto its stage.
                     model.markRead(popped.id, revision: popped.unreadRevision)
                     withAnimation(Chrome.panelSlide) {
+                        runtime.hydraPoppedHeadIDs.removeAll { $0 == popped.id }
+                        runtime.panelStackOrder.removeAll { $0 == .popped(popped.id) }
                         runtime.hydraSelectedHeadID = popped.id
-                        runtime.hydraPoppedHeadID = nil
                     }
                 }
             )
@@ -487,58 +467,19 @@ struct ChatView: View {
         .id(popped.id)
     }
 
-    /// A head popped out because there was room; its X sends it back into the team
-    /// panel and holds it there.
-    private func autoPoppedPanel(_ head: ChatThread, scene: PanelScene, workingDirectory: String?, project: Project?) -> some View {
-        let slot = scene.slots[.auto(head.id)] ?? PanelScene.PanelSlot(corner: runtime.hydraPanelDock.acrossTheColumn, below: 0)
-        let rest = Self.rest(for: slot, scene: scene)
-        let drag = autoDrags[head.id] ?? autoDrag
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: drag, rest: rest, size: scene.layout.panelSize, resize: resizer(for: slot.corner, scene: scene)) {
-            HydraPanel(
-                runtime: runtime,
-                heads: [head],
-                size: scene.layout.panelSize,
-                workingDirectory: workingDirectory,
-                projectName: project?.name,
-                isPoppedOut: true,
-                onDrag: { translation in
-                    let position = drag.move(by: translation, from: rest, in: scene.layout)
-                    dockAuto(head.id, nearest: position, scene: scene)
-                    reorder(.auto(head.id), at: position, corner: runtime.hydraAutoPanelDocks[head.id] ?? slot.corner, scene: scene)
-                },
-                onDragEnd: {
-                    if let heading = drag.release() {
-                        dockAuto(head.id, nearest: heading, scene: scene)
-                        reorder(.auto(head.id), at: heading, corner: runtime.hydraAutoPanelDocks[head.id] ?? slot.corner, scene: scene)
-                    }
-                },
-                dismiss: {
-                    withAnimation(Chrome.panelSlide) {
-                        runtime.hydraAutoPopHeld.insert(head.id)
-                        runtime.hydraSelectedHeadID = head.id
-                    }
-                }
-            )
-            .transition(Self.panelTransition)
-        }
-        .id(head.id)
-    }
-
-    /// The grips of a panel docked in `corner`. A pull on a free edge grows the panel away
-    /// from its corner; the size is kept in Settings for every chat's panels, fitted to
-    /// this pane's room, so it follows the pointer here and the window's size after.
-    private func resizer(for corner: PanelDockCorner, scene: PanelScene) -> PanelResize {
+    /// The grips of a panel anchored on the right edge (`.bottomTrailing`): pulling the left
+    /// or top edge grows the panel leftwards and upwards. The size is kept in Settings for
+    /// every chat's panels, fitted to this pane's room.
+    private func resizer(scene: PanelScene) -> PanelResize {
         PanelResize(
-            corner: corner,
+            corner: .bottomTrailing,
             onResize: { translation, axes in
                 let start = panelResize.begin(at: scene.layout.panelSize)
-                // The pointer's travel runs right and down; a panel docked at the right
-                // grows leftwards, one docked at the bottom grows upwards.
-                let acrossSign: CGFloat = corner.side == .trailing ? -1 : 1
-                let downSign: CGFloat = corner.isTop ? 1 : -1
+                // The pointer's travel runs right and down; anchored at bottom-trailing,
+                // panels grow leftwards and upwards.
                 var next = start
-                if axes.contains(.width) { next.width += translation.width * acrossSign }
-                if axes.contains(.height) { next.height += translation.height * downSign }
+                if axes.contains(.width) { next.width -= translation.width }
+                if axes.contains(.height) { next.height -= translation.height }
                 panelResize.liveSize = scene.layout.fitted(next)
             },
             onResizeEnd: commitPanelResize,
@@ -573,114 +514,19 @@ struct ChatView: View {
         )
     }
 
-    /// Docks a panel in the corner nearest to `position`. Called as the panel is held as
-    /// well as when it is let go, so the chat makes room on the new side while the panel
-    /// is still under the pointer, and the panel has its spot the moment it is dropped.
-    private func dock(_ id: FloatingPanelID, _ corner: ReferenceWritableKeyPath<ThreadRuntime, PanelDockCorner>, nearest position: CGPoint, scene: PanelScene) {
-        let wanted = scene.layout.dockCorner(nearest: position, keeping: runtime[keyPath: corner], docks: scene.docks)
-        let locked = scene.lockedSide(excluding: id)
-        let next = locked.map { PanelDockCorner.make(side: $0, isTop: wanted.isTop) } ?? wanted
-        guard next != runtime[keyPath: corner] else { return }
-        runtime[keyPath: corner] = next
-    }
-
-    private func dockAuto(_ id: UUID, nearest position: CGPoint, scene: PanelScene) {
-        let current = runtime.hydraAutoPanelDocks[id] ?? scene.slots[.auto(id)]?.corner ?? runtime.hydraPanelDock.acrossTheColumn
-        let wanted = scene.layout.dockCorner(nearest: position, keeping: current, docks: scene.docks)
-        let locked = scene.lockedSide(excluding: .auto(id))
-        let next = locked.map { PanelDockCorner.make(side: $0, isTop: wanted.isTop) } ?? wanted
-        if runtime.hydraAutoPanelDocks[id] != next { runtime.hydraAutoPanelDocks[id] = next }
-    }
-
-    /// The held panel takes the slot it is over on its side, live: a free slot
-    /// is taken, a taken one on a full side is swapped for the panel's old
-    /// slot, otherwise the occupant and the rest move one slot along; the
-    /// corners and the order are rewritten from the slots.
-    private func reorder(_ id: FloatingPanelID, at position: CGPoint, corner: PanelDockCorner, scene: PanelScene) {
-        let side = corner.side
-        let others = scene.slots.filter { $0.value.corner.side == side && $0.key != id }
-        let n = max(scene.slotsOnSide[side] ?? 1, others.count + 1)
-        let target = scene.layout.slotIndex(at: position, slots: n, docks: scene.docks)
-        var occupancy: [Int: FloatingPanelID] = [:]
-        for (panelID, slot) in others {
-            occupancy[slot.corner.isTop ? slot.below : n - 1 - slot.below] = panelID
+    /// Reorders the held panel vertically within the single right column; panels never
+    /// move to the leading side.
+    private func reorder(_ id: FloatingPanelID, at position: CGPoint, scene: PanelScene) {
+        let count = scene.orderedColumn.count
+        guard count > 1, let currentIndex = scene.columnIndexByID[id] else { return }
+        let targetIndex = scene.layout.rightColumnIndex(at: position, count: count)
+        guard targetIndex != currentIndex else { return }
+        var next = scene.orderedColumn
+        next.remove(at: currentIndex)
+        next.insert(id, at: targetIndex)
+        if next != runtime.panelStackOrder {
+            runtime.panelStackOrder = next
         }
-        let previous: Int? = scene.slots[id].flatMap { $0.corner.side == side ? ($0.corner.isTop ? $0.below : n - 1 - $0.below) : nil }
-        let full = !(others.count + 1 > (scene.slotsOnSide[side] ?? 1))
-        if let other = occupancy[target], previous != nil, full {
-            occupancy[previous!] = other
-            occupancy[target] = id
-        } else if let other = occupancy[target] {
-            occupancy.removeValue(forKey: target)
-            occupancy[target] = id
-            let forward = previous == nil || previous! < target
-            var displaced = other
-            var next = target + (forward ? 1 : -1)
-            while true {
-                if next < 0 || next >= n {
-                    let free = forward ? (0..<n).first(where: { occupancy[$0] == nil }) : (0..<n).reversed().first(where: { occupancy[$0] == nil })
-                    if let free { occupancy[free] = displaced }
-                    break
-                }
-                if occupancy[next] == nil {
-                    occupancy[next] = displaced
-                    break
-                }
-                let occupant = occupancy[next]!
-                occupancy[next] = displaced
-                displaced = occupant
-                next += forward ? 1 : -1
-            }
-        } else {
-            occupancy[target] = id
-        }
-        for (index, panelID) in occupancy {
-            let (corner, _) = PanelDocks.corner(forSlot: index, of: n, side: side)
-            setCorner(panelID, corner)
-        }
-        let occupiedCorners = Dictionary(uniqueKeysWithValues: occupancy.map { ($0.value, PanelDocks.corner(forSlot: $0.key, of: n, side: side).corner) })
-        let top = occupancy.filter { occupiedCorners[$0.value]?.isTop == true }.sorted { $0.key < $1.key }.map(\.value)
-        let bottom = occupancy.filter { occupiedCorners[$0.value]?.isTop == false }.sorted { $0.key > $1.key }.map(\.value)
-        let sideOrder = top + bottom
-        let onSide = Set(occupancy.values)
-        let kept = runtime.panelStackOrder.filter { !onSide.contains($0) && $0 != id }
-        let next = kept + sideOrder
-        if next != runtime.panelStackOrder { runtime.panelStackOrder = next }
-    }
-
-    private func setCorner(_ id: FloatingPanelID, _ corner: PanelDockCorner) {
-        switch id {
-        case .subagent:
-            if runtime.subagentPanelDock != corner { runtime.subagentPanelDock = corner }
-        case .hydra:
-            if runtime.hydraPanelDock != corner { runtime.hydraPanelDock = corner }
-        case .popped:
-            if runtime.hydraPoppedPanelDock != corner { runtime.hydraPoppedPanelDock = corner }
-        case .auto(let head):
-            if runtime.hydraAutoPanelDocks[head] != corner { runtime.hydraAutoPanelDocks[head] = corner }
-        }
-    }
-
-    private static func rest(for slot: PanelScene.PanelSlot, scene: PanelScene) -> CGPoint {
-        scene.docks.stacked(slot.corner, below: slot.below, slots: scene.slotsOnSide[slot.corner.side] ?? 1, layout: scene.layout)
-    }
-}
-
-/// The automatic panels' corners as laid out, keyed for the record kept of them.
-@MainActor
-private struct AutoPlacement: Equatable {
-    let corners: [UUID: PanelDockCorner]
-    let team: PanelDockCorner
-    let fitsBothSides: Bool
-
-    init(scene: PanelScene) {
-        var corners: [UUID: PanelDockCorner] = [:]
-        for head in scene.autoPopped {
-            if let slot = scene.slots[.auto(head.id)] { corners[head.id] = slot.corner }
-        }
-        self.corners = corners
-        team = scene.slots[.hydra]?.corner ?? .bottomTrailing
-        fitsBothSides = scene.layout.fitsBothSides
     }
 }
 
@@ -926,8 +772,8 @@ extension ChatView {
 private struct PanelMembers {
     let subagent: ChatThread?
     let isDocked: Bool
-    let heads: [ChatThread]
-    let popped: ChatThread?
+    let teamHeads: [ChatThread]
+    let poppedCandidates: [ChatThread]
     let isHydraHidden: Bool
 
     init(runtime: ThreadRuntime, model: AppModel) {
@@ -937,60 +783,52 @@ private struct PanelMembers {
         isDocked = subagent != nil
         isHydraHidden = runtime.isHydraPanelHidden
         let team = isHydraHidden ? [] : model.panelHeads(of: runtime.threadID)
-        let poppedHead = team.count > 1 ? team.first { $0.id == runtime.hydraPoppedHeadID } : nil
-        popped = poppedHead
-        heads = team.filter { $0.id != poppedHead?.id }
-
+        teamHeads = team
+        let maxPopped = max(0, team.count - 1)
+        if maxPopped > 0, !runtime.hydraPoppedHeadIDs.isEmpty {
+            let byID = Dictionary(uniqueKeysWithValues: team.map { ($0.id, $0) })
+            var seen = Set<UUID>()
+            var candidates: [ChatThread] = []
+            candidates.reserveCapacity(min(maxPopped, runtime.hydraPoppedHeadIDs.count))
+            for id in runtime.hydraPoppedHeadIDs where seen.insert(id).inserted {
+                if let head = byID[id] {
+                    candidates.append(head)
+                    if candidates.count == maxPopped { break }
+                }
+            }
+            poppedCandidates = candidates
+        } else {
+            poppedCandidates = []
+        }
     }
 }
 
 /// Everything the chat's floating panels need in one place, worked out once per body:
-/// which panels there are, which are docked where, the room they take, and their spots.
+/// which panels sit in the single right column, how many fit vertically, and the room they take.
 @MainActor
 private struct PanelScene {
     let layout: SubagentPanelLayout
-    /// The helper this thread spawned, if it still has its panel open. It sits in a corner
-    /// and takes room from that side of the chat column, so the conversation and the box
-    /// centre in the rest and sit beside it.
+    /// The helper this thread spawned, if it still has its panel open.
     let subagent: ChatThread?
     let isDocked: Bool
-    /// The team, in its own panel: next to the helper panel when both dock in one corner.
-    /// One head can be popped out into a second panel, which leaves the team panel's
-    /// list; it only stays out while another head is left behind to keep that panel.
+    /// Remaining heads in the bottom `.hydra` team panel.
     let heads: [ChatThread]
-    let popped: ChatThread?
-    /// A panel's place: its corner and how many panels sit under it in that corner's stack.
-    struct PanelSlot {
-        let corner: PanelDockCorner
-        let below: Int
-    }
-    /// The heads with a panel of their own.
-    let autoPopped: [ChatThread]
-    let slots: [FloatingPanelID: PanelSlot]
-    let slotsOnSide: [PanelDockSide: Int]
-
-    /// The one side every panel must take when the pane cannot hold both (see
-    /// `SubagentPanelLayout.fitsBothSides`): the side the other docked panels are on,
-    /// the team panel's own when it is among them. Nil when both sides fit or no other
-    /// panel is docked, so the panel being placed is free.
-    func lockedSide(excluding id: FloatingPanelID) -> PanelDockSide? {
-        guard !layout.fitsBothSides else { return nil }
-        let others = slots.filter { $0.key != id }
-        guard !others.isEmpty else { return nil }
-        if let hydra = others[.hydra] { return hydra.corner.side }
-        let leading = others.values.count { $0.corner.side == .leading }
-        let trailing = others.count - leading
-        return leading >= trailing ? .leading : .trailing
-    }
+    /// Heads currently popped out into their own panels above the team panel in the right column.
+    let popped: [ChatThread]
+    let maxColumnPanels: Int
+    let totalPanels: Int
+    let canPopOutMore: Bool
+    /// Ordered panels in the right column from bottom (index 0) to top.
+    let orderedColumn: [FloatingPanelID]
+    /// Index from the bottom (0 = bottom-most right panel, increasing upward).
+    let columnIndexByID: [FloatingPanelID: Int]
     let isMeasured: Bool
+    let showsSubagent: Bool
     let showsHydra: Bool
-    let showsPopped: Bool
     let isHydraDocked: Bool
-    /// The sides with a panel docked on them, in a fixed order, as the key for the slides
-    /// that make room: it changes with a dock, never with a measurement.
+    /// The sides with a panel docked on them (never `.leading`).
     let dockedSides: [PanelDockSide]
     let reserve: PanelReserve
-    let docks: PanelDocks
 
     /// `preferredSize` stands in for the stored size while a grip is held
     /// (see `PanelResizeState.liveSize`); nil reads Settings.
@@ -998,35 +836,39 @@ private struct PanelScene {
         let geometry = Self.geometry(members: members, runtime: runtime, model: model, paneSize: paneSize, composerAreaHeight: composerAreaHeight, holdsHydra: holdsHydra, preferredSize: preferredSize)
         subagent = members.subagent
         isDocked = members.isDocked
-        autoPopped = geometry.autoPopped
-        slots = geometry.slots
-        slotsOnSide = geometry.slotsOnSide
-        heads = members.heads.filter { head in !geometry.autoPopped.contains { $0.id == head.id } }
-        popped = members.popped
+        heads = geometry.heads
+        popped = geometry.popped
+        maxColumnPanels = geometry.maxColumnPanels
+        totalPanels = geometry.totalPanels
+        canPopOutMore = geometry.canPopOutMore
+        orderedColumn = geometry.orderedColumn
+        columnIndexByID = geometry.columnIndexByID
         isMeasured = geometry.isMeasured
+        showsSubagent = geometry.showsSubagent
         showsHydra = geometry.showsHydra
-        showsPopped = geometry.showsPopped
         isHydraDocked = geometry.isHydraDocked
         dockedSides = geometry.dockedSides
         layout = geometry.layout
         reserve = geometry.reserve
-        docks = geometry.docks
     }
 
     /// The geometry alone, from the members and the measured pane: what a resize frame
     /// recomputes, with no model reads of its own.
     struct Geometry {
         let layout: SubagentPanelLayout
-        let autoPopped: [ChatThread]
-        let slots: [FloatingPanelID: PanelSlot]
-        let slotsOnSide: [PanelDockSide: Int]
+        let heads: [ChatThread]
+        let popped: [ChatThread]
+        let maxColumnPanels: Int
+        let totalPanels: Int
+        let canPopOutMore: Bool
+        let orderedColumn: [FloatingPanelID]
+        let columnIndexByID: [FloatingPanelID: Int]
         let isMeasured: Bool
+        let showsSubagent: Bool
         let showsHydra: Bool
-        let showsPopped: Bool
         let isHydraDocked: Bool
         let dockedSides: [PanelDockSide]
         let reserve: PanelReserve
-        let docks: PanelDocks
     }
 
     /// `holdsHydra` keeps the team's panel in the scene after its heads have gone (see
@@ -1035,156 +877,80 @@ private struct PanelScene {
     static func geometry(members: PanelMembers, runtime: ThreadRuntime, model: AppModel, paneSize: CGSize, composerAreaHeight: CGFloat, holdsHydra: Bool = false, preferredSize: CGSize? = nil) -> Geometry {
         let isMeasured = paneSize != .zero
         let preferred = preferredSize ?? model.settings.panelSize
-        let showsHydra = (!members.heads.isEmpty || holdsHydra) && isMeasured
-        let showsPopped = members.popped != nil && showsHydra
-        let isHydraDocked = showsHydra
+        let wantsHydra = (!members.teamHeads.isEmpty || holdsHydra) && isMeasured
+        let wantsSubagent = members.isDocked && isMeasured
         let helperShowsProgress = members.subagent?.isHydraHead ?? true
-        let compact = !model.settings.hydraShowsHeadDetails && helperShowsProgress && (showsHydra || members.subagent != nil)
+        let compact = !model.settings.hydraShowsHeadDetails && helperShowsProgress && (wantsHydra || members.subagent != nil)
         let single = SubagentPanelLayout(pane: paneSize, composerAreaHeight: composerAreaHeight, stackDepth: 1, preferred: preferred, compact: compact)
-        let gap = SubagentPanelLayout.gap
-        var placed: [(id: FloatingPanelID, corner: PanelDockCorner)] = []
-        if members.isDocked { placed.append((.subagent, runtime.subagentPanelDock)) }
-        if isHydraDocked { placed.append((.hydra, runtime.hydraPanelDock)) }
-        if showsPopped { placed.append((.popped, runtime.hydraPoppedPanelDock)) }
-        var autoPopped: [ChatThread] = []
-        let layoutFitsBothSides = single.fitsBothSides
-        // How many panels a side can hold at the smallest they shrink to, three at most:
-        // the slots a panel can be dropped in. Counted at the ideal height a tall pane
-        // gave one slot a side, and a second panel could only ever take the other corner.
-        let smallest = compact ? SubagentPanelLayout.compactHeight : SubagentPanelLayout.minHeight
-        let natural = min(3, max(1, Int((single.verticalRoom + gap) / (smallest + gap))))
-        if model.settings.hydraAutoOpensPanels && model.settings.hydraAutoPopsHeads, showsHydra, members.heads.count > 1 {
-            var candidates = Array(members.heads.dropFirst()).filter { !runtime.hydraAutoPopHeld.contains($0.id) }
-            for candidate in candidates where runtime.hydraAutoPanelDocks[candidate.id] != nil {
-                let corner = runtime.hydraAutoPanelDocks[candidate.id]!
-                placed.append((.auto(candidate.id), corner))
-                autoPopped.append(candidate)
-            }
-            candidates.removeAll { runtime.hydraAutoPanelDocks[$0.id] != nil }
-            // A panel already on screen keeps its corner while that corner has room, the team
-            // panel has not moved and the pane is as wide as it was; only the panels left are
-            // spread below.
-            for candidate in candidates {
-                guard let kept = runtime.hydraAutoPanelPlaced[candidate.id], kept.team == runtime.hydraPanelDock,
-                      kept.bothSides == layoutFitsBothSides else { continue }
-                let other = Self.flippedVertically(kept.corner)
-                let used = placed.count { $0.corner == kept.corner } + placed.count { $0.corner == other }
-                guard used < natural else { continue }
-                placed.append((.auto(candidate.id), kept.corner))
-                autoPopped.append(candidate)
-            }
-            candidates.removeAll { candidate in autoPopped.contains { $0.id == candidate.id } }
-            // A pane too narrow for panels on both sides keeps the heads on the team's side.
-            for corner in (layoutFitsBothSides ? [runtime.hydraPanelDock.acrossTheColumn, runtime.hydraPanelDock] : [runtime.hydraPanelDock]) {
-                let other = Self.flippedVertically(corner)
-                let used = placed.count { $0.corner == corner } + placed.count { $0.corner == other }
-                let free = max(0, natural - used)
-                for _ in 0..<min(free, candidates.count) {
-                    let head = candidates.removeFirst()
-                    placed.append((.auto(head.id), corner))
-                    autoPopped.append(head)
-                }
-            }
-        }
-        // The heads' own order decides how automatic panels sharing a corner stack, however
-        // they were placed above: a kept corner placed first must not swap two panels.
-        let headOrder = Dictionary(uniqueKeysWithValues: members.heads.enumerated().map { ($1.id, $0) })
-        func rank(_ id: FloatingPanelID) -> Int {
-            if case .auto(let head) = id { return headOrder[head] ?? Int.max }
-            return -1
-        }
-        let autoIndices = placed.indices.filter { rank(placed[$0].id) >= 0 }
-        let autoSorted = autoIndices.map { placed[$0] }.sorted { rank($0.id) < rank($1.id) }
-        for (index, entry) in zip(autoIndices, autoSorted) { placed[index] = entry }
-        autoPopped.sort { (headOrder[$0.id] ?? Int.max) < (headOrder[$1.id] ?? Int.max) }
-        // Too narrow for both sides: every panel goes to the side the team panel is on,
-        // else the fuller side, each keeping its top or bottom.
-        if !layoutFitsBothSides {
-            let sides = Set(placed.map(\.corner.side))
-            if sides.count > 1 {
-                let home: PanelDockSide = placed.first { $0.id == .hydra }?.corner.side
-                    ?? (placed.count { $0.corner.side == .leading } >= placed.count { $0.corner.side == .trailing } ? .leading : .trailing)
-                placed = placed.map { ($0.id, PanelDockCorner.make(side: home, isTop: $0.corner.isTop)) }
-            }
-        }
-        var slotsByID: [FloatingPanelID: PanelSlot] = [:]
-        let ordered = Self.order(placed, by: runtime.panelStackOrder)
-        for (id, entry) in ordered {
-            slotsByID[id] = PanelSlot(corner: entry.corner, below: entry.below)
-        }
-        let corners = placed.map(\.corner)
-        let sides = Set(corners.map(\.side))
-        let dockedSides = [PanelDockSide.leading, .trailing].filter(sides.contains)
-        var slotsOnSide: [PanelDockSide: Int] = [:]
-        for side in [PanelDockSide.leading, PanelDockSide.trailing] {
-            slotsOnSide[side] = max(natural, placed.count { $0.corner.side == side })
-        }
-        // The height the panels share comes from how tightly a side's slots are taken:
-        // slots are spread evenly between the top and bottom spots, so the closest two
-        // occupied slots set the tallest panel that leaves them clear. Neighbours share
-        // the room by the slot count; panels a slot apart keep half each; one alone keeps
-        // its full height. The larger of the two sides' depths, since one layout serves both.
-        var stackDepth = 1
-        for side in [PanelDockSide.leading, PanelDockSide.trailing] {
-            let n = slotsOnSide[side] ?? 1
-            let indices = slotsByID.values
-                .filter { $0.corner.side == side }
-                .map { $0.corner.isTop ? $0.below : n - 1 - $0.below }
-                .sorted()
-            guard indices.count > 1 else { continue }
-            let closest = zip(indices, indices.dropFirst()).map { $1 - $0 }.min() ?? 1
-            let depth = Int((Double(n - 1) / Double(max(1, closest))).rounded(.up)) + 1
-            stackDepth = max(stackDepth, depth)
-        }
-        let layout = SubagentPanelLayout(pane: paneSize, composerAreaHeight: composerAreaHeight, stackDepth: stackDepth, preferred: preferred, compact: compact)
-        let reserve = PanelReserve(
-            leading: sides.contains(.leading) ? layout.composerReserve : 0,
-            trailing: sides.contains(.trailing) ? layout.composerReserve : 0
+        let maxColumnPanels = single.maxColumnPanels
+        let baseCount = (wantsSubagent ? 1 : 0) + (wantsHydra ? 1 : 0)
+        let poppedBudget = wantsHydra ? max(0, maxColumnPanels - baseCount) : 0
+        let visiblePopped = Array(members.poppedCandidates.prefix(poppedBudget))
+        let visiblePoppedIDs = Set(visiblePopped.map(\.id))
+        let remainingHeads = members.teamHeads.filter { !visiblePoppedIDs.contains($0.id) }
+
+        var defaultColumn: [FloatingPanelID] = []
+        if wantsHydra { defaultColumn.append(.hydra) }
+        for head in visiblePopped { defaultColumn.append(.popped(head.id)) }
+        if wantsSubagent { defaultColumn.append(.subagent) }
+
+        let orderedAll = Self.orderColumn(defaultColumn, by: runtime.panelStackOrder)
+        // Never force more base panels into the single right column than its height can hold:
+        // when both a Hydra team panel and a plain helper panel exist in a 1-panel-tall pane,
+        // keep only the top-priority panel visible until vertical room grows.
+        let orderedColumn = Array(orderedAll.prefix(maxColumnPanels))
+        let showsHydra = orderedColumn.contains(.hydra)
+        let showsSubagent = orderedColumn.contains(.subagent)
+        let isHydraDocked = showsHydra
+        let columnIndexByID = Dictionary(uniqueKeysWithValues: orderedColumn.enumerated().map { ($1, $0) })
+        let totalPanels = orderedColumn.count
+        let canPopOutMore = isHydraDocked && remainingHeads.count > 1 && totalPanels < maxColumnPanels
+
+        let layout = SubagentPanelLayout(
+            pane: paneSize,
+            composerAreaHeight: composerAreaHeight,
+            stackDepth: max(1, totalPanels),
+            preferred: preferred,
+            compact: compact
         )
+        let reserve = PanelReserve(leading: 0, trailing: totalPanels > 0 ? layout.composerReserve : 0)
+        let dockedSides: [PanelDockSide] = totalPanels > 0 ? [.trailing] : []
+
         return Geometry(
             layout: layout,
-            autoPopped: autoPopped,
-            slots: slotsByID,
-            slotsOnSide: slotsOnSide,
+            heads: remainingHeads,
+            popped: visiblePopped,
+            maxColumnPanels: maxColumnPanels,
+            totalPanels: totalPanels,
+            canPopOutMore: canPopOutMore,
+            orderedColumn: orderedColumn,
+            columnIndexByID: columnIndexByID,
             isMeasured: isMeasured,
+            showsSubagent: showsSubagent,
             showsHydra: showsHydra,
-            showsPopped: showsPopped,
             isHydraDocked: isHydraDocked,
             dockedSides: dockedSides,
-            reserve: reserve,
-            docks: PanelDocks(layout: layout, reserve: reserve)
+            reserve: reserve
         )
     }
 
-    static func order(_ placed: [(id: FloatingPanelID, corner: PanelDockCorner)], by stackOrder: [FloatingPanelID]) -> [FloatingPanelID: (corner: PanelDockCorner, below: Int)] {
-        var rank: [FloatingPanelID: Int] = [:]
-        for id in stackOrder where rank[id] == nil {
-            rank[id] = rank.count
+    static func orderColumn(_ defaultColumn: [FloatingPanelID], by stackOrder: [FloatingPanelID]) -> [FloatingPanelID] {
+        guard !stackOrder.isEmpty, defaultColumn.count > 1 else { return defaultColumn }
+        let active = Set(defaultColumn)
+        var seen = Set<FloatingPanelID>()
+        var ordered: [FloatingPanelID] = []
+        ordered.reserveCapacity(defaultColumn.count)
+        if active.contains(.hydra), !stackOrder.contains(.hydra) {
+            ordered.append(.hydra)
+            seen.insert(.hydra)
         }
-        var out: [FloatingPanelID: (corner: PanelDockCorner, below: Int)] = [:]
-        let corners = Set(placed.map(\.corner))
-        for corner in corners {
-            let inCorner = placed.enumerated().filter { $0.element.corner == corner }
-                .sorted {
-                    let left = (rank[$0.element.id] ?? Int.max, $0.offset)
-                    let right = (rank[$1.element.id] ?? Int.max, $1.offset)
-                    return left < right
-                }
-                .map(\.element)
-            for (below, entry) in inCorner.enumerated() {
-                out[entry.id] = (entry.corner, below)
-            }
+        for id in stackOrder where active.contains(id) && seen.insert(id).inserted {
+            ordered.append(id)
         }
-        return out
-    }
-
-    private static func flippedVertically(_ corner: PanelDockCorner) -> PanelDockCorner {
-        switch corner {
-        case .topLeading: .bottomLeading
-        case .bottomLeading: .topLeading
-        case .topTrailing: .bottomTrailing
-        case .bottomTrailing: .topTrailing
+        for id in defaultColumn where seen.insert(id).inserted {
+            ordered.append(id)
         }
+        return ordered
     }
 }
 

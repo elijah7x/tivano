@@ -54202,6 +54202,17 @@
         }
       }
     },
+    "Not enough vertical space for another panel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纵向空间不足，无法继续弹出面板"
+          }
+        }
+      }
+    },
     "Not every task went out\n%d of the %d tasks in that block went to sub-agents. The last %d did not: ask for them again once these report back.": {
       "extractionState": "manual",
       "localizations": {

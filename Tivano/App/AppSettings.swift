@@ -338,7 +338,6 @@ final class AppSettings {
         static let hydraReviewFirst = "hydraReviewFirst"
         static let hydraReviewSecond = "hydraReviewSecond"
         static let hydraShowsHeadDetails = "hydraShowsHeadDetails"
-        static let hydraAutoPopsHeads = "hydraAutoPopsHeads"
         static let hydraAutoOpensPanels = "hydraAutoOpensPanels"
         static let hydraTempersHeadEffort = "hydraTempersHeadEffort"
         static let hydraConcurrencyTier = "hydraConcurrencyTier"
@@ -1471,12 +1470,6 @@ final class AppSettings {
         didSet { defaults.set(hydraShowsHeadDetails, forKey: Key.hydraShowsHeadDetails) }
     }
 
-    /// While there is room beside the chat, each head after the first gets a panel of
-    /// its own, on the left and the right, until each side is full (see `PanelScene.autoPopped`).
-    var hydraAutoPopsHeads: Bool {
-        didSet { defaults.set(hydraAutoPopsHeads, forKey: Key.hydraAutoPopsHeads) }
-    }
-
     /// Turning panel auto-opening off hides panels without interrupting any sub-agent work.
     var hydraAutoOpensPanels: Bool {
         didSet {
@@ -1866,8 +1859,7 @@ final class AppSettings {
             hydraReviewSecond = .defaultSecond
         }
         hydraShowsHeadDetails = defaults.object(forKey: Key.hydraShowsHeadDetails) as? Bool ?? false
-        hydraAutoPopsHeads = defaults.object(forKey: Key.hydraAutoPopsHeads) as? Bool ?? false
-        hydraAutoOpensPanels = defaults.object(forKey: Key.hydraAutoOpensPanels) as? Bool ?? true
+        hydraAutoOpensPanels = true
         hydraTempersHeadEffort = defaults.object(forKey: Key.hydraTempersHeadEffort) as? Bool ?? true
         var loadedPresets = Self.load([Lenient<ChimeraPreset>].self, forKey: Key.chimeraPresets)?.compactMap(\.value) ?? []
         let storedCatalogVersion = defaults.integer(forKey: Key.chimeraCatalogVersion)
