@@ -10,10 +10,21 @@ enum BuiltInPresetKind: String, Codable, CaseIterable, Hashable, Sendable {
     case deepseek
     case meta
     case zai
+    case zaiStandard
     case anthropic
     case openai
     case openrouter
     case gemini
+    case xai
+    case moonshot
+    case kimiCode
+    case minimax
+    case qwen
+    case qwenCoding
+    case opencodeGo
+    case opencodeZen
+    case commandCode
+    case ollamaCloud
     case ollama
 }
 
@@ -81,6 +92,12 @@ struct WireCompat: Codable, Hashable, Sendable {
         case deepseek
         case zai
         case anthropic
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            self = Self(rawValue: raw) ?? .none
+        }
     }
 
     enum ReasoningReplay: String, Codable, Hashable, Sendable {
@@ -160,9 +177,11 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
     var supportsVision: Bool = false
     var reasoningEfforts: [String] = []
     var defaultEffort: String? = nil
+    var reasoningEffortSource: String? = nil
     var isDefault: Bool = false
     var isCustom: Bool = false
     var compatOverride: WireCompat? = nil
+    var wireProtocolOverride: WireProtocol? = nil
 
     init(
         id: String,
@@ -173,9 +192,11 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         supportsVision: Bool = false,
         reasoningEfforts: [String] = [],
         defaultEffort: String? = nil,
+        reasoningEffortSource: String? = nil,
         isDefault: Bool = false,
         isCustom: Bool = false,
-        compatOverride: WireCompat? = nil
+        compatOverride: WireCompat? = nil,
+        wireProtocolOverride: WireProtocol? = nil
     ) {
         self.id = id
         self.name = name
@@ -185,9 +206,11 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         self.supportsVision = supportsVision
         self.reasoningEfforts = reasoningEfforts
         self.defaultEffort = defaultEffort
+        self.reasoningEffortSource = reasoningEffortSource
         self.isDefault = isDefault
         self.isCustom = isCustom
         self.compatOverride = compatOverride
+        self.wireProtocolOverride = wireProtocolOverride
     }
 
     init(from decoder: Decoder) throws {
@@ -200,9 +223,11 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         supportsVision = container.value(.supportsVision, default: false)
         reasoningEfforts = container.value(.reasoningEfforts, default: [])
         defaultEffort = container.value(.defaultEffort, default: nil)
+        reasoningEffortSource = container.value(.reasoningEffortSource, default: nil)
         isDefault = container.value(.isDefault, default: false)
         isCustom = container.value(.isCustom, default: false)
         compatOverride = container.value(.compatOverride, default: nil)
+        wireProtocolOverride = container.value(.wireProtocolOverride, default: nil)
     }
 }
 
@@ -212,6 +237,7 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
     var presetKind: BuiltInPresetKind? = nil
     var baseURL: String
     var wireProtocol: WireProtocol
+    var autoRouteProtocol: Bool = false
     var auth: AuthSource
     var compat: WireCompat = .init()
     var models: [ModelSpec] = []
@@ -224,6 +250,7 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
         presetKind: BuiltInPresetKind? = nil,
         baseURL: String,
         wireProtocol: WireProtocol,
+        autoRouteProtocol: Bool = false,
         auth: AuthSource,
         compat: WireCompat = .init(),
         models: [ModelSpec] = [],
@@ -235,6 +262,7 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
         self.presetKind = presetKind
         self.baseURL = baseURL
         self.wireProtocol = wireProtocol
+        self.autoRouteProtocol = autoRouteProtocol
         self.auth = auth
         self.compat = compat
         self.models = models
@@ -249,6 +277,7 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
         presetKind = container.value(.presetKind, default: nil)
         baseURL = try container.decode(String.self, forKey: .baseURL)
         wireProtocol = container.value(.wireProtocol, default: .openAIChat)
+        autoRouteProtocol = container.value(.autoRouteProtocol, default: false)
         auth = container.value(.auth, default: .none)
         compat = container.value(.compat, default: .init())
         models = container.value(.models, default: [Lenient<ModelSpec>]()).compactMap(\.value)
@@ -286,6 +315,14 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
             }
         }
         return changed
+    }
+
+    nonisolated func effectiveWireProtocol(for model: ModelSpec) -> WireProtocol {
+        model.wireProtocolOverride ?? wireProtocol
+    }
+
+    nonisolated func effectiveCompat(for model: ModelSpec) -> WireCompat {
+        model.compatOverride ?? compat
     }
 }
 

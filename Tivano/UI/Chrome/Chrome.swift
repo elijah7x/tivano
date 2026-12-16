@@ -1320,11 +1320,49 @@ struct GlassPickerButton<Value: Hashable>: View {
     /// values have no image asset.
     var symbol: (Value) -> String? = { _ in nil }
     var maxWidth: CGFloat? = nil
+    var closedTitle: ((Value) -> String)? = nil
+    var section: ((Value) -> String?)? = nil
 
     @State private var isPresented = false
 
+    private struct MenuEntry {
+        let offset: Int
+        let value: Value
+        let title: String
+    }
+
+    private struct MenuSection {
+        let offset: Int
+        let name: String
+        let entries: [MenuEntry]
+    }
+
+    private var groupedEntries: (leading: [MenuEntry], sections: [MenuSection])? {
+        guard let section else { return nil }
+        var leading: [MenuEntry] = []
+        var sectionOrder: [String] = []
+        var buckets: [String: [MenuEntry]] = [:]
+        for (offset, option) in options.enumerated() {
+            let entry = MenuEntry(offset: offset, value: option.value, title: option.title)
+            if let name = section(option.value)?.trimmed.nilIfEmpty {
+                if buckets[name] == nil {
+                    sectionOrder.append(name)
+                }
+                buckets[name, default: []].append(entry)
+            } else {
+                leading.append(entry)
+            }
+        }
+        guard !sectionOrder.isEmpty else { return nil }
+        let sections = sectionOrder.enumerated().map { index, name in
+            MenuSection(offset: index, name: name, entries: buckets[name] ?? [])
+        }
+        return (leading: leading, sections: sections)
+    }
+
     var body: some View {
-        let title = options.first { $0.value == selection }?.title ?? ""
+        let fallbackTitle = options.first { $0.value == selection }?.title ?? ""
+        let title = closedTitle?(selection) ?? fallbackTitle
         Button {
             isPresented.toggle()
         } label: {
@@ -1357,9 +1395,22 @@ struct GlassPickerButton<Value: Hashable>: View {
         .chromeGlassCapsule()
         .anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom) {
             PopoverMenu {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    PopoverItem(option.title, symbol: symbol(option.value), asset: asset(option.value), isChecked: option.value == selection) {
-                        selection = option.value
+                if let grouped = groupedEntries {
+                    ForEach(grouped.leading, id: \.offset) { entry in
+                        popoverRow(value: entry.value, title: entry.title)
+                    }
+                    ForEach(grouped.sections, id: \.offset) { group in
+                        if !grouped.leading.isEmpty || group.offset > 0 {
+                            PopoverDivider()
+                        }
+                        PopoverSectionHeader(group.name)
+                        ForEach(group.entries, id: \.offset) { entry in
+                            popoverRow(value: entry.value, title: entry.title)
+                        }
+                    }
+                } else {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        popoverRow(value: option.value, title: option.title)
                     }
                 }
             }
@@ -1367,6 +1418,12 @@ struct GlassPickerButton<Value: Hashable>: View {
         .frame(maxWidth: maxWidth, alignment: .trailing)
         .modifier(ChromeHoverForeground(isActive: isPresented))
         .background { NoWindowDragArea() }
+    }
+
+    private func popoverRow(value: Value, title: String) -> some View {
+        PopoverItem(title, symbol: symbol(value), asset: asset(value), isChecked: value == selection) {
+            selection = value
+        }
     }
 }
 

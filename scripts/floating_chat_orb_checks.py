@@ -400,18 +400,32 @@ def check_pod_view(sources):
     require_absent(body_struct, r'\busesTimelineTopFade\s*:\s*true\b', label, POD_VIEW)
     require_present(body_struct, r'\bFloatingOrbPodTopFadeMask\s*\(', label, POD_VIEW)
 
-    # Pod header removes New Thread and Pin controls and exposes a scrollable full switcher.
+    # Pod header removes New Thread and Pin controls, exposes a scrollable full switcher, and uses distinct switch/open icons.
     header_code = block(code_with_strings, 'private struct FloatingOrbPodHeader: View {', label, POD_VIEW)
-    for forbidden in (r'"plus\.bubble"', r'"pin(?:\.fill)?"', r'\btogglePin\b', r'\bstartNewThread\b', r'\.prefix\s*\(\s*2\s*\)'):
+    for forbidden in (
+        r'"plus\.bubble"',
+        r'"pin(?:\.fill)?"',
+        r'"arrow\.left\.arrow\.right"',
+        r'"arrow\.up\.left\.and\.arrow\.down\.right"',
+        r'\btogglePin\b',
+        r'\bstartNewThread\b',
+        r'\.prefix\s*\(\s*2\s*\)',
+    ):
         require_absent(header_code, forbidden,
-                       f'{label} (pod header must omit New Thread/Pin and must not cap switcher at 2)', POD_VIEW)
+                       f'{label} (pod header must omit New Thread/Pin, avoid ambiguous arrow icons, and not cap switcher at 2)', POD_VIEW)
+    require_present(header_code, r'"list\.bullet"', label, POD_VIEW)
+    require_present(header_code, r'"arrow\.up\.forward\.app"', label, POD_VIEW)
     require_present(header_code, r'\bcontroller\s*\.\s*switchableThreads\b', label, POD_VIEW)
     require_present(header_code, r'\bscrolls\s*:\s*true\b', label, POD_VIEW)
     require_present(header_code, r'\bLazyVStack\s*\(', label, POD_VIEW)
 
-    # Pod surface matches the main window's WindowBackdrop theme/transparency rather than washed .floatingGlass.
+    # Pod surface matches the main window's WindowBackdrop theme/transparency and keeps ComposerSurface elevated.
     require_absent(masked, r'\.floatingGlass\s*\(',
                    f'{label} (pod must match WindowBackdrop instead of washed 35% white .floatingGlass)', POD_VIEW)
+    require_absent(masked, r'\.environment\s*\(\s*\\\.isOnGlassPanel\s*,\s*true\s*\)',
+                   f'{label} (pod must not flatten ComposerSurface via isOnGlassPanel = true)', POD_VIEW)
+    empty_body = block(masked, 'private struct FloatingOrbEmptyPodBody: View {', label, POD_VIEW)
+    require_present(empty_body, r'\bComposerSurface\s*\(', label, POD_VIEW)
     backdrop = block(masked, 'private struct FloatingOrbPodBackdrop: View {', label, POD_VIEW)
     for token in (r'\bWindowBackdrop\s*\.\s*scrim\s*\(', r'\bWindowBackdrop\s*\.\s*wallpaperVeil\s*\(',
                   r'\bWindowBackdrop\s*\.\s*textureWallpaperOpacity\s*\(', r'\bBehindWindowBlur\s*\('):

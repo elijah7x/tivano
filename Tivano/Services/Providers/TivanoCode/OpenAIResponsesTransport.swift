@@ -95,10 +95,13 @@ struct OpenAIResponsesTransport: WireTransport {
                 ?? item["context_window"]?.int
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered
@@ -616,35 +619,33 @@ struct OpenAIResponsesTransport: WireTransport {
         let normalizedEffort = request.effort?.trimmed.lowercased()
         let isExplicitOff = normalizedEffort == "off" || normalizedEffort == "none"
         let bare = Self.bareModelID(request.model.id)
-        let sendsReasoningNone = request.compat.thinkingFormat == .openAIReasoningEffort
-            && isExplicitOff
-            && Self.supportsNoneEffort(bare)
+        let sendsExplicitNone = request.compat.thinkingFormat == .openAIReasoningEffort
+            && normalizedEffort == "none"
+            && request.model.reasoningEfforts.contains("none")
+            && (!Self.isOpenAIModel(bare) || Self.supportsNoneEffort(bare))
 
-        if !sendsReasoningNone,
-           request.compat.reasoningReplay == .openAIEncrypted
+        if request.compat.reasoningReplay == .openAIEncrypted
             || request.compat.thinkingFormat == .openAIReasoningEffort
         {
             payload["include"] = ["reasoning.encrypted_content"]
         }
 
         if request.compat.thinkingFormat == .openAIReasoningEffort {
-            if sendsReasoningNone {
-                payload["reasoning"] = ["effort": "none"]
-            } else {
-                var reasoning: [String: JSONValue] = ["summary": "auto"]
-                if let normalizedEffort, !normalizedEffort.isEmpty, !isExplicitOff {
-                    var mapped = normalizedEffort == "extra-high" ? "xhigh" : normalizedEffort
-                    if mapped == "max",
-                       !Self.isMetaEndpoint(request.baseURL),
-                       Self.isOpenAIModel(bare),
-                       !bare.hasPrefix("gpt-6.3-astra")
-                    {
-                        mapped = "xhigh"
-                    }
-                    reasoning["effort"] = .string(mapped)
+            var reasoning: [String: JSONValue] = ["summary": "auto"]
+            if sendsExplicitNone {
+                reasoning["effort"] = "none"
+            } else if let normalizedEffort, !normalizedEffort.isEmpty, !isExplicitOff {
+                var mapped = normalizedEffort == "extra-high" ? "xhigh" : normalizedEffort
+                if mapped == "max",
+                   !Self.isMetaEndpoint(request.baseURL),
+                   Self.isOpenAIModel(bare),
+                   !bare.hasPrefix("gpt-6.3-astra")
+                {
+                    mapped = "xhigh"
                 }
-                payload["reasoning"] = .object(reasoning)
+                reasoning["effort"] = .string(mapped)
             }
+            payload["reasoning"] = .object(reasoning)
         }
 
         if !request.tools.isEmpty {

@@ -43,7 +43,8 @@ extension ThreadRuntime {
         hydra: HydraLaunch?,
         transcript: [TranscriptMessage],
         resumeID: String?,
-        readOnlyFiles: [String] = []
+        readOnlyFiles: [String] = [],
+        appendSystemPrompt: String? = nil
     ) -> SessionConfiguration {
         let configuredEndpoints = app.settings.byokEndpoints
         let byokEndpoints = configuredEndpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : configuredEndpoints
@@ -71,6 +72,7 @@ extension ThreadRuntime {
             transcript: transcript,
             isHydraHead: thread.hydra?.kind == .tivano,
             modelCatalog: app.providers.models(for: .tivanoCode),
+            appendSystemPrompt: appendSystemPrompt,
             readOnlyFiles: readOnlyFiles,
             threadID: thread.id,
             byokEndpoints: byokEndpoints,

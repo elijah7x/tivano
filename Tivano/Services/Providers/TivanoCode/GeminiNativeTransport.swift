@@ -769,17 +769,87 @@ struct GeminiNativeTransport: WireTransport {
 
         var generationConfig: [String: JSONValue] = [:]
         if request.compat.maxTokensField != .omit,
-           let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
+           let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens)
+        {
             generationConfig["maxOutputTokens"] = .int(maxTokens)
         }
-        if let thinkingConfig = thinkingConfig(for: request.model.id, effort: request.effort) {
-            generationConfig["thinkingConfig"] = .object(thinkingConfig)
+        if request.compat.thinkingFormat == .openAIReasoningEffort,
+           let thinking = Self.thinkingConfig(for: request.effort, modelID: request.model.id)
+        {
+            generationConfig["thinkingConfig"] = thinking
         }
         if !generationConfig.isEmpty {
             payload["generationConfig"] = .object(generationConfig)
         }
 
         return payload
+    }
+
+    static func thinkingConfig(for effort: String?, modelID: String) -> JSONValue? {
+        guard let normalizedEffort = effort?.trimmed.lowercased(), !normalizedEffort.isEmpty else {
+            return nil
+        }
+        var normalizedModel = modelID.trimmed.lowercased()
+        if let slash = normalizedModel.lastIndex(of: "/") {
+            normalizedModel = String(normalizedModel[normalizedModel.index(after: slash)...])
+        }
+
+        let gemini3PlusMarkers = ["gemini-3", "gemini-4", "hy4", "hy-4", "argon", "hydrogen", "carbon", "neon"]
+        if gemini3PlusMarkers.contains(where: { normalizedModel.contains($0) }) {
+            if normalizedEffort == "off" || normalizedEffort == "none" {
+                return nil
+            }
+            let supportsXHigh = normalizedModel.contains("gemini-4-neon") || normalizedModel.contains("gemini-4-hydrogen")
+            let level: String
+            switch normalizedEffort {
+            case "minimal", "low":
+                level = "LOW"
+            case "medium":
+                level = "MEDIUM"
+            case "high":
+                level = "HIGH"
+            case "xhigh", "extra-high", "max":
+                level = supportsXHigh ? "XHIGH" : "HIGH"
+            default:
+                return nil
+            }
+            return [
+                "thinkingLevel": .string(level),
+                "includeThoughts": true,
+            ]
+        }
+
+        if normalizedModel.contains("gemini-2.5")
+            || normalizedModel.contains("gemini-2-5")
+            || normalizedModel.contains("thinking")
+        {
+            if normalizedEffort == "off" || normalizedEffort == "none" {
+                return (normalizedModel.contains("flash") || normalizedModel.contains("lite"))
+                    ? ["thinkingBudget": .int(0)]
+                    : nil
+            }
+            let budget: Int
+            switch normalizedEffort {
+            case "minimal":
+                budget = 1_024
+            case "low":
+                budget = 2_048
+            case "medium":
+                budget = 8_192
+            case "high":
+                budget = 16_384
+            case "xhigh", "extra-high", "max":
+                budget = 24_576
+            default:
+                return nil
+            }
+            return [
+                "thinkingBudget": .int(budget),
+                "includeThoughts": true,
+            ]
+        }
+
+        return nil
     }
 
     private static let unsupportedSchemaKeys: Set<String> = [
@@ -971,56 +1041,6 @@ struct GeminiNativeTransport: WireTransport {
     private static func isGemini3Or4Model(_ modelID: String) -> Bool {
         let lower = normalizedModelID(modelID)
         return lower.contains("gemini-3") || lower.contains("gemini-4")
-    }
-
-    private static func thinkingConfig(for modelID: String, effort: String?) -> [String: JSONValue]? {
-        guard let rawEffort = effort?.trimmed.lowercased(), !rawEffort.isEmpty else {
-            return nil
-        }
-        let lower = normalizedModelID(modelID)
-
-        if lower.contains("gemini-3") || lower.contains("gemini-4") {
-            let supportsXHigh = lower.contains("gemini-4-neon") || lower.contains("gemini-4-hydrogen")
-            let supportsMinimal: Bool
-            if let range = lower.range(of: "gemini-3") {
-                supportsMinimal = lower[range.upperBound...].contains("flash")
-            } else {
-                supportsMinimal = false
-            }
-
-            let level: String
-            switch rawEffort {
-            case "off", "none", "minimal":
-                level = supportsMinimal ? "minimal" : "low"
-            case "low":
-                level = "low"
-            case "medium":
-                level = "medium"
-            case "high":
-                level = "high"
-            case "xhigh", "extra-high", "max":
-                level = supportsXHigh ? "xhigh" : "high"
-            default:
-                return nil
-            }
-            return [
-                "thinkingLevel": .string(level),
-                "includeThoughts": true,
-            ]
-        }
-
-        if lower.contains("gemini-2.5") {
-            let isOff = rawEffort == "off" || rawEffort == "none"
-            if isOff && (lower.contains("flash-lite") || lower.contains("robotics")) {
-                return ["thinkingBudget": 0]
-            }
-            return [
-                "thinkingBudget": -1,
-                "includeThoughts": true,
-            ]
-        }
-
-        return nil
     }
 
     private static func buildWireContents(from messages: [AgentMessage], modelID: String) -> [WireContent] {

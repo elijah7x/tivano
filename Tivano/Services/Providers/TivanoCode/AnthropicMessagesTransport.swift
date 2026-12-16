@@ -87,10 +87,13 @@ struct AnthropicMessagesTransport: WireTransport {
             guard seen.insert(id).inserted else { continue }
             let displayName = item["display_name"]?.string
             let contextWindow = item["context_window"]?.int ?? item["max_input_tokens"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered
@@ -508,9 +511,12 @@ struct AnthropicMessagesTransport: WireTransport {
             payload["tools"] = .array(toolObjects.map(JSONValue.object))
         }
 
+        // Adaptive thinking on Claude 4.7+/5+ (with mandatory-thinking guards on 5.5/fable/mythos);
+        // extended thinking budget on earlier Claude models and Anthropic-compatible third-party models.
         if request.compat.thinkingFormat == .anthropic {
             applyThinkingConfig(
                 to: &payload,
+                modelID: request.model.id,
                 generation: generation,
                 effort: request.effort,
                 maxTokens: maxTokens
@@ -573,6 +579,7 @@ struct AnthropicMessagesTransport: WireTransport {
 
     private static func applyThinkingConfig(
         to payload: inout [String: JSONValue],
+        modelID: String,
         generation: ClaudeGeneration,
         effort: String?,
         maxTokens: Int
@@ -582,58 +589,32 @@ struct AnthropicMessagesTransport: WireTransport {
         }
         let isOff = rawEffort == "off" || rawEffort == "none"
 
-        switch generation {
-        case .adaptive47Plus(let offMode):
+        let isAdaptive = Self.usesAdaptiveThinking(for: modelID)
+            || { if case .adaptive47Plus = generation { return true }; return false }()
+
+        if isAdaptive {
             if isOff {
-                switch offMode {
-                case .alwaysOnAdaptiveLow:
-                    payload["thinking"] = ["type": "adaptive"]
-                    payload["output_config"] = ["effort": "low"]
-                case .betweenToolsLow:
-                    payload["thinking"] = ["type": "between_tools"]
-                    payload["output_config"] = ["effort": "low"]
-                case .disabled:
-                    payload["thinking"] = ["type": "disabled"]
+                if case .adaptive47Plus(let offMode) = generation {
+                    switch offMode {
+                    case .alwaysOnAdaptiveLow:
+                        payload["thinking"] = ["type": "adaptive"]
+                        payload["output_config"] = ["effort": "low"]
+                    case .betweenToolsLow:
+                        payload["thinking"] = ["type": "between_tools"]
+                        payload["output_config"] = ["effort": "low"]
+                    case .disabled:
+                        break
+                    }
                 }
-            } else {
-                let level = normalizedAdaptiveEffort(rawEffort, allowXHigh: true)
+            } else if let mapped = Self.adaptiveThinkingEffort(for: rawEffort) {
                 payload["thinking"] = ["type": "adaptive"]
-                payload["output_config"] = ["effort": .string(level)]
+                payload["output_config"] = ["effort": .string(mapped)]
             }
-
-        case .adaptive46:
-            if isOff {
-                payload["thinking"] = ["type": "disabled"]
-            } else {
-                let level = normalizedAdaptiveEffort(rawEffort, allowXHigh: false)
-                payload["thinking"] = ["type": "adaptive"]
-                payload["output_config"] = ["effort": .string(level)]
-            }
-
-        case .legacyBudget:
-            if let budget = thinkingBudgetTokens(for: rawEffort, maxTokens: maxTokens) {
-                payload["thinking"] = [
-                    "type": "enabled",
-                    "budget_tokens": .int(budget),
-                ]
-            }
-        }
-    }
-
-    private static func normalizedAdaptiveEffort(_ rawEffort: String, allowXHigh: Bool) -> String {
-        switch rawEffort {
-        case "minimal", "low":
-            return "low"
-        case "medium":
-            return "medium"
-        case "high":
-            return "high"
-        case "xhigh", "extra-high":
-            return allowXHigh ? "xhigh" : "high"
-        case "max":
-            return "max"
-        default:
-            return "medium"
+        } else if let budget = thinkingBudgetTokens(for: rawEffort, maxTokens: maxTokens) {
+            payload["thinking"] = [
+                "type": "enabled",
+                "budget_tokens": .int(budget),
+            ]
         }
     }
 
@@ -770,6 +751,65 @@ struct AnthropicMessagesTransport: WireTransport {
                 return
             }
             messageIndex -= 1
+        }
+    }
+
+    static func usesAdaptiveThinking(for modelID: String) -> Bool {
+        var normalized = modelID.trimmed.lowercased()
+        if let slash = normalized.lastIndex(of: "/") {
+            normalized = String(normalized[normalized.index(after: slash)...])
+        }
+        guard let claudeRange = normalized.range(of: "claude") else { return false }
+
+        let suffix = normalized[claudeRange.upperBound...]
+        let tokens = suffix.split { $0 == "-" || $0 == "_" || $0 == ":" || $0 == "@" }
+
+        func parseSmallInt(_ part: Substring) -> Int? {
+            guard !part.isEmpty, part.count <= 2, part.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                return nil
+            }
+            return Int(part)
+        }
+
+        for index in tokens.indices {
+            let token = tokens[index]
+            if token.contains(".") {
+                let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+                if parts.count == 2,
+                   let major = parseSmallInt(parts[0]),
+                   let minor = parseSmallInt(parts[1])
+                {
+                    return major >= 5 || (major == 4 && minor >= 7)
+                }
+            } else if let major = parseSmallInt(token) {
+                let nextIndex = tokens.index(after: index)
+                let minor = nextIndex < tokens.endIndex ? (parseSmallInt(tokens[nextIndex]) ?? 0) : 0
+                return major >= 5 || (major == 4 && minor >= 7)
+            }
+        }
+        return false
+    }
+
+    static func adaptiveThinkingEffort(for effort: String?) -> String? {
+        guard let rawEffort = effort?.trimmed.lowercased(),
+              !rawEffort.isEmpty,
+              rawEffort != "off",
+              rawEffort != "none" else {
+            return nil
+        }
+        switch rawEffort {
+        case "minimal", "low":
+            return "low"
+        case "medium":
+            return "medium"
+        case "high":
+            return "high"
+        case "xhigh", "extra-high":
+            return "xhigh"
+        case "max":
+            return "max"
+        default:
+            return "medium"
         }
     }
 

@@ -1115,8 +1115,7 @@ struct ThreadTimeline: View, Equatable {
             chronological: false,
             continuableTurnID: continuableTurnID,
             continuationDisabled: runtime.isRunning || runtime.isReverting,
-            turnHasOutput: turnHasOutput,
-            compactReplies: model.settings.compactReplies
+            turnHasOutput: turnHasOutput
         )
         // Captured for this mount. A later rebuild uses the next `stackGeneration`, and the
         // row this one leaves behind must not clear that mount's visibility.
@@ -5312,7 +5311,6 @@ struct RowContext: Equatable {
     var continuableTurnID: UUID? = nil
     var continuationDisabled = true
     var turnHasOutput = false
-    var compactReplies = false
 }
 
 private struct DisplayBlockView: View, Equatable {
@@ -5375,8 +5373,7 @@ private struct DisplayBlockView: View, Equatable {
                         chronological: context.chronological,
                         continueAction: continueAction,
                         continueDisabled: context.continuationDisabled,
-                        turnHasOutput: context.turnHasOutput,
-                        compactReplies: context.compactReplies
+                        turnHasOutput: context.turnHasOutput
                     )
                     .transition(.identity)
                 }
@@ -5417,20 +5414,14 @@ private struct TurnRunningBlock: View {
         if case .heads? = groups.last {
             heads = groups.removeLast()
         }
-        let supersededNarration: Set<ObjectIdentifier>
-        if context.compactReplies {
-            let indices = TurnReplyPartition.liveSupersededNarrationIndices(in: entries.map(\.unobservedItem))
-            supersededNarration = Set(indices.map { ObjectIdentifier(entries[$0]) })
-        } else {
-            supersededNarration = []
-        }
+        let liveSuperseded = TurnReplyPartition.liveSupersededNarrationIndices(in: entries.map(\.unobservedItem))
+        let supersededNarration = Set(liveSuperseded.map { ObjectIdentifier(entries[$0]) })
         var liveWork: [TimelineEntry] = []
         do {
-            // Only the tool steps go into the working card (plus superseded intermediate
-            // narration when compact replies are enabled). What the agent says, with the
-            // heads it sends out in it, is the conversation and stays a row of its own, as
-            // do the prompt, a steer, a notice and a plan: behind the card's chevron a lead
-            // that was sending out heads read as nothing but "ran commands".
+            // Tool steps and superseded pre-tool narration go into the working card. What the
+            // agent says, with the heads it sends out in it, is the conversation and stays a
+            // row of its own, as do the prompt, a steer, a notice and a plan: behind the card's
+            // chevron a lead that was sending out heads read as nothing but "ran commands".
             var rows: [TimelineGroup] = []
             rows.reserveCapacity(groups.count)
             for group in groups {

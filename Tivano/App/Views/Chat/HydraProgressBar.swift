@@ -25,6 +25,10 @@ struct HydraProgressBar: View {
     let tint: Color
     /// The entries to draw, the runtime's whole list when nil.
     var entries: [TimelineEntry]? = nil
+    /// Whether to show the sub-agent status and live elapsed clock below the counts line.
+    /// Off by default so ordinary conversation work cards (which render their own turn header)
+    /// do not display a redundant status/elapsed row.
+    var showsStatusRow = false
 
     @State private var width: CGFloat = 0
     /// The stave under the pointer, whose step the card names.
@@ -172,7 +176,42 @@ struct HydraProgressBar: View {
                 }
             }
             .animation(.smooth(duration: 0.15), value: hoveredIndex)
-            if let waiting {
+            if showsStatusRow {
+                VStack(spacing: 3) {
+                    if !counts.line.isEmpty {
+                        Text(verbatim: counts.line)
+                            .font(.ui(.subheadline))
+                            .foregroundStyle(Chrome.primaryText.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    if let waiting {
+                        HStack(spacing: 6) {
+                            ThreadStatusMark(status: waiting)
+                            Text(verbatim: Chrome.localized(waiting.title))
+                                .font(.ui(.caption))
+                                .foregroundStyle(Chrome.threadStatusColor(waiting, isDark: colorScheme == .dark))
+                                .lineLimit(1)
+                        }
+                    } else {
+                        let statusColor = status == .failed ? Chrome.danger : Chrome.secondaryText.opacity(0.82)
+                        let stopReason = status == .stopped ? model.thread(runtime.threadID)?.hydra?.stopReason : nil
+                        HStack(spacing: 5) {
+                            Text(verbatim: HydraStatusText.short(status, stopReason: stopReason))
+                                .font(.ui(.caption))
+                                .foregroundStyle(statusColor)
+                                .lineLimit(1)
+                            HydraElapsedTime(
+                                startedAt: startedAt,
+                                finishedAt: finishedAt,
+                                isRunning: status == .running,
+                                font: .ui(.caption).monospacedDigit(),
+                                color: statusColor
+                            )
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            } else if let waiting {
                 HStack(spacing: 6) {
                     ThreadStatusMark(status: waiting)
                     Text(verbatim: Chrome.localized(waiting.title))
@@ -920,7 +959,8 @@ struct HydraHeadProgress: View {
                 startedAt: startedAt,
                 finishedAt: info?.finishedAt,
                 status: status,
-                tint: (info?.persona ?? HydraRoster.persona(at: 0)).color
+                tint: (info?.persona ?? HydraRoster.persona(at: 0)).color,
+                showsStatusRow: true
             )
             .padding(.top, 10)
             Spacer(minLength: 0)
@@ -1085,6 +1125,8 @@ struct HydraElapsedTime: View {
     let startedAt: Date
     let finishedAt: Date?
     let isRunning: Bool
+    var font: Font = .ui(.callout).monospacedDigit()
+    var color: Color = Chrome.secondaryText
     @Environment(\.chatColumnVisibility) private var columnVisibility
 
     var body: some View {
@@ -1109,9 +1151,9 @@ struct HydraElapsedTime: View {
             }
 #endif
         }
-        .font(.ui(.subheadline))
+        .font(font)
         .monospacedDigit()
-        .foregroundStyle(Chrome.secondaryText)
+        .foregroundStyle(color)
     }
 }
 

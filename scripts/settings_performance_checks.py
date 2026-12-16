@@ -503,9 +503,10 @@ def check_chimera_presets_section(failures: list[str]) -> None:
     except ValueError as exc:
         failures.append(f'{CHIMERA_PRESETS}: {exc}')
     else:
-        if not re.search(r'\bcolumnHover\s*\.\s*isHovered\s*\(', dot_masked):
+        if re.search(r'\bcolumnHover\s*\.\s*isHovered\s*\(', dot_masked):
             failures.append(
-                f'{CHIMERA_PRESETS}: ChimeraRoutingDotButton must read `columnHover.isHovered(...)`'
+                f'{CHIMERA_PRESETS}: ChimeraRoutingDotButton must not read `columnHover.isHovered(...)` '
+                '(only the hovered dot lights up; column header highlights via `setHovered`)'
             )
         if not re.search(r'\bcolumnHover\s*\.\s*setHovered\s*\(', dot_masked):
             failures.append(

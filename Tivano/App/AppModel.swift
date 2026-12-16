@@ -518,7 +518,10 @@ final class AppModel {
     }
 
     private func scheduleBYOKRefresh() {
-        guard !CaptureRun.isEnabled else { return }
+        if CaptureRun.isEnabled {
+            providers.syncTivanoCodeCatalogLocally()
+            return
+        }
         byokRefreshTask?.cancel()
         byokRefreshTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }

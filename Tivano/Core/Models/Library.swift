@@ -213,6 +213,8 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
     var providerSessionID: String?
     var providerResumeAt: String?
     var providerForkPending = false
+    /// Last per-turn compact-reply override (`"on"` / `"off"`) stored in the provider's persisted transcript.
+    var compactReplyTranscriptOverride: String? = nil
     var branchOrigin: ThreadBranchOrigin? = nil
     /// Nil on new chats until their first Claude process; legacy chats explicitly use the CLI default.
     var claudeAccountID: UUID? = nil
@@ -388,6 +390,7 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
         providerSessionID = container.value(.providerSessionID, default: nil)
         providerResumeAt = container.value(.providerResumeAt, default: nil)
         providerForkPending = container.value(.providerForkPending, default: false)
+        compactReplyTranscriptOverride = container.value(.compactReplyTranscriptOverride, default: nil)
         branchOrigin = container.value(.branchOrigin, default: nil)
         claudeAccountID = try container.decodeIfPresent(UUID.self, forKey: .claudeAccountID)
         claudeUsesDefaultAccount = try container.decodeIfPresent(Bool.self, forKey: .claudeUsesDefaultAccount)
@@ -436,6 +439,7 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
             providerSessionID = nil
             providerResumeAt = nil
             providerForkPending = false
+            compactReplyTranscriptOverride = nil
             cursorChatHandoffPending = hasStartedTurn
         } else if let rawProvider, RetiredTivanoCodeMigration.defaults[rawProvider] != nil {
             model = RetiredTivanoCodeMigration.migratedModel(model, fromRawProvider: rawProvider, fillDefault: true)

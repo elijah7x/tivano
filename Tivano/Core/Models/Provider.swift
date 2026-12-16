@@ -408,6 +408,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
     var maxOutputTokens: Int?
     var supportsVision: Bool?
     var isCustom: Bool
+    var reasoningEffortSource: String?
 
     init(
         id: String,
@@ -422,7 +423,8 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         contextWindow: Int? = nil,
         maxOutputTokens: Int? = nil,
         supportsVision: Bool? = nil,
-        isCustom: Bool = false
+        isCustom: Bool = false,
+        reasoningEffortSource: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -437,6 +439,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         self.maxOutputTokens = maxOutputTokens
         self.supportsVision = supportsVision
         self.isCustom = isCustom
+        self.reasoningEffortSource = reasoningEffortSource
     }
 
     init(from decoder: Decoder) throws {
@@ -454,6 +457,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         maxOutputTokens = try container.decodeIfPresent(Int.self, forKey: .maxOutputTokens)
         supportsVision = try container.decodeIfPresent(Bool.self, forKey: .supportsVision)
         isCustom = try container.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
+        reasoningEffortSource = try container.decodeIfPresent(String.self, forKey: .reasoningEffortSource)
     }
 
     var supportsFast: Bool { fastTier != nil }

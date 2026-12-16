@@ -6,6 +6,10 @@ in a temporary directory and exercises `OpenAIChatTransport`, `OpenAIResponsesTr
 `AnthropicMessagesTransport`, `GeminiNativeTransport` (Files API resumable video upload, polling,
 remote cleanup, and `streamGenerateContent?alt=sse`), `MessageTransformer` `.video` handling,
 `WireErrorClassifier`, and `RetryPolicy` against an in-process `127.0.0.1:0` loopback HTTP server.
+Also pins the reasoning-effort wire shapes per thinking format (OpenRouter `reasoning.effort`, OpenAI
+`reasoning_effort`/`reasoning.effort` "none" gating, Z.ai GLM-5 `thinking` omission, Anthropic adaptive vs
+`budget_tokens` thinking, Gemini `thinkingConfig`), Anthropic bearer vs `x-api-key` auth, and the
+`listModels` `limit.context` fallback.
 Never touches external networks, Keychain, or user data.
 """
 from __future__ import annotations
@@ -68,6 +72,10 @@ GEMINI_DELETABLE_FILE_PATHS = (
     "/gemini-fail-immediate/v1beta/files/vid-fail-immediate-1",
     "/gemini-timeout/v1beta/files/vid-timeout-1",
 )
+
+# OpenCode-style /models listing fixture for OpenAIChatTransport.listModels (GET, server-observed below).
+MODELS_LIMIT_CONTEXT_PATH = "/models-limit-context/v1/models"
+MODELS_LIMIT_CONTEXT_API_KEY = "sk-models-test"
 
 
 class ServerState:
@@ -252,6 +260,28 @@ def gemini_error_stream_body(code: int, status: str, message: str) -> bytes:
             sse_data_line({"error": {"code": code, "message": message, "status": status}}),
         ]
     )
+
+
+def models_limit_context_body() -> dict:
+    """`/models` listing whose context-window hints walk the fallback chain in order:
+    context_length -> context_window -> max_context_length -> max_model_len -> limit.context."""
+    return {
+        "data": [
+            # `limit.context` is the only context-window hint.
+            {"id": "opencode/glm-5.4", "display_name": "GLM 5.4", "limit": {"context": 200_000, "output": 65_536}},
+            {"id": "opencode/kimi-k2.5", "display_name": "Kimi K2.5", "limit": {"context": 262_144}},
+            # An explicit context_length wins over limit.context.
+            {"id": "opencode/gpt-5.4", "display_name": "GPT-5.4", "context_length": 400_000, "limit": {"context": 128_000}},
+            # No context hint, or a non-integer one, leaves contextWindow nil.
+            {"id": "opencode/no-limit", "display_name": "No Limit", "limit": {"output": 8_192}},
+            {"id": "opencode/bad-limit", "display_name": "Bad Limit", "limit": {"context": "two hundred thousand"}},
+            # `name` is the id fallback when `id` is missing.
+            {"name": "opencode/minimax-m2.5", "display_name": "MiniMax M2.5", "limit": {"context": 204_800}},
+            # Empty and duplicate ids are dropped.
+            {"id": "", "display_name": "Empty id", "limit": {"context": 1_000_000}},
+            {"id": "opencode/glm-5.4", "display_name": "Duplicate GLM", "limit": {"context": 1}},
+        ]
+    }
 
 
 def make_handler(state: ServerState):
@@ -1636,6 +1666,9 @@ def make_handler(state: ServerState):
             attempt = state.record(self.path, "GET", self._lowercased_headers(), None)
             if self._handle_gemini_get(attempt):
                 return
+            if self.path == MODELS_LIMIT_CONTEXT_PATH:
+                self._send_json(200, models_limit_context_body())
+                return
             self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
 
         def do_DELETE(self) -> None:
@@ -1680,6 +1713,12 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
     if !condition() {
         throw CheckFailure(message)
     }
+}
+
+/// `payload[key]` with a missing key normalized to `.null`, so `field(payload, "x") == .null` asserts absence
+/// and `field(payload, "x") == ["a": "b"]` asserts the exact wire value (extra keys such as budget_tokens fail).
+func field(_ payload: [String: JSONValue], _ key: String) -> JSONValue {
+    payload[key] ?? .null
 }
 
 func eventKind(_ event: WireStreamEvent) -> String {
@@ -1935,6 +1974,126 @@ func runOpenAIChecks(baseURL: String) async throws {
     try expect(disabledPayload["thinking"]?["type"]?.string == "disabled", "Expected effort=off to disable deepseek thinking")
     try expect(disabledPayload["reasoning_effort"] == nil, "Expected effort=off to omit reasoning_effort")
 
+    // 5. Thinking-format payloads under effort "high" / "off" / "none":
+    //    (a) OpenRouter `reasoning: {effort}` object and never a top-level reasoning_effort,
+    //    (b) OpenAI reasoning_effort "none" only when the model advertises "none" in reasoningEfforts,
+    //    (c) Z.ai effort off omits `thinking` for GLM 5.x (glm-5.3/5.4 reject `thinking.type = disabled` with HTTP 400)
+    //        while GLM 4.x keeps `thinking.type = disabled`.
+    func thinkingPayload(
+        modelID: String,
+        reasoningEfforts: [String] = [],
+        effort: String?,
+        thinkingFormat: WireCompat.ThinkingFormat
+    ) -> [String: JSONValue] {
+        OpenAIChatTransport.buildPayload(WireRequest(
+            baseURL: "\(baseURL)/unused",
+            apiKey: "",
+            model: ModelSpec(id: modelID, name: modelID, maxOutputTokens: 8192, reasoningEfforts: reasoningEfforts),
+            systemPrompt: "",
+            messages: [AgentMessage(role: .user, blocks: [.text("hi")])],
+            tools: [],
+            effort: effort,
+            compat: WireCompat(thinkingFormat: thinkingFormat)
+        ))
+    }
+
+    // (a) OpenRouter reasoning object
+    let openRouterHigh = thinkingPayload(modelID: "anthropic/claude-sonnet-4.7", effort: "high", thinkingFormat: .openRouterReasoning)
+    try expect(
+        field(openRouterHigh, "reasoning") == ["effort": "high"],
+        "OpenRouter effort=high must emit reasoning.effort=high, got \(field(openRouterHigh, "reasoning"))"
+    )
+    try expect(
+        field(openRouterHigh, "reasoning_effort") == .null,
+        "OpenRouter must not emit a top-level reasoning_effort, got \(field(openRouterHigh, "reasoning_effort"))"
+    )
+    for offEffort in ["off", "none"] {
+        let offPayload = thinkingPayload(modelID: "anthropic/claude-sonnet-4.7", effort: offEffort, thinkingFormat: .openRouterReasoning)
+        try expect(
+            field(offPayload, "reasoning") == ["effort": "none"],
+            "OpenRouter effort=\(offEffort) must emit reasoning.effort=none, got \(field(offPayload, "reasoning"))"
+        )
+        try expect(
+            field(offPayload, "reasoning_effort") == .null,
+            "OpenRouter effort=\(offEffort) must not emit a top-level reasoning_effort, got \(field(offPayload, "reasoning_effort"))"
+        )
+    }
+    let openRouterNoEffort = thinkingPayload(modelID: "anthropic/claude-sonnet-4.7", effort: nil, thinkingFormat: .openRouterReasoning)
+    try expect(
+        field(openRouterNoEffort, "reasoning") == .null && field(openRouterNoEffort, "reasoning_effort") == .null,
+        "OpenRouter without an effort must omit reasoning so the model default applies, got \(field(openRouterNoEffort, "reasoning"))"
+    )
+
+    // (b) OpenAI reasoning_effort "none" is model-gated; "off" never sends one
+    let openAINoneAdvertised = thinkingPayload(modelID: "gpt-5.4", reasoningEfforts: ["none", "low", "medium", "high"], effort: "none", thinkingFormat: .openAIReasoningEffort)
+    try expect(
+        field(openAINoneAdvertised, "reasoning_effort") == "none",
+        "openAIReasoningEffort must emit reasoning_effort=none when the model advertises none, got \(field(openAINoneAdvertised, "reasoning_effort"))"
+    )
+    try expect(field(openAINoneAdvertised, "reasoning") == .null, "openAIReasoningEffort must never emit a `reasoning` object")
+    let openAIHigh = thinkingPayload(modelID: "gpt-5.4", reasoningEfforts: ["none", "high"], effort: "high", thinkingFormat: .openAIReasoningEffort)
+    try expect(
+        field(openAIHigh, "reasoning_effort") == "high",
+        "openAIReasoningEffort effort=high must emit reasoning_effort=high, got \(field(openAIHigh, "reasoning_effort"))"
+    )
+    let openAISilentCases: [(reasoningEfforts: [String], effort: String)] = [
+        (["none", "low", "high"], "off"),
+        (["minimal", "low", "medium", "high"], "none"),
+        ([], "none"),
+        ([], "off"),
+    ]
+    for silentCase in openAISilentCases {
+        let silentPayload = thinkingPayload(modelID: "gpt-5.4", reasoningEfforts: silentCase.reasoningEfforts, effort: silentCase.effort, thinkingFormat: .openAIReasoningEffort)
+        try expect(
+            field(silentPayload, "reasoning_effort") == .null && field(silentPayload, "reasoning") == .null,
+            "openAIReasoningEffort must omit reasoning_effort for effort=\(silentCase.effort) when reasoningEfforts=\(silentCase.reasoningEfforts), got \(field(silentPayload, "reasoning_effort"))"
+        )
+    }
+
+    // (c) Z.ai: GLM 5.x omits `thinking` when off; GLM 4.x still disables it
+    for glm5ID in ["glm-5.3", "glm-5.4", "zai/GLM-5.4"] {
+        for offEffort in ["off", "none"] {
+            let glm5Off = thinkingPayload(modelID: glm5ID, effort: offEffort, thinkingFormat: .zai)
+            try expect(
+                field(glm5Off, "thinking") == .null && field(glm5Off, "reasoning_effort") == .null,
+                "Z.ai effort=\(offEffort) must omit thinking for \(glm5ID) (thinking.type=disabled is rejected with HTTP 400), got \(field(glm5Off, "thinking"))"
+            )
+        }
+        let glm5High = thinkingPayload(modelID: glm5ID, effort: "high", thinkingFormat: .zai)
+        try expect(
+            field(glm5High, "thinking") == ["type": "enabled", "clear_thinking": false] && field(glm5High, "reasoning_effort") == "high",
+            "Z.ai effort=high must still enable thinking for \(glm5ID), got \(field(glm5High, "thinking")) \(field(glm5High, "reasoning_effort"))"
+        )
+    }
+    for offEffort in ["off", "none"] {
+        let glm4Off = thinkingPayload(modelID: "glm-4.7", effort: offEffort, thinkingFormat: .zai)
+        try expect(
+            field(glm4Off, "thinking") == ["type": "disabled"] && field(glm4Off, "reasoning_effort") == .null,
+            "Z.ai effort=\(offEffort) must still disable thinking for glm-4.7, got \(field(glm4Off, "thinking")) \(field(glm4Off, "reasoning_effort"))"
+        )
+    }
+
+    // 6. listModels: `limit.context` is the last-resort context-window fallback (OpenCode-style /models), tried only
+    //    after context_length / context_window / max_context_length / max_model_len; entries without a usable hint stay nil.
+    let discoveredModels = try await transport.listModels(
+        baseURL: "\(baseURL)/models-limit-context/v1",
+        apiKey: "  sk-models-test  ",
+        compat: WireCompat(extraHeaders: ["X-Check-Profile": "models-limit-context"])
+    )
+    try expect(
+        discoveredModels == [
+            DiscoveredWireModel(id: "opencode/glm-5.4", displayName: "GLM 5.4", contextWindow: 200_000),
+            DiscoveredWireModel(id: "opencode/kimi-k2.5", displayName: "Kimi K2.5", contextWindow: 262_144),
+            DiscoveredWireModel(id: "opencode/gpt-5.4", displayName: "GPT-5.4", contextWindow: 400_000),
+            DiscoveredWireModel(id: "opencode/no-limit", displayName: "No Limit", contextWindow: nil),
+            DiscoveredWireModel(id: "opencode/bad-limit", displayName: "Bad Limit", contextWindow: nil),
+            DiscoveredWireModel(id: "opencode/minimax-m2.5", displayName: "MiniMax M2.5", contextWindow: 204_800),
+        ],
+        "listModels limit.context fallback mismatch: \(discoveredModels)"
+    )
+
+    print("PASS: OpenAIChatTransport reasoning/openRouter/zai thinking payloads for high/off/none and listModels limit.context fallback")
+
     print("PASS: OpenAIChatTransport WireCompat payloads, SSE deltas, multi-chunk tool_calls, usage, and stopReason")
 }
 
@@ -2029,6 +2188,152 @@ func runAnthropicChecks(baseURL: String) async throws {
         msgs[1]["content"]?[0]?["cache_control"] == nil,
         "Thinking block must never receive cache_control"
     )
+
+    // Auth header selection: compat.useBearerAuth switches x-api-key to `Authorization: Bearer <trimmed key>`;
+    // an Authorization supplied through compat.extraHeaders wins over both.
+    func makeAuthRequest(_ wireCompat: WireCompat, apiKey: String = "  sk-ant-test-key  ") throws -> URLRequest {
+        try AnthropicMessagesTransport.buildMessagesRequest(WireRequest(
+            baseURL: "\(baseURL)/anthropic-unused",
+            apiKey: apiKey,
+            model: ModelSpec(id: "claude-sonnet-4-6", name: "Claude Sonnet", maxOutputTokens: 8192),
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: "low",
+            compat: wireCompat
+        ))
+    }
+    var bearerCompat = compat
+    bearerCompat.useBearerAuth = true
+    let bearerRequest = try makeAuthRequest(bearerCompat)
+    try expect(
+        bearerRequest.value(forHTTPHeaderField: "Authorization") == "Bearer sk-ant-test-key",
+        "useBearerAuth must set Authorization: Bearer <trimmed key>, got \(String(describing: bearerRequest.value(forHTTPHeaderField: "Authorization")))"
+    )
+    try expect(bearerRequest.value(forHTTPHeaderField: "x-api-key") == nil, "useBearerAuth must omit x-api-key")
+    try expect(bearerRequest.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01", "useBearerAuth must keep anthropic-version")
+
+    let apiKeyRequest = try makeAuthRequest(compat)
+    try expect(
+        apiKeyRequest.value(forHTTPHeaderField: "x-api-key") == "sk-ant-test-key",
+        "useBearerAuth == false must set x-api-key to the trimmed key, got \(String(describing: apiKeyRequest.value(forHTTPHeaderField: "x-api-key")))"
+    )
+    try expect(apiKeyRequest.value(forHTTPHeaderField: "Authorization") == nil, "useBearerAuth == false must omit Authorization")
+    try expect(apiKeyRequest.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01", "useBearerAuth == false must keep anthropic-version")
+
+    var overrideCompat = compat
+    overrideCompat.useBearerAuth = true
+    overrideCompat.extraHeaders = ["Authorization": "Bearer custom-gateway-token"]
+    let overrideRequest = try makeAuthRequest(overrideCompat)
+    try expect(
+        overrideRequest.value(forHTTPHeaderField: "Authorization") == "Bearer custom-gateway-token",
+        "compat.extraHeaders Authorization must win over useBearerAuth, got \(String(describing: overrideRequest.value(forHTTPHeaderField: "Authorization")))"
+    )
+    try expect(overrideRequest.value(forHTTPHeaderField: "x-api-key") == nil, "compat.extraHeaders Authorization must suppress x-api-key")
+
+    // Thinking payloads: Claude 4.7 / 5+ use adaptive thinking (thinking.type = adaptive + output_config.effort,
+    // no budget_tokens); older Claude and non-Anthropic models keep budget_tokens thinking and never send output_config.
+    func anthropicThinkingPayload(modelID: String, effort: String?, maxOutputTokens: Int = 16_384) -> [String: JSONValue] {
+        AnthropicMessagesTransport.buildPayload(WireRequest(
+            baseURL: "\(baseURL)/anthropic",
+            apiKey: "",
+            model: ModelSpec(id: modelID, name: modelID, maxOutputTokens: maxOutputTokens),
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: effort,
+            compat: compat
+        ))
+    }
+    let adaptiveEfforts: [(effort: String, mapped: String)] = [
+        ("minimal", "low"),
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
+        ("xhigh", "xhigh"),
+        ("extra-high", "xhigh"),
+        ("max", "max"),
+    ]
+    for modelID in ["claude-opus-4-7", "claude-sonnet-4.7", "claude-sonnet-5-0"] {
+        for adaptive in adaptiveEfforts {
+            let payload = anthropicThinkingPayload(modelID: modelID, effort: adaptive.effort)
+            try expect(
+                field(payload, "thinking") == ["type": "adaptive"],
+                "\(modelID) effort=\(adaptive.effort) must emit thinking.type=adaptive without budget_tokens, got \(field(payload, "thinking"))"
+            )
+            try expect(
+                field(payload, "output_config") == ["effort": .string(adaptive.mapped)],
+                "\(modelID) effort=\(adaptive.effort) must emit output_config.effort=\(adaptive.mapped), got \(field(payload, "output_config"))"
+            )
+        }
+        for offEffort in ["off", "none"] {
+            let payload = anthropicThinkingPayload(modelID: modelID, effort: offEffort)
+            try expect(
+                field(payload, "thinking") == .null && field(payload, "output_config") == .null,
+                "\(modelID) effort=\(offEffort) must omit thinking and output_config, got \(field(payload, "thinking")) \(field(payload, "output_config"))"
+            )
+        }
+        let noEffortPayload = anthropicThinkingPayload(modelID: modelID, effort: nil)
+        try expect(
+            field(noEffortPayload, "thinking") == .null && field(noEffortPayload, "output_config") == .null,
+            "\(modelID) without an effort must omit thinking and output_config, got \(field(noEffortPayload, "thinking")) \(field(noEffortPayload, "output_config"))"
+        )
+    }
+
+    let budgetCases: [(modelID: String, effort: String, maxOutputTokens: Int, budget: Int)] = [
+        ("claude-sonnet-4-6", "medium", 16_384, 8_192),
+        ("claude-sonnet-4-5", "high", 32_768, 16_384),
+        ("kimi-for-coding", "medium", 16_384, 8_192),
+        ("MiniMax-M2.5", "high", 32_768, 16_384),
+        // budget_tokens is clamped strictly below max_tokens.
+        ("claude-sonnet-4-6", "xhigh", 8_192, 8_191),
+    ]
+    for budgetCase in budgetCases {
+        let payload = anthropicThinkingPayload(modelID: budgetCase.modelID, effort: budgetCase.effort, maxOutputTokens: budgetCase.maxOutputTokens)
+        try expect(
+            field(payload, "thinking") == ["type": "enabled", "budget_tokens": .int(budgetCase.budget)],
+            "\(budgetCase.modelID) effort=\(budgetCase.effort) must keep thinking.type=enabled with budget_tokens=\(budgetCase.budget), got \(field(payload, "thinking"))"
+        )
+        try expect(
+            field(payload, "output_config") == .null,
+            "\(budgetCase.modelID) must not emit output_config alongside budget_tokens thinking, got \(field(payload, "output_config"))"
+        )
+        try expect(field(payload, "max_tokens") == .int(budgetCase.maxOutputTokens), "\(budgetCase.modelID) max_tokens mismatch, got \(field(payload, "max_tokens"))")
+    }
+    for modelID in ["claude-sonnet-4-6", "kimi-for-coding", "MiniMax-M2.5"] {
+        for offEffort in ["off", "none"] {
+            let payload = anthropicThinkingPayload(modelID: modelID, effort: offEffort)
+            try expect(
+                field(payload, "thinking") == .null && field(payload, "output_config") == .null,
+                "\(modelID) effort=\(offEffort) must omit thinking and output_config, got \(field(payload, "thinking")) \(field(payload, "output_config"))"
+            )
+        }
+    }
+
+    // Classifier behind the payload branch: only Claude 4.7+ / 5+ is adaptive.
+    let adaptiveClassifierCases: [(modelID: String, adaptive: Bool)] = [
+        ("claude-opus-4-7", true),
+        ("claude-sonnet-4.7", true),
+        ("claude-sonnet-5-0", true),
+        ("Claude-Opus-5", true),
+        ("us.anthropic.claude-sonnet-4-7-20261101", true),
+        ("claude-sonnet-4-6", false),
+        ("claude-sonnet-4-5-20250929", false),
+        ("claude-opus-4-1", false),
+        ("claude-3-7-sonnet-latest", false),
+        ("claude-haiku-4-5", false),
+        ("kimi-for-coding", false),
+        ("MiniMax-M2.5", false),
+        ("", false),
+    ]
+    for classifierCase in adaptiveClassifierCases {
+        try expect(
+            AnthropicMessagesTransport.usesAdaptiveThinking(for: classifierCase.modelID) == classifierCase.adaptive,
+            "usesAdaptiveThinking(\(classifierCase.modelID)) must be \(classifierCase.adaptive)"
+        )
+    }
+
+    print("PASS: AnthropicMessagesTransport bearer vs x-api-key auth headers and adaptive vs budget_tokens thinking payloads")
 
     print("PASS: AnthropicMessagesTransport headers, cache breakpoints, SSE thinking/signature/redacted/tool_use, and normalized usage")
 }
@@ -2381,6 +2686,45 @@ func runOpenAIResponsesChecks(baseURL: String) async throws {
         transport.stream(makeRouteRequest("/responses-filtered-tool")),
         label: "response.incomplete content_filter with a finished function_call"
     )
+
+    // (g) reasoning.effort "none" is sent only when the model advertises "none" in reasoningEfforts; "off" never sends one.
+    func responsesReasoning(reasoningEfforts: [String], effort: String?) -> JSONValue {
+        var spec = model
+        spec.reasoningEfforts = reasoningEfforts
+        return field(OpenAIResponsesTransport.buildPayload(WireRequest(
+            baseURL: "\(baseURL)/unused",
+            apiKey: "",
+            model: spec,
+            systemPrompt: "",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: effort,
+            compat: compat
+        )), "reasoning")
+    }
+    let noneAdvertised = responsesReasoning(reasoningEfforts: ["none", "low", "medium", "high"], effort: "none")
+    try expect(
+        noneAdvertised == ["summary": "auto", "effort": "none"],
+        "Responses effort=none must send reasoning.effort=none when the model advertises none, got \(noneAdvertised)"
+    )
+    let responsesSilentCases: [(reasoningEfforts: [String], effort: String)] = [
+        (["minimal", "low", "medium", "high"], "none"),
+        ([], "none"),
+        (["none", "low", "high"], "off"),
+    ]
+    for silentCase in responsesSilentCases {
+        let silentReasoning = responsesReasoning(reasoningEfforts: silentCase.reasoningEfforts, effort: silentCase.effort)
+        try expect(
+            silentReasoning == ["summary": "auto"],
+            "Responses must omit reasoning.effort for effort=\(silentCase.effort) when reasoningEfforts=\(silentCase.reasoningEfforts), got \(silentReasoning)"
+        )
+    }
+    let responsesHigh = responsesReasoning(reasoningEfforts: ["none", "high"], effort: "high")
+    try expect(
+        responsesHigh == ["summary": "auto", "effort": "high"],
+        "Responses effort=high must send reasoning.effort=high, got \(responsesHigh)"
+    )
+    print("PASS: OpenAIResponsesTransport reasoning.effort=none is model-gated and off/none-without-support omits the effort")
 
     print("PASS: OpenAIResponsesTransport encrypted reasoning replay, commentary phase, terminal-gated tools, SSE errors/EOF/incomplete, and 429 retry rules")
 }
@@ -2742,6 +3086,66 @@ func runGeminiChecks(baseURL: String) async throws {
     )
     try expect(mergedPayload["systemInstruction"] == nil, "Blank system prompt must omit systemInstruction")
 
+    // thinkingConfig by model family and effort, gated on the .openAIReasoningEffort thinking format: Gemini 3 sends
+    // thinkingLevel + includeThoughts, Gemini 2.5 sends thinkingBudget + includeThoughts, and "off"/"none" means
+    // thinkingBudget 0 on 2.5 flash/lite but no thinkingConfig at all on 2.5 Pro and Gemini 3.
+    func geminiGenerationConfig(
+        modelID: String,
+        effort: String?,
+        thinkingFormat: WireCompat.ThinkingFormat = .openAIReasoningEffort
+    ) -> JSONValue {
+        field(GeminiNativeTransport.buildPayload(WireRequest(
+            baseURL: geminiBaseURL,
+            apiKey: geminiAPIKey,
+            model: ModelSpec(id: modelID, name: modelID, maxOutputTokens: 8192, supportsVision: true),
+            systemPrompt: "",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: effort,
+            compat: WireCompat(thinkingFormat: thinkingFormat)
+        )), "generationConfig")
+    }
+    let gemini3High = geminiGenerationConfig(modelID: "gemini-3-pro", effort: "high")
+    try expect(
+        gemini3High == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingLevel": "HIGH", "includeThoughts": true]],
+        "gemini-3-pro effort=high must set thinkingConfig.thinkingLevel=HIGH with includeThoughts, got \(gemini3High)"
+    )
+    let gemini3Low = geminiGenerationConfig(modelID: "gemini-3-pro", effort: "low")
+    try expect(
+        gemini3Low == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingLevel": "LOW", "includeThoughts": true]],
+        "gemini-3-pro effort=low must set thinkingConfig.thinkingLevel=LOW with includeThoughts, got \(gemini3Low)"
+    )
+    for offEffort in ["off", "none"] {
+        let gemini3Off = geminiGenerationConfig(modelID: "gemini-3-pro", effort: offEffort)
+        try expect(gemini3Off == ["maxOutputTokens": 8192], "gemini-3-pro effort=\(offEffort) must omit thinkingConfig, got \(gemini3Off)")
+        let flashOff = geminiGenerationConfig(modelID: "gemini-2.5-flash", effort: offEffort)
+        try expect(
+            flashOff == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingBudget": 0]],
+            "gemini-2.5-flash effort=\(offEffort) must set thinkingBudget=0, got \(flashOff)"
+        )
+        let proOff = geminiGenerationConfig(modelID: "gemini-2.5-pro", effort: offEffort)
+        try expect(proOff == ["maxOutputTokens": 8192], "gemini-2.5-pro effort=\(offEffort) must omit thinkingConfig, got \(proOff)")
+    }
+    let proHigh = geminiGenerationConfig(modelID: "gemini-2.5-pro", effort: "high")
+    try expect(
+        proHigh == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingBudget": 16_384, "includeThoughts": true]],
+        "gemini-2.5-pro effort=high must set thinkingBudget=16384 with includeThoughts, got \(proHigh)"
+    )
+    // thinkingFormat .none suppresses thinkingConfig even with an effort set, leaving only maxOutputTokens.
+    let suppressedThinkingCases: [(modelID: String, effort: String)] = [
+        ("gemini-3-pro", "high"),
+        ("gemini-2.5-flash", "off"),
+        ("gemini-2.5-pro", "high"),
+    ]
+    for suppressedCase in suppressedThinkingCases {
+        let suppressed = geminiGenerationConfig(modelID: suppressedCase.modelID, effort: suppressedCase.effort, thinkingFormat: .none)
+        try expect(
+            suppressed == ["maxOutputTokens": 8192],
+            "thinkingFormat .none must omit thinkingConfig for \(suppressedCase.modelID) effort=\(suppressedCase.effort), got \(suppressed)"
+        )
+    }
+    print("PASS: GeminiNativeTransport thinkingConfig thinkingLevel/thinkingBudget shapes, off handling per model family, and thinkingFormat gate")
+
     let streamRequest = try GeminiNativeTransport.buildGenerateContentRequest(WireRequest(
         baseURL: geminiBaseURL,
         apiKey: geminiAPIKey,
@@ -3084,10 +3488,10 @@ func runUpstreamCompatibilityChecks() throws {
     let anth46 = AnthropicMessagesTransport.buildPayload(WireRequest(
         baseURL: "https://api.anthropic.com/v1", apiKey: "k",
         model: ModelSpec(id: "claude-sonnet-4-6", name: "Sonnet 4.6", maxOutputTokens: 16384),
-        systemPrompt: "sys", messages: userMsg, tools: [], effort: "xhigh",
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "medium",
         compat: WireCompat(thinkingFormat: .anthropic)
     ))
-    try expect(anth46["thinking"]?["type"]?.string == "adaptive" && anth46["output_config"]?["effort"]?.string == "high", "Claude 4.6 must use adaptive thinking and clamp xhigh -> high")
+    try expect(anth46["thinking"]?["type"]?.string == "enabled" && anth46["thinking"]?["budget_tokens"]?.int == 8192, "Claude 4.6 must keep extended thinking budget_tokens")
 
     let anth47 = AnthropicMessagesTransport.buildPayload(WireRequest(
         baseURL: "https://api.anthropic.com/v1", apiKey: "k",
@@ -3120,31 +3524,31 @@ func runUpstreamCompatibilityChecks() throws {
     ))
     try expect(anthSonnet55Off["thinking"]?["type"]?.string == "between_tools" && anthSonnet55Off["output_config"]?["effort"]?.string == "low", "Claude Sonnet 5.5 off must emit between_tools")
 
-    // 3. OpenAI Chat auto max_completion_tokens, reasoning_effort guards, OpenRouter, and Z.ai GLM-5.4 forced thinking
+    // 3. OpenAI Chat auto max_completion_tokens, reasoning_effort guards, OpenRouter, and Z.ai GLM-5.4 off handling
     let gpt54Chat = OpenAIChatTransport.buildPayload(WireRequest(
         baseURL: "https://api.openai.com/v1", apiKey: "k",
-        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384),
-        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384, reasoningEfforts: ["none", "low", "medium", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
         compat: WireCompat(maxTokensField: .maxTokens, thinkingFormat: .openAIReasoningEffort)
     ))
     try expect(gpt54Chat["max_completion_tokens"]?.int == 16384 && gpt54Chat["max_tokens"] == nil, "GPT-5.4 must auto-upgrade max_tokens to max_completion_tokens")
-    try expect(gpt54Chat["reasoning_effort"]?.string == "none", "GPT-5.4 off must emit reasoning_effort none")
+    try expect(gpt54Chat["reasoning_effort"]?.string == "none", "GPT-5.4 none (advertised) must emit reasoning_effort none")
 
     let gpt6AstraOff = OpenAIChatTransport.buildPayload(WireRequest(
         baseURL: "https://api.openai.com/v1", apiKey: "k",
-        model: ModelSpec(id: "gpt-6-astra", name: "GPT-6 Astra", maxOutputTokens: 16384),
-        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        model: ModelSpec(id: "gpt-6-astra", name: "GPT-6 Astra", maxOutputTokens: 16384, reasoningEfforts: ["none", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
         compat: WireCompat(thinkingFormat: .openAIReasoningEffort)
     ))
     try expect(gpt6AstraOff["reasoning_effort"] == nil, "GPT-6 Astra must never emit reasoning_effort none")
 
-    let gpt54RespOff = OpenAIResponsesTransport.buildPayload(WireRequest(
+    let gpt54RespNone = OpenAIResponsesTransport.buildPayload(WireRequest(
         baseURL: "https://api.openai.com/v1", apiKey: "k",
-        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384),
-        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384, reasoningEfforts: ["none", "low", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
         compat: WireCompat(thinkingFormat: .openAIReasoningEffort)
     ))
-    try expect(gpt54RespOff["reasoning"]?["effort"]?.string == "none" && gpt54RespOff["include"] == nil, "GPT-5.4 Responses off must emit reasoning.effort none without encrypted include")
+    try expect(gpt54RespNone["reasoning"]?["effort"]?.string == "none", "GPT-5.4 Responses none (advertised) must emit reasoning.effort none")
 
     let orMandatoryOff = OpenAIChatTransport.buildPayload(WireRequest(
         baseURL: "https://openrouter.ai/api/v1", apiKey: "k",
@@ -3160,7 +3564,7 @@ func runUpstreamCompatibilityChecks() throws {
         systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
         compat: WireCompat(thinkingFormat: .zai)
     ))
-    try expect(zai54Off["thinking"]?["type"]?.string == "enabled" && zai54Off["reasoning_effort"]?.string == "low", "GLM-5.4 forced thinking must never emit disabled and must clamp off -> low")
+    try expect(zai54Off["thinking"] == nil && zai54Off["reasoning_effort"] == nil, "GLM-5.4 off must omit thinking and reasoning_effort rather than sending disabled")
 
     // 4. Gemini 3/4 thoughtSignature on functionCall + thinkingLevel + schema sanitization
     let gem4Payload = GeminiNativeTransport.buildPayload(WireRequest(
@@ -3180,7 +3584,7 @@ func runUpstreamCompatibilityChecks() throws {
         ],
         tools: [], effort: "xhigh", compat: WireCompat()
     ))
-    try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingLevel"]?.string == "xhigh", "Gemini 4 Neon must emit thinkingLevel xhigh")
+    try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingLevel"]?.string == "XHIGH", "Gemini 4 Neon must emit thinkingLevel XHIGH")
     try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingBudget"] == nil, "Gemini 4 must never send thinkingBudget with thinkingLevel")
     let modelParts = gem4Payload["contents"]?.array?[1]["parts"]?.array ?? []
     try expect(modelParts.first?["thoughtSignature"]?.string == "skip_thought_signature_validator", "Gemini 4 functionCall without captured signature must carry fallback thoughtSignature sentinel")
@@ -3352,8 +3756,11 @@ def verify_server_observations(state: ServerState) -> None:
     assert_eq(ant_headers.get("x-api-key"), "sk-ant-test-key", "anthropic x-api-key header")
     assert_eq(ant_headers.get("anthropic-version"), "2023-06-01", "anthropic-version header")
     assert_eq(ant_body.get("max_tokens"), 16384, "anthropic max_tokens")
-    assert_eq(ant_body.get("thinking"), {"type": "adaptive"}, "anthropic claude-4.6 adaptive thinking")
-    assert_eq(ant_body.get("output_config"), {"effort": "medium"}, "anthropic claude-4.6 output_config effort")
+    assert_eq(
+        ant_body.get("thinking"),
+        {"type": "enabled", "budget_tokens": 8192},
+        "anthropic claude-4.6 thinking budget",
+    )
 
     # Breakpoint 1: system prompt block
     assert_eq(
@@ -3653,10 +4060,12 @@ def verify_server_observations(state: ServerState) -> None:
         ],
         "gemini functionDeclarations must carry the sanitized tool schema",
     )
+    # The stream request sends effort "high" under the default .openAIReasoningEffort thinking format, so
+    # gemini-2.5-pro also carries its thinkingBudget (16384) with includeThoughts inside generationConfig.
     assert_eq(
         stream_body.get("generationConfig"),
-        {"maxOutputTokens": 8192, "thinkingConfig": {"thinkingBudget": -1, "includeThoughts": True}},
-        "gemini generationConfig maxOutputTokens + thinkingConfig",
+        {"maxOutputTokens": 8192, "thinkingConfig": {"thinkingBudget": 16384, "includeThoughts": True}},
+        "gemini generationConfig maxOutputTokens + effort=high thinkingConfig",
     )
     stream_serialized = json.dumps(stream_body)
     for forbidden in ("$schema", "additionalProperties", '"stream"', "max_tokens", "max_completion_tokens", "tool_choice", '"messages"'):
@@ -3714,6 +4123,22 @@ def verify_server_observations(state: ServerState) -> None:
     )
 
     print("PASS: loopback server verified Gemini Files API upload headers/bytes, poll + DELETE cleanup ordering, and native streamGenerateContent payload")
+
+    # 10. OpenAIChatTransport.listModels loopback GET: trimmed bearer key, compat extra headers, exactly one request
+    models_reqs = state.requests.get(MODELS_LIMIT_CONTEXT_PATH, [])
+    assert_eq(len(models_reqs), 1, "models-limit-context GET attempt count")
+    assert_eq(models_reqs[0]["method"], "GET", "models-limit-context method")
+    models_headers = models_reqs[0]["headers"]
+    assert_eq(models_headers.get("authorization"), f"Bearer {MODELS_LIMIT_CONTEXT_API_KEY}", "models-limit-context trimmed bearer key")
+    assert_eq(models_headers.get("accept"), "application/json", "models-limit-context accept header")
+    assert_eq(models_headers.get("x-check-profile"), "models-limit-context", "models-limit-context compat extra header")
+    assert_eq(
+        [path for path in state.requests if path.endswith("/models")],
+        [MODELS_LIMIT_CONTEXT_PATH],
+        "only the limit.context fixture may be reached through /models (no stray model discovery)",
+    )
+
+    print("PASS: loopback server verified the /models listing request carried the trimmed bearer key and compat extra headers")
 
 
 def main() -> int:
