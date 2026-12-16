@@ -17,6 +17,29 @@ struct WireRequest: Sendable {
     var tools: [WireToolDefinition]
     var effort: String?
     var compat: WireCompat
+    var sessionID: String? = nil
+
+    init(
+        baseURL: String,
+        apiKey: String,
+        model: ModelSpec,
+        systemPrompt: String,
+        messages: [AgentMessage],
+        tools: [WireToolDefinition],
+        effort: String?,
+        compat: WireCompat,
+        sessionID: String? = nil
+    ) {
+        self.baseURL = baseURL
+        self.apiKey = apiKey
+        self.model = model
+        self.systemPrompt = systemPrompt
+        self.messages = messages
+        self.tools = tools
+        self.effort = effort
+        self.compat = compat
+        self.sessionID = sessionID
+    }
 }
 
 /// A fully assembled tool invocation emitted by a streaming wire transport.
@@ -72,6 +95,8 @@ struct DiscoveredWireModel: Sendable, Hashable {
     var id: String
     var displayName: String?
     var contextWindow: Int?
+    var supportsReasoning: Bool? = nil
+    var reasoningEfforts: [String]? = nil
 }
 
 /// Wire protocol adapter for streaming completions and discovering models.
@@ -371,6 +396,14 @@ actor StreamCoalescer {
 // MARK: - Shared Transport Helpers
 
 enum WireURL {
+    private nonisolated static let defaultUserAgent: String = {
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?.trimmed ?? ""
+        let version = raw.isEmpty ? "1.0" : raw
+        return "Tivano/\(version)"
+    }()
+
+    private nonisolated static let fallbackOpenCodeSessionID = "tivano-\(UUID().uuidString.lowercased())"
+
     static func normalizedBaseURL(_ raw: String) -> String {
         var trimmed = raw.trimmed
         while trimmed.hasSuffix("/") {
@@ -387,6 +420,30 @@ enum WireURL {
         for (key, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: key)
         }
+    }
+
+    nonisolated static func isOpenCodeHost(_ baseURL: String) -> Bool {
+        guard let host = URL(string: normalizedBaseURL(baseURL))?.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        return host == "opencode.ai" || host.hasSuffix(".opencode.ai")
+    }
+
+    nonisolated static func applyStandardHeaders(
+        to request: inout URLRequest,
+        baseURL: String,
+        sessionID: String?,
+        compat: WireCompat
+    ) {
+        if !hasHeader("User-Agent", in: compat.extraHeaders) {
+            request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if isOpenCodeHost(baseURL), !hasHeader("x-opencode-session", in: compat.extraHeaders) {
+            let trimmedSessionID = sessionID?.trimmed ?? ""
+            let resolvedSessionID = trimmedSessionID.isEmpty ? fallbackOpenCodeSessionID : trimmedSessionID
+            request.setValue(resolvedSessionID, forHTTPHeaderField: "x-opencode-session")
+        }
+        applyExtraHeaders(compat.extraHeaders, to: &request)
     }
 }
 
@@ -437,14 +494,21 @@ enum WireErrorClassifier {
     }
 
     static func extractMessage(from rawBody: String) -> String {
-        if let json = JSONValue.parse(rawBody) {
-            if let message = json["response"]?["error"]?["message"]?.string, !message.isEmpty {
+        if let parsed = JSONValue.parse(rawBody) {
+            let root = parsed.array?.first ?? parsed
+            if let message = root["response"]?["error"]?["message"]?.string, !message.isEmpty {
                 return message
             }
-            if let message = json["error"]?["message"]?.string, !message.isEmpty {
+            if let message = root["response"]?["error"]?.string, !message.isEmpty {
                 return message
             }
-            if let message = json["message"]?.string, !message.isEmpty {
+            if let message = root["error"]?["message"]?.string, !message.isEmpty {
+                return message
+            }
+            if let message = root["error"]?.string, !message.isEmpty {
+                return message
+            }
+            if let message = root["message"]?.string, !message.isEmpty {
                 return message
             }
         }
@@ -461,6 +525,9 @@ enum WireErrorClassifier {
             || lower.contains("maximum context length")
             || lower.contains("exceeds the context")
             || lower.contains("context window exceeded")
+            || lower.contains("exceeds the maximum number of tokens")
+            || lower.contains("too many tokens")
+            || lower.contains("maximum number of tokens")
         {
             return true
         }
@@ -484,5 +551,75 @@ enum WireHelpers {
     static func optionalPositiveInt(_ value: Int?) -> Int? {
         guard let value, value > 0 else { return nil }
         return value
+    }
+
+    private static let validEffortRanks: [String: Int] = [
+        "off": -1,
+        "none": 0,
+        "minimal": 1,
+        "low": 2,
+        "medium": 3,
+        "high": 4,
+        "xhigh": 5,
+        "extra-high": 5,
+        "max": 6,
+    ]
+
+    /// Parses optional server-advertised reasoning hints from a `/models` JSON item.
+    /// Effort ordering matches `ModelOption.orderedEfforts` while staying self-contained so
+    /// standalone transport checks compile without `Provider.swift`.
+    static func parseDiscoveredReasoning(
+        from item: JSONValue
+    ) -> (supportsReasoning: Bool?, reasoningEfforts: [String]?) {
+        var rawCandidates: [String] = []
+        if let array = item["supported_efforts"]?.array
+            ?? item["reasoning_efforts"]?.array
+            ?? item["efforts"]?.array
+        {
+            rawCandidates.append(contentsOf: array.compactMap(\.string))
+        }
+        if let variants = item["variants"]?.object {
+            rawCandidates.append(contentsOf: variants.keys.sorted())
+        }
+
+        var seen = Set<String>()
+        var filtered: [(token: String, rank: Int, offset: Int)] = []
+        for candidate in rawCandidates {
+            let token = candidate.trimmed.lowercased()
+            guard let rank = validEffortRanks[token], seen.insert(token).inserted else { continue }
+            filtered.append((token: token, rank: rank, offset: filtered.count))
+        }
+
+        var orderedEfforts: [String]?
+        if filtered.isEmpty {
+            orderedEfforts = nil
+        } else {
+            orderedEfforts = filtered.sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+                return lhs.offset < rhs.offset
+            }.map(\.token)
+        }
+
+        // Explicit capability booleans and advertised effort lists take precedence over
+        // `supported_parameters`, which gateways sometimes emit incompletely.
+        let supportsReasoning: Bool?
+        if let explicit = item["reasoning"]?.bool ?? item["capabilities"]?["reasoning"]?.bool {
+            supportsReasoning = explicit
+            if !explicit {
+                orderedEfforts = nil
+            }
+        } else if orderedEfforts != nil {
+            supportsReasoning = true
+        } else if let supportedParams = item["supported_parameters"]?.array, !supportedParams.isEmpty {
+            let params = Set(supportedParams.compactMap { $0.string?.trimmed.lowercased() })
+            supportsReasoning = params.contains("reasoning")
+                || params.contains("include_reasoning")
+                || params.contains("reasoning_effort")
+                || params.contains("thinking")
+        } else {
+            supportsReasoning = nil
+        }
+
+        return (supportsReasoning, orderedEfforts)
     }
 }

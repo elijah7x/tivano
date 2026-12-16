@@ -68,11 +68,48 @@ struct GeminiNativeTransport: WireTransport {
     }
 
     func listModels(baseURL: String, apiKey: String, compat: WireCompat) async throws -> [DiscoveredWireModel] {
-        try await OpenAIChatTransport(retryPolicy: retryPolicy).listModels(
-            baseURL: baseURL,
-            apiKey: apiKey,
-            compat: compat
-        )
+        let url = try Self.modelsURL(from: baseURL)
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        WireURL.applyStandardHeaders(to: &request, baseURL: baseURL, sessionID: nil, compat: compat)
+        Self.applyAPIKeyAndExtraHeaders(baseURL: baseURL, apiKey: apiKey, compat: compat, to: &request)
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await WireTransports.streamingSession.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw WireError.transport(error)
+        }
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let body = String(decoding: data.prefix(16_384), as: UTF8.self)
+            throw WireErrorClassifier.classify(statusCode: http.statusCode, response: http, rawBody: body)
+        }
+
+        guard let json = JSONValue.parse(data) else { return [] }
+        let items = json["models"]?.array ?? []
+        var seen = Set<String>()
+        var discovered: [DiscoveredWireModel] = []
+        discovered.reserveCapacity(items.count)
+
+        for item in items {
+            guard var id = item["name"]?.string?.trimmed, !id.isEmpty else { continue }
+            if id.lowercased().hasPrefix("models/") {
+                id = String(id.dropFirst("models/".count))
+            }
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            let displayName = item["displayName"]?.string?.trimmed.nilIfEmpty
+            let contextWindow = WireHelpers.optionalPositiveInt(item["inputTokenLimit"]?.int)
+            discovered.append(DiscoveredWireModel(
+                id: id,
+                displayName: displayName,
+                contextWindow: contextWindow
+            ))
+        }
+        return discovered
     }
 
     // MARK: - Capability Helpers
@@ -195,6 +232,19 @@ struct GeminiNativeTransport: WireTransport {
         return url
     }
 
+    nonisolated static func modelsURL(from baseURL: String) throws -> URL {
+        var normalized = WireURL.normalizedBaseURL(baseURL)
+        if normalized.lowercased().hasSuffix("/models") {
+            normalized = String(normalized.dropLast("/models".count))
+        }
+        let root = try apiRootComponents(from: normalized)
+        let target = "\(root.origin)\(root.pathPrefix)/\(root.apiVersion)/models"
+        guard let url = URL(string: target), url.scheme != nil else {
+            throw WireError.transport(URLError(.badURL))
+        }
+        return url
+    }
+
     nonisolated static func generateContentURL(from baseURL: String, modelID: String) throws -> URL {
         let root = try apiRootComponents(from: baseURL)
         var cleanModelID = modelID.trimmed
@@ -251,7 +301,7 @@ struct GeminiNativeTransport: WireTransport {
         startRequest.setValue(String(fileSize), forHTTPHeaderField: "X-Goog-Upload-Header-Content-Length")
         startRequest.setValue(mimeType, forHTTPHeaderField: "X-Goog-Upload-Header-Content-Type")
         startRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        applyAPIKeyAndExtraHeaders(apiKey: apiKey, compat: compat, to: &startRequest)
+        applyAPIKeyAndExtraHeaders(baseURL: baseURL, apiKey: apiKey, compat: compat, to: &startRequest)
         let metadataPayload: JSONValue = ["file": ["display_name": .string(displayName)]]
         startRequest.httpBody = metadataPayload.data()
 
@@ -376,7 +426,7 @@ struct GeminiNativeTransport: WireTransport {
                 var pollRequest = URLRequest(url: statusURL, timeoutInterval: 30)
                 pollRequest.httpMethod = "GET"
                 pollRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-                applyAPIKeyAndExtraHeaders(apiKey: apiKey, compat: compat, to: &pollRequest)
+                applyAPIKeyAndExtraHeaders(baseURL: baseURL, apiKey: apiKey, compat: compat, to: &pollRequest)
 
                 let (pollData, pollResponse): (Data, URLResponse)
                 do {
@@ -448,7 +498,7 @@ struct GeminiNativeTransport: WireTransport {
         guard let url = try? fileURL(from: baseURL, fileName: fileName) else { return }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "DELETE"
-        applyAPIKeyAndExtraHeaders(apiKey: apiKey, compat: compat, to: &request)
+        applyAPIKeyAndExtraHeaders(baseURL: baseURL, apiKey: apiKey, compat: compat, to: &request)
         _ = try? await session.data(for: request)
     }
 
@@ -665,7 +715,18 @@ struct GeminiNativeTransport: WireTransport {
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        applyAPIKeyAndExtraHeaders(apiKey: request.apiKey, compat: request.compat, to: &urlRequest)
+        WireURL.applyStandardHeaders(
+            to: &urlRequest,
+            baseURL: request.baseURL,
+            sessionID: request.sessionID,
+            compat: request.compat
+        )
+        applyAPIKeyAndExtraHeaders(
+            baseURL: request.baseURL,
+            apiKey: request.apiKey,
+            compat: request.compat,
+            to: &urlRequest
+        )
 
         let payload = buildPayload(request)
         urlRequest.httpBody = JSONValue.object(payload).data()
@@ -683,7 +744,7 @@ struct GeminiNativeTransport: WireTransport {
             ]
         }
 
-        let wireContents = buildWireContents(from: request.messages)
+        let wireContents = buildWireContents(from: request.messages, modelID: request.model.id)
         payload["contents"] = .array(wireContents.map { entry in
             [
                 "role": .string(entry.role),
@@ -733,18 +794,22 @@ struct GeminiNativeTransport: WireTransport {
             normalizedModel = String(normalizedModel[normalizedModel.index(after: slash)...])
         }
 
-        if normalizedModel.contains("gemini-3") {
+        let gemini3PlusMarkers = ["gemini-3", "gemini-4", "hy4", "hy-4", "argon", "hydrogen", "carbon", "neon"]
+        if gemini3PlusMarkers.contains(where: { normalizedModel.contains($0) }) {
             if normalizedEffort == "off" || normalizedEffort == "none" {
                 return nil
             }
+            let supportsXHigh = normalizedModel.contains("gemini-4-neon") || normalizedModel.contains("gemini-4-hydrogen")
             let level: String
             switch normalizedEffort {
             case "minimal", "low":
                 level = "LOW"
             case "medium":
                 level = "MEDIUM"
-            case "high", "xhigh", "extra-high", "max":
+            case "high":
                 level = "HIGH"
+            case "xhigh", "extra-high", "max":
+                level = supportsXHigh ? "XHIGH" : "HIGH"
             default:
                 return nil
             }
@@ -787,39 +852,209 @@ struct GeminiNativeTransport: WireTransport {
         return nil
     }
 
+    private static let unsupportedSchemaKeys: Set<String> = [
+        "$schema",
+        "$defs",
+        "definitions",
+        "$ref",
+        "additionalProperties",
+        "const",
+        "default",
+        "patternProperties",
+    ]
+
+    private static let maxSchemaRefDepth = 16
+
     static func sanitizeSchema(_ value: JSONValue) -> JSONValue {
+        sanitizeSchema(value, root: value, visitedRefs: [], refDepth: 0)
+    }
+
+    private static func sanitizeSchema(
+        _ value: JSONValue,
+        root: JSONValue,
+        visitedRefs: Set<String>,
+        refDepth: Int
+    ) -> JSONValue {
         switch value {
         case .object(let dictionary):
+            var hadUnresolvedRef = false
+            if let ref = dictionary["$ref"]?.string {
+                if refDepth < maxSchemaRefDepth,
+                   !visitedRefs.contains(ref),
+                   case .object(let resolved) = resolveJSONPointer(ref, in: root) {
+                    var merged = resolved
+                    for (key, nested) in dictionary where key != "$ref" {
+                        merged[key] = nested
+                    }
+                    var nextVisited = visitedRefs
+                    nextVisited.insert(ref)
+                    return sanitizeSchema(
+                        .object(merged),
+                        root: root,
+                        visitedRefs: nextVisited,
+                        refDepth: refDepth + 1
+                    )
+                }
+                hadUnresolvedRef = true
+            }
+
             var result: [String: JSONValue] = [:]
             result.reserveCapacity(dictionary.count)
             for (key, nested) in dictionary {
-                if key == "$schema" || key == "additionalProperties" {
+                if unsupportedSchemaKeys.contains(key) {
                     continue
                 }
-                result[key] = sanitizeSchema(nested)
+                if key == "properties", case .object(let properties) = nested {
+                    var sanitizedProperties: [String: JSONValue] = [:]
+                    sanitizedProperties.reserveCapacity(properties.count)
+                    for (propName, propSchema) in properties {
+                        sanitizedProperties[propName] = sanitizeSchema(
+                            propSchema,
+                            root: root,
+                            visitedRefs: visitedRefs,
+                            refDepth: refDepth
+                        )
+                    }
+                    result[key] = .object(sanitizedProperties)
+                } else {
+                    result[key] = sanitizeSchema(
+                        nested,
+                        root: root,
+                        visitedRefs: visitedRefs,
+                        refDepth: refDepth
+                    )
+                }
             }
+
+            if let constValue = dictionary["const"] {
+                applyConstConstraint(constValue, to: &result)
+            }
+
+            if hadUnresolvedRef,
+               result["type"] == nil,
+               result["anyOf"] == nil,
+               result["oneOf"] == nil,
+               result["allOf"] == nil {
+                result["type"] = .string("object")
+            }
+
             return .object(result)
         case .array(let items):
-            return .array(items.map(sanitizeSchema))
+            return .array(items.map {
+                sanitizeSchema($0, root: root, visitedRefs: visitedRefs, refDepth: refDepth)
+            })
         default:
             return value
         }
     }
 
+    private static func resolveJSONPointer(_ ref: String, in root: JSONValue) -> JSONValue? {
+        guard ref == "#" || ref.hasPrefix("#/") else { return nil }
+        if ref == "#" { return root }
+        let rawSegments = ref.dropFirst(2).split(separator: "/", omittingEmptySubsequences: false)
+        var current = root
+        for rawSegment in rawSegments {
+            let percentDecoded = String(rawSegment).removingPercentEncoding ?? String(rawSegment)
+            let segment = percentDecoded
+                .replacingOccurrences(of: "~1", with: "/")
+                .replacingOccurrences(of: "~0", with: "~")
+            switch current {
+            case .object(let dict):
+                guard let next = dict[segment] else { return nil }
+                current = next
+            case .array(let array):
+                guard let index = Int(segment), array.indices.contains(index) else { return nil }
+                current = array[index]
+            default:
+                return nil
+            }
+        }
+        return current
+    }
+
+    private static func appendConstraintDescription(_ note: String, to result: inout [String: JSONValue]) {
+        if let existing = result["description"]?.string?.trimmed, !existing.isEmpty {
+            result["description"] = .string("\(existing) (\(note))")
+        } else {
+            result["description"] = .string(note)
+        }
+    }
+
+    private static func applyConstConstraint(_ constValue: JSONValue, to result: inout [String: JSONValue]) {
+        switch constValue {
+        case .string(let value):
+            result["type"] = .string("string")
+            result["enum"] = .array([.string(value)])
+        case .int(let value):
+            if result["type"] == nil {
+                result["type"] = .string("integer")
+            }
+            result["minimum"] = .int(value)
+            result["maximum"] = .int(value)
+        case .double(let value):
+            if result["type"] == nil {
+                result["type"] = .string("number")
+            }
+            result["minimum"] = .double(value)
+            result["maximum"] = .double(value)
+        case .bool(let value):
+            if result["type"] == nil {
+                result["type"] = .string("boolean")
+            }
+            appendConstraintDescription("Must be \(value ? "true" : "false").", to: &result)
+        case .null:
+            if result["type"] == nil {
+                result["type"] = .string("string")
+            }
+            result["nullable"] = .bool(true)
+            appendConstraintDescription("Must be null.", to: &result)
+        case .array:
+            if result["type"] == nil {
+                result["type"] = .string("array")
+            }
+            appendConstraintDescription("Must equal \(constValue.compactString).", to: &result)
+        case .object:
+            if result["type"] == nil {
+                result["type"] = .string("object")
+            }
+            appendConstraintDescription("Must equal \(constValue.compactString).", to: &result)
+        }
+    }
+
     // MARK: - Private Helpers
+
+    private static let fallbackThoughtSignature = "skip_thought_signature_validator"
 
     private struct WireContent {
         var role: String
         var parts: [JSONValue]
     }
 
-    private static func buildWireContents(from messages: [AgentMessage]) -> [WireContent] {
+    private static func normalizedModelID(_ modelID: String) -> String {
+        var normalized = modelID.trimmed.lowercased()
+        if normalized.hasPrefix("models/") {
+            normalized = String(normalized.dropFirst("models/".count))
+        }
+        return normalized
+    }
+
+    private static func isGemini3Or4Model(_ modelID: String) -> Bool {
+        let lower = normalizedModelID(modelID)
+        return lower.contains("gemini-3") || lower.contains("gemini-4")
+    }
+
+    private static func buildWireContents(from messages: [AgentMessage], modelID: String) -> [WireContent] {
         var result: [WireContent] = []
         result.reserveCapacity(messages.count)
+        let requiresFunctionCallSignature = isGemini3Or4Model(modelID)
 
         for message in messages {
             let wireRole = message.role == .assistant ? "model" : "user"
-            let parts = serializeParts(message.blocks)
+            let parts = serializeParts(
+                message.blocks,
+                isAssistant: message.role == .assistant,
+                requiresFunctionCallSignature: requiresFunctionCallSignature
+            )
             guard !parts.isEmpty else { continue }
 
             if var last = result.last, last.role == wireRole {
@@ -832,9 +1067,24 @@ struct GeminiNativeTransport: WireTransport {
         return result
     }
 
-    private static func serializeParts(_ blocks: [AgentContentBlock]) -> [JSONValue] {
+    private static func serializeParts(
+        _ blocks: [AgentContentBlock],
+        isAssistant: Bool,
+        requiresFunctionCallSignature: Bool
+    ) -> [JSONValue] {
         var parts: [JSONValue] = []
         parts.reserveCapacity(blocks.count)
+
+        let capturedSignature: String? = blocks.compactMap { block -> String? in
+            guard case .thinking(_, let signature, _) = block,
+                  let trimmed = signature?.trimmed,
+                  !trimmed.isEmpty else { return nil }
+            return trimmed
+        }.first
+        let functionCallSignature: String? = (isAssistant && requiresFunctionCallSignature)
+            ? (capturedSignature ?? fallbackThoughtSignature)
+            : nil
+        var attachedFunctionCallSignature = false
 
         for block in blocks {
             switch block {
@@ -887,7 +1137,12 @@ struct GeminiNativeTransport: WireTransport {
                 if !id.isEmpty {
                     callObject["id"] = .string(id)
                 }
-                parts.append(["functionCall": .object(callObject)])
+                var part: [String: JSONValue] = ["functionCall": .object(callObject)]
+                if !attachedFunctionCallSignature, let signature = functionCallSignature {
+                    part["thoughtSignature"] = .string(signature)
+                    attachedFunctionCallSignature = true
+                }
+                parts.append(.object(part))
 
             case .toolResult(let callID, let name, let output, let isError):
                 var responseObject: [String: JSONValue] = [
@@ -907,13 +1162,20 @@ struct GeminiNativeTransport: WireTransport {
     }
 
     private static func applyAPIKeyAndExtraHeaders(
+        baseURL: String,
         apiKey: String,
         compat: WireCompat,
         to request: inout URLRequest
     ) {
         let trimmedKey = apiKey.trimmed
-        if !trimmedKey.isEmpty && !WireURL.hasHeader("x-goog-api-key", in: compat.extraHeaders) {
-            request.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
+        if !trimmedKey.isEmpty {
+            if compat.useBearerAuth || WireURL.isOpenCodeHost(baseURL) {
+                if !WireURL.hasHeader("Authorization", in: compat.extraHeaders) {
+                    request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+                }
+            } else if !WireURL.hasHeader("x-goog-api-key", in: compat.extraHeaders) {
+                request.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
+            }
         }
         WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
     }

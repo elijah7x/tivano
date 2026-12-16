@@ -60,7 +60,12 @@ struct OpenAIChatTransport: WireTransport {
         if !trimmedKey.isEmpty {
             request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         }
-        WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
+        WireURL.applyStandardHeaders(
+            to: &request,
+            baseURL: baseURL,
+            sessionID: nil,
+            compat: compat
+        )
 
         let (data, response): (Data, URLResponse)
         do {
@@ -91,10 +96,13 @@ struct OpenAIChatTransport: WireTransport {
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
                 ?? item["limit"]?["context"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered
@@ -117,11 +125,7 @@ struct OpenAIChatTransport: WireTransport {
 
         func handleJSON(_ json: JSONValue) async throws {
             if let err = json["error"], !err.isNull {
-                let message = err["message"]?.string ?? err.displayText
-                if WireErrorClassifier.isContextLengthMessage(message) {
-                    throw WireError.contextLengthExceeded(message: message)
-                }
-                throw WireError.httpError(statusCode: 200, rawBody: message)
+                throw Self.classifyStreamError(err, envelope: json)
             }
             if let u = json["usage"], !u.isNull {
                 let input = u["prompt_tokens"]?.int ?? u["input_tokens"]?.int ?? 0
@@ -282,7 +286,12 @@ struct OpenAIChatTransport: WireTransport {
         if !trimmedKey.isEmpty {
             urlRequest.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         }
-        WireURL.applyExtraHeaders(request.compat.extraHeaders, to: &urlRequest)
+        WireURL.applyStandardHeaders(
+            to: &urlRequest,
+            baseURL: request.baseURL,
+            sessionID: request.sessionID,
+            compat: request.compat
+        )
 
         let payload = buildPayload(request)
         urlRequest.httpBody = JSONValue.object(payload).data()
@@ -309,7 +318,10 @@ struct OpenAIChatTransport: WireTransport {
         switch request.compat.maxTokensField {
         case .maxTokens:
             if let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
-                payload["max_tokens"] = .int(maxTokens)
+                let fieldName = Self.requiresMaxCompletionTokens(request.model.id)
+                    ? "max_completion_tokens"
+                    : "max_tokens"
+                payload[fieldName] = .int(maxTokens)
             }
         case .maxCompletionTokens:
             if let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
@@ -420,6 +432,132 @@ struct OpenAIChatTransport: WireTransport {
         }
     }
 
+    private static func classifyStreamError(_ err: JSONValue, envelope: JSONValue) -> WireError {
+        let message = err["message"]?.string ?? err.string ?? err.displayText
+        let rawBody = envelope.compactString
+        let numericCode = err["code"]?.int ?? err["status"]?.int ?? envelope["status"]?.int
+        let codeString = (err["code"]?.string ?? "").lowercased()
+        let statusString = (err["status"]?.string ?? "").lowercased()
+        let typeString = (err["type"]?.string ?? "").lowercased()
+
+        if numericCode == 401 || numericCode == 403 {
+            return .authFailed(statusCode: numericCode ?? 401, message: message)
+        }
+        if codeString == "authentication_error"
+            || codeString == "invalid_api_key"
+            || codeString == "unauthorized"
+            || typeString == "authentication_error"
+            || typeString == "invalid_api_key"
+            || statusString == "unauthenticated"
+            || statusString == "permission_denied"
+        {
+            let status = statusString == "permission_denied" ? 403 : 401
+            return .authFailed(statusCode: status, message: message)
+        }
+
+        if WireErrorClassifier.isContextLengthMessage(message)
+            || WireErrorClassifier.isContextLengthMessage(codeString)
+            || WireErrorClassifier.isContextLengthMessage(rawBody)
+        {
+            return .contextLengthExceeded(message: message.isEmpty ? rawBody : message)
+        }
+
+        if numericCode == 429
+            || codeString == "rate_limit_exceeded"
+            || codeString == "rate_limit_error"
+            || typeString == "rate_limit_exceeded"
+            || typeString == "rate_limit_error"
+            || statusString == "resource_exhausted"
+        {
+            return .rateLimited(retryAfter: nil, statusCode: 429, rawBody: rawBody)
+        }
+
+        let overloadCodes: Set<String> = [
+            "overloaded",
+            "overloaded_error",
+            "service_overloaded",
+            "server_is_overloaded",
+            "backend_unavailable",
+            "server_shutting_down",
+        ]
+        if numericCode == 529
+            || numericCode == 503
+            || statusString == "unavailable"
+            || overloadCodes.contains(codeString)
+            || overloadCodes.contains(typeString)
+            || WireErrorClassifier.isOverloadedBody(message)
+        {
+            let status = (numericCode == 529 || numericCode == 503) ? (numericCode ?? 503) : 503
+            return .overloaded(retryAfter: nil, statusCode: status, rawBody: rawBody)
+        }
+
+        if let numericCode, (400...599).contains(numericCode) {
+            return .httpError(statusCode: numericCode, rawBody: rawBody)
+        }
+        return .httpError(statusCode: 200, rawBody: message)
+    }
+
+    private static func bareModelID(_ modelID: String) -> String {
+        let lower = modelID.trimmed.lowercased()
+        if let slash = lower.lastIndex(of: "/") {
+            return String(lower[lower.index(after: slash)...])
+        }
+        return lower
+    }
+
+    private static func requiresMaxCompletionTokens(_ modelID: String) -> Bool {
+        let bare = bareModelID(modelID)
+        return bare.hasPrefix("o1")
+            || bare.hasPrefix("o3")
+            || bare.hasPrefix("o4")
+            || bare.hasPrefix("gpt-5")
+            || bare.hasPrefix("gpt-6")
+    }
+
+    private static func isOpenAIModel(_ bare: String) -> Bool {
+        bare.hasPrefix("gpt-")
+            || bare.hasPrefix("o1")
+            || bare.hasPrefix("o3")
+            || bare.hasPrefix("o4")
+            || bare.hasPrefix("codex-")
+    }
+
+    private static func openAIModelSupportsNoneEffort(_ bare: String) -> Bool {
+        bare.hasPrefix("gpt-5.2")
+            || bare.hasPrefix("gpt-5.4")
+            || bare.hasPrefix("gpt-6-sol")
+            || bare.hasPrefix("gpt-6-luna")
+            || bare.hasPrefix("gpt-6.1-terra")
+    }
+
+    private static func isGPT5MinimalFallbackModel(_ bare: String) -> Bool {
+        bare == "gpt-5"
+            || bare.hasPrefix("gpt-5-mini")
+            || bare.hasPrefix("gpt-5-nano")
+            || bare.hasPrefix("gpt-5-20")
+    }
+
+    private static func isOpenRouterMandatoryReasoningModel(_ bare: String) -> Bool {
+        bare.contains("opus-5-5")
+            || bare.contains("opus-5.5")
+            || bare.contains("fable-5")
+            || bare.contains("mythos-5")
+            || bare.contains("gemini-4")
+            || bare.contains("glm-5.3")
+            || bare.contains("glm-5.4")
+            || bare.contains("gpt-6-astra")
+            || bare.contains("gpt-6.3-astra")
+            || bare.hasPrefix("o1")
+            || bare.hasPrefix("o3")
+            || bare.hasPrefix("o4")
+            || bare.hasPrefix("gpt-6.1-sol")
+            || bare.hasPrefix("gpt-6.2")
+    }
+
+    private static func isZaiForcedThinkingModel(_ bare: String) -> Bool {
+        bare.hasPrefix("glm-5.3") || bare.hasPrefix("glm-5.4")
+    }
+
     private static func applyThinkingConfig(
         _ payload: inout [String: JSONValue],
         model: ModelSpec,
@@ -428,25 +566,37 @@ struct OpenAIChatTransport: WireTransport {
     ) {
         let normalizedEffort = effort?.trimmed.lowercased()
         let isExplicitOff = normalizedEffort == "off" || normalizedEffort == "none"
+        let bare = bareModelID(model.id)
 
         switch compat.thinkingFormat {
         case .none, .anthropic:
             break
 
         case .openAIReasoningEffort:
-            if normalizedEffort == "none" && model.reasoningEfforts.contains("none") {
+            if normalizedEffort == "none"
+                && model.reasoningEfforts.contains("none")
+                && (!isOpenAIModel(bare) || openAIModelSupportsNoneEffort(bare))
+            {
                 payload["reasoning_effort"] = .string("none")
                 return
             }
-            guard !isExplicitOff, let mapped = openAIReasoningEffort(normalizedEffort) else { return }
+            guard !isExplicitOff, var mapped = openAIReasoningEffort(normalizedEffort) else { return }
+            if mapped == "max", isOpenAIModel(bare), !bare.hasPrefix("gpt-6.3-astra") {
+                mapped = "xhigh"
+            }
             payload["reasoning_effort"] = .string(mapped)
 
         case .openRouterReasoning:
             if isExplicitOff {
+                guard !isOpenRouterMandatoryReasoningModel(bare) else { return }
                 payload["reasoning"] = ["effort": "none"]
-            } else if let mapped = openAIReasoningEffort(normalizedEffort) {
-                payload["reasoning"] = ["effort": .string(mapped)]
+                return
             }
+            guard var mapped = openAIReasoningEffort(normalizedEffort) else { return }
+            if mapped == "max", isOpenAIModel(bare), !bare.hasPrefix("gpt-6.3-astra") {
+                mapped = "xhigh"
+            }
+            payload["reasoning"] = ["effort": .string(mapped)]
 
         case .deepseek:
             if isExplicitOff {
@@ -468,7 +618,7 @@ struct OpenAIChatTransport: WireTransport {
                 return
             }
             payload["thinking"] = ["type": "enabled", "clear_thinking": false]
-            if let mapped = zaiReasoningEffort(normalizedEffort) {
+            if let mapped = zaiReasoningEffort(normalizedEffort, mapOffToLow: false) {
                 payload["reasoning_effort"] = .string(mapped)
             }
         }
@@ -507,19 +657,23 @@ struct OpenAIChatTransport: WireTransport {
     private static func deepseekReasoningEffort(_ effort: String?) -> String? {
         guard let effort, !effort.isEmpty else { return nil }
         switch effort {
-        case "low", "high", "max":
-            return effort
-        case "medium", "xhigh", "extra-high":
+        case "minimal", "low":
+            return "low"
+        case "medium", "high":
             return "high"
+        case "xhigh", "extra-high", "max":
+            return "max"
         default:
             return nil
         }
     }
 
-    private static func zaiReasoningEffort(_ effort: String?) -> String? {
+    private static func zaiReasoningEffort(_ effort: String?, mapOffToLow: Bool) -> String? {
         guard let effort, !effort.isEmpty else { return nil }
         switch effort {
-        case "low":
+        case "off", "none":
+            return mapOffToLow ? "low" : nil
+        case "minimal", "low":
             return "low"
         case "medium", "high":
             return "high"

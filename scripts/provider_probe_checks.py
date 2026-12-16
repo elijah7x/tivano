@@ -62,6 +62,7 @@ COPILOT_HARNESS_SOURCES: tuple[str, ...] = (
     'Tivano/Core/Support/Text.swift',
     'Tivano/Core/Support/Coding.swift',
     'Tivano/Core/Models/BYOKConfig.swift',
+    'Tivano/Core/Models/DecisionModel.swift',
     'Tivano/Core/Models/Provider.swift',
     'Tivano/Core/Models/ProviderAccount.swift',
     'Tivano/Core/Models/DshAgentMode.swift',

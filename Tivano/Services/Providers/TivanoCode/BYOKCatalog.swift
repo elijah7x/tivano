@@ -903,51 +903,118 @@ enum BYOKCatalog {
         return false
     }
 
+    nonisolated static let advertisedEffortSource = "advertised"
+    nonisolated static let inferredEffortSource = "inferred"
+    private nonisolated static let legacyNarrowInferredEfforts = ["low", "medium", "high"]
+
+    private nonisolated static func shouldInferReasoningEfforts(
+        existingEfforts: [String],
+        isCustom: Bool,
+        source: String?
+    ) -> Bool {
+        if source == Self.advertisedEffortSource {
+            return false
+        }
+        if existingEfforts.isEmpty {
+            return true
+        }
+        return !isCustom && source == nil && existingEfforts == legacyNarrowInferredEfforts
+    }
+
+    private nonisolated static func normalizedDisplayName(_ displayName: String?) -> String {
+        guard let displayName else { return "" }
+        let parts = displayName.trimmed.lowercased().split(whereSeparator: \.isWhitespace)
+        return parts.joined(separator: "-")
+    }
+
     nonisolated static func inferredReasoningProfile(
         for modelID: String,
-        in endpoint: BYOKEndpoint
+        displayName: String? = nil,
+        in endpoint: BYOKEndpoint,
+        discoveredSupportsReasoning: Bool? = nil,
+        discoveredEfforts: [String]? = nil
     ) -> (efforts: [String], defaultEffort: String?) {
         let base = normalizedBaseModelID(modelID)
         guard !base.isEmpty else { return ([], nil) }
+        let normalizedDisplay = normalizedDisplayName(displayName)
+        let candidates = normalizedDisplay.isEmpty ? [base] : [base, normalizedDisplay]
+
+        func matches(_ marker: String) -> Bool {
+            candidates.contains { $0.contains(marker) }
+        }
+        func matchesAny(_ markers: [String]) -> Bool {
+            markers.contains { matches($0) }
+        }
 
         let nonChatMarkers = [
             "embed", "rerank", "whisper", "tts", "dall-e",
             "moderation", "audio", "realtime", "transcribe",
             "imagen", "veo",
         ]
-        if nonChatMarkers.contains(where: { base.contains($0) }) {
+        if matchesAny(nonChatMarkers) {
             return ([], nil)
+        }
+
+        if discoveredSupportsReasoning == false {
+            return ([], nil)
+        }
+
+        if let discoveredEfforts, !discoveredEfforts.isEmpty {
+            let ordered = ModelOption.orderedEfforts(discoveredEfforts)
+            let preferredDefault: String? = if ordered.contains("high") {
+                "high"
+            } else if ordered.contains("medium") {
+                "medium"
+            } else {
+                ordered.last(where: { $0 != "off" && $0 != "none" }) ?? ordered.first
+            }
+            return (ordered, preferredDefault)
         }
 
         let nonReasoningMarkers = [
             "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-3.5",
             "gemini-1.5", "gemini-2.0",
+            "claude-3-haiku", "claude-3-sonnet", "claude-3-opus",
+            "claude-3-5", "claude-3.5",
         ]
-        if !base.contains("thinking"), nonReasoningMarkers.contains(where: { base.contains($0) }) {
+        if !matches("thinking"), matchesAny(nonReasoningMarkers) {
             return ([], nil)
         }
 
-        if endpoint.presetKind == .zaiStandard, base.contains("glm") {
+        let effectiveThinking = (inferredProtocolOverride(for: modelID, in: endpoint)?.compat ?? endpoint.compat).thinkingFormat
+        // Only expose "off" when the active wire format actually encodes an explicit disable
+        // distinct from omitting the parameter (Default).
+        let supportsExplicitOff: Bool = switch effectiveThinking {
+        case .anthropic, .openRouterReasoning, .deepseek:
+            true
+        case .openAIReasoningEffort, .zai, .none:
+            false
+        }
+        func withOptionalOff(_ levels: [String]) -> [String] {
+            supportsExplicitOff ? ["off"] + levels : levels
+        }
+
+        if endpoint.presetKind == .zaiStandard, matches("glm") {
             return (ZaiAPI.zaiEfforts, "max")
         }
-        if endpoint.presetKind == .moonshot, base.contains("kimi") {
-            return (["low", "high", "max"], base.contains("k3") ? "max" : "high")
+        if endpoint.presetKind == .moonshot, matches("kimi") {
+            return (["low", "high", "max"], matches("k3") ? "max" : "high")
         }
         if endpoint.presetKind == .xai,
-           base.contains("grok-4") || base.contains("grok-3-mini") || base.contains("grok-code") {
-            return (["low", "medium", "high"], (base.contains("fast") || base.contains("mini")) ? "medium" : "high")
+           matches("grok-4") || matches("grok-3-mini") || matches("grok-code") {
+            return (["low", "medium", "high", "max"], (matches("fast") || matches("mini")) ? "medium" : "high")
         }
         if endpoint.presetKind == .qwen || endpoint.presetKind == .qwenCoding {
             let qwenMarkers = ["qwen3", "qwen-3", "qwq", "qwen-plus", "qwen-max", "qwen-flash"]
-            if qwenMarkers.contains(where: { base.contains($0) }) {
-                return (["low", "medium", "high"], (base.contains("flash") || base.contains("mini")) ? "medium" : "high")
+            if matchesAny(qwenMarkers) {
+                return (withOptionalOff(["low", "medium", "high", "max"]), (matches("flash") || matches("mini")) ? "medium" : "high")
             }
         }
         if endpoint.presetKind == .kimiCode {
-            return (["low", "medium", "high"], "high")
+            return (["low", "medium", "high", "max"], "high")
         }
         if endpoint.presetKind == .minimax {
-            return (["low", "medium", "high", "max"], base.contains("highspeed") ? "medium" : "high")
+            return (["low", "medium", "high", "max"], matches("highspeed") ? "medium" : "high")
         }
 
         let claudeReasoningMarkers = [
@@ -955,62 +1022,95 @@ enum BYOKCatalog {
             "claude-opus-5", "claude-sonnet-5", "claude-haiku-5",
             "claude-4", "claude-5", "claude-3-7", "claude-3.7",
         ]
-        if claudeReasoningMarkers.contains(where: { base.contains($0) }) {
-            if base.contains("haiku") || base.contains("3-7") || base.contains("3.7") {
-                return (["low", "medium", "high"], "medium")
+        if matchesAny(claudeReasoningMarkers) {
+            if matches("haiku") || matches("3-7") || matches("3.7") {
+                return (withOptionalOff(["low", "medium", "high", "max"]), "medium")
             }
-            return (["low", "medium", "high", "max"], "high")
+            return (withOptionalOff(["low", "medium", "high", "xhigh", "max"]), "high")
         }
 
-        if base.contains("gpt-5") || base.contains("codex") {
-            return (["low", "medium", "high", "xhigh"], (base.contains("mini") || base.contains("nano")) ? "medium" : "high")
+        if matches("gpt-5") || matches("gpt-6") || matches("codex") || matches("luna") {
+            return (["low", "medium", "high", "xhigh", "max"], (matches("mini") || matches("nano")) ? "medium" : "high")
         }
-        if isOpenAIReasoningOSeries(base) {
+        if candidates.contains(where: { isOpenAIReasoningOSeries($0) }) {
             return (["low", "medium", "high"], "high")
         }
 
-        let geminiMarkers = ["gemini-2.5", "gemini-2-5", "gemini-3", "gemini-thinking"]
-        if geminiMarkers.contains(where: { base.contains($0) }) {
-            return (["low", "medium", "high"], (base.contains("flash") || base.contains("lite")) ? "medium" : "high")
+        let geminiMarkers = [
+            "gemini-2.5", "gemini-2-5", "gemini-3", "gemini-4", "gemini-thinking",
+            "hy4", "hy-4", "hydrogen", "argon", "carbon", "neon",
+        ]
+        if matchesAny(geminiMarkers) {
+            let isFastVariant = matches("flash") || matches("lite")
+            if endpoint.presetKind == .gemini {
+                // GeminiNativeTransport encodes distinct budgets for 2.5 (with off=0 on flash/lite only)
+                // and distinct thinkingLevel values LOW/MEDIUM/HIGH for Gemini 3/4.
+                if matches("gemini-2.5") || matches("gemini-2-5") || matches("gemini-thinking") {
+                    let levels = isFastVariant
+                        ? ["off", "low", "medium", "high", "max"]
+                        : ["low", "medium", "high", "max"]
+                    return (levels, isFastVariant ? "medium" : "high")
+                }
+                return (["low", "medium", "high"], isFastVariant ? "medium" : "high")
+            }
+            return (
+                withOptionalOff(["low", "medium", "high", "xhigh", "max"]),
+                isFastVariant ? "medium" : "high"
+            )
+        }
+
+        let metaReasoningMarkers = ["muse", "spark", "beam", "iceman"]
+        if matchesAny(metaReasoningMarkers) {
+            return (["minimal", "low", "medium", "high", "xhigh", "max"], "high")
         }
 
         let deepSeekMarkers = [
             "deepseek-r1", "deepseek-reasoner", "deepseek-v3", "deepseek-v4",
             "deepseek-chat", "deepseek-flash", "deepseek-speciale",
         ]
-        if deepSeekMarkers.contains(where: { base.contains($0) }) {
-            return (["low", "medium", "high"], "high")
+        if matchesAny(deepSeekMarkers) {
+            return (withOptionalOff(["low", "medium", "high", "max"]), "high")
         }
 
         let glmMarkers = ["glm-5", "glm-4.5", "glm-4.6", "glm-4.7", "glm-z1"]
-        if glmMarkers.contains(where: { base.contains($0) }) {
-            return (["low", "medium", "high"], "high")
+        if matchesAny(glmMarkers) {
+            return (withOptionalOff(["low", "high", "max"]), "high")
         }
 
         let kimiMarkers = ["kimi-k2", "kimi-k3", "kimi-for-coding", "kimi-thinking"]
-        if kimiMarkers.contains(where: { base.contains($0) }) {
-            return (["low", "medium", "high"], "high")
-        }
-
-        if base.contains("minimax-m2") || base.contains("minimax-m1") {
+        if matchesAny(kimiMarkers) {
             return (["low", "medium", "high", "max"], "high")
         }
 
-        if base.contains("grok-4") || base.contains("grok-3-mini") || base.contains("grok-code") {
-            return (["low", "medium", "high"], "high")
+        if matches("minimax-m2") || matches("minimax-m1") {
+            return (["low", "medium", "high", "max"], matches("highspeed") ? "medium" : "high")
         }
 
-        if base.contains("qwen3") || base.contains("qwen-3") || base.contains("qwq") {
-            return (["low", "medium", "high"], "high")
+        if matches("grok-4") || matches("grok-3-mini") || matches("grok-code") {
+            return (["low", "medium", "high", "max"], (matches("fast") || matches("mini")) ? "medium" : "high")
+        }
+
+        if matches("qwen3") || matches("qwen-3") || matches("qwq") {
+            return (withOptionalOff(["low", "medium", "high", "max"]), (matches("flash") || matches("mini")) ? "medium" : "high")
         }
 
         let genericReasoningMarkers = [
             "gpt-oss", "nemotron", "cogito", "magistral",
             "mirothinker", "mimo-v2", "seed-thinking",
-            "-r1", "reasoner", "thinking",
+            "jev", "-r1", "reasoner", "thinking",
         ]
-        if genericReasoningMarkers.contains(where: { base.contains($0) }) {
-            return (["low", "medium", "high"], "medium")
+        if matchesAny(genericReasoningMarkers) {
+            return (["low", "medium", "high", "max"], "high")
+        }
+
+        let isMultiModelGateway: Bool = switch endpoint.presetKind {
+        case .opencodeGo, .opencodeZen, .commandCode, .openrouter, .ollamaCloud:
+            true
+        default:
+            false
+        }
+        if isMultiModelGateway || discoveredSupportsReasoning == true {
+            return (["low", "medium", "high", "max"], "high")
         }
 
         return ([], nil)
@@ -1134,6 +1234,7 @@ enum BYOKCatalog {
     enum EndpointValidation: Equatable, Sendable {
         case valid
         case rejected
+        case failed
         case unverifiable
     }
 
@@ -1180,7 +1281,8 @@ enum BYOKCatalog {
                 return .unverifiable
             case .httpError(let statusCode, _):
                 if statusCode == 401 || statusCode == 403 { return .rejected }
-                if (500...599).contains(statusCode) { return .unverifiable }
+                if statusCode == 400 || statusCode == 404 { return .failed }
+                if statusCode == 405 || (500...599).contains(statusCode) { return .unverifiable }
                 return .valid
             case .rateLimited, .overloaded, .contextLengthExceeded:
                 return .valid
@@ -1377,6 +1479,58 @@ enum BYOKCatalog {
         return defaultFallbackMaxOutputTokens
     }
 
+    /// Refreshes cached `.tivanoCode` model options whose effort lists are empty or stuck on
+    /// the legacy narrow `["low", "medium", "high"]` scale without altering user-custom options
+    /// that already carry explicit efforts.
+    nonisolated static func upgradedCachedCatalog(
+        _ options: [ModelOption],
+        endpoints: [BYOKEndpoint]
+    ) -> [ModelOption] {
+        guard !options.isEmpty, !endpoints.isEmpty else { return options }
+        let endpointsByID = Dictionary(endpoints.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return options.map { option in
+            guard !option.variants.contains(where: { $0.effort != nil }) else { return option }
+            guard let ref = BYOKModelRef.parse(option.id)
+                ?? option.variants.first.flatMap({ BYOKModelRef.parse($0.id) }),
+                let endpoint = endpointsByID[ref.endpointID]
+            else {
+                return option
+            }
+            let configuredSpec = endpoint.models.first { $0.id == ref.modelID }
+            if configuredSpec?.isCustom == true, !(configuredSpec?.reasoningEfforts.isEmpty ?? true) {
+                return option
+            }
+            let effectiveSource = configuredSpec?.reasoningEffortSource ?? option.reasoningEffortSource
+            guard shouldInferReasoningEfforts(
+                existingEfforts: option.efforts,
+                isCustom: option.isCustom,
+                source: effectiveSource
+            ) else {
+                return option
+            }
+            let protoOverride = inferredProtocolOverride(for: ref.modelID, in: endpoint)
+            let effectiveThinking = (configuredSpec?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
+            guard effectiveThinking != .none || protoOverride != nil else { return option }
+
+            let inferred = inferredReasoningProfile(
+                for: ref.modelID,
+                displayName: option.name,
+                in: endpoint
+            )
+            guard !inferred.efforts.isEmpty else { return option }
+
+            var updated = option
+            updated.efforts = inferred.efforts
+            updated.reasoningEffortSource = Self.inferredEffortSource
+            if let currentDefault = option.defaultEffort, inferred.efforts.contains(currentDefault) {
+                updated.defaultEffort = currentDefault
+            } else {
+                updated.defaultEffort = inferred.defaultEffort
+            }
+            return updated
+        }
+    }
+
     private nonisolated static func enrichedSpec(_ spec: ModelSpec, in endpoint: BYOKEndpoint) -> ModelSpec {
         var enriched = spec
         let protoOverride = inferredProtocolOverride(for: spec.id, in: endpoint)
@@ -1387,12 +1541,19 @@ enum BYOKCatalog {
             enriched.compatOverride = compatOverride
         }
         let effectiveThinking = (enriched.compatOverride ?? endpoint.compat).thinkingFormat
-        if enriched.reasoningEfforts.isEmpty,
+        if shouldInferReasoningEfforts(
+            existingEfforts: enriched.reasoningEfforts,
+            isCustom: enriched.isCustom,
+            source: enriched.reasoningEffortSource
+        ),
            (effectiveThinking != .none || protoOverride != nil) {
-            let inferred = inferredReasoningProfile(for: spec.id, in: endpoint)
+            let inferred = inferredReasoningProfile(for: spec.id, displayName: spec.name, in: endpoint)
             if !inferred.efforts.isEmpty {
                 enriched.reasoningEfforts = inferred.efforts
-                if enriched.defaultEffort == nil {
+                enriched.reasoningEffortSource = Self.inferredEffortSource
+                if let currentDefault = enriched.defaultEffort, inferred.efforts.contains(currentDefault) {
+                    enriched.defaultEffort = currentDefault
+                } else {
                     enriched.defaultEffort = inferred.defaultEffort
                 }
             }
@@ -1497,11 +1658,50 @@ enum BYOKCatalog {
             let resolvedName = matchedExisting?.name ?? (trimmedDisplayName.isEmpty ? strippedID : trimmedDisplayName)
             let protoOverride = inferredProtocolOverride(for: item.id, in: endpoint)
             let effectiveThinking = (matchedExisting?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
+            let hasAdvertisedMetadata = item.supportsReasoning == false || !(item.reasoningEfforts?.isEmpty ?? true)
             let shouldInferEfforts = effectiveThinking != .none
-                && (matchedExisting == nil || matchedExisting!.reasoningEfforts.isEmpty)
-            let inferred = shouldInferEfforts
-                ? inferredReasoningProfile(for: item.id, in: endpoint)
-                : (efforts: matchedExisting?.reasoningEfforts ?? [], defaultEffort: matchedExisting?.defaultEffort)
+                && (matchedExisting == nil
+                    || (hasAdvertisedMetadata && matchedExisting!.isCustom == false)
+                    || shouldInferReasoningEfforts(
+                        existingEfforts: matchedExisting!.reasoningEfforts,
+                        isCustom: matchedExisting!.isCustom,
+                        source: matchedExisting!.reasoningEffortSource
+                    ))
+            let resolvedEfforts: [String]
+            let resolvedDefault: String?
+            let resolvedSource: String?
+            if shouldInferEfforts {
+                let inferred = inferredReasoningProfile(
+                    for: item.id,
+                    displayName: item.displayName ?? matchedExisting?.name,
+                    in: endpoint,
+                    discoveredSupportsReasoning: item.supportsReasoning,
+                    discoveredEfforts: item.reasoningEfforts
+                )
+                if item.supportsReasoning == false {
+                    resolvedEfforts = []
+                    resolvedDefault = nil
+                    resolvedSource = Self.advertisedEffortSource
+                } else if !inferred.efforts.isEmpty {
+                    resolvedEfforts = inferred.efforts
+                    resolvedSource = !(item.reasoningEfforts?.isEmpty ?? true)
+                        ? Self.advertisedEffortSource
+                        : Self.inferredEffortSource
+                    if let currentDefault = matchedExisting?.defaultEffort, inferred.efforts.contains(currentDefault) {
+                        resolvedDefault = currentDefault
+                    } else {
+                        resolvedDefault = inferred.defaultEffort
+                    }
+                } else {
+                    resolvedEfforts = matchedExisting?.reasoningEfforts ?? []
+                    resolvedDefault = matchedExisting?.defaultEffort
+                    resolvedSource = matchedExisting?.reasoningEffortSource
+                }
+            } else {
+                resolvedEfforts = matchedExisting?.reasoningEfforts ?? []
+                resolvedDefault = matchedExisting?.defaultEffort
+                resolvedSource = matchedExisting?.reasoningEffortSource
+            }
             return ModelSpec(
                 id: item.id,
                 name: resolvedName,
@@ -1510,8 +1710,9 @@ enum BYOKCatalog {
                 maxOutputTokens: matchedExisting?.maxOutputTokens ?? 65_536,
                 supportsVision: matchedExisting?.supportsVision
                     ?? (GeminiNativeTransport.isMultimodalGeminiModel(item.id) || inferredSupportsVision(for: item.id)),
-                reasoningEfforts: inferred.efforts,
-                defaultEffort: inferred.defaultEffort,
+                reasoningEfforts: resolvedEfforts,
+                defaultEffort: resolvedDefault,
+                reasoningEffortSource: resolvedSource,
                 isDefault: matchedExisting?.isDefault ?? false,
                 isCustom: matchedExisting?.isCustom ?? false,
                 compatOverride: matchedExisting?.compatOverride ?? protoOverride?.compat,
@@ -1523,11 +1724,50 @@ enum BYOKCatalog {
             let protoOverride = inferredProtocolOverride(for: item.id, in: endpoint)
             let effectiveThinking = (existing?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
             let effectiveProtocol = existing?.wireProtocolOverride ?? protoOverride?.wireProtocol ?? endpoint.wireProtocol
+            let hasAdvertisedMetadata = item.supportsReasoning == false || !(item.reasoningEfforts?.isEmpty ?? true)
             let shouldInferEfforts = effectiveThinking != .none
-                && (existing == nil || existing!.reasoningEfforts.isEmpty)
-            let inferred = shouldInferEfforts
-                ? inferredReasoningProfile(for: item.id, in: endpoint)
-                : (efforts: existing?.reasoningEfforts ?? [], defaultEffort: existing?.defaultEffort)
+                && (existing == nil
+                    || (hasAdvertisedMetadata && existing!.isCustom == false)
+                    || shouldInferReasoningEfforts(
+                        existingEfforts: existing!.reasoningEfforts,
+                        isCustom: existing!.isCustom,
+                        source: existing!.reasoningEffortSource
+                    ))
+            let resolvedEfforts: [String]
+            let resolvedDefault: String?
+            let resolvedSource: String?
+            if shouldInferEfforts {
+                let inferred = inferredReasoningProfile(
+                    for: item.id,
+                    displayName: item.displayName ?? existing?.name,
+                    in: endpoint,
+                    discoveredSupportsReasoning: item.supportsReasoning,
+                    discoveredEfforts: item.reasoningEfforts
+                )
+                if item.supportsReasoning == false {
+                    resolvedEfforts = []
+                    resolvedDefault = nil
+                    resolvedSource = Self.advertisedEffortSource
+                } else if !inferred.efforts.isEmpty {
+                    resolvedEfforts = inferred.efforts
+                    resolvedSource = !(item.reasoningEfforts?.isEmpty ?? true)
+                        ? Self.advertisedEffortSource
+                        : Self.inferredEffortSource
+                    if let currentDefault = existing?.defaultEffort, inferred.efforts.contains(currentDefault) {
+                        resolvedDefault = currentDefault
+                    } else {
+                        resolvedDefault = inferred.defaultEffort
+                    }
+                } else {
+                    resolvedEfforts = existing?.reasoningEfforts ?? []
+                    resolvedDefault = existing?.defaultEffort
+                    resolvedSource = existing?.reasoningEffortSource
+                }
+            } else {
+                resolvedEfforts = existing?.reasoningEfforts ?? []
+                resolvedDefault = existing?.defaultEffort
+                resolvedSource = existing?.reasoningEffortSource
+            }
             return ModelSpec(
                 id: item.id,
                 name: resolvedName,
@@ -1535,8 +1775,9 @@ enum BYOKCatalog {
                 contextWindow: item.contextWindow ?? existing?.contextWindow ?? defaultFallbackContextWindow,
                 maxOutputTokens: existing?.maxOutputTokens ?? defaultMaxOutputTokens(for: endpoint, effectiveProtocol: effectiveProtocol),
                 supportsVision: existing?.supportsVision ?? inferredSupportsVision(for: item.id),
-                reasoningEfforts: inferred.efforts,
-                defaultEffort: inferred.defaultEffort,
+                reasoningEfforts: resolvedEfforts,
+                defaultEffort: resolvedDefault,
+                reasoningEffortSource: resolvedSource,
                 isDefault: existing?.isDefault ?? false,
                 isCustom: existing?.isCustom ?? false,
                 compatOverride: existing?.compatOverride ?? protoOverride?.compat,
@@ -1584,6 +1825,7 @@ enum BYOKCatalog {
                     supportsVision: catalogMatch.supportsVision ?? inferredSupportsVision(for: modelID),
                     reasoningEfforts: catalogMatch.efforts,
                     defaultEffort: catalogMatch.defaultEffort,
+                    reasoningEffortSource: catalogMatch.reasoningEffortSource,
                     isDefault: catalogMatch.isDefault,
                     isCustom: catalogMatch.isCustom
                 ),
@@ -1652,6 +1894,7 @@ enum BYOKCatalog {
         base.maxOutputTokens = spec.maxOutputTokens
         base.supportsVision = spec.supportsVision
         base.isCustom = spec.isCustom
+        base.reasoningEffortSource = spec.reasoningEffortSource
         return base
     }
 
@@ -1891,9 +2134,37 @@ enum BYOKCatalog {
     private nonisolated static func detectedZaiBusinessCode(in lower: String) -> Int? {
         let knownCodes = [1113, 1211, 1302, 1305, 1308, 1309, 1310, 1311, 1313, 1314, 1315, 1316, 1317, 1318, 1319, 1320, 1321]
         for code in knownCodes {
-            if lower.contains("\(code)") { return code }
+            if containsWordBoundedCode("\(code)", in: lower) { return code }
         }
         return nil
+    }
+
+    private nonisolated static func containsWordBoundedCode(_ code: String, in text: String) -> Bool {
+        func isASCIIWordCharacter(_ character: Character) -> Bool {
+            guard character.isASCII else { return false }
+            return character.isLetter || character.isNumber || character == "_"
+        }
+
+        var searchStart = text.startIndex
+        while let range = text.range(of: code, range: searchStart..<text.endIndex) {
+            let beforeOK: Bool
+            if range.lowerBound == text.startIndex {
+                beforeOK = true
+            } else {
+                beforeOK = !isASCIIWordCharacter(text[text.index(before: range.lowerBound)])
+            }
+            let afterOK: Bool
+            if range.upperBound == text.endIndex {
+                afterOK = true
+            } else {
+                afterOK = !isASCIIWordCharacter(text[range.upperBound])
+            }
+            if beforeOK && afterOK {
+                return true
+            }
+            searchStart = range.upperBound
+        }
+        return false
     }
 
     private nonisolated static func planRefusedModel(in message: String) -> String {

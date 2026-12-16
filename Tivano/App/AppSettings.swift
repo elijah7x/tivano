@@ -284,6 +284,9 @@ final class AppSettings {
         static let extensionsTokenUsageEnabled = "extensionsTokenUsageEnabled"
         static let extensionsConnectionsUserEdited = "extensionsConnectionsUserEdited"
         static let didMigrateExtensionsV1 = "didMigrateExtensionsV1"
+        static let extensionsExperimentalEnabled = "extensionsExperimentalEnabled"
+        static let experimentalDecisionModelEnabled = "experimentalDecisionModelEnabled"
+        static let decisionModelConfig = "decisionModelConfig"
         static let appTheme = "appTheme"
         static let themeStyle = "themeStyle"
         static let appIconChoice = "appIconChoice"
@@ -293,6 +296,7 @@ final class AppSettings {
         static let byokEndpoints = "byokEndpoints"
         static let byokMetaResponsesMigrated = "byokMetaResponsesMigrated"
         static let byokReasoningCompatMigrated = "byokReasoningCompatMigrated"
+        static let byokPresetCompatMigratedV1 = "byokPresetCompatMigratedV1"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -616,6 +620,28 @@ final class AppSettings {
 
     var extensionsTokenUsageEnabled: Bool {
         didSet { defaults.set(extensionsTokenUsageEnabled, forKey: Key.extensionsTokenUsageEnabled) }
+    }
+
+    var extensionsExperimentalEnabled: Bool {
+        didSet {
+            defaults.set(extensionsExperimentalEnabled, forKey: Key.extensionsExperimentalEnabled)
+            if !extensionsExperimentalEnabled {
+                DecisionClient.cancelInFlight()
+            }
+        }
+    }
+
+    var experimentalDecisionModelEnabled: Bool {
+        didSet {
+            defaults.set(experimentalDecisionModelEnabled, forKey: Key.experimentalDecisionModelEnabled)
+            if !experimentalDecisionModelEnabled {
+                DecisionClient.cancelInFlight()
+            }
+        }
+    }
+
+    var decisionModelConfig: DecisionModelConfig {
+        didSet { store(decisionModelConfig, forKey: Key.decisionModelConfig) }
     }
 
     static func detectExtensionsUsageSignals(
@@ -986,6 +1012,7 @@ final class AppSettings {
     }
 
     private var byokKeychainInputs: [String: String] = [:]
+    private var decisionKeychainInputs: [String: String] = [:]
 
     /// Command Code signs in with `cmd login`; a Studio API key here is the alternative,
     /// handed to the CLI as `COMMAND_CODE_API_KEY`. Stored in the Keychain.
@@ -997,6 +1024,7 @@ final class AppSettings {
 
     private(set) var apiKeyStoreErrors: [ProviderKind: String] = [:]
     private(set) var byokKeyStoreErrors: [String: String] = [:]
+    private(set) var decisionKeyStoreErrors: [DecisionProviderKind: String] = [:]
 
     enum APIKeySource {
         case settings
@@ -1026,6 +1054,7 @@ final class AppSettings {
     private struct StoredKeys: Sendable {
         var commandcode: StoredKey
         var byok: [String: StoredKey]
+        var decision: [String: StoredKey]
     }
 
     private static func legacyDefaultsKey(forBYOKAccount account: String) -> String? {
@@ -1068,6 +1097,10 @@ final class AppSettings {
         return accounts
     }
 
+    private var decisionKeychainAccounts: [String] {
+        DecisionProviderKind.allCases.map(\.keychainAccount)
+    }
+
     private var keyFallbacks: (deepseek: String, meta: String, zai: String, commandcode: String) {
         guard !CaptureRun.isEnabled else { return ("", "", "", "") }
         return (
@@ -1081,7 +1114,8 @@ final class AppSettings {
     /// Reads stored keys and migrates any legacy plaintext defaults.
     private nonisolated static func readKeys(
         fallbacks: (deepseek: String, meta: String, zai: String, commandcode: String),
-        byokAccounts: [String]
+        byokAccounts: [String],
+        decisionAccounts: [String]
     ) -> StoredKeys {
         let legacyFallbacks: [String: String] = [
             "DeepSeek API Key": fallbacks.deepseek,
@@ -1094,9 +1128,14 @@ final class AppSettings {
         for account in accounts where !account.isEmpty {
             byok[account] = storedKey(account: account, fallback: legacyFallbacks[account] ?? "")
         }
+        var decision: [String: StoredKey] = [:]
+        for account in Set(decisionAccounts) where !account.isEmpty {
+            decision[account] = storedKey(account: account, fallback: "")
+        }
         return StoredKeys(
             commandcode: storedKey(for: .commandcode, fallback: fallbacks.commandcode),
-            byok: byok
+            byok: byok,
+            decision: decision
         )
     }
 
@@ -1137,7 +1176,11 @@ final class AppSettings {
     /// bypasses the observers above, which write edited keys back to the Keychain.
     private func readKeychainIfNeeded() {
         guard !didReadKeychain else { return }
-        fillKeys(Self.readKeys(fallbacks: keyFallbacks, byokAccounts: byokKeychainAccounts))
+        fillKeys(Self.readKeys(
+            fallbacks: keyFallbacks,
+            byokAccounts: byokKeychainAccounts,
+            decisionAccounts: decisionKeychainAccounts
+        ))
     }
 
     /// Reads the keys off the main thread once the window is up, so neither the first
@@ -1146,8 +1189,9 @@ final class AppSettings {
         guard !didReadKeychain else { return }
         let fallbacks = keyFallbacks
         let accounts = byokKeychainAccounts
+        let decisionAccounts = decisionKeychainAccounts
         let keys = await Task.detached(priority: .userInitiated) {
-            Self.readKeys(fallbacks: fallbacks, byokAccounts: accounts)
+            Self.readKeys(fallbacks: fallbacks, byokAccounts: accounts, decisionAccounts: decisionAccounts)
         }.value
         fillKeys(keys)
     }
@@ -1197,8 +1241,14 @@ final class AppSettings {
             }
         }
 
+        var resolvedDecision: [String: String] = [:]
+        for (account, stored) in keys.decision {
+            resolvedDecision[account] = stored.value
+        }
+
         isReadingKeychain = true
         byokKeychainInputs = resolvedBYOK
+        decisionKeychainInputs = resolvedDecision
         commandcodeAPIKeyInput = commandKey.value
         isReadingKeychain = false
         onKeychainLoaded?()
@@ -1284,6 +1334,67 @@ final class AppSettings {
             }
             return .none
         }
+    }
+
+    private static func resolvedDecisionEnvVar(_ raw: String?) -> String? {
+        raw?.trimmed.nilIfEmpty
+    }
+
+    func rawDecisionKeychainInput(for provider: DecisionProviderKind) -> String {
+        readKeychainIfNeeded()
+        let account = provider.keychainAccount
+        if let cached = decisionKeychainInputs[account] { return cached }
+        guard !CaptureRun.isEnabled, !account.isEmpty else { return "" }
+        let stored = APIKeychain.read(account) ?? ""
+        decisionKeychainInputs[account] = stored
+        return stored
+    }
+
+    func setRawDecisionKeychainInput(_ value: String, for provider: DecisionProviderKind) {
+        readKeychainIfNeeded()
+        let account = provider.keychainAccount
+        let oldValue = decisionKeychainInputs[account] ?? ""
+        decisionKeychainInputs[account] = value
+        guard !isReadingKeychain, (value != oldValue || decisionKeyStoreErrors[provider] != nil) else { return }
+        guard !CaptureRun.isEnabled, !account.isEmpty else { return }
+        if let error = APIKeychain.store(value, account: account) {
+            decisionKeyStoreErrors[provider] = error
+        } else {
+            decisionKeyStoreErrors.removeValue(forKey: provider)
+        }
+    }
+
+    func decisionAPIKey(for provider: DecisionProviderKind) -> String {
+        let cached = rawDecisionKeychainInput(for: provider).trimmed
+        if !cached.isEmpty { return cached }
+        if let envVar = Self.resolvedDecisionEnvVar(provider.envVar) {
+            return (LoginEnvironment.current[envVar] ?? "").trimmed
+        }
+        return ""
+    }
+
+    func decisionKeySource(for provider: DecisionProviderKind) -> APIKeySource {
+        if !rawDecisionKeychainInput(for: provider).trimmed.isEmpty {
+            return .settings
+        }
+        if let envVar = Self.resolvedDecisionEnvVar(provider.envVar),
+           !(LoginEnvironment.current[envVar] ?? "").trimmed.isEmpty {
+            return .environment(envVar)
+        }
+        return .none
+    }
+
+    var activeDecisionRuntimeConfig: DecisionResolvedRuntimeConfig? {
+        guard !CaptureRun.isEnabled,
+              extensionsExperimentalEnabled,
+              experimentalDecisionModelEnabled else {
+            return nil
+        }
+        let apiKey = decisionAPIKey(for: decisionModelConfig.provider)
+        guard decisionModelConfig.isConfigured(apiKey: apiKey) else {
+            return nil
+        }
+        return DecisionResolvedRuntimeConfig(config: decisionModelConfig, apiKey: apiKey)
     }
 
     var deepSeekAPIKey: String {
@@ -1596,6 +1707,9 @@ final class AppSettings {
         }
         extensionsConnectionsEnabled = initialExtensions.connections
         extensionsTokenUsageEnabled = initialExtensions.tokenUsage
+        extensionsExperimentalEnabled = defaults.bool(forKey: Key.extensionsExperimentalEnabled)
+        experimentalDecisionModelEnabled = defaults.bool(forKey: Key.experimentalDecisionModelEnabled)
+        decisionModelConfig = Self.load(DecisionModelConfig.self, forKey: Key.decisionModelConfig) ?? DecisionModelConfig()
         backdropOpacity = defaults.object(forKey: Key.backdropOpacity) as? Double ?? Self.defaultBackdropOpacity(for: .liquidGlass)
         collapseTopControls = defaults.object(forKey: Key.collapseTopControls) as? Bool ?? true
         let initialTheme = AppTheme(rawValue: defaults.string(forKey: Key.appTheme) ?? "") ?? .breeze
@@ -1695,6 +1809,16 @@ final class AppSettings {
                 }
             }
             if migratedReasoningCompat,
+               defaults.object(forKey: Key.byokEndpoints) != nil,
+               let data = try? JSONEncoder().encode(loadedEndpoints) {
+                defaults.set(data, forKey: Key.byokEndpoints)
+            }
+        }
+        // One-time migration bringing persisted OpenRouter / OpenAI built-in presets onto
+        // updated WireCompat defaults while preserving user custom endpoints and overrides.
+        if !defaults.bool(forKey: Key.byokPresetCompatMigratedV1) {
+            defaults.set(true, forKey: Key.byokPresetCompatMigratedV1)
+            if BYOKEndpoint.migrateBuiltInPresetCompat(&loadedEndpoints),
                defaults.object(forKey: Key.byokEndpoints) != nil,
                let data = try? JSONEncoder().encode(loadedEndpoints) {
                 defaults.set(data, forKey: Key.byokEndpoints)

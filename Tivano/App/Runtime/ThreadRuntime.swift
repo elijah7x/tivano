@@ -4246,9 +4246,9 @@ final class ThreadRuntime {
         append(TimelineItem(turnID: turnID, content: .turnEnd(summary)))
         phase = .idle
         turnStartedAt = nil
-        // The turn's own events shared one save every few seconds; whatever they left is
-        // written here, so a finished turn is always on disk.
+        // Flush the finished turn to disk.
         saveNow()
+        if let finishedTurn = turns.first(where: { $0.id == turnID }) { scheduleDecisionVisualCheck(for: finishedTurn) }
         let isExternalPredictionTurn = externalSubmission?.turnID == turnID
         let allowsPromptPrediction = status == .completed && !userStopped && !isExternalPredictionTurn
         if allowsPromptPrediction {
@@ -5723,13 +5723,13 @@ final class ThreadRuntime {
         scheduleSave()
     }
 
-    func appendNotice(_ level: Notice.Level, _ message: String) {
-        append(TimelineItem(turnID: turnIDForNewRows, content: .notice(Notice(level: level, message: message))))
+    func appendNotice(_ level: Notice.Level, _ message: String, turnID: UUID? = nil) {
+        append(TimelineItem(turnID: turnID ?? turnIDForNewRows, content: .notice(Notice(level: level, message: message))))
         if level == .error, switchedCodexAccount,
            message.localizedCaseInsensitiveContains("invalid_encrypted_content")
             || message.localizedCaseInsensitiveContains("organization_id did not match") {
             switchedCodexAccount = false
-            append(TimelineItem(turnID: turnIDForNewRows, content: .notice(Notice(level: .error, message: AppText.localized("Codex could not carry this chat's history to the other account. Start a new chat to continue there.")))))
+            append(TimelineItem(turnID: turnID ?? turnIDForNewRows, content: .notice(Notice(level: .error, message: AppText.localized("Codex could not carry this chat's history to the other account. Start a new chat to continue there.")))))
         }
         scheduleSave()
     }

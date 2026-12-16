@@ -3414,6 +3414,269 @@ func runTruncatedStreamChecks() async throws {
     try expect(anthFailed && anthTools == 0, "Truncated Anthropic SSE stream before message_stop must fail and dispatch 0 tool calls")
 }
 
+func runUpstreamCompatibilityChecks() throws {
+    let userMsg = [AgentMessage(role: .user, blocks: [.text("hello")])]
+
+    // 1. OpenCode Go standard headers (x-opencode-session + User-Agent + Bearer on Anthropic/Gemini)
+    let ocSessionID = "ses_opencode_test_123"
+    let ocChatReq = try OpenAIChatTransport.buildChatRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "high",
+        compat: WireCompat(),
+        sessionID: ocSessionID
+    ))
+    try expect(ocChatReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Chat must send x-opencode-session")
+    try expect(ocChatReq.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("Tivano/") == true, "OpenCode Chat must send Tivano User-Agent")
+
+    let ocRespReq = try OpenAIResponsesTransport.buildResponsesRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "off",
+        compat: WireCompat(thinkingFormat: .openAIReasoningEffort),
+        sessionID: ocSessionID
+    ))
+    try expect(ocRespReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Responses must send x-opencode-session")
+    try expect(ocRespReq.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("Tivano/") == true, "OpenCode Responses must send Tivano User-Agent")
+
+    let ocAnthReq = try AnthropicMessagesTransport.buildMessagesRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/anthropic/v1",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "claude-opus-4-7", name: "Claude Opus 4.7", maxOutputTokens: 16384),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "xhigh",
+        compat: WireCompat(thinkingFormat: .anthropic),
+        sessionID: ocSessionID
+    ))
+    try expect(ocAnthReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Anthropic must send x-opencode-session")
+    try expect(ocAnthReq.value(forHTTPHeaderField: "Authorization") == "Bearer oc_sk_test", "OpenCode Anthropic must use Bearer auth")
+    try expect(ocAnthReq.value(forHTTPHeaderField: "x-api-key") == nil, "OpenCode Anthropic must not send x-api-key when using Bearer")
+
+    let ocGemReq = try GeminiNativeTransport.buildGenerateContentRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/google/v1beta",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "gemini-4-neon", name: "Gemini 4 Neon", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "xhigh",
+        compat: WireCompat(),
+        sessionID: ocSessionID
+    ))
+    try expect(ocGemReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Gemini must send x-opencode-session")
+    try expect(ocGemReq.value(forHTTPHeaderField: "Authorization") == "Bearer oc_sk_test", "OpenCode Gemini must use Bearer auth")
+
+    // 2. Anthropic Claude 4.5 / 4.6 / 4.7+ / 5.5 thinking & prefill rules
+    let anth45 = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-sonnet-4-5", name: "Sonnet 4.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "medium",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anth45["thinking"]?["type"]?.string == "enabled" && anth45["thinking"]?["budget_tokens"]?.int == 8192, "Claude 4.5 must keep legacy budget_tokens")
+
+    let anth46 = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-sonnet-4-6", name: "Sonnet 4.6", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "medium",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anth46["thinking"]?["type"]?.string == "enabled" && anth46["thinking"]?["budget_tokens"]?.int == 8192, "Claude 4.6 must keep extended thinking budget_tokens")
+
+    let anth47 = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-opus-4-7", name: "Opus 4.7", maxOutputTokens: 16384),
+        systemPrompt: "sys",
+        messages: [
+            AgentMessage(role: .user, blocks: [.text("q")]),
+            AgentMessage(role: .assistant, blocks: [.text("trailing prefill")]),
+        ],
+        tools: [], effort: "xhigh",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anth47["thinking"]?["type"]?.string == "adaptive" && anth47["thinking"]?["budget_tokens"] == nil, "Claude 4.7 must never emit budget_tokens")
+    try expect(anth47["output_config"]?["effort"]?.string == "xhigh", "Claude 4.7 must emit output_config.effort xhigh")
+    try expect(anth47["messages"]?.array?.last?["role"]?.string == "user", "Claude 4.6+/5.x must drop trailing assistant prefill")
+
+    let anthOpus55Off = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-opus-5-5", name: "Opus 5.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anthOpus55Off["thinking"]?["type"]?.string == "adaptive" && anthOpus55Off["output_config"]?["effort"]?.string == "low", "Claude Opus 5.5 must never emit disabled")
+
+    let anthSonnet55Off = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-sonnet-5-5", name: "Sonnet 5.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anthSonnet55Off["thinking"]?["type"]?.string == "between_tools" && anthSonnet55Off["output_config"]?["effort"]?.string == "low", "Claude Sonnet 5.5 off must emit between_tools")
+
+    // 3. OpenAI Chat auto max_completion_tokens, reasoning_effort guards, OpenRouter, and Z.ai GLM-5.4 off handling
+    let gpt54Chat = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://api.openai.com/v1", apiKey: "k",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384, reasoningEfforts: ["none", "low", "medium", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
+        compat: WireCompat(maxTokensField: .maxTokens, thinkingFormat: .openAIReasoningEffort)
+    ))
+    try expect(gpt54Chat["max_completion_tokens"]?.int == 16384 && gpt54Chat["max_tokens"] == nil, "GPT-5.4 must auto-upgrade max_tokens to max_completion_tokens")
+    try expect(gpt54Chat["reasoning_effort"]?.string == "none", "GPT-5.4 none (advertised) must emit reasoning_effort none")
+
+    let gpt6AstraOff = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://api.openai.com/v1", apiKey: "k",
+        model: ModelSpec(id: "gpt-6-astra", name: "GPT-6 Astra", maxOutputTokens: 16384, reasoningEfforts: ["none", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
+        compat: WireCompat(thinkingFormat: .openAIReasoningEffort)
+    ))
+    try expect(gpt6AstraOff["reasoning_effort"] == nil, "GPT-6 Astra must never emit reasoning_effort none")
+
+    let gpt54RespNone = OpenAIResponsesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.openai.com/v1", apiKey: "k",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384, reasoningEfforts: ["none", "low", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
+        compat: WireCompat(thinkingFormat: .openAIReasoningEffort)
+    ))
+    try expect(gpt54RespNone["reasoning"]?["effort"]?.string == "none", "GPT-5.4 Responses none (advertised) must emit reasoning.effort none")
+
+    let orMandatoryOff = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://openrouter.ai/api/v1", apiKey: "k",
+        model: ModelSpec(id: "anthropic/claude-opus-5-5", name: "Opus 5.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .openRouterReasoning)
+    ))
+    try expect(orMandatoryOff["reasoning"] == nil, "OpenRouter mandatory-reasoning model must omit reasoning none")
+
+    let zai54Off = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://api.z.ai/api/paas/v4", apiKey: "k",
+        model: ModelSpec(id: "glm-5.4", name: "GLM-5.4", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .zai)
+    ))
+    try expect(zai54Off["thinking"] == nil && zai54Off["reasoning_effort"] == nil, "GLM-5.4 off must omit thinking and reasoning_effort rather than sending disabled")
+
+    // 4. Gemini 3/4 thoughtSignature on functionCall + thinkingLevel + schema sanitization
+    let gem4Payload = GeminiNativeTransport.buildPayload(WireRequest(
+        baseURL: "https://generativelanguage.googleapis.com/v1beta", apiKey: "k",
+        model: ModelSpec(id: "gemini-4-neon", name: "Gemini 4 Neon", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: [
+            AgentMessage(role: .user, blocks: [.text("run tool")]),
+            AgentMessage(role: .assistant, blocks: [
+                .toolCall(id: "c1", name: "read_file", argumentsJSON: "{\"path\":\"a.swift\"}"),
+                .toolCall(id: "c2", name: "read_file", argumentsJSON: "{\"path\":\"b.swift\"}"),
+            ]),
+            AgentMessage(role: .toolResult, blocks: [
+                .toolResult(callID: "c1", name: "read_file", output: "ok1", isError: false),
+                .toolResult(callID: "c2", name: "read_file", output: "ok2", isError: false),
+            ]),
+        ],
+        tools: [], effort: "xhigh", compat: WireCompat()
+    ))
+    try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingLevel"]?.string == "XHIGH", "Gemini 4 Neon must emit thinkingLevel XHIGH")
+    try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingBudget"] == nil, "Gemini 4 must never send thinkingBudget with thinkingLevel")
+    let modelParts = gem4Payload["contents"]?.array?[1]["parts"]?.array ?? []
+    try expect(modelParts.first?["thoughtSignature"]?.string == "skip_thought_signature_validator", "Gemini 4 functionCall without captured signature must carry fallback thoughtSignature sentinel")
+
+    let sanitized = GeminiNativeTransport.sanitizeSchema(.object([
+        "$defs": .object([
+            "Mode": .object([
+                "const": .string("strict"),
+                "description": .string("Default mode"),
+            ]),
+            "Chained": .object([
+                "$ref": .string("#/$defs/Mode"),
+            ]),
+            "Node": .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "label": .object(["type": .string("string")]),
+                    "next": .object([
+                        "$ref": .string("#/$defs/Node"),
+                        "description": .string("Next node"),
+                    ]),
+                ]),
+                "required": .array([.string("label")]),
+            ]),
+            "a/b~c": .object([
+                "type": .string("string"),
+            ]),
+        ]),
+        "definitions": .object([
+            "LegacyTag": .object([
+                "type": .string("string"),
+                "default": .string("v1"),
+            ]),
+        ]),
+        "type": .string("object"),
+        "properties": .object([
+            "default": .object(["type": .string("string"), "default": .string("abc"), "const": .string("abc")]),
+            "modePrimary": .object(["$ref": .string("#/$defs/Chained"), "description": .string("Override mode")]),
+            "modeSecondary": .object(["$ref": .string("#/$defs/Mode")]),
+            "tree": .object(["$ref": .string("#/$defs/Node")]),
+            "escaped": .object(["$ref": .string("#/$defs/a~1b~0c")]),
+            "legacy": .object(["$ref": .string("#/definitions/LegacyTag")]),
+            "external": .object(["$ref": .string("https://example.com/schema.json"), "description": .string("External ref")]),
+            "version": .object(["const": .int(2)]),
+            "ratio": .object(["const": .double(1.5)]),
+            "enabled": .object(["const": .bool(true), "description": .string("Feature flag")]),
+            "empty": .object(["const": .null]),
+        ]),
+    ]))
+    try expect(sanitized["$defs"] == nil && sanitized["definitions"] == nil, "Gemini sanitizeSchema must strip $defs and definitions")
+    try expect(sanitized["properties"]?["default"]?["type"]?.string == "string", "Gemini sanitizeSchema must preserve property named default")
+    try expect(sanitized["properties"]?["default"]?["default"] == nil && sanitized["properties"]?["default"]?["const"] == nil, "Gemini sanitizeSchema must strip default/const keywords inside property schema")
+    try expect(sanitized["properties"]?["default"]?["enum"] == .array([.string("abc")]), "Gemini sanitizeSchema must convert string const to single-value enum")
+
+    // Chained $ref + sibling description override + repeated sibling expansion
+    let modePrimary = sanitized["properties"]?["modePrimary"]
+    try expect(modePrimary?["type"]?.string == "string" && modePrimary?["enum"] == .array([.string("strict")]), "Gemini sanitizeSchema must inline chained $ref and convert its const to enum")
+    try expect(modePrimary?["description"]?.string == "Override mode", "Gemini sanitizeSchema must preserve sibling description override on $ref")
+    let modeSecondary = sanitized["properties"]?["modeSecondary"]
+    try expect(modeSecondary?["enum"] == .array([.string("strict")]) && modeSecondary?["description"]?.string == "Default mode", "Gemini sanitizeSchema must expand repeated sibling $ref independently")
+
+    // Cyclic $ref termination, escaped pointer, legacy definitions, and unresolvable external $ref
+    let tree = sanitized["properties"]?["tree"]
+    try expect(tree?["type"]?.string == "object" && tree?["properties"]?["label"]?["type"]?.string == "string", "Gemini sanitizeSchema must expand first level of cyclic $ref")
+    let treeNext = tree?["properties"]?["next"]
+    try expect(treeNext?["$ref"] == nil && treeNext?["type"]?.string == "object" && treeNext?["description"]?.string == "Next node", "Gemini sanitizeSchema must terminate cyclic $ref without dangling $ref")
+    try expect(sanitized["properties"]?["escaped"]?["type"]?.string == "string", "Gemini sanitizeSchema must unescape RFC 6901 ~1/~0 JSON Pointer tokens")
+    try expect(sanitized["properties"]?["legacy"]?["type"]?.string == "string" && sanitized["properties"]?["legacy"]?["default"] == nil, "Gemini sanitizeSchema must resolve #/definitions refs and sanitize resolved targets")
+    let external = sanitized["properties"]?["external"]
+    try expect(external?["$ref"] == nil && external?["type"]?.string == "object" && external?["description"]?.string == "External ref", "Gemini sanitizeSchema must drop unresolvable $ref cleanly")
+
+    // Non-string const conversions
+    let version = sanitized["properties"]?["version"]
+    try expect(version?["type"]?.string == "integer" && version?["minimum"]?.int == 2 && version?["maximum"]?.int == 2 && version?["const"] == nil, "Gemini sanitizeSchema must convert int const to integer min/max bounds")
+    let ratio = sanitized["properties"]?["ratio"]
+    try expect(ratio?["type"]?.string == "number" && ratio?["minimum"]?.double == 1.5 && ratio?["maximum"]?.double == 1.5 && ratio?["const"] == nil, "Gemini sanitizeSchema must convert double const to number min/max bounds")
+    let enabled = sanitized["properties"]?["enabled"]
+    try expect(enabled?["type"]?.string == "boolean" && enabled?["const"] == nil && enabled?["description"]?.string?.contains("true") == true, "Gemini sanitizeSchema must convert bool const to boolean + description constraint")
+    let empty = sanitized["properties"]?["empty"]
+    try expect(empty?["nullable"]?.bool == true && empty?["const"] == nil && empty?["description"]?.string?.contains("null") == true, "Gemini sanitizeSchema must convert null const to nullable + description constraint")
+
+    let sanitizedJSON = sanitized.compactString
+    try expect(!sanitizedJSON.contains("\"$ref\"") && !sanitizedJSON.contains("\"$defs\"") && !sanitizedJSON.contains("\"definitions\"") && !sanitizedJSON.contains("\"const\""), "Gemini sanitized schema must contain no dangling $ref, $defs, definitions, or const keywords")
+
+    // 5. WireErrorClassifier array-wrapped Gemini error and context length strings
+    let arrMsg = WireErrorClassifier.extractMessage(from: #"[{"error":{"code":400,"message":"Input token count exceeds the maximum number of tokens"}}]"#)
+    try expect(arrMsg.contains("exceeds the maximum number of tokens"), "WireErrorClassifier must unwrap array Gemini errors")
+    try expect(WireErrorClassifier.isContextLengthMessage(arrMsg), "WireErrorClassifier must recognize Gemini max-token context overflow")
+
+    print("PASS: Upstream P0 compatibility checks (OpenCode Go headers, Anthropic 4.5-5.5 adaptive/between_tools, OpenAI max_completion_tokens/reasoning, OpenRouter, Z.ai GLM-5.4, Gemini 4 thoughtSignature/thinkingLevel, WireErrorClassifier)")
+}
+
 @main
 struct Checks {
     static func main() async throws {
@@ -3427,6 +3690,7 @@ struct Checks {
         try await runRetryAndErrorChecks(baseURL: baseURL)
         try await runTruncatedStreamChecks()
         try await runGeminiChecks(baseURL: baseURL)
+        try runUpstreamCompatibilityChecks()
     }
 }
 '''
@@ -3492,7 +3756,11 @@ def verify_server_observations(state: ServerState) -> None:
     assert_eq(ant_headers.get("x-api-key"), "sk-ant-test-key", "anthropic x-api-key header")
     assert_eq(ant_headers.get("anthropic-version"), "2023-06-01", "anthropic-version header")
     assert_eq(ant_body.get("max_tokens"), 16384, "anthropic max_tokens")
-    assert_eq(ant_body.get("thinking"), {"type": "enabled", "budget_tokens": 8192}, "anthropic thinking budget")
+    assert_eq(
+        ant_body.get("thinking"),
+        {"type": "enabled", "budget_tokens": 8192},
+        "anthropic claude-4.6 thinking budget",
+    )
 
     # Breakpoint 1: system prompt block
     assert_eq(

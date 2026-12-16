@@ -9,6 +9,44 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
 
+## [3.3.1-beta.6] - 2026-12-16
+
+### English
+
+### New features
+
+- Settings › Extensions adds an optional Experimental page (off by default) for connecting a decision model from Google AI Studio, OpenRouter, TypeSafe (Jev), OpenAI, or a custom endpoint. Once enabled, it quietly keeps relevant context in long Tivano Code sessions, highlights high-risk changes in large sub-agent reviews, and checks interface screenshots for visual defects.
+
+### Bug fixes
+
+- Tivano Code endpoints now unlock full reasoning effort tiers—including off, extra-high, and max where supported—across gateway models and server-advertised reasoning capabilities, instead of stopping at high.
+- Tivano Code requests now work reliably with OpenCode Go, newer Claude, GPT-5/GPT-6, Gemini 3/4, OpenRouter, and Z.ai GLM-5.3/5.4 models, fixing rejected sessions, stale upgraded presets, and complex tool schemas.
+
+### Refinements
+
+- Model pickers in Settings and sub-agent selectors now group Tivano Code models under endpoint headings with clean titles, instead of repeating long endpoint names on every row.
+- Settings › Version removes the duplicate channel comparison note below the version card, leaving each channel's summary right beneath the picker.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 延展」新增默认关闭的「实验性功能」入口，可接入 Google AI Studio、OpenRouter、TypeSafe (Jev)、OpenAI 或自定义决策模型。开启后，会在长对话中协助保留关键上下文、在大规模子代理审查中突出高风险改动，并对界面截图做轻量视觉核查。
+
+### 问题修复
+
+- Tivano Code 各端点现已完整解锁受支持模型的全套推理强度档位（含关闭、超高与最高），并支持读取服务端声明的推理能力，不再停在「高」。
+- Tivano Code 现可稳定对接 OpenCode Go 及新版 Claude、GPT-5/GPT-6、Gemini 3/4、OpenRouter 与 Z.ai GLM-5.3/5.4 模型，修复会话标识缺失、旧预设未迁移及工具参数结构不兼容导致的请求被拒。
+
+### 优化改进
+
+- 设置页与子代理选择器中的 Tivano Code 模型菜单现按端点分组展示并直接显示干净的模型名，不再每行重复拼接冗长的端点前缀。
+- 「设置 › 版本」移除了版本卡片下方重复的更新通道对比说明，只保留选择器下方对应通道的简介。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.3.1-beta.5] - 2026-12-16
 
 ### English
@@ -76,6 +114,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 悬浮对话球升级为通透单边水晶壁搭配凝脂白瓷光核与流动丝雾，消除双层外圈、塑料反光与外圈暗影环，同时保持极低后台开销。
 - 悬浮对话窗现与当前主题材质、壁纸及透明度设置保持一致；顶栏去掉新建对话与钉住按钮更简洁，默认跟随主窗口当前对话且不丢失未发送草稿，并支持在可滚动列表中切换全部可用对话。
 - 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
+<<<<<<< HEAD
 
 ### Thanks
 
@@ -170,6 +209,13 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Thanks
 
 - No outside contributors.
+=======
+- 「设置 › 版本」移除了版本卡片下方与选项重复的更新通道对比说明，只保留选择器下方对应通道的简介。
+- 「设置 › 子代理模式」路由表悬停时现仅点亮当前光标所在圆点（不再整列高亮），右侧未启用的「其他模型」槽位默认留白、悬停显形，此前选过的自选模型仍会保留，点击圆点即可恢复。
+- 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用（如生成标题、续写建议、线程提示、提交说明和评审）现会在本机记录仅含聚合数字的 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
+- 设置与子代理选择器中的 Tivano Code 模型下拉菜单现按端点分组标题展示，按钮与列表行直接显示完整模型名，不再每行拼接过长端点名导致模型名被截断。
+- 工具调用前的过程旁白现默认自动收进每轮的步骤折叠区，正文只保留最终答复，点开步骤即可查看完整过程。
+>>>>>>> main
 
 ## [3.3.0] - 2026-12-14
 

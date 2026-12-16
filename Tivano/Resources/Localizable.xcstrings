@@ -16326,6 +16326,17 @@
         }
       }
     },
+    "Background checks add extra network requests, latency, and API usage billed to your own key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台检查会产生额外的网络请求与延迟，并按你自己的密钥计入 API 用量。"
+          }
+        }
+      }
+    },
     "Background models": {
       "extractionState": "manual",
       "localizations": {
@@ -16403,6 +16414,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Base URL"
+          }
+        }
+      }
+    },
+    "Base URL used for custom decision requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于自定义决策请求的 Base URL。"
           }
         }
       }
@@ -18663,17 +18685,6 @@
         }
       }
     },
-    "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通道按稳定版、预览版、测试版（Beta）递进。预览版用于验证即将进入正式版的改动；测试版（Beta）发布更快、最不稳定，其中的实验性功能可能在一段时间内不会合入正式版，也可能先递进到预览版再进入正式版。无论选择哪个通道，只要稳定版更新都会继续升级到更新的稳定版。"
-          }
-        }
-      }
-    },
     "Chat messages": {
       "extractionState": "manual",
       "localizations": {
@@ -19369,6 +19380,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請檢查應用程式位置與 ~/.local/bin 的權限，然後再試一次。"
+          }
+        }
+      }
+    },
+    "Check the endpoint URL, model ID, and API key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查端点 URL、模型 ID 与 API 密钥。"
           }
         }
       }
@@ -29366,6 +29388,17 @@
         }
       }
     },
+    "Decision model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "决策模型"
+          }
+        }
+      }
+    },
     "Decline": {
       "extractionState": "manual",
       "localizations": {
@@ -34232,6 +34265,17 @@
         }
       }
     },
+    "Early capabilities in active evaluation, including background decision-model assistance.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在评估中的早期能力，包括后台决策模型辅助。"
+          }
+        }
+      }
+    },
     "Earned %@": {
       "extractionState": "manual",
       "localizations": {
@@ -35339,6 +35383,17 @@
         }
       }
     },
+    "Enable decision model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用决策模型"
+          }
+        }
+      }
+    },
     "Enable it in your GitHub Copilot settings first": {
       "extractionState": "manual",
       "localizations": {
@@ -35536,6 +35591,17 @@
         }
       }
     },
+    "Endpoint URL": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端点 URL"
+          }
+        }
+      }
+    },
     "Endpoint “%@” is no longer configured in Settings › Provider management › Tivano Code. Choose another model.": {
       "extractionState": "manual",
       "localizations": {
@@ -35593,6 +35659,17 @@
         }
       }
     },
+    "Enter a model ID first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先输入模型 ID。"
+          }
+        }
+      }
+    },
     "Enter a valid hostname or URL.": {
       "extractionState": "manual",
       "localizations": {
@@ -35600,6 +35677,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "请输入有效的主机名或 URL。"
+          }
+        }
+      }
+    },
+    "Enter an API key first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先输入 API 密钥。"
           }
         }
       }
@@ -35635,6 +35723,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請輸入 HTTPS 位址；留空則僅限這部 Mac 存取。"
+          }
+        }
+      }
+    },
+    "Enter an endpoint URL first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先输入端点 URL。"
           }
         }
       }
@@ -36182,6 +36281,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "將對話區上方的懸浮面板拉高，即時捲動顯示子代理的工具呼叫、檔案修改與輸出；對話訊息與側邊欄不受影響。"
+          }
+        }
+      }
+    },
+    "Experimental": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性功能"
+          }
+        }
+      }
+    },
+    "Experimental features stay off by default and may evolve or be removed. Turning off Experimental in Extensions pauses them immediately without erasing your settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性功能默认关闭，后续可能会持续演进或移除。在「延展」中关闭「实验性功能」会立即暂停运行，但不会清除已有配置。"
           }
         }
       }
@@ -37680,6 +37801,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "聚焦過去 24 小時"
+          }
+        }
+      }
+    },
+    "Focuses large sub-agent reviews on higher-risk changes and flags subtle rule slips before work lands.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在大规模子代理审查中优先聚焦高风险改动，并在合入前提示易被忽略的规范疏漏。"
           }
         }
       }
@@ -39745,6 +39877,28 @@
         }
       }
     },
+    "Google AI Studio": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google AI Studio"
+          }
+        }
+      }
+    },
+    "Google Decisions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Decisions"
+          }
+        }
+      }
+    },
     "Google account or API key": {
       "extractionState": "manual",
       "localizations": {
@@ -41312,6 +41466,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "子代理的運作方式"
+          }
+        }
+      }
+    },
+    "How it helps & risks": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作用与风险说明"
           }
         }
       }
@@ -44147,6 +44312,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "將所有執行中的子代理集中於同一個懸浮面板；可從面板左上角選單切換檢視，或手動將個別子代理單獨彈出。"
+          }
+        }
+      }
+    },
+    "Keeps key tool outputs verbatim during long Tivano Code sessions instead of summarizing away details you still need.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Tivano Code 的长对话中完整保留关键工具输出，避免仍需用到的细节在压缩摘要时丢失。"
           }
         }
       }
@@ -56937,6 +57113,17 @@
         }
       }
     },
+    "OpenAI": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI"
+          }
+        }
+      }
+    },
     "OpenAI Chat": {
       "extractionState": "manual",
       "localizations": {
@@ -56944,6 +57131,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI Chat"
+          }
+        }
+      }
+    },
+    "OpenAI Decisions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI Decisions"
           }
         }
       }
@@ -57082,6 +57280,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI 兼容接口地址（例如 https://api.openai.com/v1）。"
+          }
+        }
+      }
+    },
+    "OpenRouter": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter"
+          }
+        }
+      }
+    },
+    "OpenRouter Decisions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter Decisions"
           }
         }
       }
@@ -59950,6 +60170,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型搭配"
+          }
+        }
+      }
+    },
+    "Preset models": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预设模型"
           }
         }
       }
@@ -62922,6 +63153,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "方案红队"
+          }
+        }
+      }
+    },
+    "Redacted conversation snippets and change diffs, plus unredacted interface screenshots, are sent to your configured decision provider; some preview endpoints may temporarily cache image inputs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "脱敏后的对话片段与代码改动差异（diff），以及未经脱敏的界面截图，会发送至你配置的决策模型服务商；部分预览端点可能会临时缓存图片输入。"
           }
         }
       }
@@ -66505,6 +66747,17 @@
         }
       }
     },
+    "Risks to keep in mind": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要注意的风险"
+          }
+        }
+      }
+    },
     "Role": {
       "extractionState": "manual",
       "localizations": {
@@ -67277,6 +67530,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "在沙箱外執行。"
+          }
+        }
+      }
+    },
+    "Runs quick visual checks on interface screenshots when your configured decision model supports images.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当所配置的决策模型支持图片输入时，对界面截图进行快速视觉检查。"
           }
         }
       }
@@ -73917,6 +74181,17 @@
         }
       }
     },
+    "Signals are advisory only and never replace your own judgment, tests, or code review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评估信号仅供参考，不能替代你自己的判断、测试或代码审查。"
+          }
+        }
+      }
+    },
     "Signed and notarized disk image": {
       "extractionState": "manual",
       "localizations": {
@@ -74121,6 +74396,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "未登入"
+          }
+        }
+      }
+    },
+    "Silently assists across long sessions, large reviews, and visual checks using your configured decision model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用你配置的决策模型，在长对话、大规模审查与视觉检查中静默提供辅助。"
           }
         }
       }
@@ -90920,6 +91206,17 @@
         }
       }
     },
+    "Try early capabilities on your terms": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需开启，自主体验早期功能"
+          }
+        }
+      }
+    },
     "Turn %1$lld · %2$lld turns behind": {
       "extractionState": "manual",
       "localizations": {
@@ -91566,6 +91863,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "為此對話開啟子代理"
+          }
+        }
+      }
+    },
+    "TypeSafe (Jev)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TypeSafe (Jev)"
+          }
+        }
+      }
+    },
+    "TypeSafe System One": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TypeSafe System One"
           }
         }
       }
@@ -94187,6 +94506,17 @@
         }
       }
     },
+    "Using %@ from environment": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用环境变量中的 %@"
+          }
+        }
+      }
+    },
     "Using %@ from your shell environment.": {
       "extractionState": "manual",
       "localizations": {
@@ -94358,6 +94688,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "變數名稱"
+          }
+        }
+      }
+    },
+    "Verification failed. Check your settings and API key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证失败，请检查相关配置与 API 密钥。"
+          }
+        }
+      }
+    },
+    "Verified · %d ms": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证通过 · %d ms"
+          }
+        }
+      }
+    },
+    "Verify": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证"
           }
         }
       }
@@ -96305,6 +96668,17 @@
         }
       }
     },
+    "What it helps with": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主要作用"
+          }
+        }
+      }
+    },
     "What should we build in %@?": {
       "extractionState": "manual",
       "localizations": {
@@ -97093,6 +97467,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "視窗透明度"
+          }
+        }
+      }
+    },
+    "Wire format used to send decision requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送决策请求所使用的接口协议。"
           }
         }
       }
@@ -104540,6 +104925,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "登入"
+          }
+        }
+      }
+    },
+    "sk-…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sk-…"
           }
         }
       }

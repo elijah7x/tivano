@@ -59,7 +59,8 @@ struct AnthropicMessagesTransport: WireTransport {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        Self.applyAuthAndVersionHeaders(apiKey: apiKey, compat: compat, to: &request)
+        WireURL.applyStandardHeaders(to: &request, baseURL: baseURL, sessionID: nil, compat: compat)
+        Self.applyAuthAndVersionHeaders(baseURL: baseURL, apiKey: apiKey, compat: compat, to: &request)
 
         let (data, response): (Data, URLResponse)
         do {
@@ -86,10 +87,13 @@ struct AnthropicMessagesTransport: WireTransport {
             guard seen.insert(id).inserted else { continue }
             let displayName = item["display_name"]?.string
             let contextWindow = item["context_window"]?.int ?? item["max_input_tokens"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered
@@ -258,8 +262,22 @@ struct AnthropicMessagesTransport: WireTransport {
                 let message = err["message"]?.string ?? err.displayText
                 let raw = json.compactString
                 switch errType {
-                case "authentication_error", "permission_error":
+                case "authentication_error":
                     throw WireError.authFailed(statusCode: 401, message: message)
+                case "permission_error":
+                    throw WireError.authFailed(statusCode: 403, message: message)
+                case "invalid_request_error":
+                    if WireErrorClassifier.isContextLengthMessage(message) {
+                        throw WireError.contextLengthExceeded(message: message)
+                    }
+                    throw WireError.httpError(statusCode: 400, rawBody: message)
+                case "not_found_error":
+                    throw WireError.httpError(statusCode: 404, rawBody: message)
+                case "request_too_large":
+                    if WireErrorClassifier.isContextLengthMessage(message) {
+                        throw WireError.contextLengthExceeded(message: message)
+                    }
+                    throw WireError.httpError(statusCode: 413, rawBody: message)
                 case "rate_limit_error":
                     throw WireError.rateLimited(retryAfter: nil, statusCode: 429, rawBody: raw)
                 case "overloaded_error":
@@ -404,7 +422,18 @@ struct AnthropicMessagesTransport: WireTransport {
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "content-type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "accept")
-        applyAuthAndVersionHeaders(apiKey: request.apiKey, compat: request.compat, to: &urlRequest)
+        WireURL.applyStandardHeaders(
+            to: &urlRequest,
+            baseURL: request.baseURL,
+            sessionID: request.sessionID,
+            compat: request.compat
+        )
+        applyAuthAndVersionHeaders(
+            baseURL: request.baseURL,
+            apiKey: request.apiKey,
+            compat: request.compat,
+            to: &urlRequest
+        )
 
         let payload = buildPayload(request)
         urlRequest.httpBody = JSONValue.object(payload).data()
@@ -412,6 +441,7 @@ struct AnthropicMessagesTransport: WireTransport {
     }
 
     private static func applyAuthAndVersionHeaders(
+        baseURL: String,
         apiKey: String,
         compat: WireCompat,
         to request: inout URLRequest
@@ -419,7 +449,7 @@ struct AnthropicMessagesTransport: WireTransport {
         request.setValue(apiVersion, forHTTPHeaderField: "anthropic-version")
         let trimmedKey = apiKey.trimmed
         if !trimmedKey.isEmpty && !WireURL.hasHeader("Authorization", in: compat.extraHeaders) {
-            if compat.useBearerAuth {
+            if compat.useBearerAuth || WireURL.isOpenCodeHost(baseURL) {
                 request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
             } else {
                 request.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
@@ -432,8 +462,12 @@ struct AnthropicMessagesTransport: WireTransport {
         let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) ?? defaultMaxTokens
         let supportsCache = request.compat.supportsPromptCache
         let ephemeral: JSONValue = ["type": "ephemeral"]
+        let generation = classifyModel(request.model.id)
 
-        var wireMessages = buildWireMessages(from: request.messages)
+        var wireMessages = buildWireMessages(
+            from: request.messages,
+            dropTrailingAssistant: generation.forbidsAssistantPrefill
+        )
 
         // Breakpoint 3 (of up to 3): last cacheable block on the last pre-turn message.
         if supportsCache && wireMessages.count >= 2 {
@@ -477,22 +511,111 @@ struct AnthropicMessagesTransport: WireTransport {
             payload["tools"] = .array(toolObjects.map(JSONValue.object))
         }
 
-        // Adaptive thinking on Claude 4.7+/5+; extended thinking budget on earlier Claude models.
+        // Adaptive thinking on Claude 4.7+/5+ (with mandatory-thinking guards on 5.5/fable/mythos);
+        // extended thinking budget on earlier Claude models and Anthropic-compatible third-party models.
         if request.compat.thinkingFormat == .anthropic {
-            if Self.usesAdaptiveThinking(for: request.model.id) {
-                if let mapped = Self.adaptiveThinkingEffort(for: request.effort) {
-                    payload["thinking"] = ["type": "adaptive"]
-                    payload["output_config"] = ["effort": .string(mapped)]
-                }
-            } else if let budget = thinkingBudgetTokens(for: request.effort, maxTokens: maxTokens) {
-                payload["thinking"] = [
-                    "type": "enabled",
-                    "budget_tokens": .int(budget),
-                ]
-            }
+            applyThinkingConfig(
+                to: &payload,
+                modelID: request.model.id,
+                generation: generation,
+                effort: request.effort,
+                maxTokens: maxTokens
+            )
         }
 
         return payload
+    }
+
+    private enum AdaptiveOffMode {
+        case alwaysOnAdaptiveLow
+        case betweenToolsLow
+        case disabled
+    }
+
+    private enum ClaudeGeneration {
+        case adaptive47Plus(offMode: AdaptiveOffMode)
+        case adaptive46
+        case legacyBudget
+
+        var forbidsAssistantPrefill: Bool {
+            switch self {
+            case .adaptive47Plus, .adaptive46:
+                return true
+            case .legacyBudget:
+                return false
+            }
+        }
+    }
+
+    private static func classifyModel(_ modelID: String) -> ClaudeGeneration {
+        let lower = modelID.trimmed.lowercased()
+        let is47Or5x = lower.contains("4-7")
+            || lower.contains("4.7")
+            || lower.contains("4-8")
+            || lower.contains("4.8")
+            || lower.contains("sonnet-5")
+            || lower.contains("opus-5")
+            || lower.contains("haiku-5")
+            || lower.contains("fable-5")
+            || lower.contains("mythos-5")
+        if is47Or5x {
+            if lower.contains("opus-5-5")
+                || lower.contains("opus-5.5")
+                || lower.contains("fable-5")
+                || lower.contains("mythos-5")
+            {
+                return .adaptive47Plus(offMode: .alwaysOnAdaptiveLow)
+            }
+            if lower.contains("sonnet-5-5") || lower.contains("sonnet-5.5") {
+                return .adaptive47Plus(offMode: .betweenToolsLow)
+            }
+            return .adaptive47Plus(offMode: .disabled)
+        }
+        if lower.contains("4-6") || lower.contains("4.6") {
+            return .adaptive46
+        }
+        return .legacyBudget
+    }
+
+    private static func applyThinkingConfig(
+        to payload: inout [String: JSONValue],
+        modelID: String,
+        generation: ClaudeGeneration,
+        effort: String?,
+        maxTokens: Int
+    ) {
+        guard let rawEffort = effort?.trimmed.lowercased(), !rawEffort.isEmpty else {
+            return
+        }
+        let isOff = rawEffort == "off" || rawEffort == "none"
+
+        let isAdaptive = Self.usesAdaptiveThinking(for: modelID)
+            || { if case .adaptive47Plus = generation { return true }; return false }()
+
+        if isAdaptive {
+            if isOff {
+                if case .adaptive47Plus(let offMode) = generation {
+                    switch offMode {
+                    case .alwaysOnAdaptiveLow:
+                        payload["thinking"] = ["type": "adaptive"]
+                        payload["output_config"] = ["effort": "low"]
+                    case .betweenToolsLow:
+                        payload["thinking"] = ["type": "between_tools"]
+                        payload["output_config"] = ["effort": "low"]
+                    case .disabled:
+                        break
+                    }
+                }
+            } else if let mapped = Self.adaptiveThinkingEffort(for: rawEffort) {
+                payload["thinking"] = ["type": "adaptive"]
+                payload["output_config"] = ["effort": .string(mapped)]
+            }
+        } else if let budget = thinkingBudgetTokens(for: rawEffort, maxTokens: maxTokens) {
+            payload["thinking"] = [
+                "type": "enabled",
+                "budget_tokens": .int(budget),
+            ]
+        }
     }
 
     private struct WireMessage {
@@ -500,7 +623,10 @@ struct AnthropicMessagesTransport: WireTransport {
         var blocks: [[String: JSONValue]]
     }
 
-    private static func buildWireMessages(from messages: [AgentMessage]) -> [WireMessage] {
+    private static func buildWireMessages(
+        from messages: [AgentMessage],
+        dropTrailingAssistant: Bool = false
+    ) -> [WireMessage] {
         var result: [WireMessage] = []
         result.reserveCapacity(messages.count)
 
@@ -520,6 +646,11 @@ struct AnthropicMessagesTransport: WireTransport {
                 result[result.count - 1] = last
             } else {
                 result.append(WireMessage(role: wireRole, blocks: blocks))
+            }
+        }
+        if dropTrailingAssistant {
+            while result.last?.role == "assistant" {
+                result.removeLast()
             }
         }
         return result

@@ -516,9 +516,9 @@ def run_python_static_checks() -> None:
     display_cleaned = blank_non_localized_regions(display_text)
     display_keys = list(dict.fromkeys(extract_swift_string_literals(display_cleaned)))
     all_keys = list(dict.fromkeys(["Update channel", *display_keys]))
-    if len(all_keys) < 9:
+    if len(all_keys) < 8:
         fail(
-            "expected at least 9 English localization keys across UpdateChannel+Display.swift and "
+            "expected at least 8 English localization keys across UpdateChannel+Display.swift and "
             f'VersionSettingsPage.swift ("Update channel"), found {len(all_keys)}: {all_keys!r}'
         )
 

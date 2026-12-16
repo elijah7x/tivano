@@ -177,6 +177,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
     var supportsVision: Bool = false
     var reasoningEfforts: [String] = []
     var defaultEffort: String? = nil
+    var reasoningEffortSource: String? = nil
     var isDefault: Bool = false
     var isCustom: Bool = false
     var compatOverride: WireCompat? = nil
@@ -191,6 +192,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         supportsVision: Bool = false,
         reasoningEfforts: [String] = [],
         defaultEffort: String? = nil,
+        reasoningEffortSource: String? = nil,
         isDefault: Bool = false,
         isCustom: Bool = false,
         compatOverride: WireCompat? = nil,
@@ -204,6 +206,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         self.supportsVision = supportsVision
         self.reasoningEfforts = reasoningEfforts
         self.defaultEffort = defaultEffort
+        self.reasoningEffortSource = reasoningEffortSource
         self.isDefault = isDefault
         self.isCustom = isCustom
         self.compatOverride = compatOverride
@@ -220,6 +223,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         supportsVision = container.value(.supportsVision, default: false)
         reasoningEfforts = container.value(.reasoningEfforts, default: [])
         defaultEffort = container.value(.defaultEffort, default: nil)
+        reasoningEffortSource = container.value(.reasoningEffortSource, default: nil)
         isDefault = container.value(.isDefault, default: false)
         isCustom = container.value(.isCustom, default: false)
         compatOverride = container.value(.compatOverride, default: nil)
@@ -279,6 +283,38 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
         models = container.value(.models, default: [Lenient<ModelSpec>]()).compactMap(\.value)
         isEnabled = container.value(.isEnabled, default: true)
         autoDiscoverModels = container.value(.autoDiscoverModels, default: true)
+    }
+
+    /// One-time forward migration bringing persisted built-in presets in line with updated
+    /// template `WireCompat` defaults while leaving custom endpoints and user overrides intact.
+    @discardableResult
+    static func migrateBuiltInPresetCompat(_ endpoints: inout [BYOKEndpoint]) -> Bool {
+        var changed = false
+        for index in endpoints.indices {
+            let endpoint = endpoints[index]
+            guard endpoint.wireProtocol == .openAIChat,
+                  let host = URL(string: endpoint.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?
+                    .host?
+                    .lowercased() else {
+                continue
+            }
+            switch endpoint.presetKind {
+            case .openrouter:
+                let isOpenRouterHost = host == "openrouter.ai" || host.hasSuffix(".openrouter.ai")
+                if isOpenRouterHost, endpoint.compat.thinkingFormat == .none {
+                    endpoints[index].compat.thinkingFormat = .openRouterReasoning
+                    changed = true
+                }
+            case .openai:
+                if host == "api.openai.com", endpoint.compat.maxTokensField == .maxTokens {
+                    endpoints[index].compat.maxTokensField = .maxCompletionTokens
+                    changed = true
+                }
+            default:
+                break
+            }
+        }
+        return changed
     }
 
     nonisolated func effectiveWireProtocol(for model: ModelSpec) -> WireProtocol {

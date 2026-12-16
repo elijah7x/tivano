@@ -26,6 +26,14 @@ struct ExtensionsSettingsPage: View {
                     SettingsSwitch(isOn: $settings.extensionsTokenUsageEnabled)
                         .accessibilityLabel(Text("Token usage"))
                 }
+                ChromeRowDivider()
+                ChromeRow(
+                    title: "Experimental",
+                    detail: "Early capabilities in active evaluation, including background decision-model assistance."
+                ) {
+                    SettingsSwitch(isOn: $settings.extensionsExperimentalEnabled)
+                        .accessibilityLabel(Text("Experimental"))
+                }
             }
         }
     }

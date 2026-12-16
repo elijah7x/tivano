@@ -34,6 +34,10 @@ struct ChimeraPickPicker: View {
             let known = pick.model.flatMap { registry.model($0, for: pick.provider) }
             return pick.model == nil ? registry.defaultModel(for: pick.provider) : known
         }
+        let options: [ModelOption] = pick.map { pick in
+            let kept = Set([pick.model, option?.id].compactMap { $0 })
+            return model.pickerModels(for: pick.provider, keeping: kept)
+        } ?? []
         let selection = pick.map {
             NewThreadModelSelection(provider: $0.provider, modelID: $0.model ?? option?.id ?? "", effort: $0.effort)
         }
@@ -45,15 +49,31 @@ struct ChimeraPickPicker: View {
         let title = pick.map {
             [
                 showsProvider ? $0.provider.displayName : nil,
-                $0.provider == .tivanoCode ? option?.group?.trimmed.nilIfEmpty : nil,
-                option?.shortName ?? $0.model ?? Chrome.localized("Default model"),
+                option?.label(among: options) ?? $0.model ?? Chrome.localized("Default model"),
+                effortTitle,
+            ]
+            .compactMap { $0 }.joined(separator: " · ")
+        } ?? Chrome.localized("Follow the lead")
+        let rawHelpTitle = pick.map {
+            let fullModelTitle: String = if let option {
+                if let group = option.group?.trimmed.nilIfEmpty {
+                    "\(option.shortName) · \(group)"
+                } else {
+                    option.shortName
+                }
+            } else {
+                $0.model ?? Chrome.localized("Default model")
+            }
+            return [
+                $0.provider.displayName,
+                fullModelTitle,
                 effortTitle,
             ]
             .compactMap { $0 }.joined(separator: " · ")
         } ?? Chrome.localized("Follow the lead")
         let available = pick.map { model.chimeraCanRun($0) } ?? true
         let displayedTitle = available ? title : String(format: Chrome.localized("%@ (unavailable)"), title)
-        let helpTitle = showsProvider ? displayedTitle : (pick.map { "\($0.provider.displayName) · \(displayedTitle)" } ?? displayedTitle)
+        let helpTitle = available ? rawHelpTitle : String(format: Chrome.localized("%@ (unavailable)"), rawHelpTitle)
         ModelChoiceButton(
             title: displayedTitle,
             help: helpTitle,
