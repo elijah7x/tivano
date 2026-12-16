@@ -10,6 +10,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-16
+
 ### English
 
 ### New features
@@ -67,6 +69,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 通过 Codex、Claude Code 与 Pi 运行的标题、输入建议、会话脉络、提交信息及审查任务，现会在本地记录 token 用量供配套工具统计，不保存提示词与回复。
 - 「设置 › 子代理模式」路由表悬停时仅点亮当前圆点而非整列。未启用的「其他模型」槽位平时留白、悬停显形，点击即可恢复已存的自选模型。
 - 一些小改动：「设置 › 延展」各行仅保留开关并去掉相邻的「打开」按钮，「设置 › 版本」移除卡片下方重复的通道对比说明，「设置 › 子代理模式」移除原有的悬浮面板排布选项。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.3.0] - 2026-12-14
 
