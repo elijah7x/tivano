@@ -27,6 +27,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
+- Settings › Extensions rows now show only the toggle switch without a neighboring Open button, avoiding confusion next to the switch.
 - Inactive Other models slots in the Settings › Sub-agent Modes routing table stay blank until hovered, keeping your saved custom picks ready to restore with a click.
 - One-shot helper runs through Codex, Claude Code, and pi—such as title generation, follow-up suggestions, thread cues, commit messages, and reviews—now record aggregate-only token counts locally so companion usage trackers can include them without storing prompts or replies.
 
@@ -47,6 +48,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
+- 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
 - 「设置 › 子代理模式」路由表右侧未启用的「其他模型」槽位现改为默认留白、悬停显形，减少视觉干扰；此前选过的自选模型仍会保留，点击圆点即可恢复。
 - 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用（如生成标题、续写建议、线程提示、提交说明和评审）现会在本机记录仅含聚合数字的 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
 
