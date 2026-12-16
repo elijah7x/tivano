@@ -133,12 +133,13 @@ struct HydraButton: View {
     static func togglePanel(model: AppModel, runtime: ThreadRuntime) {
         if runtime.isHydraPanelHidden {
             let heads = model.panelHeads(of: runtime.threadID)
-            let staged = heads.filter { $0.id != runtime.hydraPoppedHeadID }
+            let poppedIDs = Set(runtime.hydraPoppedHeadIDs)
+            let staged = heads.filter { !poppedIDs.contains($0.id) }
             let selected = staged.first { $0.id == runtime.hydraSelectedHeadID }
                 ?? staged.last { $0.hydra?.status == .running }
                 ?? staged.last
             if let selected { model.markRead(selected.id, revision: selected.unreadRevision) }
-            if let popped = heads.first(where: { $0.id == runtime.hydraPoppedHeadID }) {
+            for popped in heads where poppedIDs.contains(popped.id) {
                 model.markRead(popped.id, revision: popped.unreadRevision)
             }
         }

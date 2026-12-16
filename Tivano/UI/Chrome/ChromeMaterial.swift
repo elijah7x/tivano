@@ -51,28 +51,37 @@ struct ChromeGlass: Equatable, Sendable {
     var isInteractive: Bool
     /// No surface at all, like `Glass.identity`.
     var isIdentity: Bool
+    /// Clear behind-window glass, like `Glass.clear`.
+    var isClear: Bool = false
 
-    init(tint: Color? = nil, isInteractive: Bool = false, isIdentity: Bool = false) {
+    init(
+        tint: Color? = nil,
+        isInteractive: Bool = false,
+        isIdentity: Bool = false,
+        isClear: Bool = false
+    ) {
         self.tint = tint
         self.isInteractive = isInteractive
         self.isIdentity = isIdentity
+        self.isClear = isClear
     }
 
     static let regular = ChromeGlass()
+    static let clear = ChromeGlass(isClear: true)
     static let identity = ChromeGlass(isIdentity: true)
 
     func tint(_ color: Color?) -> ChromeGlass {
-        ChromeGlass(tint: color, isInteractive: isInteractive, isIdentity: isIdentity)
+        ChromeGlass(tint: color, isInteractive: isInteractive, isIdentity: isIdentity, isClear: isClear)
     }
 
     func interactive(_ isEnabled: Bool = true) -> ChromeGlass {
-        ChromeGlass(tint: tint, isInteractive: isEnabled, isIdentity: isIdentity)
+        ChromeGlass(tint: tint, isInteractive: isEnabled, isIdentity: isIdentity, isClear: isClear)
     }
 
     @available(macOS 26.0, *)
     var glass: Glass {
         if isIdentity { return .identity }
-        var resolved: Glass = .regular
+        var resolved: Glass = isClear ? .clear : .regular
         if let tint {
             resolved = resolved.tint(tint)
         }
@@ -162,19 +171,25 @@ private struct TextureGlassSurfaceModifier<S: Shape>: ViewModifier {
             .background {
                 if isDrawn {
                     ZStack {
-                        if reduceTransparency {
-                            shape.fill(Color(nsColor: .controlBackgroundColor))
-                        } else {
-                            shape
-                                .fill(Material.ultraThin)
-                                .shadow(
-                                    color: .black.opacity(isDark ? 0.20 : 0.07),
-                                    radius: 3,
-                                    x: 0,
-                                    y: 1
-                                )
+                        if !glass.isClear {
+                            if reduceTransparency {
+                                shape.fill(Color(nsColor: .controlBackgroundColor))
+                            } else {
+                                shape
+                                    .fill(Material.ultraThin)
+                                    .shadow(
+                                        color: .black.opacity(isDark ? 0.20 : 0.07),
+                                        radius: 3,
+                                        x: 0,
+                                        y: 1
+                                    )
+                            }
                         }
-                        shape.fill(glass.tint ?? Chrome.glassTint.opacity(isDark ? 0.24 : 0.30))
+                        if let tint = glass.tint {
+                            shape.fill(tint)
+                        } else if !glass.isClear {
+                            shape.fill(Chrome.glassTint.opacity(isDark ? 0.24 : 0.30))
+                        }
                         if glass.isInteractive {
                             shape
                                 .fill(interactionOverlay(isDark: isDark))

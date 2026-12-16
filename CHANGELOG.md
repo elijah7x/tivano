@@ -8,7 +8,168 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+
+## [3.3.1-beta.5] - 2026-12-16
+
+### English
+
+### New features
+
+- Tivano Code organizes endpoint presets into Model providers and Third-party & plans—adding xAI (Grok), Moonshot (Kimi), Kimi Code, MiniMax, Qwen, Qwen Coding Plan, Z.ai API, OpenCode Go / Plus, OpenCode Zen, Command Code GOAT, and Ollama Cloud / Pro—with region switchers for multi-region providers.
+- Settings › Conversation upgrades Compact replies (off by default) to ask models across providers for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Switching it takes effect on your next message without resetting existing chats.
+
+### Bug fixes
+
+- Models added through OpenCode Go, OpenCode Zen, Command Code GOAT, OpenRouter, Ollama Cloud, and custom Tivano Code endpoints now unlock adjustable reasoning effort instead of staying locked to the default level.
+
+### Refinements
+
+- Progress updates written before tool calls now fold automatically into each turn's steps by default, keeping the final answer in view while leaving the full trace one click away.
+- Floating sub-agent panels now stack in a single right-hand column, starting with one panel and letting you pop out more as vertical room allows. Each card moves its status and timer below the activity counts so the close button never clips, the running sub-agents list shows each model beside its name, and the Settings › Sub-agent Modes layout toggle is retired.
+- The floating chat window now matches the main window's elevated message box card for clearer separation and uses distinct list and open-window icons in its header.
+- Hovering a slot in the Settings › Sub-agent Modes routing table now lights up only that dot instead of the entire column.
+
+### 简体中文
+
+### 新功能
+
+- Tivano Code 添加端点菜单现分为「大模型原厂」与「第三方与套餐」，内置 xAI（Grok）、Moonshot（Kimi）、Kimi Code、MiniMax、通义千问及 Coding Plan、Z.ai 按量接口、OpenCode Go / Plus、OpenCode Zen、Command Code GOAT 与 Ollama Cloud / Pro，并为多区域服务商提供一键切区。
+- 「设置 › 对话」中的「极简回复」（默认关闭）现升级为真正的极简回答模式，会在各服务商对话中要求模型先给结论、少废话，省略寒暄、重复总结与未要求的大段代码；切换后从下一条消息起立即生效，不重置现有对话。
+
+### 问题修复
+
+- 通过 OpenCode Go、OpenCode Zen、Command Code GOAT、OpenRouter、Ollama Cloud 及自定义 Tivano Code 端点接入的推理模型现可正常调节推理强度，不再固定锁在「默认推理强度」。
+
+### 优化改进
+
+- 工具调用前的过程旁白现默认自动收进每轮的步骤折叠区，正文只保留最终答复，点开步骤仍可查看完整过程。
+- 子代理悬浮面板改为右侧单列排布：默认显示单个面板，点击弹出箭头可按纵向空间继续弹出更多面板并在排不下时自动置灰，并移除「设置 › 子代理模式」里的排布开关。卡片状态与计时移至统计下方避免关闭按钮被裁切，运行中子代理列表改为在名称旁直接显示模型名。
+- 悬浮对话窗底部输入框卡片现与主窗口保持一致的悬浮分离质感，顶栏「切换对话」与「在 Tivano 中打开」改为更清晰区分的列表与窗口图标。
+- 「设置 › 子代理模式」路由表悬停时现只点亮当前光标所在的圆点，不再整列高亮分散注意力。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.3.1-beta.4] - 2026-12-16
+
+### English
+
+### Bug fixes
+
+- Adaptive sub-agent dispatches now appear as the compact dispatch card while streaming and stay out of copied replies, matching same-model and combo sub-agents instead of showing raw JSON. Code examples inside replies stay untouched.
+
+### Refinements
+
+- The floating chat orb now uses a clear single-rim crystal glass shell with a luminous porcelain core and swirling mist layers, eliminating the double-ring bezel, plastic sheen, and dark outer shadow halo while keeping low background overhead.
+- The floating chat window now matches your active theme, wallpaper, and transparency setting, simplifies its header by removing the New chat and Pin buttons, follows the main window's active conversation without discarding unsent drafts, and lets you switch across all eligible chats in a scrollable list.
+- Settings › Extensions rows now show only the toggle switch without a neighboring Open button, avoiding confusion next to the switch.
+
+### 简体中文
+
+### 问题修复
+
+- 自适应子代理在流式派发时现已与其他子代理模式一样显示为紧凑派发卡片，复制回复时也会自动略过，不再在正文中露出原始派发内容，正文里的代码示例不受影响。
+
+### 优化改进
+
+- 悬浮对话球升级为通透单边水晶壁搭配凝脂白瓷光核与流动丝雾，消除双层外圈、塑料反光与外圈暗影环，同时保持极低后台开销。
+- 悬浮对话窗现与当前主题材质、壁纸及透明度设置保持一致；顶栏去掉新建对话与钉住按钮更简洁，默认跟随主窗口当前对话且不丢失未发送草稿，并支持在可滚动列表中切换全部可用对话。
+- 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.3.1-beta.3] - 2026-12-15
+
+### English
+
+### Bug fixes
+
+- Messages near the top of the floating chat pod stay crisp and legible below the header, instead of fading out behind a tall white veil.
+- Unsent drafts typed in the main window for the floating orb's active chat are still rescued if that chat is deleted while the pod is closed.
+
+### Refinements
+
+- The floating chat orb now keeps its clear-sky blue depth, highlights, and layered reflections over both dark and light wallpapers instead of turning flat gray.
+- The orb stays completely still at rest and pauses motion when the pod is open or under Low Power Mode and thermal throttling, while working and approval animations run smoothly with minimal background overhead.
+
+### 简体中文
+
+### 问题修复
+
+- 悬浮对话窗顶部紧邻标题栏的正文现保持清晰可读，不再被过高的白色羽化遮挡。
+- 收起悬浮对话窗后，若在主窗口为同一对话输入草稿并删除该对话，未发送的草稿仍会被保留救援。
+
+### 优化改进
+
+- 悬浮对话球重塑了晴空蓝釉的通透层次、高光与折射反光，在深浅壁纸上都能保持饱满立体感，不再发灰发平。
+- 悬浮对话球在空闲与未读态保持完全静止，展开对话窗、开启低电量模式或机身偏热时自动暂停动效，运行中与待审批动效顺滑且显著降低常驻后台开销。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.3.1-beta.2] - 2026-12-15
+
+### English
+
+### New features
+
+- Settings › Conversation offers an optional Floating chat orb above Quick chat that stays quietly above other apps in the background, reflects live progress, replies, and approvals, and opens a compact companion window.
+- Settings › Conversation adds an optional Compact replies toggle that folds mid-turn progress updates into the turn's steps, keeping only the final answer in view while leaving the full trace one click away.
+- Companion macOS apps can send images and videos to supported models in background agent runs, and add videos alongside images and text to a chat draft before you send.
+
+### Refinements
+
+- Inactive Other models slots in Settings › Sub-agent Modes stay blank until hovered, keeping your saved custom picks ready to restore with a click.
+- One-shot helper runs through Codex, Claude Code, and pi record aggregate token counts locally so companion usage trackers can include them without storing prompts or replies.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」在快速对话上方新增可选的「悬浮对话球」：Tivano 在后台时自动轻贴在其他应用上方，实时反映运行、新回复与待审批状态，轻点即可打开轻量伴随对话窗。
+- 「设置 › 对话」新增可选的「极简回复」开关，将工具调用前的过程旁白收进回合步骤折叠区，正文只保留最终答复，展开步骤随时可查看完整过程。
+- 本机配套应用在后台运行智能体时现可直接向支持的模型传入图片和视频，也支持把视频连同图片、文字一并加入草稿供你检查后发送。
+
+### 优化改进
+
+- 「设置 › 子代理模式」路由表右侧未启用的「其他模型」槽位默认留白、悬停显形，此前选过的自选模型仍会保留，点击圆点即可恢复。
+- 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用现会在本机记录聚合 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.3.1-beta.1] - 2026-12-14
+
+### English
+
+### New features
+
+- Settings › Conversation lets you turn on Adaptive sub-agents from the New thread defaults card, paired with Last selection or a fixed lead model. Quick chat supports the same toggle.
+- Settings › Conversation on MacBooks lets you temporarily disable lid-close sleep with administrator approval so tasks finish while closed, even on battery, with the screen off. A red dot on Settings and Conversation stays visible until sleep is restored.
+
+### Bug fixes
+
+- New threads set to Last selection now carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
+
+### 简体中文
+
+### 新功能
+
+- 「设置 › 对话」的新对话默认配置卡片支持直接开启自适应子代理，可搭配「上一次选择」或固定主模型。「快速对话」的模型选择器也同步支持。
+- MacBook 可在「设置 › 对话」中经管理员授权临时关闭合盖休眠，不插电也能合盖跑完任务，并在合盖时自动熄屏。开启期间，设置按钮与「对话」标签会亮红点提醒及时恢复。
+
+### 问题修复
+
+- 新对话默认配置选为「上一次选择」时，现在会沿用当前对话的自适应子代理模式，重开应用后也能保持，不再退回同模型子代理。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.3.0] - 2026-12-14
 

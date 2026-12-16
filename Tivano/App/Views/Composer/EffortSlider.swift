@@ -2248,7 +2248,7 @@ private struct SubagentsCardSection: View {
                         Text("Sub-agents")
                             .font(.ui(.callout, weight: .semibold))
                             .foregroundStyle(Chrome.primaryText)
-                        if model.settings.hydraDefaultEnabled {
+                        if model.settings.hydraDefaultEnabled || model.settings.isChimeraDefaultEnabled {
                             Text("on by default")
                                 .font(.ui(.subheadline))
                                 .foregroundStyle(Chrome.secondaryText)
@@ -2351,6 +2351,9 @@ private struct SubagentsCardSection: View {
                                 action: {
                                     guard canSwitchChimera else { return }
                                     model.setChimera(true, for: thread.id)
+                                    if !hasHistory, let modelID = thread.model {
+                                        model.settings.noteNewChatChoice(.model(ModelPin(provider: thread.provider, modelID: modelID)))
+                                    }
                                 }
                             ) {
                                 ChimeraMarkImage()
@@ -3044,7 +3047,7 @@ struct TrackEffect: View {
         let kind = look.kind
         let spark = look.spark
         let pair = look.pair
-        let paused = reduceMotion || ScrollActivity.shared.isScrolling || !FrontMonitor.shared.isVisible || !columnVisibility.isShown
+        let paused = reduceMotion || ScrollActivity.shared.isScrolling || !columnVisibility.isHostWindowVisible || !columnVisibility.isShown
         TimelineView(.animation(minimumInterval: 1.0 / (kind == .supercharged && pair == nil ? 30 : 60), paused: paused)) { timeline in
             let time = timeline.date.timeIntervalSince(startedAt)
             Canvas { context, size in

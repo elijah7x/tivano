@@ -114,6 +114,8 @@ enum SystemPromptBuilder {
 enum ContextCompactor {
     /// Conservative flat token budget per attached image.
     static let tokensPerImage = 1_600
+    /// Conservative flat token budget per attached video.
+    static let tokensPerVideo = 8_000
     /// Soft masking starts at 65% of the active model's context window.
     static let softMaskThresholdRatio = 0.65
     /// Recent tool results stay intact so edits can reference just-read content.
@@ -177,6 +179,8 @@ enum ContextCompactor {
             return estimateTokens(text: text) + (redactedData.map(estimateTokens(text:)) ?? 0)
         case .image:
             return tokensPerImage
+        case .video:
+            return tokensPerVideo
         case .toolCall(_, let name, let argumentsJSON):
             return estimateTokens(text: name) + estimateTokens(text: argumentsJSON) + 16
         case .toolResult(_, let name, let output, _):
@@ -431,7 +435,7 @@ enum ContextCompactor {
         )
         var summaryModel = model
         summaryModel.maxOutputTokens = min(2_048, max(512, model.maxOutputTokens))
-        let compat = model.compatOverride ?? endpoint.compat
+        let compat = endpoint.effectiveCompat(for: model)
         let request = WireRequest(
             baseURL: endpoint.baseURL,
             apiKey: apiKey,
@@ -442,7 +446,7 @@ enum ContextCompactor {
             effort: nil,
             compat: compat
         )
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
+        let transport = try WireTransports.transport(for: endpoint.effectiveWireProtocol(for: model))
         var output = ""
         for try await event in transport.stream(request) {
             try Task.checkCancellation()
@@ -473,6 +477,8 @@ enum ContextCompactor {
                 continue
             case .image(let mimeType, _, let name):
                 lines.append("[attached image: \(name) (\(mimeType))]")
+            case .video(let mimeType, _, let name):
+                lines.append("[attached video: \(name) (\(mimeType))]")
             case .toolCall(_, let name, let argumentsJSON):
                 lines.append("call \(name)(\(truncateUTF8(argumentsJSON, maxBytes: 400)))")
             case .toolResult(_, let name, let output, let isError):

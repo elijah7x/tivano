@@ -806,7 +806,10 @@ final class ProviderRegistry {
     }
 
     func refresh(_ provider: ProviderKind) async {
-        guard !CaptureRun.isEnabled else { return }
+        if CaptureRun.isEnabled {
+            if provider == .tivanoCode { syncTivanoCodeCatalogLocally() }
+            return
+        }
         if provider == .claude {
             guard let account = accounts.activeAccount(for: .claude),
                   !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
@@ -1068,7 +1071,10 @@ final class ProviderRegistry {
     }
 
     func loadCatalog(_ provider: ProviderKind, force: Bool = false) async {
-        guard !CaptureRun.isEnabled else { return }
+        if CaptureRun.isEnabled {
+            if provider == .tivanoCode { syncTivanoCodeCatalogLocally() }
+            return
+        }
         if provider == .claude {
             // Real sessions deliver their catalog; discovery must not run user hooks or MCP.
             if models(for: .claude).isEmpty { updateCatalog(Self.claudeSeed, for: .claude) }
@@ -1225,6 +1231,20 @@ final class ProviderRegistry {
         let list = await task.value
         if list == nil { openCodeCatalogTask = nil }
         return list
+    }
+
+    /// Rebuilds the in-memory Tivano Code catalog from configured endpoints without
+    /// network probes or UserDefaults persistence.
+    func syncTivanoCodeCatalogLocally() {
+        let endpoints = settings.byokEndpoints
+        let configured = BYOKCatalog.buildCatalog(endpoints: endpoints, keyResolver: { settings.byokAPIKey(for: $0) })
+        let next = configured.isEmpty
+            ? ModelFamilies.collapsed(Self.tivanoCodeStaticCatalog(endpoints: endpoints))
+            : ModelFamilies.collapsed(configured)
+        if catalogs[.tivanoCode] != next {
+            catalogs[.tivanoCode] = next
+        }
+        settings.adoptModelFamilies(next, for: .tivanoCode)
     }
 
     private func loadTivanoCodeCatalog(force: Bool) async {

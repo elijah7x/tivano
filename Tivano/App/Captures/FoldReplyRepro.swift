@@ -481,7 +481,6 @@ enum FoldReplyRepro {
         model.settings.hasSeenHydraIntro = true
         model.settings.hydraDefaultEnabled = false
         model.settings.hydraAutoOpensPanels = true
-        model.settings.hydraAutoPopsHeads = false
         model.settings.hydraIsolateHeads = false
         // Defense-in-depth in the isolated capture defaults: ensure neither CLI provider can spawn a real process.
         model.settings.setBinaryPath(disabledProviderBinaryPath, for: .antigravity)
@@ -681,7 +680,6 @@ enum FoldReplyRepro {
 
         model.settings.hydraDefaultEnabled = isHydra
         model.settings.hydraAutoOpensPanels = true
-        model.settings.hydraAutoPopsHeads = false
         model.settings.hydraIsolateHeads = false
 
         var thread = ChatThread(
@@ -1119,11 +1117,8 @@ enum FoldReplyRepro {
                     model.updateThread(headID) { $0.isInPanel = false }
                     let leadRuntime = model.runtime(for: leadID)
                     if leadRuntime.hydraSelectedHeadID == headID { leadRuntime.hydraSelectedHeadID = nil }
-                    if leadRuntime.hydraPoppedHeadID == headID { leadRuntime.hydraPoppedHeadID = nil }
-                    leadRuntime.hydraAutoPopHeld.remove(headID)
-                    leadRuntime.hydraAutoPanelDocks[headID] = nil
-                    leadRuntime.hydraAutoPanelPlaced[headID] = nil
-                    leadRuntime.panelStackOrder.removeAll { $0 == .auto(headID) }
+                    leadRuntime.hydraPoppedHeadIDs.removeAll { $0 == headID }
+                    leadRuntime.panelStackOrder.removeAll { $0 == .popped(headID) }
                 }
             }
 

@@ -877,7 +877,7 @@ private struct HydraShimmer: ViewModifier {
                     // Thirty frames a second is enough for a band this soft, a quarter of the
                     // display's rate; and it holds still while the reader scrolls anywhere, so
                     // the mask pass below never lands on a scrolled frame.
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !FrontMonitor.shared.isVisible)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: ScrollActivity.shared.isScrolling || !columnVisibility.isShown || !columnVisibility.isHostWindowVisible)) { context in
                         let phase = CGFloat(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.sweep) / Self.sweep)
                         Color.clear
                             .overlay(alignment: .leading) {
@@ -1451,7 +1451,9 @@ struct WorkSteps: View {
         let hidden = showsAll ? 0 : max(0, entries.count - 2)
         if hidden > 0 {
             Button {
-                withAnimation(.snappy(duration: 0.24)) {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
                     showsAll = true
                     revealBox?.action()
                 }
@@ -1472,13 +1474,16 @@ struct WorkSteps: View {
         }
         ForEach(entries.suffix(entries.count - hidden)) { entry in
             if case .assistant(let message) = entry.item.content {
-                // What the agent said between two steps, read as a step of the work: small
-                // and dimmed like its thinking, in line with the tool rows.
-                MarkdownView(text: message.text, isStreaming: message.isStreaming).equatable()
-                    .foregroundStyle(Chrome.secondaryText)
-                    .environment(\.markdownPointSize, TypeScale.shared.content(12))
-                    .environment(\.markdownDimmed, true)
-                    .padding(.leading, TimelineMetrics.iconWidth + TimelineMetrics.iconSpacing)
+                if message.text.contains(where: { !$0.isWhitespace }) {
+                    // What the agent said between two steps, read as a step of the work: small
+                    // and dimmed like its thinking, in line with the tool rows.
+                    MarkdownView(text: message.text, isStreaming: message.isStreaming).equatable()
+                        .foregroundStyle(Chrome.secondaryText)
+                        .environment(\.markdownPointSize, TypeScale.shared.content(12))
+                        .environment(\.markdownDimmed, true)
+                        .padding(.leading, TimelineMetrics.iconWidth + TimelineMetrics.iconSpacing)
+                        .messageMenu(text: message.text, runtime: runtime, turnID: entry.turnID)
+                }
             } else {
                 ToolRow(entry: entry, runtime: runtime, workingDirectory: workingDirectory)
             }
@@ -2637,10 +2642,16 @@ struct TurnFinishedBlock: View {
         /// The turn's steps, built only while they are showing. The conversation,
         /// images and heads stay outside the steps fold.
         var detailGroups: [TimelineGroup] = []
+        /// How many foldable steps sit before the current `stepLimit` window, counted over
+        /// actual step entries rather than raw `content` items so the pager never counts
+        /// already-shown replies or reveals zero steps on click.
+        var hiddenStepCount = 0
 
         @MainActor
         init(content: [TimelineEntry], expanded: Bool, stepLimit: Int) {
-            for entry in content {
+            let foldedIndices = TurnReplyPartition.foldedNarrationIndices(in: content.map(\.item))
+            var foldedNarration: Set<ObjectIdentifier> = []
+            for (index, entry) in content.enumerated() {
                 switch entry.kind {
                 case .assistant:
                     // A message still streaming when its turn failed can be blank. Asked
@@ -2648,6 +2659,10 @@ struct TurnFinishedBlock: View {
                     // a second copy of every reply in the turn on every render of the block.
                     guard case .assistant(let message) = entry.item.content,
                           message.text.contains(where: { !$0.isWhitespace }) else { continue }
+                    if foldedIndices.contains(index) {
+                        foldedNarration.insert(ObjectIdentifier(entry))
+                        continue
+                    }
                     conversation.append(entry)
                 case .plan:
                     conversation.append(entry)
@@ -2670,11 +2685,29 @@ struct TurnFinishedBlock: View {
             hasResponse = !conversation.isEmpty
             if expanded {
                 let shown = Set((conversation + imageEntries).map(ObjectIdentifier.init))
-                detailGroups = TimelineGroup.build(Array(content.suffix(stepLimit)), showReasoning: false).filter {
-                    switch $0 {
-                    case .heads: false
-                    case .single(let entry): !shown.contains(ObjectIdentifier(entry)) && entry.kind != .assistant
-                    case .work: true
+                var stepIndices: [Int] = []
+                for (index, entry) in content.enumerated() {
+                    let id = ObjectIdentifier(entry)
+                    guard !shown.contains(id) else { continue }
+                    let isStep: Bool = switch entry.kind {
+                    case .tool: !TimelineGroup.isHead(entry)
+                    case .assistant: foldedNarration.contains(id)
+                    case .todos, .notice: true
+                    case .user, .reasoning, .turnEnd, .plan: false
+                    }
+                    if isStep { stepIndices.append(index) }
+                }
+                hiddenStepCount = max(0, stepIndices.count - stepLimit)
+                if !stepIndices.isEmpty {
+                    let windowStart = stepIndices[hiddenStepCount]
+                    detailGroups = TimelineGroup.build(Array(content[windowStart...]), showReasoning: false).filter {
+                        switch $0 {
+                        case .heads: false
+                        case .single(let entry):
+                            !shown.contains(ObjectIdentifier(entry))
+                                && (entry.kind != .assistant || foldedNarration.contains(ObjectIdentifier(entry)))
+                        case .work: true
+                        }
                     }
                 }
             }
@@ -2719,7 +2752,7 @@ struct TurnFinishedBlock: View {
             ?? (summary.filesChanged > 0 || derived.hasEdits ? runtime.storedChanges(forTurn: turnID) : nil)
             ?? legacyChanges
         let hasFiles = changes?.files.isEmpty == false
-        let showsSteps = isExpanded && !derived.detailGroups.isEmpty
+        let showsSteps = isExpanded && (!derived.detailGroups.isEmpty || derived.hiddenStepCount > 0)
         let showsBody = showsHeads || showsImages || hasFiles || derived.hasResponse || showsSteps
         VStack(alignment: .leading, spacing: 0) {
             ForEach(userEntries) { entry in
@@ -2768,15 +2801,20 @@ struct TurnFinishedBlock: View {
 
                 if showsSteps {
                 VStack(alignment: .leading, spacing: TimelineMetrics.rowSpacing) {
-                    if content.count > currentStepLimit {
-                        Button(Self.earlierStepsLabel(hidden: content.count - currentStepLimit)) {
+                    if derived.hiddenStepCount > 0 {
+                        Button(Self.earlierStepsLabel(hidden: derived.hiddenStepCount)) {
                             stepLimit = currentStepLimit + 60
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                     }
                     ForEach(derived.detailGroups) { group in
-                        TurnStepGroupRow(group: group, runtime: runtime, workingDirectory: workingDirectory)
+                        TurnStepGroupRow(
+                            group: group,
+                            runtime: runtime,
+                            workingDirectory: workingDirectory,
+                            turnID: turnID
+                        )
                     }
                 }
                 .padding(14)
@@ -2857,13 +2895,14 @@ private struct TurnStepGroupRow: View {
     let group: TimelineGroup
     let runtime: ThreadRuntime
     let workingDirectory: String?
+    var turnID: UUID? = nil
 
     var body: some View {
         switch group {
         case .single(let entry):
             switch entry.kind {
             case .assistant:
-                AssistantMessageRow(entry: entry, summary: nil, runtime: runtime)
+                ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)
             case .tool:
                 WorkGroup(entries: [entry], runtime: runtime, workingDirectory: workingDirectory)
             case .plan:

@@ -19,6 +19,8 @@ ACTIVITY_TREE = 'Tivano/App/Views/Chat/ActivityTree.swift'
 TIMELINE_ROWS = 'Tivano/App/Views/Chat/TimelineRows.swift'
 WEATHER = 'Tivano/App/AppModel+Weather.swift'
 COMPOSER_VIEW = 'Tivano/App/Views/Composer/ComposerView.swift'
+HYDRA_PANEL = 'Tivano/App/Views/Chat/HydraPanel.swift'
+HYDRA_SETTINGS = 'Tivano/App/Views/Settings/HydraSettingsPage.swift'
 SOURCES = (
     TIMELINE,
     SUBAGENT_PANEL,
@@ -32,6 +34,8 @@ SOURCES = (
     TIMELINE_ROWS,
     WEATHER,
     COMPOSER_VIEW,
+    HYDRA_PANEL,
+    HYDRA_SETTINGS,
 )
 
 
@@ -110,13 +114,12 @@ def check_subagent_panel_top_fade(sources):
 
 
 def check_off_default_and_spawn(sources):
-    label = 'Off setting default and helper spawn'
+    label = 'Floating panels default on and auto-pop setting retired'
     settings_init = block(sources[APP_SETTINGS], '    init() {', label)
-    require(
-        settings_init,
-        'hydraAutoOpensPanels = defaults.object(forKey: Key.hydraAutoOpensPanels) as? Bool ?? true',
-        label,
-    )
+    require(settings_init, 'hydraAutoOpensPanels = true', label)
+    require_absent(sources[APP_SETTINGS], 'hydraAutoPopsHeads', label)
+    require_absent(sources[HYDRA_SETTINGS], 'Floating panel layout', label)
+    require_absent(sources[HYDRA_SETTINGS], 'enum PanelLayout', label)
 
 
 def check_off_hides_without_stopping(sources):
@@ -150,13 +153,46 @@ def check_hydra_unhide_respects_off(sources):
     require(guard, unhide, label)
 
 
-def check_auto_pop_respects_off(sources):
-    label = 'Off setting ChatView automatic independent panels'
-    require(
+def check_single_right_column_and_multi_pop(sources):
+    label = 'Single right-column floating panels, height-bounded multi-pop, and unclipped strip'
+    geometry = block(
         sources[CHAT_VIEW],
-        'if model.settings.hydraAutoOpensPanels && model.settings.hydraAutoPopsHeads, showsHydra, members.heads.count > 1 {',
+        '    static func geometry(members: PanelMembers, runtime: ThreadRuntime, model: AppModel, paneSize: CGSize, composerAreaHeight: CGFloat, holdsHydra: Bool = false, preferredSize: CGSize? = nil) -> Geometry {',
         label,
     )
+    require(geometry, 'let maxColumnPanels = single.maxColumnPanels', label)
+    require(geometry, 'let orderedColumn = Array(orderedAll.prefix(maxColumnPanels))', label)
+    require(geometry, 'let canPopOutMore = isHydraDocked && remainingHeads.count > 1 && totalPanels < maxColumnPanels', label)
+    require(geometry, 'let reserve = PanelReserve(leading: 0, trailing: totalPanels > 0 ? layout.composerReserve : 0)', label)
+    require(geometry, 'let dockedSides: [PanelDockSide] = totalPanels > 0 ? [.trailing] : []', label)
+    require_absent(sources[CHAT_VIEW], 'hydraAutoPopsHeads', label)
+    require_absent(sources[CHAT_VIEW], 'acrossTheColumn', label)
+
+    layout = block(sources[SUBAGENT_PANEL], 'struct SubagentPanelLayout: Equatable {', label)
+    require(layout, 'var maxColumnPanels: Int {', label)
+    require(layout, 'func rightColumnOrigin(indexFromBottom: Int, reserve: PanelReserve) -> CGPoint {', label)
+    dock_corner = block(layout, '    func dockCorner(nearest origin: CGPoint, keeping current: PanelDockCorner, docks: PanelDocks) -> PanelDockCorner {', label)
+    require_absent(dock_corner, '.leading', label)
+    require_absent(dock_corner, '.topLeading', label)
+    require_absent(dock_corner, '.bottomLeading', label)
+
+    strip = block(sources[HYDRA_PANEL], '    private func strip(selected: ChatThread?) -> some View {', label)
+    require(strip, '.fixedSize(horizontal: false, vertical: true)', label)
+    require(strip, '.layoutPriority(2)', label)
+    require(strip, '.disabled(!canPopOut)', label)
+    require(strip, 'Not enough vertical space for another panel', label)
+
+    head_row = block(sources[HYDRA_PANEL], 'private struct HydraHeadRow: View {', label)
+    require(head_row, 'HydraPopoverModelTag(badge: badge)', label)
+    require_absent(head_row, 'HydraStatusText.long', label)
+
+    progress_bar = block(sources[PROGRESS_BAR], 'struct HydraProgressBar: View {', label)
+    require(progress_bar, 'var showsStatusRow = false', label)
+    require(progress_bar, 'if showsStatusRow {', label)
+    require(progress_bar, 'HydraElapsedTime(', label)
+    require(progress_bar, 'HydraStatusText.short(status', label)
+    head_progress = block(sources[PROGRESS_BAR], 'struct HydraHeadProgress: View {', label)
+    require(head_progress, 'showsStatusRow: true', label)
 
 
 def check_runtime_hidden_from_off(sources):
@@ -560,7 +596,7 @@ CHECKS = (
     ('off_default_and_spawn', check_off_default_and_spawn),
     ('off_hides_without_stopping', check_off_hides_without_stopping),
     ('hydra_unhide_respects_off', check_hydra_unhide_respects_off),
-    ('auto_pop_respects_off', check_auto_pop_respects_off),
+    ('single_right_column_and_multi_pop', check_single_right_column_and_multi_pop),
     ('runtime_hidden_from_off', check_runtime_hidden_from_off),
     ('panel_stream_flush_floor', check_panel_stream_flush_floor),
     ('working_title_animation_floor', check_working_title_animation_floor),

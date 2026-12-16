@@ -1623,6 +1623,36 @@ def check_chimera_presets_section(presets_text: str) -> list[str]:
         failures.append(
             "ChimeraPresetsSection.swift: must wire onClearOther so the +1 Other slot popover supports Clear slot"
         )
+
+    pres_match = re.search(r"\bstruct\s+OtherSlotPresentation\s*:[^{]*\bEquatable\b[^{]*\{", masked)
+    if pres_match is None:
+        failures.append(
+            "ChimeraPresetsSection.swift: missing struct OtherSlotPresentation: Equatable "
+            "for blank-at-rest and hover-reveal inactive Other slot styling"
+        )
+    else:
+        pres_open = masked.find("{", pres_match.start())
+        pres_close = find_matching_delim(masked, pres_open, "{", "}", "OtherSlotPresentation body")
+        pres_body = masked[pres_open : pres_close + 1]
+        if not re.search(r"return\s+Self\s*\(\s*contentOpacity\s*:\s*0\s*,\s*iconSaturation\s*:\s*0\s*,\s*chevronOpacity\s*:\s*0\s*\)", pres_body):
+            failures.append(
+                "ChimeraPresetsSection.swift: OtherSlotPresentation must hide inactive Other slot at rest "
+                "(contentOpacity: 0, iconSaturation: 0, chevronOpacity: 0)"
+            )
+        for hover_param in ("isLabelHot", "isDotHovering", "isRowHovering"):
+            if not re.search(rf"\b{hover_param}\b", pres_body):
+                failures.append(
+                    f"ChimeraPresetsSection.swift: OtherSlotPresentation.resolve must handle {hover_param}"
+                )
+    if not re.search(r"\bOtherSlotPresentation\.resolve\s*\(", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: otherSlotView must resolve presentation via OtherSlotPresentation.resolve(...)"
+        )
+    if not re.search(r"chimeraRoleOtherPicks\s*\[\s*preset\.id\s*\]\s*!=\s*currentOther", masked):
+        failures.append(
+            "ChimeraPresetsSection.swift: switching from Other slot to a common column must save currentOther "
+            "whenever chimeraRoleOtherPicks[preset.id] != currentOther"
+        )
     return failures
 
 
@@ -2016,6 +2046,8 @@ def check_subagent_modes_rename_and_extensions(
         failures.append("ExtensionsSettingsPage.swift: must bind $settings.extensionsConnectionsEnabled")
     if not re.search(r"\$settings\.extensionsTokenUsageEnabled\b", ext_masked):
         failures.append("ExtensionsSettingsPage.swift: must bind $settings.extensionsTokenUsageEnabled")
+    if re.search(r'\bButton\s*\(\s*"Open"\s*\)', ext_no_comments):
+        failures.append('ExtensionsSettingsPage.swift: must not render a misleading Button("Open") beside the extension switch')
 
     for filename, source_text in (
         ("HydraIntroPopover.swift", hydra_intro_text),
@@ -2758,6 +2790,15 @@ def run_case_c_negative_controls(
         )
     ):
         fail("Case C negative control failed: did not catch missing $settings.extensionsTokenUsageEnabled binding")
+    if not run_rename_extensions_check(
+        extensions_page_text=mutate_once(
+            extensions_page_text,
+            "SettingsSwitch(isOn: $settings.extensionsConnectionsEnabled)",
+            'Button("Open") {} ; SettingsSwitch(isOn: $settings.extensionsConnectionsEnabled)',
+            "Extensions Open button regression",
+        )
+    ):
+        fail('Case C negative control failed: did not catch re-added Button("Open") in ExtensionsSettingsPage')
     if not run_rename_extensions_check(
         hydra_intro_text=mutate_all(
             hydra_intro_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "HydraIntroPopover rename"

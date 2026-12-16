@@ -514,6 +514,95 @@ private final class RawClient {
             "ControlAgentRun round-trips v1.1 options"
         )
 
+        // v1.2 multimodal protocol: capabilities, per-model fields, run media paths, and the video error code.
+        try Checks.check(
+            ControlAgentCapabilities.current.images && ControlAgentCapabilities.current.videos,
+            "ControlAgentCapabilities.current advertises images and videos"
+        )
+        let legacyCapabilities = try LocalControl.decoder().decode(
+            ControlAgentCapabilities.self,
+            from: Data(#"{"systemPrompt":true,"strictSession":true,"addDir":true,"allowShell":true}"#.utf8)
+        )
+        try Checks.check(
+            !legacyCapabilities.images && !legacyCapabilities.videos
+                && legacyCapabilities.systemPrompt && legacyCapabilities.strictSession
+                && legacyCapabilities.addDir && legacyCapabilities.allowShell,
+            "v1.1 ControlAgentCapabilities without images/videos decodes both as false"
+        )
+        let currentCapabilitiesJSON = try JSONSerialization.jsonObject(with: LocalControl.encoder().encode(ControlAgentCapabilities.current)) as? [String: Any]
+        try Checks.check(
+            Set(currentCapabilitiesJSON?.keys.map { $0 } ?? []) == Set(["systemPrompt", "strictSession", "addDir", "allowShell", "images", "videos"])
+                && currentCapabilitiesJSON?["images"] as? Bool == true
+                && currentCapabilitiesJSON?["videos"] as? Bool == true,
+            "ControlAgentCapabilities encodes images and videos alongside the v1.1 flags"
+        )
+        let legacyModels = try LocalControl.decoder().decode(
+            ControlAgentModels.self,
+            from: Data(#"{"version":1,"models":[{"id":"claude/sonnet","label":"Sonnet","providerName":"Claude Code","isDefault":true}],"capabilities":{"systemPrompt":true,"strictSession":true,"addDir":true,"allowShell":true}}"#.utf8)
+        )
+        try Checks.check(
+            legacyModels.models.count == 1 && legacyModels.capabilities?.images == false && legacyModels.capabilities?.videos == false,
+            "v1.1 agentModels payload with legacy capabilities decodes without media flags"
+        )
+        let modelV11 = legacyModels.models[0]
+        try Checks.check(
+            modelV11.id == "claude/sonnet" && modelV11.label == "Sonnet" && modelV11.providerName == "Claude Code" && modelV11.isDefault
+                && modelV11.provider == nil && modelV11.supportsImages == nil && modelV11.supportsVideo == nil,
+            "ControlAgentModel v1.1 without provider/supportsImages/supportsVideo decodes them as nil"
+        )
+        let modelV12 = ControlAgentModel(
+            id: "antigravity/gemini-3-pro", label: "Gemini 3 Pro", providerName: "Antigravity", isDefault: false,
+            provider: "antigravity", supportsImages: true, supportsVideo: true
+        )
+        let decodedModelV12 = try LocalControl.decoder().decode(ControlAgentModel.self, from: LocalControl.encoder().encode(modelV12))
+        let modelV12JSON = try JSONSerialization.jsonObject(with: LocalControl.encoder().encode(modelV12)) as? [String: Any]
+        try Checks.check(
+            decodedModelV12 == modelV12 && decodedModelV12.provider == "antigravity"
+                && decodedModelV12.supportsImages == true && decodedModelV12.supportsVideo == true
+                && Set(modelV12JSON?.keys.map { $0 } ?? []) == Set(["id", "label", "providerName", "isDefault", "provider", "supportsImages", "supportsVideo"])
+                && modelV12JSON?["id"] as? String == "antigravity/gemini-3-pro" && modelV12JSON?["isDefault"] as? Bool == false,
+            "ControlAgentModel v1.2 round-trips provider, supportsImages, and supportsVideo beside the legacy fields"
+        )
+        let modelV11JSON = try JSONSerialization.jsonObject(with: LocalControl.encoder().encode(modelV11)) as? [String: Any]
+        try Checks.check(
+            Set(modelV11JSON?.keys.map { $0 } ?? []) == Set(["id", "label", "providerName", "isDefault"]),
+            "ControlAgentModel omits unset v1.2 keys so legacy payloads stay byte-compatible"
+        )
+        let runV12 = ControlAgentRun(cwd: "/tmp", prompt: "hi", images: ["/tmp/a.png", "/tmp/b.png"], videos: ["/tmp/clip.mp4"])
+        let decodedRunV12 = try LocalControl.decoder().decode(ControlAgentRun.self, from: LocalControl.encoder().encode(runV12))
+        let runV12JSON = try JSONSerialization.jsonObject(with: LocalControl.encoder().encode(runV12)) as? [String: Any]
+        try Checks.check(
+            decodedRunV12.images == ["/tmp/a.png", "/tmp/b.png"] && decodedRunV12.videos == ["/tmp/clip.mp4"]
+                && runV12JSON?["images"] as? [String] == ["/tmp/a.png", "/tmp/b.png"]
+                && runV12JSON?["videos"] as? [String] == ["/tmp/clip.mp4"],
+            "ControlAgentRun round-trips images and videos as path arrays"
+        )
+        let runV11Decoded = try LocalControl.decoder().decode(
+            ControlAgentRun.self,
+            from: Data(#"{"cwd":"/tmp","prompt":"hi","systemPrompt":"sys","addDirs":["/tmp/a"],"allowShell":true,"strictSession":true}"#.utf8)
+        )
+        try Checks.check(
+            runV11Decoded.images == nil && runV11Decoded.videos == nil && runV11Decoded.systemPrompt == "sys" && runV11Decoded.strictSession == true,
+            "v1.1 ControlAgentRun without images/videos decodes them as nil"
+        )
+        let runV10Decoded = try LocalControl.decoder().decode(ControlAgentRun.self, from: Data(#"{"cwd":"/tmp","prompt":"hello"}"#.utf8))
+        let runV10JSON = try JSONSerialization.jsonObject(with: LocalControl.encoder().encode(runV10Decoded)) as? [String: Any]
+        try Checks.check(
+            runV10Decoded.images == nil && runV10Decoded.videos == nil && Set(runV10JSON?.keys.map { $0 } ?? []) == Set(["cwd", "prompt"]),
+            "ControlAgentRun omits images and videos keys when unset, keeping the pure-text payload unchanged"
+        )
+        try Checks.check(
+            ControlAgentErrorCode.unsupportedVideoModality.rawValue == "unsupported_video_modality",
+            "ControlAgentErrorCode.unsupportedVideoModality raw value is unsupported_video_modality"
+        )
+        let unsupportedVideoLine = ControlAgentEvent.error(.unsupportedVideoModality, "The selected model does not support video input.").line
+        let unsupportedVideoObject = try JSONSerialization.jsonObject(with: Data(unsupportedVideoLine.json.utf8)) as? [String: Any]
+        try Checks.check(
+            unsupportedVideoLine.type == "error" && unsupportedVideoObject?["code"] as? String == "unsupported_video_modality"
+                && unsupportedVideoObject?["message"] as? String == "The selected model does not support video input.",
+            "error event encodes unsupported_video_modality raw value"
+        )
+
         let directory = root.appendingPathComponent("a", isDirectory: true)
         let instance = UUID()
         let service = SyntheticService(instance: instance)

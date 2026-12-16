@@ -31,13 +31,31 @@ final class TivanoTranscriptState {
     }
 
     func appendMessage(_ message: AgentMessage) async throws {
-        try await store.appendMessage(message)
+        try await store.appendMessage(Self.strippingVideoFileURIs(from: message))
         messages.append(message)
+    }
+
+    func clearVideoFileURIs() {
+        for index in messages.indices {
+            messages[index] = Self.strippingVideoFileURIs(from: messages[index])
+        }
     }
 
     func appendCompaction(_ entry: CompactionEntry) async throws {
         try await store.appendCompaction(entry)
         latestCompaction = entry
+    }
+
+    private static func strippingVideoFileURIs(from message: AgentMessage) -> AgentMessage {
+        var copy = message
+        var changed = false
+        for index in copy.blocks.indices {
+            if case .video(let mimeType, let fileURI, let name) = copy.blocks[index], fileURI != nil {
+                copy.blocks[index] = .video(mimeType: mimeType, fileURI: nil, name: name)
+                changed = true
+            }
+        }
+        return changed ? copy : message
     }
 }
 
@@ -80,6 +98,7 @@ final class AgentLoop {
     private let fullModelID: String
     private let configuration: SessionConfiguration
     private let input: TurnInput
+    private let usesGeminiNativeTransport: Bool
     private let systemPromptProvider: () -> String
     private let emitEvent: (ProviderEvent) -> Void
     private let isCancelled: @MainActor @Sendable () -> Bool
@@ -97,6 +116,7 @@ final class AgentLoop {
         fullModelID: String,
         configuration: SessionConfiguration,
         input: TurnInput,
+        usesGeminiNativeTransport: Bool = false,
         systemPromptProvider: @escaping () -> String,
         emitEvent: @escaping (ProviderEvent) -> Void,
         isCancelled: @escaping @MainActor @Sendable () -> Bool,
@@ -110,6 +130,7 @@ final class AgentLoop {
         self.fullModelID = fullModelID
         self.configuration = configuration
         self.input = input
+        self.usesGeminiNativeTransport = usesGeminiNativeTransport
         self.systemPromptProvider = systemPromptProvider
         self.emitEvent = emitEvent
         self.isCancelled = isCancelled
@@ -222,12 +243,13 @@ final class AgentLoop {
             try await tools.ensureMCPToolsDiscovered(isCancelled: isCancelled)
         }
 
-        let effectiveCompat = model.compatOverride ?? endpoint.compat
+        let effectiveCompat = endpoint.effectiveCompat(for: model)
         let transformTarget = MessageTransformer.Target(
             endpointID: endpoint.id,
             model: model,
-            wireProtocol: endpoint.wireProtocol,
-            compat: effectiveCompat
+            wireProtocol: endpoint.effectiveWireProtocol(for: model),
+            compat: effectiveCompat,
+            supportsNativeVideo: usesGeminiNativeTransport
         )
 
         var didAttemptContextRecovery = false
@@ -383,7 +405,9 @@ final class AgentLoop {
     }
 
     private func performSingleStream(_ request: WireRequest) async throws -> StreamedRound {
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
+        let transport: any WireTransport = usesGeminiNativeTransport
+            ? GeminiNativeTransport()
+            : try WireTransports.transport(for: endpoint.effectiveWireProtocol(for: model))
         let messageID = nextID("message")
         let thoughtID = nextID("thought")
 
@@ -482,7 +506,7 @@ final class AgentLoop {
             origin: MessageOrigin(
                 endpointID: endpoint.id,
                 modelID: model.id,
-                wireProtocol: endpoint.wireProtocol
+                wireProtocol: endpoint.effectiveWireProtocol(for: model)
             ),
             usage: round.usage,
             stopReason: round.stopReason

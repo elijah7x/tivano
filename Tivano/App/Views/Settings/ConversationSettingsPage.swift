@@ -16,6 +16,7 @@ struct ConversationSettingsPage: View {
     var body: some View {
         @Bindable var settings = model.settings
         let textGenOff = settings.textGeneration == .off
+        let lidSleep = LidSleepController.shared
 
         ChromeSection(title: "New thread defaults") {
             Text("This is how a new thread opens. Click any control to change its default.")
@@ -70,13 +71,28 @@ struct ConversationSettingsPage: View {
                 .opacity(textGenOff ? 0.5 : 1)
                 ChromeRowDivider()
                 ChromeRow(
+                    title: "Compact replies",
+                    detail: "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats."
+                ) {
+                    SettingsSwitch(isOn: $settings.compactReplies)
+                        .accessibilityLabel(Text("Compact replies"))
+                }
+                ChromeRowDivider()
+                ChromeRow(
                     title: "Prevent sleep while tasks are running",
-                    detail: "While tasks run, your Mac won't doze off. Keep Mac awake lets the screen turn off on its own; Keep Mac and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work."
+                    detail: lidSleep.isSleepDisabled
+                        ? "Prevents idle sleep while tasks run. System lid-close sleep is currently turned off below."
+                        : "Prevents idle sleep while tasks run; “Keep Mac and screen awake” also keeps the display lit. Closing the lid still sleeps unless on power with an external display."
                 ) {
                     GlassPickerButton(options: TaskSleepMode.allCases.map { ($0, $0.title) }, selection: $settings.taskSleepMode)
                 }
+                if lidSleep.hasClamshell || lidSleep.isSleepDisabled {
+                    ChromeRowDivider()
+                    LidSleepSettingsRow()
+                }
             }
         }
+        .onAppear { lidSleep.refresh() }
 
         ChromeSection(title: "Thread list") {
             ChromeCard {
@@ -101,6 +117,8 @@ struct ConversationSettingsPage: View {
                 .onChange(of: settings.autoShelveDays) { model.autoShelveIdleProjects() }
             }
         }
+
+        FloatingOrbSettingsSection()
 
         QuickChatSettingsSection()
 
@@ -232,7 +250,7 @@ private struct NewThreadStagePreview: View {
                     )
 
                     HStack(spacing: 8) {
-                        StageCallout("Default model", arrowPlacement: .leading)
+                        StageCallout("Default model and sub-agents", arrowPlacement: .leading)
                             .padding(.leading, 12)
                         Spacer(minLength: 8)
                         StageCallout("Default permission", arrowPlacement: .trailing)
@@ -378,6 +396,7 @@ private struct StageChipLabel: View {
     var provider: ProviderKind? = nil
     var pair: (lead: ProviderKind, heads: ProviderKind)? = nil
     var symbol: String? = nil
+    var isAdaptive: Bool = false
     let title: String
     let isActive: Bool
 
@@ -398,6 +417,21 @@ private struct StageChipLabel: View {
                 .foregroundStyle(Chrome.primaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if isAdaptive {
+                Text(verbatim: "·")
+                    .font(.ui(.callout, weight: .medium))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .fixedSize()
+                HStack(spacing: 3) {
+                    ChimeraMarkImage()
+                        .frame(width: 14, height: 12)
+                    Text(verbatim: Chrome.localized("Adaptive"))
+                        .font(.ui(.callout, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Chrome.accent)
+                .fixedSize()
+            }
             Image(systemName: "chevron.down")
                 .font(Chrome.chevronFont)
                 .foregroundStyle(Chrome.secondaryText)
@@ -573,6 +607,7 @@ private struct DefaultModelStageChip: View {
         let registry = model.providers
         let providers = registry.availableProviders
         let defaultChoice = model.settings.newThreadDefault
+        let isAdaptive = defaultChoice?.isAdaptive == true
         let selection = defaultChoice?.modelSelection
         let selectedPairID = defaultChoice?.pairID
         let pickerPairs = model.hydraPickerPairs
@@ -608,7 +643,8 @@ private struct DefaultModelStageChip: View {
             Chrome.localized("Last selection")
         }
         let displayedTitle = isAvailable ? title : String(format: Chrome.localized("%@ (unavailable)"), title)
-        let helpTitle = isAvailable ? fullTitle : String(format: Chrome.localized("%@ (unavailable)"), fullTitle)
+        let baseHelpTitle = isAvailable ? fullTitle : String(format: Chrome.localized("%@ (unavailable)"), fullTitle)
+        let helpTitle = isAdaptive ? "\(baseHelpTitle) · \(Chrome.localized("Adaptive sub-agents"))" : baseHelpTitle
         let availabilityNote: String? = if isAvailable {
             nil
         } else if selectedPairID != nil {
@@ -628,14 +664,15 @@ private struct DefaultModelStageChip: View {
             StageChipLabel(
                 provider: selection?.provider,
                 pair: savedPair.map { ($0.provider, model.hydraHeadsProvider(of: $0)) },
-                symbol: defaultChoice == nil ? "clock.arrow.circlepath" : nil,
+                symbol: selection == nil && selectedPairID == nil ? "clock.arrow.circlepath" : nil,
+                isAdaptive: isAdaptive,
                 title: displayedTitle,
                 isActive: isPresented
             )
         }
         .buttonStyle(StageEditableChipStyle(isActive: isPresented, shimmerPhase: shimmerPhase, shimmerDelay: 0.10))
         .help(Text(verbatim: helpText))
-        .accessibilityLabel(Text("Default model"))
+        .accessibilityLabel(Text("Default model and sub-agents"))
         .accessibilityValue(Text(verbatim: helpTitle))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             NewThreadDefaultPicker(
@@ -645,11 +682,14 @@ private struct DefaultModelStageChip: View {
                     ?? savedPair?.provider
                     ?? (providers.contains(model.settings.defaultProvider) ? model.settings.defaultProvider : providers.first)
             ) { chosen in
+                let wasAdaptive = defaultChoice?.isAdaptive == true
                 model.settings.newThreadDefault = chosen
                 switch chosen {
-                case nil, .pair:
+                case .pair:
                     isPresented = false
-                case .model:
+                case nil where !wasAdaptive:
+                    isPresented = false
+                case nil, .model, .adaptive:
                     break
                 }
             }

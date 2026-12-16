@@ -650,6 +650,33 @@ private struct ChimeraRoutingRow: View {
         let viewportHeight: CGFloat
     }
 
+    private struct OtherSlotPresentation: Equatable {
+        let contentOpacity: Double
+        let iconSaturation: Double
+        let chevronOpacity: Double
+
+        static func resolve(
+            isActive: Bool,
+            isLabelHot: Bool,
+            isDotHovering: Bool,
+            isRowHovering: Bool
+        ) -> Self {
+            if isActive {
+                return Self(contentOpacity: 1, iconSaturation: 1, chevronOpacity: 1)
+            }
+            if isLabelHot {
+                return Self(contentOpacity: 0.92, iconSaturation: 1, chevronOpacity: 1)
+            }
+            if isDotHovering {
+                return Self(contentOpacity: 0.84, iconSaturation: 1, chevronOpacity: 0.85)
+            }
+            if isRowHovering {
+                return Self(contentOpacity: 0.44, iconSaturation: 0, chevronOpacity: 0)
+            }
+            return Self(contentOpacity: 0, iconSaturation: 0, chevronOpacity: 0)
+        }
+    }
+
     private var displayTitle: String {
         if let custom = preset.name.trimmed.nilIfEmpty {
             return custom
@@ -758,7 +785,7 @@ private struct ChimeraRoutingRow: View {
                             ) {
                                 if isOtherSlotActive,
                                    let currentOther = preset.pick,
-                                   model.settings.chimeraRoleOtherPicks[preset.id] == nil {
+                                   model.settings.chimeraRoleOtherPicks[preset.id] != currentOther {
                                     model.settings.setChimeraRoleOtherPick(currentOther, for: preset.id)
                                 }
                                 model.settings.setChimeraRoleUsesOtherSlot(false, for: preset.id)
@@ -867,6 +894,12 @@ private struct ChimeraRoutingRow: View {
     ) -> some View {
         let isOtherAvailable = displayOtherPick.map { model.chimeraCanRun($0) } ?? true
         let isLabelHot = isOtherLabelHovering || isOtherPickerPresented
+        let presentation = OtherSlotPresentation.resolve(
+            isActive: isOtherSlotActive,
+            isLabelHot: isLabelHot,
+            isDotHovering: isOtherDotHovering,
+            isRowHovering: isRowHovering
+        )
         let rawOtherName = displayOtherPick.map { ChimeraRoutingFormat.compactPickLabel(for: $0, registry: model.providers) }
         let otherModelName = rawOtherName.map { name in
             isOtherAvailable ? name : String(format: Chrome.localized("%@ (unavailable)"), name)
@@ -917,7 +950,9 @@ private struct ChimeraRoutingRow: View {
                 .accessibilityLabel(Text(verbatim: "\(displayTitle) · \(helpText)"))
                 .help(Text(verbatim: helpText))
                 .onHover { hovering in
-                    isOtherDotHovering = hovering
+                    if isOtherDotHovering != hovering {
+                        withAnimation(Chrome.hover) { isOtherDotHovering = hovering }
+                    }
                 }
             }
 
@@ -929,13 +964,18 @@ private struct ChimeraRoutingRow: View {
                         if !isOtherAvailable {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.ui(size: 10.5))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(presentation.iconSaturation > 0 ? Color.orange : Chrome.secondaryText)
                         } else {
                             ProviderIcon(provider: otherPick.provider, size: 11)
+                                .saturation(presentation.iconSaturation)
                         }
                         Text(verbatim: otherModelName)
                             .font(.ui(size: 11.5, weight: .medium))
-                            .foregroundStyle(isOtherAvailable ? Chrome.primaryText : Color.orange)
+                            .foregroundStyle(
+                                isOtherAvailable || presentation.iconSaturation == 0
+                                    ? Chrome.primaryText
+                                    : Color.orange
+                            )
                             .lineLimit(1)
                             .truncationMode(.tail)
                     } else {
@@ -951,8 +991,10 @@ private struct ChimeraRoutingRow: View {
                     Image(systemName: "chevron.down")
                         .font(Chrome.chevronFont)
                         .foregroundStyle(Chrome.secondaryText)
+                        .opacity(presentation.chevronOpacity)
                 }
-                .opacity(isOtherSlotActive ? 1 : (isLabelHot ? 0.9 : 0.58))
+                .opacity(presentation.contentOpacity)
+                .animation(Chrome.hover, value: presentation)
                 .padding(.horizontal, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 28)
@@ -1022,7 +1064,7 @@ private struct ChimeraRoutingDotButton: View {
     @State private var isCellHovering = false
 
     var body: some View {
-        let isCellHot = isCellHovering || columnHover.isHovered(columnIndex)
+        let isCellHot = isCellHovering
 
         Button(action: onSelect) {
             ZStack {

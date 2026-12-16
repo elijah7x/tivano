@@ -394,6 +394,28 @@ final class AppModel {
     var sidebarRevealThreadID: UUID?
 
     var isCommandPalettePresented = false
+    var floatingOrbThreadID: UUID? {
+        didSet {
+            guard oldValue != floatingOrbThreadID else { return }
+            if settings.floatingChatOrbEnabled, isFloatingOrbPodVisible, let id = floatingOrbThreadID {
+                idleSessionStops.removeValue(forKey: id)?.cancel()
+            }
+            if let oldValue, oldValue != selectedThreadID {
+                scheduleIdleSessionStop(leaving: oldValue)
+            }
+        }
+    }
+    var isFloatingOrbPodVisible: Bool = false {
+        didSet {
+            guard oldValue != isFloatingOrbPodVisible else { return }
+            guard let id = floatingOrbThreadID else { return }
+            if isFloatingOrbPodVisible, settings.floatingChatOrbEnabled {
+                idleSessionStops.removeValue(forKey: id)?.cancel()
+            } else if !isFloatingOrbPodVisible, id != selectedThreadID {
+                scheduleIdleSessionStop(leaving: id)
+            }
+        }
+    }
     var alert: AppAlert?
 
     /// True while any chat still has work in flight — a running turn, voice, a merge,
@@ -496,7 +518,10 @@ final class AppModel {
     }
 
     private func scheduleBYOKRefresh() {
-        guard !CaptureRun.isEnabled else { return }
+        if CaptureRun.isEnabled {
+            providers.syncTivanoCodeCatalogLocally()
+            return
+        }
         byokRefreshTask?.cancel()
         byokRefreshTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -1089,6 +1114,28 @@ final class AppModel {
         threads.filter(\.isArchived).sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// O(1) eligibility check for a single thread without scanning or sorting the full library.
+    func isFloatingOrbEligible(_ id: UUID) -> Bool {
+        guard let thread = thread(id) else { return false }
+        return Self.isFloatingOrbEligibleThread(thread)
+    }
+
+    private static func isFloatingOrbEligibleThread(_ thread: ChatThread) -> Bool {
+        !thread.isArchived && !thread.isHelper && !thread.isInPanel && !thread.isHydraHead
+    }
+
+    /// Eligible top-level conversations for the floating chat orb, newest activity first:
+    /// excludes archived threads, floating-panel threads, Hydra heads, and helpers.
+    var floatingOrbEligibleThreads: [ChatThread] {
+        threads
+            .filter(Self.isFloatingOrbEligibleThread)
+            .sorted { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+    }
+
     /// Threads in the order the sidebar shows them, for keyboard navigation: each thread
     /// followed by the helpers under it, unless they are folded away.
     var sidebarThreads: [ChatThread] {
@@ -1289,7 +1336,9 @@ final class AppModel {
     }
 
     private func canStopSessionForMemoryPressure(_ id: UUID) -> Bool {
-        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id) else {
+        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id,
+              !(settings.floatingChatOrbEnabled && isFloatingOrbPodVisible && floatingOrbThreadID == id),
+              let thread = thread(id) else {
             return false
         }
         let isFinishedHead = thread.isHydraHead && thread.hydra?.status != .running
@@ -1353,6 +1402,10 @@ final class AppModel {
             idleSessionStops.removeValue(forKey: selectedThreadID)?.cancel()
         }
         guard let id, runtimes[id] != nil else { return }
+        if settings.floatingChatOrbEnabled, isFloatingOrbPodVisible, floatingOrbThreadID == id {
+            idleSessionStops.removeValue(forKey: id)?.cancel()
+            return
+        }
         if thread(id)?.provider == .tivanoCode {
             idleSessionStops.removeValue(forKey: id)?.cancel()
             return
@@ -1367,7 +1420,8 @@ final class AppModel {
                     return
                 }
                 // A turn still working or waiting on background tasks keeps its session; check again after the next interval.
-                guard !runtime.isRunning, runtime.backgroundTasks.isEmpty, self.voice.threadID != id else { continue }
+                guard !runtime.isRunning, runtime.backgroundTasks.isEmpty, self.voice.threadID != id,
+                      !(self.settings.floatingChatOrbEnabled && self.isFloatingOrbPodVisible && self.floatingOrbThreadID == id) else { continue }
                 runtime.stopSession()
                 if self.releaseIdleRuntime(id) { return }
                 for _ in 0..<3 {
@@ -1383,7 +1437,9 @@ final class AppModel {
     }
 
     private func canReleaseIdleRuntime(_ id: UUID) -> Bool {
-        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id, let thread = thread(id) else {
+        guard let runtime = runtimes[id], selectedThreadID != id, voice.threadID != id,
+              !(settings.floatingChatOrbEnabled && isFloatingOrbPodVisible && floatingOrbThreadID == id),
+              let thread = thread(id) else {
             return false
         }
         // Finished heads off the panel can be released even while their lead is selected;
@@ -1598,12 +1654,12 @@ final class AppModel {
     }
 
     @discardableResult
-    func newThread(in project: Project? = nil, workspace: WorkspaceMode? = nil) -> ChatThread? {
-        newThread(affiliation: project.map { .project($0.id) } ?? .current, workspace: workspace)
+    func newThread(in project: Project? = nil, workspace: WorkspaceMode? = nil, selectInMainWindow: Bool = true) -> ChatThread? {
+        newThread(affiliation: project.map { .project($0.id) } ?? .current, workspace: workspace, selectInMainWindow: selectInMainWindow)
     }
 
     @discardableResult
-    func newThread(affiliation choice: NewThreadAffiliation, workspace: WorkspaceMode? = nil, overridingModel: NewThreadDefault? = nil) -> ChatThread? {
+    func newThread(affiliation choice: NewThreadAffiliation, workspace: WorkspaceMode? = nil, overridingModel: NewThreadDefault? = nil, selectInMainWindow: Bool = true) -> ChatThread? {
         let affiliation: ThreadAffiliation
         switch choice {
         case .current:
@@ -1636,7 +1692,9 @@ final class AppModel {
         unshelveForWork(project?.id)
         if let project { updateProject(project.id) { $0.isExpanded = true } }
         rememberAffiliation(affiliation)
-        selectedThreadID = thread.id
+        if selectInMainWindow {
+            selectedThreadID = thread.id
+        }
         scheduleSave()
         if project != nil, (workspace ?? settings.defaultWorkspaceMode) == .worktree {
             Task { await createWorktree(for: thread.id, explicit: workspace == .worktree) }
@@ -1915,6 +1973,18 @@ final class AppModel {
         thread.hydraEnabled = settings.hydraDefaultEnabled
     }
 
+    private func applyChimera(to thread: inout ChatThread) {
+        thread.chimeraHydraSnapshot = ChimeraHydraSnapshot(
+            hydraEnabled: settings.hydraDefaultEnabled,
+            hydraPairID: nil,
+            temporaryHydraPair: nil
+        )
+        thread.chimeraEnabled = true
+        thread.hydraEnabled = false
+        thread.hydraPairID = nil
+        thread.temporaryHydraPair = nil
+    }
+
     /// A chat as it would start in `project`, not yet in `threads`. Only ordinary new
     /// chats pass a fixed selection; continuations retain the existing inheritance chain.
     /// An explicit choice (quick chat's picker) wins over the project's pair; the passive default does not.
@@ -1926,6 +1996,7 @@ final class AppModel {
         }
         // The project's own pair, when it has one, sets the provider before anything else.
         var projectPair = HydraPair.projectPair(project?.hydraPairID, in: hydraPickerPairs)
+        let forcesChimera = (projectPair == nil || explicitSelection) && modelSelection?.isAdaptive == true
         if projectPair == nil || explicitSelection, let defaultChoice = modelSelection {
             switch defaultChoice {
             case .model(let selection):
@@ -1962,15 +2033,41 @@ final class AppModel {
                     applyPair(pair, to: &thread)
                     return thread
                 }
+            case .adaptive(let selection):
+                if let selection,
+                   providers.availableProviders.contains(selection.provider),
+                   let option = providers.model(selection.modelID, for: selection.provider) {
+                    let preference = settings.preference(for: selection.provider, model: option.id)
+                    let effort = selection.effort.flatMap { option.efforts.contains($0) ? $0 : nil }
+                        ?? preference.effort.flatMap { option.efforts.contains($0) ? $0 : nil }
+                    var thread = ChatThread(
+                        projectID: project?.id,
+                        provider: selection.provider,
+                        model: option.id,
+                        effort: effort,
+                        runtimeMode: settings.defaultRuntimeMode,
+                        fastMode: option.supportsFast && preference.fastMode
+                    )
+                    applyChimera(to: &thread)
+                    return thread
+                } else if explicitSelection {
+                    projectPair = nil
+                }
             }
         }
-        // With no chat to carry from (a fresh launch), the pair last entered from the
-        // picker is where the new chat starts. Before any pair has been entered since
-        // this was remembered, the chat last worked in stands in: its pair if it led one,
-        // and none if it had left its pair for a model of its own.
-        let lastPairID = settings.lastHydraPairID
-            ?? threads.filter { !$0.isHelper && $0.hydraEnabled && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }?.hydraPairID
-        let lastPair = current == nil && settings.hydraDefaultEnabled
+        // With no chat to carry from (a fresh launch), the pair or adaptive mode last
+        // entered is where the new chat starts. Before any preference has been recorded,
+        // the chat last worked in stands in.
+        let recentThread = current == nil
+            ? threads.filter { !$0.isHelper && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            : nil
+        let recentSubagentThread = current == nil
+            ? threads.filter { !$0.isHelper && ($0.hydraEnabled || $0.chimeraEnabled) && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            : nil
+        let useLastChimera = current == nil
+            && (settings.chimeraDefaultEnabled ?? (settings.lastHydraPairID == nil && recentThread?.chimeraEnabled == true))
+        let lastPairID = settings.lastHydraPairID ?? recentSubagentThread?.hydraPairID
+        let lastPair = current == nil && settings.hydraDefaultEnabled && !forcesChimera && !useLastChimera
             ? lastPairID.flatMap { id in hydraPickerPairs.first { $0.id == id } }
             : nil
         var provider = projectPair?.provider ?? current?.provider ?? lastPair?.provider ?? settings.defaultProvider
@@ -1995,16 +2092,23 @@ final class AppModel {
             runtimeMode: settings.defaultRuntimeMode,
             fastMode: fastMode
         )
-        // A chat made from one that leads a pair carries the pair along with the model.
-        // With no chat to carry from, the last pair is where the new chat starts, on its
-        // lead model and effort, provided its provider is still installed. The project's
-        // pair wins over all of that: the user set it as the rule for this project, so
-        // every new chat here starts on it.
+        // A chat made from one that leads a pair or uses adaptive mode carries that mode
+        // along. With no chat to carry from, the remembered adaptive mode or last pair is
+        // where the new chat starts. The project's pair wins over all of that unless
+        // overridden explicitly.
         if let pair = projectPair {
             applyPair(pair, to: &thread)
+        } else if forcesChimera {
+            applyChimera(to: &thread)
         } else if carriesModel {
-            thread.hydraPairID = inheritableHydraPair(from: current, into: project)
-            thread.temporaryHydraPair = thread.hydraPairID == nil ? nil : current?.temporaryHydraPair
+            if current?.chimeraEnabled == true {
+                applyChimera(to: &thread)
+            } else {
+                thread.hydraPairID = inheritableHydraPair(from: current, into: project)
+                thread.temporaryHydraPair = thread.hydraPairID == nil ? nil : current?.temporaryHydraPair
+            }
+        } else if current?.chimeraEnabled == true || useLastChimera {
+            applyChimera(to: &thread)
         } else if let pair = lastPair, pair.provider == provider {
             applyPair(pair, to: &thread)
         }
@@ -2655,6 +2759,9 @@ final class AppModel {
     }
 
     private func discardThreadState(_ thread: ChatThread, deletingDocument: Bool = true) {
+        if thread.id == floatingOrbThreadID, let runtime = runtimes[thread.id] {
+            FloatingOrbController.shared.captureBoundDraftBeforeDiscard(threadID: thread.id, draft: runtime.draft)
+        }
         hydraHeadRetries[thread.id] = nil
         runtimeLastAccess[thread.id] = nil
         idleSessionStops.removeValue(forKey: thread.id)?.cancel()
@@ -3060,8 +3167,15 @@ final class AppModel {
     @ObservationIgnored var threadViewVisibility: [UUID: (threadID: UUID, visible: () -> Bool)] = [:]
 
     func isOnScreen(_ thread: ChatThread) -> Bool {
-        NSApp?.isActive == true && threadViewVisibility.values.contains {
-            $0.threadID == thread.id && $0.visible()
+        isOnScreen(threadID: thread.id)
+    }
+
+    func isOnScreen(threadID: UUID) -> Bool {
+        if isFloatingOrbPodVisible && floatingOrbThreadID == threadID {
+            return true
+        }
+        return NSApp?.isActive == true && threadViewVisibility.values.contains {
+            $0.threadID == threadID && $0.visible()
         }
     }
 
@@ -3076,7 +3190,7 @@ final class AppModel {
         setThreadAttention(id, needs: existingRuntime(for: id)?.needsUserAttention == true)
         guard !CaptureRun.isEnabled, let thread = thread(id) else { return }
         // Visible requests need no banner; opening them does not resolve the request.
-        if NSApp?.isActive == true && isOnScreen(thread) {
+        if isOnScreen(threadID: id) {
             return
         }
         notify(threadID: id, title: thread.displayTitle, body: Chrome.localized("Waiting for your decision."))
@@ -3090,7 +3204,7 @@ final class AppModel {
             if let parentID = thread(id)?.parentThreadID { publishDeferredResult(parentID) }
         }
         guard thread(id)?.lastAttentionTurnID != turnID else { return }
-        let isVisible = thread(id).map(isOnScreen) ?? false
+        let isVisible = isOnScreen(threadID: id)
         let isHead = thread(id)?.isHydraHead == true
         autoContinue.turnFinished(id, turnID: turnID, status: status, continues: continues, userStopped: userStopped)
         let runtime = existingRuntime(for: id)
@@ -3152,7 +3266,7 @@ final class AppModel {
 
     func notify(threadID: UUID, title: String, body: String, sound: UNNotificationSound? = .default) {
         guard !CaptureRun.isEnabled else { return }
-        if NSApp?.isActive == true, let thread = thread(threadID), isOnScreen(thread) { return }
+        if isOnScreen(threadID: threadID) { return }
         requestNotificationPermission()
         let content = UNMutableNotificationContent()
         content.title = title

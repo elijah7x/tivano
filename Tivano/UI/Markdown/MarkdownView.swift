@@ -230,7 +230,9 @@ struct MarkdownView: View, Equatable {
     /// of its own and the text below closes up without animation: a removal that glided the
     /// card over that text drew it as a ghost. Every other block comes and goes with the soft appear.
     private static func transition(for block: MarkdownBlock) -> AnyTransition {
-        if case .code(let language, _) = block, let info = language?.lowercased(), Self.isDelegationInfo(info) {
+        if case .code(let language, _, let fence) = block,
+           let info = language?.lowercased(),
+           Self.isDelegationFence(info: info, fence: fence) {
             return .asymmetric(insertion: .softAppear, removal: .identity)
         }
         return .softAppear
@@ -238,7 +240,31 @@ struct MarkdownView: View, Equatable {
 
     /// The info strings the delegation card wears: streaming or read, sent, and fading out.
     static func isDelegationInfo(_ info: String) -> Bool {
-        info == "hydra" || info == "hydra-sent" || info == "hydra-leaving"
+        info == "hydra"
+            || info == "chimera"
+            || info == "hydra-sent"
+            || info == "chimera-sent"
+            || info == "hydra-leaving"
+            || info == "chimera-leaving"
+    }
+
+    /// Only exact triple-backtick openers are dispatched by `HydraPrompts`; tilde fences and
+    /// four-or-more-backtick fences remain ordinary code examples.
+    static func isDelegationFence(info: String, fence: String) -> Bool {
+        fence == "```" && isDelegationInfo(info)
+    }
+
+    /// Whether a delegation fence has already been dispatched and is holding or fading out.
+    static func isSentDelegationInfo(_ info: String) -> Bool {
+        info == "hydra-sent"
+            || info == "chimera-sent"
+            || info == "hydra-leaving"
+            || info == "chimera-leaving"
+    }
+
+    /// Whether a sent delegation card is currently fading out before removal.
+    static func isLeavingDelegationInfo(_ info: String) -> Bool {
+        info == "hydra-leaving" || info == "chimera-leaving"
     }
 
     var body: some View {
@@ -585,17 +611,19 @@ struct MarkdownBlockView: View, Equatable {
                 } else {
                     InlineText(text, hasLinks: false)
                 }
-            case .code(let language, let code):
-                // The lead's delegation block (info string `hydra`) is a brief for the team, not
-                // code: it reads as a card while it streams and whenever it stays in the reply.
+            case .code(let language, let code, let fence):
+                // The lead's delegation block (triple-backtick `hydra` or `chimera`) is a brief for
+                // the team, not code: it reads as a card while it streams and whenever it stays in the reply.
                 let info = language?.lowercased()
-                if let info, MarkdownView.isDelegationInfo(info), let delegationRenderer = MarkdownDelegationCard.render {
-                    // `hydra-leaving`: the card fades where it stands, still taking up its room,
-                    // before the block leaves the reply and the text below closes up.
-                    delegationRenderer(code, info != "hydra")
-                        .opacity(info == "hydra-leaving" ? 0 : 1)
-                        .scaleEffect(info == "hydra-leaving" ? 0.98 : 1, anchor: .top)
-                        .allowsHitTesting(info != "hydra-leaving")
+                if let info, MarkdownView.isDelegationFence(info: info, fence: fence), let delegationRenderer = MarkdownDelegationCard.render {
+                    // `hydra-leaving` / `chimera-leaving`: the card fades where it stands, still taking up
+                    // its room, before the block leaves the reply and the text below closes up.
+                    let isSent = MarkdownView.isSentDelegationInfo(info)
+                    let isLeaving = MarkdownView.isLeavingDelegationInfo(info)
+                    delegationRenderer(code, isSent)
+                        .opacity(isLeaving ? 0 : 1)
+                        .scaleEffect(isLeaving ? 0.98 : 1, anchor: .top)
+                        .allowsHitTesting(!isLeaving)
                 } else if info == "chimera-roles", let roleRenderer = MarkdownRoleProposalCard.render {
                     roleRenderer(code, streaming)
                 } else {
