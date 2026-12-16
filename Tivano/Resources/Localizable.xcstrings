@@ -327,6 +327,41 @@
         }
       }
     },
+    "%@ (%@) does not support native video attachments.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@) ne prend pas en charge les pièces jointes vidéo natives."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（%@）はネイティブの動画添付に対応していません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@)에서는 네이티브 동영상 첨부를 지원하지 않습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（%@）不支持原生视频附件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（%@）不支援原生影片附件。"
+          }
+        }
+      }
+    },
     "%@ (unavailable)": {
       "extractionState": "manual",
       "localizations": {
@@ -8845,6 +8880,17 @@
         }
       }
     },
+    "A small orb waits above other apps so you can pick up a chat in a click. It steps aside whenever Tivano is in front.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在其他应用上方留一枚小球，点击即可继续对话。Tivano 在前台时自动隐去。"
+          }
+        }
+      }
+    },
     "A small window above the thread list: wind when waiting on you, sunlight when a turn finishes, rain when one fails.": {
       "extractionState": "manual",
       "localizations": {
@@ -9677,6 +9723,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已啟用的供應商"
+          }
+        }
+      }
+    },
+    "Active · %lldm": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启用 · %lld 分钟"
           }
         }
       }
@@ -11237,37 +11294,37 @@
         }
       }
     },
-    "Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)": {
+    "Agent bridge (no Local control switch needed; starts Tivano hidden if it is not running):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   (prompt from stdin, NDJSON events on stdout)": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Passerelle agent (ne nécessite pas l’interrupteur Contrôle local ; lance Tivano masqué s’il n’est pas en cours d’exécution) :\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (prompt depuis stdin, événements NDJSON sur stdout)"
+            "value": "Passerelle agent (ne nécessite pas l’interrupteur Contrôle local ; lance Tivano masqué s’il n’est pas en cours d’exécution) :\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   (prompt depuis stdin, événements NDJSON sur stdout)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "エージェントブリッジ（ローカル制御スイッチ不要。Tivano が未起動の場合は非表示で起動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (stdin からプロンプト、stdout に NDJSON イベント)"
+            "value": "エージェントブリッジ（ローカル制御スイッチ不要。Tivano が未起動の場合は非表示で起動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   (stdin からプロンプト、stdout に NDJSON イベント)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "에이전트 브리지(로컬 제어 스위치 불필요; 실행 중이 아니면 Tivano를 숨김 상태로 시작):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   (stdin에서 프롬프트 입력, stdout으로 NDJSON 이벤트 출력)"
+            "value": "에이전트 브리지(로컬 제어 스위치 불필요; 실행 중이 아니면 Tivano를 숨김 상태로 시작):\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   (stdin에서 프롬프트 입력, stdout으로 NDJSON 이벤트 출력)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 桥接（无需开启“本地控制”开关；若 Tivano 未运行则隐藏启动）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   （从 stdin 读取提示词，stdout 输出 NDJSON 事件）"
+            "value": "Agent 桥接（无需开启“本地控制”开关；若 Tivano 未运行则隐藏启动）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   （从 stdin 读取提示词，stdout 输出 NDJSON 事件）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 橋接（無需開啟「本機控制」開關；若 Tivano 未執行則隱藏啟動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]   （從 stdin 讀取提示詞，stdout 輸出 NDJSON 事件）"
+            "value": "Agent 橋接（無需開啟「本機控制」開關；若 Tivano 未執行則隱藏啟動）：\n  agent models [--json]\n  agent run [--json] --cwd DIR [--model ID] [--session SID] [--system-prompt TEXT] [--add-dir DIR]... [--image PATH]... [--video PATH]... [--allow-shell] [--strict-session]   （從 stdin 讀取提示詞，stdout 輸出 NDJSON 事件）"
           }
         }
       }
@@ -12491,6 +12548,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他應用程式或 macOS 正在使用此快速鍵，請改用其他組合。"
+          }
+        }
+      }
+    },
+    "Another app restored normal sleep (for example, a remote desktop agent). Turn this back on if needed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统休眠已被其他程序恢复（如远程控制代理定时重置）。如需继续合盖运行，请重新开启。"
           }
         }
       }
@@ -14475,6 +14543,17 @@
         }
       }
     },
+    "Ask anything, or pick up where you left off…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问点什么，或接着上次继续…"
+          }
+        }
+      }
+    },
     "Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to heads.": {
       "extractionState": "manual",
       "localizations": {
@@ -14541,6 +14620,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "像平常一樣提出需求。主代理會自行處理緊密相關的工作，並決定將哪些獨立部分指派給子代理。"
+          }
+        }
+      }
+    },
+    "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要求模型先给结论、少废话，省略寒暄、重复总结与未要求的大段代码；不重置当前会话，从下一条消息起立即生效。"
           }
         }
       }
@@ -16236,6 +16326,17 @@
         }
       }
     },
+    "Background checks add extra network requests, latency, and API usage billed to your own key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台检查会产生额外的网络请求与延迟，并按你自己的密钥计入 API 用量。"
+          }
+        }
+      }
+    },
     "Background models": {
       "extractionState": "manual",
       "localizations": {
@@ -16313,6 +16414,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Base URL"
+          }
+        }
+      }
+    },
+    "Base URL used for custom decision requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于自定义决策请求的 Base URL。"
           }
         }
       }
@@ -18573,17 +18685,6 @@
         }
       }
     },
-    "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通道按稳定版、预览版、测试版（Beta）递进。预览版用于验证即将进入正式版的改动；测试版（Beta）发布更快、最不稳定，其中的实验性功能可能在一段时间内不会合入正式版，也可能先递进到预览版再进入正式版。无论选择哪个通道，只要稳定版更新都会继续升级到更新的稳定版。"
-          }
-        }
-      }
-    },
     "Chat messages": {
       "extractionState": "manual",
       "localizations": {
@@ -19279,6 +19380,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請檢查應用程式位置與 ~/.local/bin 的權限，然後再試一次。"
+          }
+        }
+      }
+    },
+    "Check the endpoint URL, model ID, and API key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查端点 URL、模型 ID 与 API 密钥。"
           }
         }
       }
@@ -20154,6 +20266,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "選擇供應商"
+          }
+        }
+      }
+    },
+    "Choose the regional endpoint where your API key was issued.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择签发该 API 密钥对应的区域端点。"
           }
         }
       }
@@ -23497,6 +23620,17 @@
         }
       }
     },
+    "Collapse to orb": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起为悬浮球"
+          }
+        }
+      }
+    },
     "Collapsed": {
       "extractionState": "manual",
       "localizations": {
@@ -24414,6 +24548,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "提交…"
+          }
+        }
+      }
+    },
+    "Compact replies": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "极简回复"
           }
         }
       }
@@ -27680,6 +27825,17 @@
         }
       }
     },
+    "Couldn't change sleep settings: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改休眠设置：%@"
+          }
+        }
+      }
+    },
     "Couldn't find the sign-in page.": {
       "extractionState": "manual",
       "localizations": {
@@ -29228,6 +29384,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "資料庫檔案"
+          }
+        }
+      }
+    },
+    "Decision model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "决策模型"
           }
         }
       }
@@ -32693,6 +32860,17 @@
         }
       }
     },
+    "Disable sleep on lid close": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合盖时禁止系统休眠"
+          }
+        }
+      }
+    },
     "Disabled": {
       "extractionState": "manual",
       "localizations": {
@@ -34087,6 +34265,17 @@
         }
       }
     },
+    "Early capabilities in active evaluation, including background decision-model assistance.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在评估中的早期能力，包括后台决策模型辅助。"
+          }
+        }
+      }
+    },
     "Earned %@": {
       "extractionState": "manual",
       "localizations": {
@@ -35194,6 +35383,17 @@
         }
       }
     },
+    "Enable decision model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用决策模型"
+          }
+        }
+      }
+    },
     "Enable it in your GitHub Copilot settings first": {
       "extractionState": "manual",
       "localizations": {
@@ -35391,6 +35591,17 @@
         }
       }
     },
+    "Endpoint URL": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端点 URL"
+          }
+        }
+      }
+    },
     "Endpoint “%@” is no longer configured in Settings › Provider management › Tivano Code. Choose another model.": {
       "extractionState": "manual",
       "localizations": {
@@ -35448,6 +35659,17 @@
         }
       }
     },
+    "Enter a model ID first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先输入模型 ID。"
+          }
+        }
+      }
+    },
     "Enter a valid hostname or URL.": {
       "extractionState": "manual",
       "localizations": {
@@ -35455,6 +35677,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "请输入有效的主机名或 URL。"
+          }
+        }
+      }
+    },
+    "Enter an API key first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先输入 API 密钥。"
           }
         }
       }
@@ -35490,6 +35723,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "請輸入 HTTPS 位址；留空則僅限這部 Mac 存取。"
+          }
+        }
+      }
+    },
+    "Enter an endpoint URL first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先输入端点 URL。"
           }
         }
       }
@@ -36037,6 +36281,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "將對話區上方的懸浮面板拉高，即時捲動顯示子代理的工具呼叫、檔案修改與輸出；對話訊息與側邊欄不受影響。"
+          }
+        }
+      }
+    },
+    "Experimental": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性功能"
+          }
+        }
+      }
+    },
+    "Experimental features stay off by default and may evolve or be removed. Turning off Experimental in Extensions pauses them immediately without erasing your settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性功能默认关闭，后续可能会持续演进或移除。在「延展」中关闭「实验性功能」会立即暂停运行，但不会清除已有配置。"
           }
         }
       }
@@ -37423,6 +37689,17 @@
         }
       }
     },
+    "Floating chat orb": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悬浮对话球"
+          }
+        }
+      }
+    },
     "Floating panel content": {
       "extractionState": "manual",
       "localizations": {
@@ -37524,6 +37801,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "聚焦過去 24 小時"
+          }
+        }
+      }
+    },
+    "Focuses large sub-agent reviews on higher-risk changes and flags subtle rule slips before work lands.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在大规模子代理审查中优先聚焦高风险改动，并在合入前提示易被忽略的规范疏漏。"
           }
         }
       }
@@ -39589,6 +39877,28 @@
         }
       }
     },
+    "Google AI Studio": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google AI Studio"
+          }
+        }
+      }
+    },
+    "Google Decisions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Decisions"
+          }
+        }
+      }
+    },
     "Google account or API key": {
       "extractionState": "manual",
       "localizations": {
@@ -41156,6 +41466,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "子代理的運作方式"
+          }
+        }
+      }
+    },
+    "How it helps & risks": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作用与风险说明"
           }
         }
       }
@@ -42912,6 +43233,17 @@
         }
       }
     },
+    "International": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "国际"
+          }
+        }
+      }
+    },
     "Interrupt and send": {
       "extractionState": "manual",
       "localizations": {
@@ -43984,6 +44316,17 @@
         }
       }
     },
+    "Keeps key tool outputs verbatim during long Tivano Code sessions instead of summarizing away details you still need.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Tivano Code 的长对话中完整保留关键工具输出，避免仍需用到的细节在压缩摘要时丢失。"
+          }
+        }
+      }
+    },
     "Keeps pending installations and rollback files.": {
       "extractionState": "manual",
       "localizations": {
@@ -44015,6 +44358,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留待安裝與回復檔案。"
+          }
+        }
+      }
+    },
+    "Keeps tasks running after closing the lid, even unplugged, with auto screen-off. Needs admin auth.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不插电也能合盖跑完任务，合盖自动熄屏。需管理员授权，开启后设置会亮红点。"
           }
         }
       }
@@ -45468,6 +45822,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法載入資料庫"
+          }
+        }
+      }
+    },
+    "Lid-close sleep is off": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合盖休眠已关闭"
           }
         }
       }
@@ -49216,6 +49581,17 @@
         }
       }
     },
+    "Model providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大模型原厂"
+          }
+        }
+      }
+    },
     "Model selection": {
       "extractionState": "manual",
       "localizations": {
@@ -49781,6 +50157,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "发挥各家所长"
+          }
+        }
+      }
+    },
+    "Multi-protocol": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多协议自动路由"
           }
         }
       }
@@ -50542,6 +50929,17 @@
         }
       }
     },
+    "New chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建对话"
+          }
+        }
+      }
+    },
     "New chats only": {
       "extractionState": "manual",
       "localizations": {
@@ -50724,6 +51122,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "換行"
+          }
+        }
+      }
+    },
+    "New reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新回复"
           }
         }
       }
@@ -53969,6 +54378,17 @@
         }
       }
     },
+    "Not enough vertical space for another panel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纵向空间不足，无法继续弹出面板"
+          }
+        }
+      }
+    },
     "Not every task went out\n%d of the %d tasks in that block went to sub-agents. The last %d did not: ask for them again once these report back.": {
       "extractionState": "manual",
       "localizations": {
@@ -56019,6 +56439,17 @@
         }
       }
     },
+    "Open Tivano": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Tivano"
+          }
+        }
+      }
+    },
     "Open Tivano Code": {
       "extractionState": "manual",
       "localizations": {
@@ -56096,6 +56527,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看推薦模型搭配"
+          }
+        }
+      }
+    },
+    "Open floating chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开悬浮对话"
           }
         }
       }
@@ -56671,6 +57113,17 @@
         }
       }
     },
+    "OpenAI": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI"
+          }
+        }
+      }
+    },
     "OpenAI Chat": {
       "extractionState": "manual",
       "localizations": {
@@ -56678,6 +57131,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI Chat"
+          }
+        }
+      }
+    },
+    "OpenAI Decisions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI Decisions"
           }
         }
       }
@@ -56816,6 +57280,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI 兼容接口地址（例如 https://api.openai.com/v1）。"
+          }
+        }
+      }
+    },
+    "OpenRouter": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter"
+          }
+        }
+      }
+    },
+    "OpenRouter Decisions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter Decisions"
           }
         }
       }
@@ -57479,6 +57965,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Origin CLI"
+          }
+        }
+      }
+    },
+    "Original chat was archived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原对话已归档。"
+          }
+        }
+      }
+    },
+    "Original chat was deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原对话已删除。"
           }
         }
       }
@@ -58817,6 +59325,17 @@
         }
       }
     },
+    "Pin open": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定展开"
+          }
+        }
+      }
+    },
     "Pin to column": {
       "extractionState": "manual",
       "localizations": {
@@ -59655,6 +60174,17 @@
         }
       }
     },
+    "Preset models": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预设模型"
+          }
+        }
+      }
+    },
     "Preset sub-agents": {
       "extractionState": "manual",
       "localizations": {
@@ -59826,6 +60356,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "任務執行時防止睡眠"
+          }
+        }
+      }
+    },
+    "Prevents idle sleep while tasks run. System lid-close sleep is currently turned off below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务运行时防止闲置休眠。下方已关闭系统合盖休眠，当前合盖不会自动休眠。"
+          }
+        }
+      }
+    },
+    "Prevents idle sleep while tasks run; “Keep Mac and screen awake” also keeps the display lit. Closing the lid still sleeps unless on power with an external display.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务运行时防止闲置休眠；“保持唤醒并亮屏”会同时保持亮屏。直接合盖仍会休眠（插电外接显示器除外）。"
           }
         }
       }
@@ -62605,6 +63157,17 @@
         }
       }
     },
+    "Redacted conversation snippets and change diffs, plus unredacted interface screenshots, are sent to your configured decision provider; some preview endpoints may temporarily cache image inputs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "脱敏后的对话片段与代码改动差异（diff），以及未经脱敏的界面截图，会发送至你配置的决策模型服务商；部分预览端点可能会临时缓存图片输入。"
+          }
+        }
+      }
+    },
     "Redirected from %@": {
       "extractionState": "manual",
       "localizations": {
@@ -65136,6 +65699,28 @@
         }
       }
     },
+    "Restore sleep…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复休眠…"
+          }
+        }
+      }
+    },
+    "Restore unsent draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复未发送草稿"
+          }
+        }
+      }
+    },
     "Restrained": {
       "extractionState": "manual",
       "localizations": {
@@ -66162,6 +66747,17 @@
         }
       }
     },
+    "Risks to keep in mind": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要注意的风险"
+          }
+        }
+      }
+    },
     "Role": {
       "extractionState": "manual",
       "localizations": {
@@ -66934,6 +67530,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "在沙箱外執行。"
+          }
+        }
+      }
+    },
+    "Runs quick visual checks on interface screenshots when your configured decision model supports images.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当所配置的决策模型支持图片输入时，对界面截图进行快速视觉检查。"
           }
         }
       }
@@ -71554,6 +72161,17 @@
         }
       }
     },
+    "Show over other apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在其他应用上方显示"
+          }
+        }
+      }
+    },
     "Show recent downloads": {
       "extractionState": "manual",
       "localizations": {
@@ -73563,6 +74181,17 @@
         }
       }
     },
+    "Signals are advisory only and never replace your own judgment, tests, or code review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评估信号仅供参考，不能替代你自己的判断、测试或代码审查。"
+          }
+        }
+      }
+    },
     "Signed and notarized disk image": {
       "extractionState": "manual",
       "localizations": {
@@ -73767,6 +74396,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "未登入"
+          }
+        }
+      }
+    },
+    "Silently assists across long sessions, large reviews, and visual checks using your configured decision model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用你配置的决策模型，在长对话、大规模审查与视觉检查中静默提供辅助。"
           }
         }
       }
@@ -74765,6 +75405,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "開始對話"
+          }
+        }
+      }
+    },
+    "Start a new chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始新对话"
           }
         }
       }
@@ -78171,6 +78822,17 @@
         }
       }
     },
+    "Switch chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换对话"
+          }
+        }
+      }
+    },
     "Switch providers after the sub-agents finish": {
       "extractionState": "manual",
       "localizations": {
@@ -78574,6 +79236,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟隨系統"
+          }
+        }
+      }
+    },
+    "System power settings did not update.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统电源设置未生效。"
+          }
+        }
+      }
+    },
+    "System sleep stays off even if you quit Tivano or restart. Restore before putting your Mac in a bag to avoid heat or battery drain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Tivano 或重启后仍保持不休眠。放入包内易发热耗电，用完请及时恢复。"
           }
         }
       }
@@ -86219,6 +86903,17 @@
         }
       }
     },
+    "Third-party & plans": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三方与套餐"
+          }
+        }
+      }
+    },
     "Third-party notices": {
       "extractionState": "manual",
       "localizations": {
@@ -89257,6 +89952,28 @@
         }
       }
     },
+    "Tivano needs permission to disable macOS lid-close sleep. Restore it in Settings when done.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano 需要授权以关闭合盖休眠。任务完成后请在设置中恢复。"
+          }
+        }
+      }
+    },
+    "Tivano needs permission to restore normal macOS sleep.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano 需要授权以恢复正常的合盖休眠。"
+          }
+        }
+      }
+    },
     "Tivano repaired damaged workspace records and kept all chats. Affected workspaces cannot run. The original file is kept at %@ and the damaged records at %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -90489,6 +91206,17 @@
         }
       }
     },
+    "Try early capabilities on your terms": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需开启，自主体验早期功能"
+          }
+        }
+      }
+    },
     "Turn %1$lld · %2$lld turns behind": {
       "extractionState": "manual",
       "localizations": {
@@ -90612,6 +91340,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "本輪失敗"
+          }
+        }
+      }
+    },
+    "Turn off floating chat orb": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭悬浮对话球"
           }
         }
       }
@@ -90977,6 +91716,17 @@
         }
       }
     },
+    "Turn on…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启…"
+          }
+        }
+      }
+    },
     "Turn plan mode on or off": {
       "extractionState": "manual",
       "localizations": {
@@ -91117,6 +91867,28 @@
         }
       }
     },
+    "TypeSafe (Jev)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TypeSafe (Jev)"
+          }
+        }
+      }
+    },
+    "TypeSafe System One": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TypeSafe System One"
+          }
+        }
+      }
+    },
     "URL": {
       "extractionState": "manual",
       "localizations": {
@@ -91148,6 +91920,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "URL"
+          }
+        }
+      }
+    },
+    "US": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "美国"
           }
         }
       }
@@ -91824,6 +92607,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消釘選"
+          }
+        }
+      }
+    },
+    "Unpin open": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消固定"
           }
         }
       }
@@ -93132,6 +93926,17 @@
         }
       }
     },
+    "Use a DashScope Coding Plan key (sk-sp-…); standard DashScope keys will not work here. Stored in your Keychain. Get one at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用阿里云百炼 Coding Plan 密钥（sk-sp-…）；标准按量密钥无法在此使用。密钥保存在钥匙串中，可在 %@ 获取。"
+          }
+        }
+      }
+    },
     "Use a GLM Coding Plan key; Standard API keys will not work here. Stored in your Keychain. Get one at %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -93198,6 +94003,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "為此對話使用新的 worktree"
+          }
+        }
+      }
+    },
+    "Use a standard pay-as-you-go API key; GLM Coding Plan keys will not work here. Stored in your Keychain. Get one at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用按量付费标准 API 密钥；GLM Coding Plan 密钥无法在此使用。密钥保存在钥匙串中，可在 %@ 获取。"
           }
         }
       }
@@ -93690,6 +94506,17 @@
         }
       }
     },
+    "Using %@ from environment": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用环境变量中的 %@"
+          }
+        }
+      }
+    },
     "Using %@ from your shell environment.": {
       "extractionState": "manual",
       "localizations": {
@@ -93861,6 +94688,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "變數名稱"
+          }
+        }
+      }
+    },
+    "Verification failed. Check your settings and API key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证失败，请检查相关配置与 API 密钥。"
+          }
+        }
+      }
+    },
+    "Verified · %d ms": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证通过 · %d ms"
+          }
+        }
+      }
+    },
+    "Verify": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证"
           }
         }
       }
@@ -94994,6 +95854,17 @@
         }
       }
     },
+    "Waiting for approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待审批"
+          }
+        }
+      }
+    },
     "Waiting for its usage limit to reset": {
       "extractionState": "manual",
       "localizations": {
@@ -95797,6 +96668,17 @@
         }
       }
     },
+    "What it helps with": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主要作用"
+          }
+        }
+      }
+    },
     "What should we build in %@?": {
       "extractionState": "manual",
       "localizations": {
@@ -96585,6 +97467,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "視窗透明度"
+          }
+        }
+      }
+    },
+    "Wire format used to send decision requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送决策请求所使用的接口协议。"
           }
         }
       }
@@ -104032,6 +104925,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "登入"
+          }
+        }
+      }
+    },
+    "sk-…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sk-…"
           }
         }
       }

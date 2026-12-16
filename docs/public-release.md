@@ -127,7 +127,9 @@ The release build also requires Xcode and XcodeGen.
   `config/dev.xcconfig` (`scripts/set_version.py release catch-up-dev`), or uses
   an explicitly passed `x.y.z` (`scripts/ship.sh x.y.z`, aligning both
   `config/dev.xcconfig` and `config/release.xcconfig`). The release version must
-  be strictly newer than the previous stable release tag on `main`.
+  be strictly newer than the previous stable release tag on `main`, and its build
+  number must be above every published Stable, Beta, and Preview build (see
+  the build-number rule in [packaging](packaging.md)).
 - Add a dated `## [x.y.z]` changelog section with release notes and `### Thanks`,
   following the all-channel Release-note prose standard in
   [docs/packaging.md](packaging.md) (`## [3.0.0]` benchmark); tighten

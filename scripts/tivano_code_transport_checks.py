@@ -3,8 +3,14 @@
 
 Compiles the real Swift transport sources with `xcrun swiftc -swift-version 6 -parse-as-library`
 in a temporary directory and exercises `OpenAIChatTransport`, `OpenAIResponsesTransport`,
-`AnthropicMessagesTransport`, `WireErrorClassifier`, and `RetryPolicy` against an in-process
-`127.0.0.1:0` loopback HTTP server. Never touches external networks, Keychain, or user data.
+`AnthropicMessagesTransport`, `GeminiNativeTransport` (Files API resumable video upload, polling,
+remote cleanup, and `streamGenerateContent?alt=sse`), `MessageTransformer` `.video` handling,
+`WireErrorClassifier`, and `RetryPolicy` against an in-process `127.0.0.1:0` loopback HTTP server.
+Also pins the reasoning-effort wire shapes per thinking format (OpenRouter `reasoning.effort`, OpenAI
+`reasoning_effort`/`reasoning.effort` "none" gating, Z.ai GLM-5 `thinking` omission, Anthropic adaptive vs
+`budget_tokens` thinking, Gemini `thinkingConfig`), Anthropic bearer vs `x-api-key` auth, and the
+`listModels` `limit.context` fallback.
+Never touches external networks, Keychain, or user data.
 """
 from __future__ import annotations
 
@@ -32,6 +38,7 @@ SOURCES = [
     ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
+    ROOT / "Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift",
 ]
 
 REQUIRED_MARKERS = (
@@ -43,7 +50,32 @@ REQUIRED_MARKERS = (
     "response.failed",
     "commentary",
     "credit_balance_exhausted",
+    "GeminiNativeTransport",
+    "streamGenerateContent",
+    "X-Goog-Upload-Protocol",
+    "fileData",
 )
+
+# Gemini loopback fixtures shared by the handler, the Swift harness, and the server observations.
+GEMINI_VIDEO_BYTE_COUNT = 4096
+GEMINI_API_KEY = "gemini-test-key"
+GEMINI_EXTRA_HEADER = {"x-check-profile": "gemini-native"}
+GEMINI_DISPLAY_NAME = 'clip "draft".mp4'
+GEMINI_SYSTEM_PROMPT = "You are a concise Gemini assistant."
+GEMINI_OK_FILE_PATH = "/gemini-ok/v1beta/files/vid-ok-1"
+GEMINI_OK_STREAM_PATH = "/gemini-ok/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+GEMINI_FLASH_STREAM_PATH = "/gemini-{route}/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+# Every file the server may be asked to DELETE; anything else is a stray cleanup request.
+GEMINI_DELETABLE_FILE_PATHS = (
+    GEMINI_OK_FILE_PATH,
+    "/gemini-fail/v1beta/files/vid-fail-1",
+    "/gemini-fail-immediate/v1beta/files/vid-fail-immediate-1",
+    "/gemini-timeout/v1beta/files/vid-timeout-1",
+)
+
+# OpenCode-style /models listing fixture for OpenAIChatTransport.listModels (GET, server-observed below).
+MODELS_LIMIT_CONTEXT_PATH = "/models-limit-context/v1/models"
+MODELS_LIMIT_CONTEXT_API_KEY = "sk-models-test"
 
 
 class ServerState:
@@ -51,8 +83,15 @@ class ServerState:
         self.lock = threading.Lock()
         self.attempts = {}
         self.requests = {}
+        # Bound loopback port, set once the server starts so Gemini responses can advertise
+        # absolute loopback upload URLs and file URIs back to the Swift harness.
+        self.port = 0
 
-    def record(self, path: str, method: str, headers: dict, body_json) -> int:
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def record(self, path: str, method: str, headers: dict, body_json, raw_body: bytes | None = None) -> int:
         with self.lock:
             attempt = self.attempts.get(path, 0) + 1
             self.attempts[path] = attempt
@@ -62,10 +101,38 @@ class ServerState:
                     "path": path,
                     "headers": headers,
                     "body": body_json,
+                    "raw_body": raw_body,
                     "attempt": attempt,
                 }
             )
             return attempt
+
+
+def gemini_video_bytes() -> bytes:
+    """Deterministic pseudo-random payload; the Swift harness writes the identical bytes to a temp file."""
+    return bytes(((index * 31 + 7) & 0xFF) for index in range(GEMINI_VIDEO_BYTE_COUNT))
+
+
+def gemini_file(
+    file_name: str,
+    uri: str,
+    state: str,
+    error_message: str | None = None,
+) -> dict:
+    file: dict = {
+        "name": file_name,
+        "uri": uri,
+        "mimeType": "video/mp4",
+        "state": state,
+    }
+    if error_message is not None:
+        file["error"] = {"message": error_message}
+    return file
+
+
+def even_cuts(raw: bytes, count: int) -> tuple:
+    """`count` evenly spaced split offsets inside `raw` for chunked SSE framing exercises."""
+    return tuple(max(1, len(raw) * index // (count + 1)) for index in range(1, count + 1))
 
 
 def sse_data_line(obj: dict) -> bytes:
@@ -104,12 +171,132 @@ def split_chunks(raw: bytes, cut_points: tuple) -> list:
     return chunks
 
 
+def gemini_stream_body() -> bytes:
+    """Gemini `streamGenerateContent?alt=sse` frames: thought + signature deltas, text deltas,
+    one functionCall, partial then final usageMetadata, finishReason STOP, and no `[DONE]` sentinel."""
+    usage_partial = {
+        "promptTokenCount": 1500,
+        "candidatesTokenCount": 10,
+        "thoughtsTokenCount": 5,
+        "cachedContentTokenCount": 700,
+    }
+    usage_final = {
+        "promptTokenCount": 1500,
+        "candidatesTokenCount": 120,
+        "thoughtsTokenCount": 80,
+        "cachedContentTokenCount": 700,
+    }
+    # One JSON object carried across two `data:` lines (joined by the transport's pending buffer).
+    # The seam sits between `}` and `]` so neither half parses alone and the join is valid JSON.
+    split_prefix = '{"candidates":[{"content":{"parts":[{"text":"shows a design."}],"role":"model"}'
+    split_suffix = '}]}'
+    return b"".join(
+        [
+            sse_data_line(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {"text": "Analyzing ", "thought": True, "thoughtSignature": "sig_think_1"},
+                                ],
+                            },
+                        }
+                    ]
+                }
+            ),
+            sse_data_line(
+                {
+                    "candidates": [
+                        {"content": {"role": "model", "parts": [{"text": "video.", "thought": True}]}},
+                    ],
+                    "usageMetadata": usage_partial,
+                }
+            ),
+            sse_data_line(
+                {"candidates": [{"content": {"role": "model", "parts": [{"text": "The video "}]}}]}
+            ),
+            b"data: " + split_prefix.encode("utf-8") + b"\ndata: " + split_suffix.encode("utf-8") + b"\n\n",
+            sse_data_line(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {"functionCall": {"id": "call_g1", "name": "read_file", "args": {"path": "clip.mp4"}}},
+                                ],
+                            },
+                            "finishReason": "STOP",
+                        }
+                    ],
+                    "usageMetadata": usage_final,
+                }
+            ),
+        ]
+    )
+
+
+def gemini_error_stream_body(code: int, status: str, message: str) -> bytes:
+    """Text + a buffered functionCall followed by a mid-stream `error` frame; the tool must never dispatch."""
+    return b"".join(
+        [
+            sse_data_line({"candidates": [{"content": {"role": "model", "parts": [{"text": "Partial "}]}}]}),
+            sse_data_line(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {"functionCall": {"id": "call_err", "name": "write_file", "args": {"path": "x"}}},
+                                ],
+                            },
+                        }
+                    ]
+                }
+            ),
+            sse_data_line({"error": {"code": code, "message": message, "status": status}}),
+        ]
+    )
+
+
+def models_limit_context_body() -> dict:
+    """`/models` listing whose context-window hints walk the fallback chain in order:
+    context_length -> context_window -> max_context_length -> max_model_len -> limit.context."""
+    return {
+        "data": [
+            # `limit.context` is the only context-window hint.
+            {"id": "opencode/glm-5.4", "display_name": "GLM 5.4", "limit": {"context": 200_000, "output": 65_536}},
+            {"id": "opencode/kimi-k2.5", "display_name": "Kimi K2.5", "limit": {"context": 262_144}},
+            # An explicit context_length wins over limit.context.
+            {"id": "opencode/gpt-5.4", "display_name": "GPT-5.4", "context_length": 400_000, "limit": {"context": 128_000}},
+            # No context hint, or a non-integer one, leaves contextWindow nil.
+            {"id": "opencode/no-limit", "display_name": "No Limit", "limit": {"output": 8_192}},
+            {"id": "opencode/bad-limit", "display_name": "Bad Limit", "limit": {"context": "two hundred thousand"}},
+            # `name` is the id fallback when `id` is missing.
+            {"name": "opencode/minimax-m2.5", "display_name": "MiniMax M2.5", "limit": {"context": 204_800}},
+            # Empty and duplicate ids are dropped.
+            {"id": "", "display_name": "Empty id", "limit": {"context": 1_000_000}},
+            {"id": "opencode/glm-5.4", "display_name": "Duplicate GLM", "limit": {"context": 1}},
+        ]
+    }
+
+
 def make_handler(state: ServerState):
     class LoopbackHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *args) -> None:  # noqa: A002
             return
+
+        def _read_raw_body(self) -> bytes:
+            content_length = int(self.headers.get("Content-Length") or "0")
+            return self.rfile.read(content_length) if content_length > 0 else b""
+
+        def _lowercased_headers(self) -> dict:
+            return {key.lower(): value for key, value in self.headers.items()}
 
         def _send_json(self, status: int, payload: dict, extra_headers=None) -> None:
             data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -144,12 +331,127 @@ def make_handler(state: ServerState):
             except BrokenPipeError:
                 pass
 
+        # Gemini native routes (Files API resumable upload, polling, cleanup, streamGenerateContent).
+
+        def _handle_gemini_post(self) -> bool:
+            path = self.path
+            origin = state.origin
+            if path.startswith("/upload/gemini-") and path.endswith("/v1beta/files"):
+                route = path[len("/upload/gemini-"):-len("/v1beta/files")]
+                # Step 1 of the resumable protocol: metadata-only POST whose reply advertises the
+                # byte-upload location (absolute like Google; one relative to exercise URL resolution).
+                upload_locations = {
+                    "ok": f"{origin}/gemini-upload-bytes/ok",
+                    "fail": f"{origin}/gemini-upload-bytes/fail",
+                    "fail-immediate": f"{origin}/gemini-upload-bytes/fail-immediate",
+                    "timeout": "/gemini-upload-bytes/timeout",
+                }
+                if route in upload_locations:
+                    self._send_json(200, {}, extra_headers={"X-Goog-Upload-URL": upload_locations[route]})
+                    return True
+                if route == "no-url":
+                    # HTTP 200 without the resumable upload location header.
+                    self._send_json(200, {})
+                    return True
+                return False
+
+            if path == "/gemini-upload-bytes/ok":
+                self._send_json(200, {"file": gemini_file("files/vid-ok-1", origin + GEMINI_OK_FILE_PATH, "PROCESSING")})
+                return True
+            if path == "/gemini-upload-bytes/fail":
+                self._send_json(
+                    200,
+                    {"file": gemini_file("files/vid-fail-1", origin + "/gemini-fail/v1beta/files/vid-fail-1", "PROCESSING")},
+                )
+                return True
+            if path == "/gemini-upload-bytes/fail-immediate":
+                # Already FAILED in the upload response with no error message: exercises the fallback
+                # reason and the remote cleanup that must happen before any polling.
+                self._send_json(
+                    200,
+                    {"file": gemini_file(
+                        "files/vid-fail-immediate-1",
+                        origin + "/gemini-fail-immediate/v1beta/files/vid-fail-immediate-1",
+                        "FAILED",
+                    )},
+                )
+                return True
+            if path == "/gemini-upload-bytes/timeout":
+                self._send_json(
+                    200,
+                    {"file": gemini_file(
+                        "files/vid-timeout-1",
+                        origin + "/gemini-timeout/v1beta/files/vid-timeout-1",
+                        "PROCESSING",
+                    )},
+                )
+                return True
+
+            if path == GEMINI_OK_STREAM_PATH:
+                body = gemini_stream_body()
+                self._send_sse(split_chunks(body, even_cuts(body, 7)))
+                return True
+            if path == GEMINI_FLASH_STREAM_PATH.format(route="empty"):
+                # HTTP 200 with zero SSE bytes: the transport must fail rather than complete silently.
+                self._send_sse([])
+                return True
+            if path == GEMINI_FLASH_STREAM_PATH.format(route="error-429"):
+                body = gemini_error_stream_body(429, "RESOURCE_EXHAUSTED", "Quota exceeded for video.")
+                self._send_sse(split_chunks(body, even_cuts(body, 3)))
+                return True
+            if path == GEMINI_FLASH_STREAM_PATH.format(route="error-400"):
+                body = gemini_error_stream_body(400, "INVALID_ARGUMENT", "Invalid video: unsupported codec.")
+                self._send_sse([body])
+                return True
+            return False
+
+        def _handle_gemini_get(self, attempt: int) -> bool:
+            origin = state.origin
+            if self.path == GEMINI_OK_FILE_PATH:
+                # First poll still PROCESSING, every later poll ACTIVE (URI refreshed like the real API).
+                poll_state = "PROCESSING" if attempt == 1 else "ACTIVE"
+                self._send_json(200, {"file": gemini_file("files/vid-ok-1", origin + GEMINI_OK_FILE_PATH, poll_state)})
+                return True
+            if self.path == "/gemini-fail/v1beta/files/vid-fail-1":
+                self._send_json(
+                    200,
+                    {"file": gemini_file(
+                        "files/vid-fail-1",
+                        origin + "/gemini-fail/v1beta/files/vid-fail-1",
+                        "FAILED",
+                        "Video processing failed: unsupported codec",
+                    )},
+                )
+                return True
+            if self.path == "/gemini-timeout/v1beta/files/vid-timeout-1":
+                self._send_json(
+                    200,
+                    {"file": gemini_file(
+                        "files/vid-timeout-1",
+                        origin + "/gemini-timeout/v1beta/files/vid-timeout-1",
+                        "PROCESSING",
+                    )},
+                )
+                return True
+            return False
+
+        def _handle_gemini_delete(self) -> bool:
+            if self.path in GEMINI_DELETABLE_FILE_PATHS:
+                self._send_json(200, {})
+                return True
+            return False
+
         def do_POST(self) -> None:
-            content_length = int(self.headers.get("Content-Length") or "0")
-            raw_body = self.rfile.read(content_length) if content_length > 0 else b""
-            body_json = json.loads(raw_body.decode("utf-8")) if raw_body else None
-            headers = {key.lower(): value for key, value in self.headers.items()}
-            attempt = state.record(self.path, "POST", headers, body_json)
+            raw_body = self._read_raw_body()
+            headers = self._lowercased_headers()
+            # Gemini resumable byte uploads carry raw video, not JSON; every other route sends JSON.
+            body_json = None
+            if not self.path.startswith("/gemini-upload-bytes/"):
+                body_json = json.loads(raw_body.decode("utf-8")) if raw_body else None
+            attempt = state.record(self.path, "POST", headers, body_json, raw_body=raw_body)
+
+            if self._handle_gemini_post():
+                return
 
             if self.path == "/openai-o3/chat/completions":
                 # Stream reasoning_content, text content, interleaved multi-chunk tool_calls
@@ -1360,6 +1662,22 @@ def make_handler(state: ServerState):
 
             self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
 
+        def do_GET(self) -> None:
+            attempt = state.record(self.path, "GET", self._lowercased_headers(), None)
+            if self._handle_gemini_get(attempt):
+                return
+            if self.path == MODELS_LIMIT_CONTEXT_PATH:
+                self._send_json(200, models_limit_context_body())
+                return
+            self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
+
+        def do_DELETE(self) -> None:
+            self._read_raw_body()
+            state.record(self.path, "DELETE", self._lowercased_headers(), None)
+            if self._handle_gemini_delete():
+                return
+            self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
+
     return LoopbackHandler
 
 
@@ -1397,6 +1715,24 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
     }
 }
 
+/// `payload[key]` with a missing key normalized to `.null`, so `field(payload, "x") == .null` asserts absence
+/// and `field(payload, "x") == ["a": "b"]` asserts the exact wire value (extra keys such as budget_tokens fail).
+func field(_ payload: [String: JSONValue], _ key: String) -> JSONValue {
+    payload[key] ?? .null
+}
+
+func eventKind(_ event: WireStreamEvent) -> String {
+    switch event {
+    case .textDelta: return "text"
+    case .thinkingDelta: return "thinking"
+    case .signatureDelta: return "signature"
+    case .redactedThinking: return "redacted"
+    case .toolCallCompleted: return "tool"
+    case .usage: return "usage"
+    case .completed: return "completed"
+    }
+}
+
 struct CollectedStream {
     var text = ""
     var thinking = ""
@@ -1406,11 +1742,13 @@ struct CollectedStream {
     var usage: WireUsage?
     var stopReason: String?
     var completedCount = 0
+    var eventKinds: [String] = []
 }
 
 func collectStream(_ stream: AsyncThrowingStream<WireStreamEvent, Error>) async throws -> CollectedStream {
     var collected = CollectedStream()
     for try await event in stream {
+        collected.eventKinds.append(eventKind(event))
         switch event {
         case .textDelta(let delta):
             collected.text += delta
@@ -1453,6 +1791,30 @@ func collectExpectingWireError(
     } catch {
         throw CheckFailure("\(label): expected WireError, got \(error)")
     }
+}
+
+/// Runs a throwing synchronous builder and requires it to fail with `WireError.transport`.
+func expectTransportThrow<T>(_ label: String, _ body: () throws -> T) throws {
+    do {
+        _ = try body()
+        throw CheckFailure("\(label): expected WireError.transport, but the call succeeded")
+    } catch let error as WireError {
+        guard case .transport = error else {
+            throw CheckFailure("\(label): expected WireError.transport, got \(error)")
+        }
+    }
+}
+
+/// Runs an async operation and requires it to fail with a `WireError`, returning it for payload checks.
+func expectWireError<T>(_ label: String, _ body: () async throws -> T) async throws -> WireError {
+    do {
+        _ = try await body()
+    } catch let error as WireError {
+        return error
+    } catch {
+        throw CheckFailure("\(label): expected WireError, got \(error)")
+    }
+    throw CheckFailure("\(label): expected WireError, but the call succeeded")
 }
 
 func runOpenAIChecks(baseURL: String) async throws {
@@ -1612,6 +1974,126 @@ func runOpenAIChecks(baseURL: String) async throws {
     try expect(disabledPayload["thinking"]?["type"]?.string == "disabled", "Expected effort=off to disable deepseek thinking")
     try expect(disabledPayload["reasoning_effort"] == nil, "Expected effort=off to omit reasoning_effort")
 
+    // 5. Thinking-format payloads under effort "high" / "off" / "none":
+    //    (a) OpenRouter `reasoning: {effort}` object and never a top-level reasoning_effort,
+    //    (b) OpenAI reasoning_effort "none" only when the model advertises "none" in reasoningEfforts,
+    //    (c) Z.ai effort off omits `thinking` for GLM 5.x (glm-5.3/5.4 reject `thinking.type = disabled` with HTTP 400)
+    //        while GLM 4.x keeps `thinking.type = disabled`.
+    func thinkingPayload(
+        modelID: String,
+        reasoningEfforts: [String] = [],
+        effort: String?,
+        thinkingFormat: WireCompat.ThinkingFormat
+    ) -> [String: JSONValue] {
+        OpenAIChatTransport.buildPayload(WireRequest(
+            baseURL: "\(baseURL)/unused",
+            apiKey: "",
+            model: ModelSpec(id: modelID, name: modelID, maxOutputTokens: 8192, reasoningEfforts: reasoningEfforts),
+            systemPrompt: "",
+            messages: [AgentMessage(role: .user, blocks: [.text("hi")])],
+            tools: [],
+            effort: effort,
+            compat: WireCompat(thinkingFormat: thinkingFormat)
+        ))
+    }
+
+    // (a) OpenRouter reasoning object
+    let openRouterHigh = thinkingPayload(modelID: "anthropic/claude-sonnet-4.7", effort: "high", thinkingFormat: .openRouterReasoning)
+    try expect(
+        field(openRouterHigh, "reasoning") == ["effort": "high"],
+        "OpenRouter effort=high must emit reasoning.effort=high, got \(field(openRouterHigh, "reasoning"))"
+    )
+    try expect(
+        field(openRouterHigh, "reasoning_effort") == .null,
+        "OpenRouter must not emit a top-level reasoning_effort, got \(field(openRouterHigh, "reasoning_effort"))"
+    )
+    for offEffort in ["off", "none"] {
+        let offPayload = thinkingPayload(modelID: "anthropic/claude-sonnet-4.7", effort: offEffort, thinkingFormat: .openRouterReasoning)
+        try expect(
+            field(offPayload, "reasoning") == ["effort": "none"],
+            "OpenRouter effort=\(offEffort) must emit reasoning.effort=none, got \(field(offPayload, "reasoning"))"
+        )
+        try expect(
+            field(offPayload, "reasoning_effort") == .null,
+            "OpenRouter effort=\(offEffort) must not emit a top-level reasoning_effort, got \(field(offPayload, "reasoning_effort"))"
+        )
+    }
+    let openRouterNoEffort = thinkingPayload(modelID: "anthropic/claude-sonnet-4.7", effort: nil, thinkingFormat: .openRouterReasoning)
+    try expect(
+        field(openRouterNoEffort, "reasoning") == .null && field(openRouterNoEffort, "reasoning_effort") == .null,
+        "OpenRouter without an effort must omit reasoning so the model default applies, got \(field(openRouterNoEffort, "reasoning"))"
+    )
+
+    // (b) OpenAI reasoning_effort "none" is model-gated; "off" never sends one
+    let openAINoneAdvertised = thinkingPayload(modelID: "gpt-5.4", reasoningEfforts: ["none", "low", "medium", "high"], effort: "none", thinkingFormat: .openAIReasoningEffort)
+    try expect(
+        field(openAINoneAdvertised, "reasoning_effort") == "none",
+        "openAIReasoningEffort must emit reasoning_effort=none when the model advertises none, got \(field(openAINoneAdvertised, "reasoning_effort"))"
+    )
+    try expect(field(openAINoneAdvertised, "reasoning") == .null, "openAIReasoningEffort must never emit a `reasoning` object")
+    let openAIHigh = thinkingPayload(modelID: "gpt-5.4", reasoningEfforts: ["none", "high"], effort: "high", thinkingFormat: .openAIReasoningEffort)
+    try expect(
+        field(openAIHigh, "reasoning_effort") == "high",
+        "openAIReasoningEffort effort=high must emit reasoning_effort=high, got \(field(openAIHigh, "reasoning_effort"))"
+    )
+    let openAISilentCases: [(reasoningEfforts: [String], effort: String)] = [
+        (["none", "low", "high"], "off"),
+        (["minimal", "low", "medium", "high"], "none"),
+        ([], "none"),
+        ([], "off"),
+    ]
+    for silentCase in openAISilentCases {
+        let silentPayload = thinkingPayload(modelID: "gpt-5.4", reasoningEfforts: silentCase.reasoningEfforts, effort: silentCase.effort, thinkingFormat: .openAIReasoningEffort)
+        try expect(
+            field(silentPayload, "reasoning_effort") == .null && field(silentPayload, "reasoning") == .null,
+            "openAIReasoningEffort must omit reasoning_effort for effort=\(silentCase.effort) when reasoningEfforts=\(silentCase.reasoningEfforts), got \(field(silentPayload, "reasoning_effort"))"
+        )
+    }
+
+    // (c) Z.ai: GLM 5.x omits `thinking` when off; GLM 4.x still disables it
+    for glm5ID in ["glm-5.3", "glm-5.4", "zai/GLM-5.4"] {
+        for offEffort in ["off", "none"] {
+            let glm5Off = thinkingPayload(modelID: glm5ID, effort: offEffort, thinkingFormat: .zai)
+            try expect(
+                field(glm5Off, "thinking") == .null && field(glm5Off, "reasoning_effort") == .null,
+                "Z.ai effort=\(offEffort) must omit thinking for \(glm5ID) (thinking.type=disabled is rejected with HTTP 400), got \(field(glm5Off, "thinking"))"
+            )
+        }
+        let glm5High = thinkingPayload(modelID: glm5ID, effort: "high", thinkingFormat: .zai)
+        try expect(
+            field(glm5High, "thinking") == ["type": "enabled", "clear_thinking": false] && field(glm5High, "reasoning_effort") == "high",
+            "Z.ai effort=high must still enable thinking for \(glm5ID), got \(field(glm5High, "thinking")) \(field(glm5High, "reasoning_effort"))"
+        )
+    }
+    for offEffort in ["off", "none"] {
+        let glm4Off = thinkingPayload(modelID: "glm-4.7", effort: offEffort, thinkingFormat: .zai)
+        try expect(
+            field(glm4Off, "thinking") == ["type": "disabled"] && field(glm4Off, "reasoning_effort") == .null,
+            "Z.ai effort=\(offEffort) must still disable thinking for glm-4.7, got \(field(glm4Off, "thinking")) \(field(glm4Off, "reasoning_effort"))"
+        )
+    }
+
+    // 6. listModels: `limit.context` is the last-resort context-window fallback (OpenCode-style /models), tried only
+    //    after context_length / context_window / max_context_length / max_model_len; entries without a usable hint stay nil.
+    let discoveredModels = try await transport.listModels(
+        baseURL: "\(baseURL)/models-limit-context/v1",
+        apiKey: "  sk-models-test  ",
+        compat: WireCompat(extraHeaders: ["X-Check-Profile": "models-limit-context"])
+    )
+    try expect(
+        discoveredModels == [
+            DiscoveredWireModel(id: "opencode/glm-5.4", displayName: "GLM 5.4", contextWindow: 200_000),
+            DiscoveredWireModel(id: "opencode/kimi-k2.5", displayName: "Kimi K2.5", contextWindow: 262_144),
+            DiscoveredWireModel(id: "opencode/gpt-5.4", displayName: "GPT-5.4", contextWindow: 400_000),
+            DiscoveredWireModel(id: "opencode/no-limit", displayName: "No Limit", contextWindow: nil),
+            DiscoveredWireModel(id: "opencode/bad-limit", displayName: "Bad Limit", contextWindow: nil),
+            DiscoveredWireModel(id: "opencode/minimax-m2.5", displayName: "MiniMax M2.5", contextWindow: 204_800),
+        ],
+        "listModels limit.context fallback mismatch: \(discoveredModels)"
+    )
+
+    print("PASS: OpenAIChatTransport reasoning/openRouter/zai thinking payloads for high/off/none and listModels limit.context fallback")
+
     print("PASS: OpenAIChatTransport WireCompat payloads, SSE deltas, multi-chunk tool_calls, usage, and stopReason")
 }
 
@@ -1706,6 +2188,152 @@ func runAnthropicChecks(baseURL: String) async throws {
         msgs[1]["content"]?[0]?["cache_control"] == nil,
         "Thinking block must never receive cache_control"
     )
+
+    // Auth header selection: compat.useBearerAuth switches x-api-key to `Authorization: Bearer <trimmed key>`;
+    // an Authorization supplied through compat.extraHeaders wins over both.
+    func makeAuthRequest(_ wireCompat: WireCompat, apiKey: String = "  sk-ant-test-key  ") throws -> URLRequest {
+        try AnthropicMessagesTransport.buildMessagesRequest(WireRequest(
+            baseURL: "\(baseURL)/anthropic-unused",
+            apiKey: apiKey,
+            model: ModelSpec(id: "claude-sonnet-4-6", name: "Claude Sonnet", maxOutputTokens: 8192),
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: "low",
+            compat: wireCompat
+        ))
+    }
+    var bearerCompat = compat
+    bearerCompat.useBearerAuth = true
+    let bearerRequest = try makeAuthRequest(bearerCompat)
+    try expect(
+        bearerRequest.value(forHTTPHeaderField: "Authorization") == "Bearer sk-ant-test-key",
+        "useBearerAuth must set Authorization: Bearer <trimmed key>, got \(String(describing: bearerRequest.value(forHTTPHeaderField: "Authorization")))"
+    )
+    try expect(bearerRequest.value(forHTTPHeaderField: "x-api-key") == nil, "useBearerAuth must omit x-api-key")
+    try expect(bearerRequest.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01", "useBearerAuth must keep anthropic-version")
+
+    let apiKeyRequest = try makeAuthRequest(compat)
+    try expect(
+        apiKeyRequest.value(forHTTPHeaderField: "x-api-key") == "sk-ant-test-key",
+        "useBearerAuth == false must set x-api-key to the trimmed key, got \(String(describing: apiKeyRequest.value(forHTTPHeaderField: "x-api-key")))"
+    )
+    try expect(apiKeyRequest.value(forHTTPHeaderField: "Authorization") == nil, "useBearerAuth == false must omit Authorization")
+    try expect(apiKeyRequest.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01", "useBearerAuth == false must keep anthropic-version")
+
+    var overrideCompat = compat
+    overrideCompat.useBearerAuth = true
+    overrideCompat.extraHeaders = ["Authorization": "Bearer custom-gateway-token"]
+    let overrideRequest = try makeAuthRequest(overrideCompat)
+    try expect(
+        overrideRequest.value(forHTTPHeaderField: "Authorization") == "Bearer custom-gateway-token",
+        "compat.extraHeaders Authorization must win over useBearerAuth, got \(String(describing: overrideRequest.value(forHTTPHeaderField: "Authorization")))"
+    )
+    try expect(overrideRequest.value(forHTTPHeaderField: "x-api-key") == nil, "compat.extraHeaders Authorization must suppress x-api-key")
+
+    // Thinking payloads: Claude 4.7 / 5+ use adaptive thinking (thinking.type = adaptive + output_config.effort,
+    // no budget_tokens); older Claude and non-Anthropic models keep budget_tokens thinking and never send output_config.
+    func anthropicThinkingPayload(modelID: String, effort: String?, maxOutputTokens: Int = 16_384) -> [String: JSONValue] {
+        AnthropicMessagesTransport.buildPayload(WireRequest(
+            baseURL: "\(baseURL)/anthropic",
+            apiKey: "",
+            model: ModelSpec(id: modelID, name: modelID, maxOutputTokens: maxOutputTokens),
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: effort,
+            compat: compat
+        ))
+    }
+    let adaptiveEfforts: [(effort: String, mapped: String)] = [
+        ("minimal", "low"),
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
+        ("xhigh", "xhigh"),
+        ("extra-high", "xhigh"),
+        ("max", "max"),
+    ]
+    for modelID in ["claude-opus-4-7", "claude-sonnet-4.7", "claude-sonnet-5-0"] {
+        for adaptive in adaptiveEfforts {
+            let payload = anthropicThinkingPayload(modelID: modelID, effort: adaptive.effort)
+            try expect(
+                field(payload, "thinking") == ["type": "adaptive"],
+                "\(modelID) effort=\(adaptive.effort) must emit thinking.type=adaptive without budget_tokens, got \(field(payload, "thinking"))"
+            )
+            try expect(
+                field(payload, "output_config") == ["effort": .string(adaptive.mapped)],
+                "\(modelID) effort=\(adaptive.effort) must emit output_config.effort=\(adaptive.mapped), got \(field(payload, "output_config"))"
+            )
+        }
+        for offEffort in ["off", "none"] {
+            let payload = anthropicThinkingPayload(modelID: modelID, effort: offEffort)
+            try expect(
+                field(payload, "thinking") == .null && field(payload, "output_config") == .null,
+                "\(modelID) effort=\(offEffort) must omit thinking and output_config, got \(field(payload, "thinking")) \(field(payload, "output_config"))"
+            )
+        }
+        let noEffortPayload = anthropicThinkingPayload(modelID: modelID, effort: nil)
+        try expect(
+            field(noEffortPayload, "thinking") == .null && field(noEffortPayload, "output_config") == .null,
+            "\(modelID) without an effort must omit thinking and output_config, got \(field(noEffortPayload, "thinking")) \(field(noEffortPayload, "output_config"))"
+        )
+    }
+
+    let budgetCases: [(modelID: String, effort: String, maxOutputTokens: Int, budget: Int)] = [
+        ("claude-sonnet-4-6", "medium", 16_384, 8_192),
+        ("claude-sonnet-4-5", "high", 32_768, 16_384),
+        ("kimi-for-coding", "medium", 16_384, 8_192),
+        ("MiniMax-M2.5", "high", 32_768, 16_384),
+        // budget_tokens is clamped strictly below max_tokens.
+        ("claude-sonnet-4-6", "xhigh", 8_192, 8_191),
+    ]
+    for budgetCase in budgetCases {
+        let payload = anthropicThinkingPayload(modelID: budgetCase.modelID, effort: budgetCase.effort, maxOutputTokens: budgetCase.maxOutputTokens)
+        try expect(
+            field(payload, "thinking") == ["type": "enabled", "budget_tokens": .int(budgetCase.budget)],
+            "\(budgetCase.modelID) effort=\(budgetCase.effort) must keep thinking.type=enabled with budget_tokens=\(budgetCase.budget), got \(field(payload, "thinking"))"
+        )
+        try expect(
+            field(payload, "output_config") == .null,
+            "\(budgetCase.modelID) must not emit output_config alongside budget_tokens thinking, got \(field(payload, "output_config"))"
+        )
+        try expect(field(payload, "max_tokens") == .int(budgetCase.maxOutputTokens), "\(budgetCase.modelID) max_tokens mismatch, got \(field(payload, "max_tokens"))")
+    }
+    for modelID in ["claude-sonnet-4-6", "kimi-for-coding", "MiniMax-M2.5"] {
+        for offEffort in ["off", "none"] {
+            let payload = anthropicThinkingPayload(modelID: modelID, effort: offEffort)
+            try expect(
+                field(payload, "thinking") == .null && field(payload, "output_config") == .null,
+                "\(modelID) effort=\(offEffort) must omit thinking and output_config, got \(field(payload, "thinking")) \(field(payload, "output_config"))"
+            )
+        }
+    }
+
+    // Classifier behind the payload branch: only Claude 4.7+ / 5+ is adaptive.
+    let adaptiveClassifierCases: [(modelID: String, adaptive: Bool)] = [
+        ("claude-opus-4-7", true),
+        ("claude-sonnet-4.7", true),
+        ("claude-sonnet-5-0", true),
+        ("Claude-Opus-5", true),
+        ("us.anthropic.claude-sonnet-4-7-20261101", true),
+        ("claude-sonnet-4-6", false),
+        ("claude-sonnet-4-5-20250929", false),
+        ("claude-opus-4-1", false),
+        ("claude-3-7-sonnet-latest", false),
+        ("claude-haiku-4-5", false),
+        ("kimi-for-coding", false),
+        ("MiniMax-M2.5", false),
+        ("", false),
+    ]
+    for classifierCase in adaptiveClassifierCases {
+        try expect(
+            AnthropicMessagesTransport.usesAdaptiveThinking(for: classifierCase.modelID) == classifierCase.adaptive,
+            "usesAdaptiveThinking(\(classifierCase.modelID)) must be \(classifierCase.adaptive)"
+        )
+    }
+
+    print("PASS: AnthropicMessagesTransport bearer vs x-api-key auth headers and adaptive vs budget_tokens thinking payloads")
 
     print("PASS: AnthropicMessagesTransport headers, cache breakpoints, SSE thinking/signature/redacted/tool_use, and normalized usage")
 }
@@ -2059,7 +2687,669 @@ func runOpenAIResponsesChecks(baseURL: String) async throws {
         label: "response.incomplete content_filter with a finished function_call"
     )
 
+    // (g) reasoning.effort "none" is sent only when the model advertises "none" in reasoningEfforts; "off" never sends one.
+    func responsesReasoning(reasoningEfforts: [String], effort: String?) -> JSONValue {
+        var spec = model
+        spec.reasoningEfforts = reasoningEfforts
+        return field(OpenAIResponsesTransport.buildPayload(WireRequest(
+            baseURL: "\(baseURL)/unused",
+            apiKey: "",
+            model: spec,
+            systemPrompt: "",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: effort,
+            compat: compat
+        )), "reasoning")
+    }
+    let noneAdvertised = responsesReasoning(reasoningEfforts: ["none", "low", "medium", "high"], effort: "none")
+    try expect(
+        noneAdvertised == ["summary": "auto", "effort": "none"],
+        "Responses effort=none must send reasoning.effort=none when the model advertises none, got \(noneAdvertised)"
+    )
+    let responsesSilentCases: [(reasoningEfforts: [String], effort: String)] = [
+        (["minimal", "low", "medium", "high"], "none"),
+        ([], "none"),
+        (["none", "low", "high"], "off"),
+    ]
+    for silentCase in responsesSilentCases {
+        let silentReasoning = responsesReasoning(reasoningEfforts: silentCase.reasoningEfforts, effort: silentCase.effort)
+        try expect(
+            silentReasoning == ["summary": "auto"],
+            "Responses must omit reasoning.effort for effort=\(silentCase.effort) when reasoningEfforts=\(silentCase.reasoningEfforts), got \(silentReasoning)"
+        )
+    }
+    let responsesHigh = responsesReasoning(reasoningEfforts: ["none", "high"], effort: "high")
+    try expect(
+        responsesHigh == ["summary": "auto", "effort": "high"],
+        "Responses effort=high must send reasoning.effort=high, got \(responsesHigh)"
+    )
+    print("PASS: OpenAIResponsesTransport reasoning.effort=none is model-gated and off/none-without-support omits the effort")
+
     print("PASS: OpenAIResponsesTransport encrypted reasoning replay, commentary phase, terminal-gated tools, SSE errors/EOF/incomplete, and 429 retry rules")
+}
+
+func runGeminiChecks(baseURL: String) async throws {
+    let fastRetry = RetryPolicy(maxAttempts: 3, baseDelay: 0.01, maxDelay: 0.05)
+    let transport = GeminiNativeTransport(retryPolicy: fastRetry)
+    let geminiAPIKey = "gemini-test-key"
+    let geminiSystemPrompt = "You are a concise Gemini assistant."
+    let geminiCompat = WireCompat(extraHeaders: ["X-Check-Profile": "gemini-native"])
+    let geminiModel = ModelSpec(id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", maxOutputTokens: 8192, supportsVision: true)
+    let geminiBaseURL = "\(baseURL)/gemini-ok/v1beta"
+
+    // (a) Capability helpers
+    func makeEndpoint(_ presetKind: BuiltInPresetKind?, baseURL: String) -> BYOKEndpoint {
+        BYOKEndpoint(
+            id: "endpoint-check",
+            name: "Endpoint Check",
+            presetKind: presetKind,
+            baseURL: baseURL,
+            wireProtocol: .openAIChat,
+            auth: .none
+        )
+    }
+    let googleBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+    let googleEndpoint = makeEndpoint(nil, baseURL: googleBaseURL)
+    let openAIEndpoint = makeEndpoint(.openai, baseURL: "https://api.openai.com/v1")
+
+    try expect(GeminiNativeTransport.isGoogleGeminiEndpoint(googleEndpoint), "Google host must be detected as a Gemini endpoint")
+    try expect(
+        GeminiNativeTransport.isGoogleGeminiEndpoint(makeEndpoint(nil, baseURL: "https://GenerativeLanguage.googleapis.com/v1beta/openai/")),
+        "Gemini host match must be case-insensitive and path-independent"
+    )
+    try expect(
+        GeminiNativeTransport.isGoogleGeminiEndpoint(makeEndpoint(.gemini, baseURL: "https://proxy.example.invalid/gemini")),
+        "presetKind .gemini must match regardless of host"
+    )
+    try expect(
+        GeminiNativeTransport.isGoogleGeminiEndpoint(makeEndpoint(.openai, baseURL: "https://generativelanguage.googleapis.com/v1beta")),
+        "Google host must match even with a foreign presetKind"
+    )
+    try expect(!GeminiNativeTransport.isGoogleGeminiEndpoint(openAIEndpoint), "OpenAI endpoint must not match Gemini")
+    try expect(
+        !GeminiNativeTransport.isGoogleGeminiEndpoint(makeEndpoint(nil, baseURL: "https://generativelanguage.googleapis.com.example.invalid/v1beta")),
+        "Look-alike host must not match Gemini"
+    )
+    try expect(!GeminiNativeTransport.isGoogleGeminiEndpoint(makeEndpoint(nil, baseURL: "")), "Empty baseURL must not match Gemini")
+
+    let multimodalModels = ["gemini-2.5-pro", "models/gemini-2.5-flash", "  Gemini-2.5-Pro  ", "gemini-2.0-flash-exp", "gemini-2.5-flash-lite"]
+    let nonMultimodalModels = [
+        "gemini-embedding-001", "models/gemini-embedding-001", "embedding-gemini-001", "aqa-model",
+        "imagen-4.0-generate-001", "veo-2.0-generate-001", "gemini-2.5-flash-preview-tts", "lyria-001",
+        "whisper-1", "audio-only-gemini", "gpt-4o", "text-embedding-004", "", "   ",
+    ]
+    for modelID in multimodalModels {
+        try expect(GeminiNativeTransport.isMultimodalGeminiModel(modelID), "Expected multimodal Gemini model: \(modelID)")
+    }
+    for modelID in nonMultimodalModels {
+        try expect(!GeminiNativeTransport.isMultimodalGeminiModel(modelID), "Expected non-multimodal model: \(modelID)")
+    }
+
+    try expect(
+        GeminiNativeTransport.supportsNativeVideo(endpoint: googleEndpoint, modelID: "gemini-2.5-pro", supportsVision: nil),
+        "Nil supportsVision must default to supporting native video"
+    )
+    try expect(
+        GeminiNativeTransport.supportsNativeVideo(endpoint: googleEndpoint, modelID: "models/gemini-2.5-pro", supportsVision: true),
+        "Google endpoint + Gemini model must support native video"
+    )
+    try expect(
+        !GeminiNativeTransport.supportsNativeVideo(endpoint: googleEndpoint, modelID: "gemini-2.5-pro", supportsVision: false),
+        "supportsVision == false must reject native video"
+    )
+    try expect(
+        !GeminiNativeTransport.supportsNativeVideo(endpoint: openAIEndpoint, modelID: "gemini-2.5-pro", supportsVision: true),
+        "Non-Gemini endpoint must reject native video"
+    )
+    for modelID in ["gemini-embedding-001", "imagen-4.0-generate-001", "veo-2.0-generate-001", "gpt-4o"] {
+        try expect(
+            !GeminiNativeTransport.supportsNativeVideo(endpoint: googleEndpoint, modelID: modelID, supportsVision: true),
+            "Non-multimodal model must reject native video: \(modelID)"
+        )
+    }
+
+    // (b) URL builders
+    let googleRoot = try GeminiNativeTransport.apiRootComponents(from: googleBaseURL)
+    try expect(
+        googleRoot == GeminiNativeTransport.APIRootComponents(
+            origin: "https://generativelanguage.googleapis.com", pathPrefix: "", apiVersion: "v1beta"
+        ),
+        "Unexpected Gemini API root: \(googleRoot)"
+    )
+    for variant in [
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "https://generativelanguage.googleapis.com/v1beta/chat/completions/",
+    ] {
+        let root = try GeminiNativeTransport.apiRootComponents(from: variant)
+        try expect(root == googleRoot, "OpenAI-compatible URL \(variant) must collapse to the bare v1beta root, got \(root)")
+    }
+    let bareRoot = try GeminiNativeTransport.apiRootComponents(from: "https://generativelanguage.googleapis.com/")
+    try expect(bareRoot.apiVersion == "v1beta" && bareRoot.pathPrefix == "", "Bare origin must default to v1beta")
+    let v1Root = try GeminiNativeTransport.apiRootComponents(from: "https://generativelanguage.googleapis.com/v1")
+    try expect(v1Root.apiVersion == "v1" && v1Root.pathPrefix == "", "Explicit v1 must be preserved")
+    let alphaRoot = try GeminiNativeTransport.apiRootComponents(from: "https://generativelanguage.googleapis.com/v1alpha")
+    try expect(alphaRoot.apiVersion == "v1alpha", "Explicit v1alpha must be preserved")
+    let proxyRoot = try GeminiNativeTransport.apiRootComponents(from: "https://proxy.example.invalid/gemini/")
+    try expect(
+        proxyRoot == GeminiNativeTransport.APIRootComponents(
+            origin: "https://proxy.example.invalid", pathPrefix: "/gemini", apiVersion: "v1beta"
+        ),
+        "Path prefixes must be preserved with a default v1beta, got \(proxyRoot)"
+    )
+    let proxyV1Root = try GeminiNativeTransport.apiRootComponents(from: "https://proxy.example.invalid/v1/openai/chat/completions")
+    try expect(
+        proxyV1Root == GeminiNativeTransport.APIRootComponents(
+            origin: "https://proxy.example.invalid", pathPrefix: "", apiVersion: "v1"
+        ),
+        "chat/completions and openai suffixes must be stripped, got \(proxyV1Root)"
+    )
+    try expectTransportThrow("empty baseURL") { try GeminiNativeTransport.apiRootComponents(from: "") }
+    try expectTransportThrow("schemeless baseURL") { try GeminiNativeTransport.apiRootComponents(from: "no-scheme.example.invalid/v1beta") }
+
+    let googleUploadURL = try GeminiNativeTransport.uploadURL(from: googleBaseURL)
+    try expect(
+        googleUploadURL.absoluteString == "https://generativelanguage.googleapis.com/upload/v1beta/files",
+        "Unexpected upload URL: \(googleUploadURL)"
+    )
+    let openAIUploadURL = try GeminiNativeTransport.uploadURL(from: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions/")
+    try expect(openAIUploadURL == googleUploadURL, "OpenAI-compatible base URL must yield the same upload URL, got \(openAIUploadURL)")
+    let proxyUploadURL = try GeminiNativeTransport.uploadURL(from: "https://proxy.example.invalid/gemini")
+    try expect(
+        proxyUploadURL.absoluteString == "https://proxy.example.invalid/upload/gemini/v1beta/files",
+        "Unexpected proxied upload URL: \(proxyUploadURL)"
+    )
+    let loopbackUploadURL = try GeminiNativeTransport.uploadURL(from: geminiBaseURL)
+    try expect(
+        loopbackUploadURL.absoluteString == "\(baseURL)/upload/gemini-ok/v1beta/files",
+        "Loopback upload URL must match the server route, got \(loopbackUploadURL)"
+    )
+
+    let expectedFileURL = "https://generativelanguage.googleapis.com/v1beta/files/abc-123"
+    for fileName in ["files/abc-123", "abc-123", "/files/abc-123", "/v1beta/files/abc-123", "v1/files/abc-123", "v1alpha/files/abc-123", " files/abc-123 "] {
+        let statusURL = try GeminiNativeTransport.fileURL(from: googleBaseURL, fileName: fileName)
+        try expect(statusURL.absoluteString == expectedFileURL, "fileURL(\(fileName)) mismatch: \(statusURL)")
+    }
+    let proxiedFileURL = try GeminiNativeTransport.fileURL(from: "https://proxy.example.invalid/gemini", fileName: "xyz")
+    try expect(
+        proxiedFileURL.absoluteString == "https://proxy.example.invalid/gemini/v1beta/files/xyz",
+        "fileURL must keep the path prefix and add files/, got \(proxiedFileURL)"
+    )
+    let loopbackFileURL = try GeminiNativeTransport.fileURL(from: geminiBaseURL, fileName: "files/vid-ok-1")
+    try expect(
+        loopbackFileURL.absoluteString == "\(baseURL)/gemini-ok/v1beta/files/vid-ok-1",
+        "Loopback file URL must match the server poll route, got \(loopbackFileURL)"
+    )
+    try expectTransportThrow("empty file name") { try GeminiNativeTransport.fileURL(from: googleBaseURL, fileName: "") }
+    try expectTransportThrow("blank file name") { try GeminiNativeTransport.fileURL(from: googleBaseURL, fileName: "   ") }
+    try expectTransportThrow("slash-only file name") { try GeminiNativeTransport.fileURL(from: googleBaseURL, fileName: "/") }
+    try expectTransportThrow("version-only file name") { try GeminiNativeTransport.fileURL(from: googleBaseURL, fileName: "/v1beta/") }
+
+    let expectedStreamURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+    for modelID in ["gemini-2.5-pro", "models/gemini-2.5-pro", "Models/gemini-2.5-pro", "  models/gemini-2.5-pro  "] {
+        let streamURL = try GeminiNativeTransport.generateContentURL(from: googleBaseURL, modelID: modelID)
+        try expect(streamURL.absoluteString == expectedStreamURL, "generateContentURL(\(modelID)) mismatch: \(streamURL)")
+    }
+    let openAIStreamURL = try GeminiNativeTransport.generateContentURL(from: "https://generativelanguage.googleapis.com/v1beta/openai", modelID: "gemini-2.5-pro")
+    try expect(openAIStreamURL.absoluteString == expectedStreamURL, "OpenAI-compatible base URL must yield the same stream URL, got \(openAIStreamURL)")
+    let encodedStreamURL = try GeminiNativeTransport.generateContentURL(from: googleBaseURL, modelID: "gemini 2.5 pro")
+    try expect(
+        encodedStreamURL.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini%202.5%20pro:streamGenerateContent?alt=sse",
+        "Model IDs must be percent-encoded in the path, got \(encodedStreamURL)"
+    )
+    let loopbackStreamURL = try GeminiNativeTransport.generateContentURL(from: geminiBaseURL, modelID: geminiModel.id)
+    try expect(
+        loopbackStreamURL.absoluteString == "\(baseURL)/gemini-ok/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+        "Loopback stream URL must match the server route, got \(loopbackStreamURL)"
+    )
+    try expectTransportThrow("empty model ID") { try GeminiNativeTransport.generateContentURL(from: googleBaseURL, modelID: "") }
+    try expectTransportThrow("models/ prefix only") { try GeminiNativeTransport.generateContentURL(from: googleBaseURL, modelID: "models/") }
+
+    // (c) sanitizeSchema strips $schema and additionalProperties at every depth
+    let rawSchema: JSONValue = [
+        "type": "object",
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": [
+            "path": ["type": "string", "$schema": "nested", "additionalProperties": true],
+            "options": [
+                "type": "object",
+                "additionalProperties": ["type": "string"],
+                "properties": [
+                    "tags": [
+                        "type": "array",
+                        "$schema": "deeper",
+                        "items": [
+                            "type": "object",
+                            "additionalProperties": ["type": "number"],
+                            "properties": ["id": ["type": "integer"]],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        "required": ["path"],
+    ]
+    let sanitizedSchema: JSONValue = [
+        "type": "object",
+        "properties": [
+            "path": ["type": "string"],
+            "options": [
+                "type": "object",
+                "properties": [
+                    "tags": [
+                        "type": "array",
+                        "items": [
+                            "type": "object",
+                            "properties": ["id": ["type": "integer"]],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        "required": ["path"],
+    ]
+    try expect(
+        GeminiNativeTransport.sanitizeSchema(rawSchema) == sanitizedSchema,
+        "sanitizeSchema must strip $schema and additionalProperties recursively: \(GeminiNativeTransport.sanitizeSchema(rawSchema))"
+    )
+    try expect(
+        GeminiNativeTransport.sanitizeSchema(.string("additionalProperties")) == .string("additionalProperties"),
+        "sanitizeSchema must leave non-object values untouched"
+    )
+    try expect(
+        GeminiNativeTransport.sanitizeSchema(.array([.int(1), .string("$schema"), .null])) == .array([.int(1), .string("$schema"), .null]),
+        "sanitizeSchema must only strip object keys, not array string elements"
+    )
+    try expect(GeminiNativeTransport.sanitizeSchema(.null) == .null, "sanitizeSchema must pass through null")
+
+    // (d) MessageTransformer keeps .video only when native video is supported and a file URI exists
+    var geminiTarget = MessageTransformer.Target(
+        endpointID: "gemini-check",
+        model: geminiModel,
+        wireProtocol: .openAIChat,
+        compat: geminiCompat,
+        supportsNativeVideo: true
+    )
+    let imageBlock = AgentContentBlock.image(mimeType: "image/png", base64: "iVBORw0KGgo=", name: "frame.png")
+    let nativeVideoBlock = AgentContentBlock.video(mimeType: "video/mp4", fileURI: "\(baseURL)/gemini-ok/v1beta/files/vid-ok-1", name: "clip.mp4")
+    let videoMessage = AgentMessage(role: .user, blocks: [.text("Describe it."), nativeVideoBlock, imageBlock])
+    let keptVideo = MessageTransformer.transform([videoMessage], target: geminiTarget)
+    try expect(
+        keptVideo.count == 1 && keptVideo[0].blocks == [.text("Describe it."), nativeVideoBlock, imageBlock],
+        "supportsNativeVideo must preserve .video with a non-empty fileURI, got \(keptVideo.flatMap(\.blocks))"
+    )
+    geminiTarget.supportsNativeVideo = false
+    let downgradedVideo = MessageTransformer.transform([videoMessage], target: geminiTarget)
+    try expect(
+        downgradedVideo.count == 1 && downgradedVideo[0].blocks == [.text("Describe it."), .text("[Attached video: clip.mp4]"), imageBlock],
+        "!supportsNativeVideo must downgrade .video to a text placeholder, got \(downgradedVideo.flatMap(\.blocks))"
+    )
+    geminiTarget.supportsNativeVideo = true
+    for missingURI in [nil, ""] as [String?] {
+        let missingVideo = AgentMessage(role: .user, blocks: [.video(mimeType: "video/mp4", fileURI: missingURI, name: "clip.mp4")])
+        let downgraded = MessageTransformer.transform([missingVideo], target: geminiTarget)
+        try expect(
+            downgraded.count == 1 && downgraded[0].blocks == [.text("[Attached video: clip.mp4]")],
+            "Missing or empty fileURI must downgrade .video even when native video is supported, got \(downgraded.flatMap(\.blocks))"
+        )
+    }
+
+    // Request construction: fileData video, inlineData image, model role, same-role merging, and replay rules.
+    func makePayload(
+        _ messages: [AgentMessage],
+        systemPrompt: String = "You are a concise Gemini assistant.",
+        tools: [WireToolDefinition] = [],
+        compat: WireCompat
+    ) -> [String: JSONValue] {
+        GeminiNativeTransport.buildPayload(WireRequest(
+            baseURL: geminiBaseURL,
+            apiKey: geminiAPIKey,
+            model: geminiModel,
+            systemPrompt: systemPrompt,
+            messages: messages,
+            tools: tools,
+            effort: nil,
+            compat: compat
+        ))
+    }
+    let payloadWithVideo = makePayload([videoMessage], compat: geminiCompat)
+    let payloadParts = payloadWithVideo["contents"]?[0]?["parts"]?.array ?? []
+    try expect(
+        payloadWithVideo["contents"]?.array?.count == 1 && payloadWithVideo["contents"]?[0]?["role"]?.string == "user",
+        "Gemini contents must carry the user role once, got \(String(describing: payloadWithVideo["contents"]))"
+    )
+    try expect(payloadParts.count == 3, "Expected text + fileData + inlineData parts, got \(payloadParts)")
+    try expect(payloadParts[0] == ["text": "Describe it."], "Gemini text part mismatch: \(payloadParts[0])")
+    try expect(
+        payloadParts[1] == ["fileData": ["mimeType": "video/mp4", "fileUri": .string("\(baseURL)/gemini-ok/v1beta/files/vid-ok-1")]],
+        "Gemini .video must serialize as fileData with fileUri, got \(payloadParts[1])"
+    )
+    try expect(
+        payloadParts[2] == ["inlineData": ["mimeType": "image/png", "data": "iVBORw0KGgo="]],
+        "Gemini .image must serialize as inlineData, got \(payloadParts[2])"
+    )
+    let payloadSystem = payloadWithVideo["systemInstruction"] ?? .null
+    try expect(
+        payloadSystem == ["parts": [["text": "You are a concise Gemini assistant."]]],
+        "Gemini systemInstruction mismatch: \(payloadSystem)"
+    )
+    let payloadGenerationConfig = payloadWithVideo["generationConfig"] ?? .null
+    try expect(
+        payloadWithVideo["tools"] == nil && payloadGenerationConfig == ["maxOutputTokens": 8192],
+        "Gemini payload must omit empty tools and cap maxOutputTokens, got \(payloadGenerationConfig)"
+    )
+    var omitCompat = geminiCompat
+    omitCompat.maxTokensField = .omit
+    let omittedTokens = makePayload([videoMessage], compat: omitCompat)
+    try expect(omittedTokens["generationConfig"] == nil, "maxTokensField .omit must drop Gemini generationConfig")
+    let payloadWithoutURI = makePayload(
+        [AgentMessage(role: .user, blocks: [.video(mimeType: "video/mp4", fileURI: nil, name: "clip.mp4")])],
+        compat: geminiCompat
+    )
+    let placeholderParts = payloadWithoutURI["contents"]?[0]?["parts"]?.array ?? []
+    try expect(
+        placeholderParts == [["text": "[Attached video: clip.mp4]"]],
+        "A .video block without a file URI must serialize as a single text placeholder, got \(placeholderParts)"
+    )
+    let mergedPayload = makePayload(
+        [
+            AgentMessage(role: .user, blocks: [.text("a")]),
+            AgentMessage(role: .user, blocks: [.text("b")]),
+            AgentMessage(
+                role: .assistant,
+                blocks: [
+                    .text("c"),
+                    .thinking(text: "unsigned", signature: nil, redactedData: nil),
+                    .thinking(text: "signed", signature: "sig_replay", redactedData: nil)
+                ]
+            ),
+            AgentMessage(role: .user, blocks: [.text("")]),
+        ],
+        systemPrompt: "   ",
+        compat: geminiCompat
+    )
+    let mergedContents = mergedPayload["contents"]?.array ?? []
+    try expect(mergedContents.count == 2, "Adjacent same-role messages must merge and empty messages must drop, got \(mergedContents)")
+    let mergedUserParts = mergedContents[0]["parts"]?.array ?? []
+    let mergedModelParts = mergedContents[1]["parts"]?.array ?? []
+    try expect(
+        mergedContents[0]["role"]?.string == "user" && mergedUserParts == [["text": "a"], ["text": "b"]],
+        "Gemini user merge mismatch: \(mergedContents[0])"
+    )
+    try expect(
+        mergedContents[1]["role"]?.string == "model"
+            && mergedModelParts == [["text": "c"], ["thought": true, "thoughtSignature": "sig_replay", "text": "signed"]],
+        "Assistant must map to model role and only replay signed thinking, got \(mergedContents[1])"
+    )
+    try expect(mergedPayload["systemInstruction"] == nil, "Blank system prompt must omit systemInstruction")
+
+    // thinkingConfig by model family and effort, gated on the .openAIReasoningEffort thinking format: Gemini 3 sends
+    // thinkingLevel + includeThoughts, Gemini 2.5 sends thinkingBudget + includeThoughts, and "off"/"none" means
+    // thinkingBudget 0 on 2.5 flash/lite but no thinkingConfig at all on 2.5 Pro and Gemini 3.
+    func geminiGenerationConfig(
+        modelID: String,
+        effort: String?,
+        thinkingFormat: WireCompat.ThinkingFormat = .openAIReasoningEffort
+    ) -> JSONValue {
+        field(GeminiNativeTransport.buildPayload(WireRequest(
+            baseURL: geminiBaseURL,
+            apiKey: geminiAPIKey,
+            model: ModelSpec(id: modelID, name: modelID, maxOutputTokens: 8192, supportsVision: true),
+            systemPrompt: "",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: effort,
+            compat: WireCompat(thinkingFormat: thinkingFormat)
+        )), "generationConfig")
+    }
+    let gemini3High = geminiGenerationConfig(modelID: "gemini-3-pro", effort: "high")
+    try expect(
+        gemini3High == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingLevel": "HIGH", "includeThoughts": true]],
+        "gemini-3-pro effort=high must set thinkingConfig.thinkingLevel=HIGH with includeThoughts, got \(gemini3High)"
+    )
+    let gemini3Low = geminiGenerationConfig(modelID: "gemini-3-pro", effort: "low")
+    try expect(
+        gemini3Low == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingLevel": "LOW", "includeThoughts": true]],
+        "gemini-3-pro effort=low must set thinkingConfig.thinkingLevel=LOW with includeThoughts, got \(gemini3Low)"
+    )
+    for offEffort in ["off", "none"] {
+        let gemini3Off = geminiGenerationConfig(modelID: "gemini-3-pro", effort: offEffort)
+        try expect(gemini3Off == ["maxOutputTokens": 8192], "gemini-3-pro effort=\(offEffort) must omit thinkingConfig, got \(gemini3Off)")
+        let flashOff = geminiGenerationConfig(modelID: "gemini-2.5-flash", effort: offEffort)
+        try expect(
+            flashOff == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingBudget": 0]],
+            "gemini-2.5-flash effort=\(offEffort) must set thinkingBudget=0, got \(flashOff)"
+        )
+        let proOff = geminiGenerationConfig(modelID: "gemini-2.5-pro", effort: offEffort)
+        try expect(proOff == ["maxOutputTokens": 8192], "gemini-2.5-pro effort=\(offEffort) must omit thinkingConfig, got \(proOff)")
+    }
+    let proHigh = geminiGenerationConfig(modelID: "gemini-2.5-pro", effort: "high")
+    try expect(
+        proHigh == ["maxOutputTokens": 8192, "thinkingConfig": ["thinkingBudget": 16_384, "includeThoughts": true]],
+        "gemini-2.5-pro effort=high must set thinkingBudget=16384 with includeThoughts, got \(proHigh)"
+    )
+    // thinkingFormat .none suppresses thinkingConfig even with an effort set, leaving only maxOutputTokens.
+    let suppressedThinkingCases: [(modelID: String, effort: String)] = [
+        ("gemini-3-pro", "high"),
+        ("gemini-2.5-flash", "off"),
+        ("gemini-2.5-pro", "high"),
+    ]
+    for suppressedCase in suppressedThinkingCases {
+        let suppressed = geminiGenerationConfig(modelID: suppressedCase.modelID, effort: suppressedCase.effort, thinkingFormat: .none)
+        try expect(
+            suppressed == ["maxOutputTokens": 8192],
+            "thinkingFormat .none must omit thinkingConfig for \(suppressedCase.modelID) effort=\(suppressedCase.effort), got \(suppressed)"
+        )
+    }
+    print("PASS: GeminiNativeTransport thinkingConfig thinkingLevel/thinkingBudget shapes, off handling per model family, and thinkingFormat gate")
+
+    let streamRequest = try GeminiNativeTransport.buildGenerateContentRequest(WireRequest(
+        baseURL: geminiBaseURL,
+        apiKey: geminiAPIKey,
+        model: geminiModel,
+        systemPrompt: geminiSystemPrompt,
+        messages: [videoMessage],
+        tools: [WireToolDefinition(name: "read_file", description: "Read a file", inputSchema: rawSchema)],
+        effort: "high",
+        compat: geminiCompat
+    ))
+    try expect(streamRequest.httpMethod == "POST", "Gemini generateContent request must be POST")
+    try expect(
+        streamRequest.url?.absoluteString == "\(baseURL)/gemini-ok/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+        "Gemini request URL mismatch: \(String(describing: streamRequest.url))"
+    )
+    try expect(streamRequest.value(forHTTPHeaderField: "x-goog-api-key") == geminiAPIKey, "Gemini request must carry x-goog-api-key")
+    try expect(streamRequest.value(forHTTPHeaderField: "Content-Type") == "application/json", "Gemini request Content-Type mismatch")
+    try expect(streamRequest.value(forHTTPHeaderField: "Accept") == "text/event-stream", "Gemini request Accept mismatch")
+    try expect(streamRequest.value(forHTTPHeaderField: "X-Check-Profile") == "gemini-native", "Gemini request must apply compat extra headers")
+    try expect(
+        JSONValue.parse(streamRequest.httpBody ?? Data())?["tools"]?[0]?["functionDeclarations"]?[0]?["parameters"] == sanitizedSchema,
+        "Gemini wire body must carry the sanitized tool schema"
+    )
+
+    // (e) Full loopback flow: resumable upload -> PROCESSING/ACTIVE polling -> native stream -> remote DELETE
+    let videoBytes = Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+    let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("transport-check-\(UUID().uuidString).mp4")
+    try videoBytes.write(to: videoURL)
+    defer { try? FileManager.default.removeItem(at: videoURL) }
+
+    func upload(_ route: String, displayName: String, maxPollAttempts: Int = 120) async throws -> GeminiUploadedFile {
+        try await GeminiNativeTransport.uploadVideo(
+            at: videoURL,
+            mimeType: "video/mp4",
+            displayName: displayName,
+            baseURL: "\(baseURL)\(route)",
+            apiKey: geminiAPIKey,
+            compat: geminiCompat,
+            pollInterval: .milliseconds(10),
+            maxPollAttempts: maxPollAttempts
+        )
+    }
+
+    let missingFileError = try await expectWireError("missing video file") {
+        try await GeminiNativeTransport.uploadVideo(
+            at: URL(fileURLWithPath: "/nonexistent/transport-check-\(UUID().uuidString).mp4"),
+            mimeType: "video/mp4",
+            displayName: "missing.mp4",
+            baseURL: geminiBaseURL,
+            apiKey: geminiAPIKey,
+            compat: geminiCompat
+        )
+    }
+    guard case .transport = missingFileError else {
+        throw CheckFailure("Expected .transport for a missing video file, got \(missingFileError)")
+    }
+    let directoryError = try await expectWireError("directory as video") {
+        try await GeminiNativeTransport.uploadVideo(
+            at: FileManager.default.temporaryDirectory,
+            mimeType: "video/mp4",
+            displayName: "folder.mp4",
+            baseURL: geminiBaseURL,
+            apiKey: geminiAPIKey,
+            compat: geminiCompat
+        )
+    }
+    guard case .httpError(let directoryStatus, let directoryBody) = directoryError,
+          directoryStatus == 400, directoryBody.contains("Video file is unreadable") else {
+        throw CheckFailure("Expected httpError 400 for a directory path, got \(directoryError)")
+    }
+    let noURLError = try await expectWireError("missing X-Goog-Upload-URL") {
+        try await upload("/gemini-no-url/v1beta", displayName: "clip.mp4")
+    }
+    guard case .httpError(let noURLStatus, let noURLBody) = noURLError,
+          noURLStatus == 200, noURLBody.contains("X-Goog-Upload-URL") else {
+        throw CheckFailure("Expected httpError for a missing X-Goog-Upload-URL header, got \(noURLError)")
+    }
+
+    let uploaded = try await upload("/gemini-ok/v1beta", displayName: "clip \"draft\".mp4")
+    try expect(
+        uploaded == GeminiUploadedFile(
+            name: "files/vid-ok-1",
+            uri: "\(baseURL)/gemini-ok/v1beta/files/vid-ok-1",
+            mimeType: "video/mp4",
+            state: "ACTIVE"
+        ),
+        "Uploaded video metadata mismatch after PROCESSING -> ACTIVE polling: \(uploaded)"
+    )
+
+    let streamMessages = MessageTransformer.transform(
+        [
+            AgentMessage(
+                role: .user,
+                blocks: [
+                    .text("Describe this clip and screenshot."),
+                    .image(mimeType: "image/png", base64: "iVBORw0KGgo=", name: "frame.png"),
+                    .video(mimeType: uploaded.mimeType, fileURI: uploaded.uri, name: "clip.mp4"),
+                ]
+            ),
+        ],
+        target: geminiTarget
+    )
+    let geminiStream = try await collectStream(transport.stream(WireRequest(
+        baseURL: geminiBaseURL,
+        apiKey: geminiAPIKey,
+        model: geminiModel,
+        systemPrompt: geminiSystemPrompt,
+        messages: streamMessages,
+        tools: [WireToolDefinition(name: "read_file", description: "Read a file", inputSchema: rawSchema)],
+        effort: "high",
+        compat: geminiCompat
+    )))
+    try expect(geminiStream.thinking == "Analyzing video.", "Gemini thinkingDelta mismatch: \(geminiStream.thinking)")
+    try expect(geminiStream.signature == "sig_think_1", "Gemini thoughtSignature mismatch: \(geminiStream.signature)")
+    try expect(geminiStream.redactedThinking.isEmpty, "Gemini must not emit redactedThinking")
+    try expect(geminiStream.text == "The video shows a design.", "Gemini textDelta mismatch: \(geminiStream.text)")
+    try expect(
+        geminiStream.toolCalls == [WirePendingToolCall(id: "call_g1", name: "read_file", argumentsJSON: "{\"path\":\"clip.mp4\"}")],
+        "Gemini toolCallCompleted mismatch: \(geminiStream.toolCalls)"
+    )
+    try expect(
+        geminiStream.usage == WireUsage(inputTokens: 1500, outputTokens: 200, cachedInputTokens: 700),
+        "Gemini usageMetadata mismatch (expected candidates 120 + thoughts 80 output, 700 cached): \(String(describing: geminiStream.usage))"
+    )
+    try expect(geminiStream.stopReason == "STOP" && geminiStream.completedCount == 1, "Gemini stopReason mismatch: \(String(describing: geminiStream.stopReason))")
+    try expect(geminiStream.eventKinds.first == "thinking", "Gemini must emit thinking deltas first, got \(geminiStream.eventKinds)")
+    try expect(
+        Array(geminiStream.eventKinds.suffix(3)) == ["tool", "usage", "completed"],
+        "Gemini must emit tool, usage, completed exactly once at the end in order, got \(geminiStream.eventKinds)"
+    )
+    try expect(
+        geminiStream.eventKinds.dropLast(3).allSatisfy { $0 == "thinking" || $0 == "signature" || $0 == "text" },
+        "Gemini must stream only thinking/signature/text deltas before the terminal events, got \(geminiStream.eventKinds)"
+    )
+
+    // Remote cleanup: an invalid name is a no-op and the uploaded file is deleted by name.
+    await GeminiNativeTransport.deleteFile(named: "", baseURL: geminiBaseURL, apiKey: geminiAPIKey, compat: geminiCompat)
+    await GeminiNativeTransport.deleteFile(named: uploaded.name, baseURL: geminiBaseURL, apiKey: geminiAPIKey, compat: geminiCompat)
+
+    // (f) Poll state FAILED -> httpError 422 + automatic remote DELETE (server-verified below)
+    let failedPollError = try await expectWireError("FAILED poll state") {
+        try await upload("/gemini-fail/v1beta", displayName: "broken.mp4")
+    }
+    guard case .httpError(let failedStatus, let failedBody) = failedPollError,
+          failedStatus == 422, failedBody.contains("Video processing failed: unsupported codec") else {
+        throw CheckFailure("Expected httpError 422 with the API message for a FAILED poll, got \(failedPollError)")
+    }
+    // Upload response already FAILED: fallback message, no polling, remote DELETE.
+    let immediateError = try await expectWireError("upload response FAILED") {
+        try await upload("/gemini-fail-immediate/v1beta", displayName: "broken-immediate.mp4")
+    }
+    guard case .httpError(let immediateStatus, let immediateBody) = immediateError,
+          immediateStatus == 422, immediateBody == "Gemini failed to process uploaded video broken-immediate.mp4." else {
+        throw CheckFailure("Expected fallback httpError 422 when the upload response is already FAILED, got \(immediateError)")
+    }
+    // Polling never reaches ACTIVE within maxPollAttempts -> httpError 504 + remote DELETE.
+    let timeoutError = try await expectWireError("poll timeout") {
+        try await upload("/gemini-timeout/v1beta", displayName: "slow.mp4", maxPollAttempts: 3)
+    }
+    guard case .httpError(let timeoutStatus, let timeoutBody) = timeoutError,
+          timeoutStatus == 504, timeoutBody.contains("Timed out waiting for Gemini") else {
+        throw CheckFailure("Expected httpError 504 after exhausting poll attempts, got \(timeoutError)")
+    }
+
+    // (g) HTTP 200 with an empty SSE body must fail with WireError.httpError rather than complete silently
+    func makeGeminiStreamRequest(_ route: String) -> WireRequest {
+        WireRequest(
+            baseURL: "\(baseURL)\(route)",
+            apiKey: geminiAPIKey,
+            model: ModelSpec(id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", maxOutputTokens: 8192, supportsVision: true),
+            systemPrompt: geminiSystemPrompt,
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: [],
+            effort: nil,
+            compat: geminiCompat
+        )
+    }
+    let emptyError = try await collectExpectingWireError(
+        transport.stream(makeGeminiStreamRequest("/gemini-empty/v1beta")),
+        label: "empty Gemini SSE stream"
+    )
+    guard case .httpError(let emptyStatus, let emptyBody) = emptyError,
+          emptyStatus == 200, emptyBody.contains("without any events") else {
+        throw CheckFailure("Expected httpError(200, no events) for an empty Gemini SSE stream, got \(emptyError)")
+    }
+    // Mid-stream error frames classify like HTTP statuses and never dispatch buffered tool calls.
+    let quotaError = try await collectExpectingWireError(
+        transport.stream(makeGeminiStreamRequest("/gemini-error-429/v1beta")),
+        label: "mid-stream RESOURCE_EXHAUSTED"
+    )
+    guard case .rateLimited(let retryAfter, let quotaStatus, _) = quotaError,
+          retryAfter == nil, quotaStatus == 429 else {
+        throw CheckFailure("Expected .rateLimited(429) for a mid-stream RESOURCE_EXHAUSTED error, got \(quotaError)")
+    }
+    let badRequestError = try await collectExpectingWireError(
+        transport.stream(makeGeminiStreamRequest("/gemini-error-400/v1beta")),
+        label: "mid-stream INVALID_ARGUMENT"
+    )
+    guard case .httpError(let badRequestStatus, let badRequestBody) = badRequestError,
+          badRequestStatus == 400, badRequestBody.contains("Invalid video: unsupported codec") else {
+        throw CheckFailure("Expected .httpError(400) with the API message for INVALID_ARGUMENT, got \(badRequestError)")
+    }
+
+    print("PASS: GeminiNativeTransport capability helpers, URL builders, schema sanitization, .video preservation, Files API upload/poll/cleanup, and native SSE streaming")
 }
 
 func runTruncatedStreamChecks() async throws {
@@ -2124,6 +3414,269 @@ func runTruncatedStreamChecks() async throws {
     try expect(anthFailed && anthTools == 0, "Truncated Anthropic SSE stream before message_stop must fail and dispatch 0 tool calls")
 }
 
+func runUpstreamCompatibilityChecks() throws {
+    let userMsg = [AgentMessage(role: .user, blocks: [.text("hello")])]
+
+    // 1. OpenCode Go standard headers (x-opencode-session + User-Agent + Bearer on Anthropic/Gemini)
+    let ocSessionID = "ses_opencode_test_123"
+    let ocChatReq = try OpenAIChatTransport.buildChatRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "high",
+        compat: WireCompat(),
+        sessionID: ocSessionID
+    ))
+    try expect(ocChatReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Chat must send x-opencode-session")
+    try expect(ocChatReq.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("Tivano/") == true, "OpenCode Chat must send Tivano User-Agent")
+
+    let ocRespReq = try OpenAIResponsesTransport.buildResponsesRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "off",
+        compat: WireCompat(thinkingFormat: .openAIReasoningEffort),
+        sessionID: ocSessionID
+    ))
+    try expect(ocRespReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Responses must send x-opencode-session")
+    try expect(ocRespReq.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("Tivano/") == true, "OpenCode Responses must send Tivano User-Agent")
+
+    let ocAnthReq = try AnthropicMessagesTransport.buildMessagesRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/anthropic/v1",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "claude-opus-4-7", name: "Claude Opus 4.7", maxOutputTokens: 16384),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "xhigh",
+        compat: WireCompat(thinkingFormat: .anthropic),
+        sessionID: ocSessionID
+    ))
+    try expect(ocAnthReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Anthropic must send x-opencode-session")
+    try expect(ocAnthReq.value(forHTTPHeaderField: "Authorization") == "Bearer oc_sk_test", "OpenCode Anthropic must use Bearer auth")
+    try expect(ocAnthReq.value(forHTTPHeaderField: "x-api-key") == nil, "OpenCode Anthropic must not send x-api-key when using Bearer")
+
+    let ocGemReq = try GeminiNativeTransport.buildGenerateContentRequest(WireRequest(
+        baseURL: "https://opencode.ai/inference/go/google/v1beta",
+        apiKey: "oc_sk_test",
+        model: ModelSpec(id: "gemini-4-neon", name: "Gemini 4 Neon", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: userMsg,
+        tools: [],
+        effort: "xhigh",
+        compat: WireCompat(),
+        sessionID: ocSessionID
+    ))
+    try expect(ocGemReq.value(forHTTPHeaderField: "x-opencode-session") == ocSessionID, "OpenCode Gemini must send x-opencode-session")
+    try expect(ocGemReq.value(forHTTPHeaderField: "Authorization") == "Bearer oc_sk_test", "OpenCode Gemini must use Bearer auth")
+
+    // 2. Anthropic Claude 4.5 / 4.6 / 4.7+ / 5.5 thinking & prefill rules
+    let anth45 = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-sonnet-4-5", name: "Sonnet 4.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "medium",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anth45["thinking"]?["type"]?.string == "enabled" && anth45["thinking"]?["budget_tokens"]?.int == 8192, "Claude 4.5 must keep legacy budget_tokens")
+
+    let anth46 = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-sonnet-4-6", name: "Sonnet 4.6", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "medium",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anth46["thinking"]?["type"]?.string == "enabled" && anth46["thinking"]?["budget_tokens"]?.int == 8192, "Claude 4.6 must keep extended thinking budget_tokens")
+
+    let anth47 = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-opus-4-7", name: "Opus 4.7", maxOutputTokens: 16384),
+        systemPrompt: "sys",
+        messages: [
+            AgentMessage(role: .user, blocks: [.text("q")]),
+            AgentMessage(role: .assistant, blocks: [.text("trailing prefill")]),
+        ],
+        tools: [], effort: "xhigh",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anth47["thinking"]?["type"]?.string == "adaptive" && anth47["thinking"]?["budget_tokens"] == nil, "Claude 4.7 must never emit budget_tokens")
+    try expect(anth47["output_config"]?["effort"]?.string == "xhigh", "Claude 4.7 must emit output_config.effort xhigh")
+    try expect(anth47["messages"]?.array?.last?["role"]?.string == "user", "Claude 4.6+/5.x must drop trailing assistant prefill")
+
+    let anthOpus55Off = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-opus-5-5", name: "Opus 5.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anthOpus55Off["thinking"]?["type"]?.string == "adaptive" && anthOpus55Off["output_config"]?["effort"]?.string == "low", "Claude Opus 5.5 must never emit disabled")
+
+    let anthSonnet55Off = AnthropicMessagesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.anthropic.com/v1", apiKey: "k",
+        model: ModelSpec(id: "claude-sonnet-5-5", name: "Sonnet 5.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .anthropic)
+    ))
+    try expect(anthSonnet55Off["thinking"]?["type"]?.string == "between_tools" && anthSonnet55Off["output_config"]?["effort"]?.string == "low", "Claude Sonnet 5.5 off must emit between_tools")
+
+    // 3. OpenAI Chat auto max_completion_tokens, reasoning_effort guards, OpenRouter, and Z.ai GLM-5.4 off handling
+    let gpt54Chat = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://api.openai.com/v1", apiKey: "k",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384, reasoningEfforts: ["none", "low", "medium", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
+        compat: WireCompat(maxTokensField: .maxTokens, thinkingFormat: .openAIReasoningEffort)
+    ))
+    try expect(gpt54Chat["max_completion_tokens"]?.int == 16384 && gpt54Chat["max_tokens"] == nil, "GPT-5.4 must auto-upgrade max_tokens to max_completion_tokens")
+    try expect(gpt54Chat["reasoning_effort"]?.string == "none", "GPT-5.4 none (advertised) must emit reasoning_effort none")
+
+    let gpt6AstraOff = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://api.openai.com/v1", apiKey: "k",
+        model: ModelSpec(id: "gpt-6-astra", name: "GPT-6 Astra", maxOutputTokens: 16384, reasoningEfforts: ["none", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
+        compat: WireCompat(thinkingFormat: .openAIReasoningEffort)
+    ))
+    try expect(gpt6AstraOff["reasoning_effort"] == nil, "GPT-6 Astra must never emit reasoning_effort none")
+
+    let gpt54RespNone = OpenAIResponsesTransport.buildPayload(WireRequest(
+        baseURL: "https://api.openai.com/v1", apiKey: "k",
+        model: ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16384, reasoningEfforts: ["none", "low", "high"]),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "none",
+        compat: WireCompat(thinkingFormat: .openAIReasoningEffort)
+    ))
+    try expect(gpt54RespNone["reasoning"]?["effort"]?.string == "none", "GPT-5.4 Responses none (advertised) must emit reasoning.effort none")
+
+    let orMandatoryOff = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://openrouter.ai/api/v1", apiKey: "k",
+        model: ModelSpec(id: "anthropic/claude-opus-5-5", name: "Opus 5.5", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .openRouterReasoning)
+    ))
+    try expect(orMandatoryOff["reasoning"] == nil, "OpenRouter mandatory-reasoning model must omit reasoning none")
+
+    let zai54Off = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "https://api.z.ai/api/paas/v4", apiKey: "k",
+        model: ModelSpec(id: "glm-5.4", name: "GLM-5.4", maxOutputTokens: 16384),
+        systemPrompt: "sys", messages: userMsg, tools: [], effort: "off",
+        compat: WireCompat(thinkingFormat: .zai)
+    ))
+    try expect(zai54Off["thinking"] == nil && zai54Off["reasoning_effort"] == nil, "GLM-5.4 off must omit thinking and reasoning_effort rather than sending disabled")
+
+    // 4. Gemini 3/4 thoughtSignature on functionCall + thinkingLevel + schema sanitization
+    let gem4Payload = GeminiNativeTransport.buildPayload(WireRequest(
+        baseURL: "https://generativelanguage.googleapis.com/v1beta", apiKey: "k",
+        model: ModelSpec(id: "gemini-4-neon", name: "Gemini 4 Neon", maxOutputTokens: 8192),
+        systemPrompt: "sys",
+        messages: [
+            AgentMessage(role: .user, blocks: [.text("run tool")]),
+            AgentMessage(role: .assistant, blocks: [
+                .toolCall(id: "c1", name: "read_file", argumentsJSON: "{\"path\":\"a.swift\"}"),
+                .toolCall(id: "c2", name: "read_file", argumentsJSON: "{\"path\":\"b.swift\"}"),
+            ]),
+            AgentMessage(role: .toolResult, blocks: [
+                .toolResult(callID: "c1", name: "read_file", output: "ok1", isError: false),
+                .toolResult(callID: "c2", name: "read_file", output: "ok2", isError: false),
+            ]),
+        ],
+        tools: [], effort: "xhigh", compat: WireCompat()
+    ))
+    try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingLevel"]?.string == "XHIGH", "Gemini 4 Neon must emit thinkingLevel XHIGH")
+    try expect(gem4Payload["generationConfig"]?["thinkingConfig"]?["thinkingBudget"] == nil, "Gemini 4 must never send thinkingBudget with thinkingLevel")
+    let modelParts = gem4Payload["contents"]?.array?[1]["parts"]?.array ?? []
+    try expect(modelParts.first?["thoughtSignature"]?.string == "skip_thought_signature_validator", "Gemini 4 functionCall without captured signature must carry fallback thoughtSignature sentinel")
+
+    let sanitized = GeminiNativeTransport.sanitizeSchema(.object([
+        "$defs": .object([
+            "Mode": .object([
+                "const": .string("strict"),
+                "description": .string("Default mode"),
+            ]),
+            "Chained": .object([
+                "$ref": .string("#/$defs/Mode"),
+            ]),
+            "Node": .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "label": .object(["type": .string("string")]),
+                    "next": .object([
+                        "$ref": .string("#/$defs/Node"),
+                        "description": .string("Next node"),
+                    ]),
+                ]),
+                "required": .array([.string("label")]),
+            ]),
+            "a/b~c": .object([
+                "type": .string("string"),
+            ]),
+        ]),
+        "definitions": .object([
+            "LegacyTag": .object([
+                "type": .string("string"),
+                "default": .string("v1"),
+            ]),
+        ]),
+        "type": .string("object"),
+        "properties": .object([
+            "default": .object(["type": .string("string"), "default": .string("abc"), "const": .string("abc")]),
+            "modePrimary": .object(["$ref": .string("#/$defs/Chained"), "description": .string("Override mode")]),
+            "modeSecondary": .object(["$ref": .string("#/$defs/Mode")]),
+            "tree": .object(["$ref": .string("#/$defs/Node")]),
+            "escaped": .object(["$ref": .string("#/$defs/a~1b~0c")]),
+            "legacy": .object(["$ref": .string("#/definitions/LegacyTag")]),
+            "external": .object(["$ref": .string("https://example.com/schema.json"), "description": .string("External ref")]),
+            "version": .object(["const": .int(2)]),
+            "ratio": .object(["const": .double(1.5)]),
+            "enabled": .object(["const": .bool(true), "description": .string("Feature flag")]),
+            "empty": .object(["const": .null]),
+        ]),
+    ]))
+    try expect(sanitized["$defs"] == nil && sanitized["definitions"] == nil, "Gemini sanitizeSchema must strip $defs and definitions")
+    try expect(sanitized["properties"]?["default"]?["type"]?.string == "string", "Gemini sanitizeSchema must preserve property named default")
+    try expect(sanitized["properties"]?["default"]?["default"] == nil && sanitized["properties"]?["default"]?["const"] == nil, "Gemini sanitizeSchema must strip default/const keywords inside property schema")
+    try expect(sanitized["properties"]?["default"]?["enum"] == .array([.string("abc")]), "Gemini sanitizeSchema must convert string const to single-value enum")
+
+    // Chained $ref + sibling description override + repeated sibling expansion
+    let modePrimary = sanitized["properties"]?["modePrimary"]
+    try expect(modePrimary?["type"]?.string == "string" && modePrimary?["enum"] == .array([.string("strict")]), "Gemini sanitizeSchema must inline chained $ref and convert its const to enum")
+    try expect(modePrimary?["description"]?.string == "Override mode", "Gemini sanitizeSchema must preserve sibling description override on $ref")
+    let modeSecondary = sanitized["properties"]?["modeSecondary"]
+    try expect(modeSecondary?["enum"] == .array([.string("strict")]) && modeSecondary?["description"]?.string == "Default mode", "Gemini sanitizeSchema must expand repeated sibling $ref independently")
+
+    // Cyclic $ref termination, escaped pointer, legacy definitions, and unresolvable external $ref
+    let tree = sanitized["properties"]?["tree"]
+    try expect(tree?["type"]?.string == "object" && tree?["properties"]?["label"]?["type"]?.string == "string", "Gemini sanitizeSchema must expand first level of cyclic $ref")
+    let treeNext = tree?["properties"]?["next"]
+    try expect(treeNext?["$ref"] == nil && treeNext?["type"]?.string == "object" && treeNext?["description"]?.string == "Next node", "Gemini sanitizeSchema must terminate cyclic $ref without dangling $ref")
+    try expect(sanitized["properties"]?["escaped"]?["type"]?.string == "string", "Gemini sanitizeSchema must unescape RFC 6901 ~1/~0 JSON Pointer tokens")
+    try expect(sanitized["properties"]?["legacy"]?["type"]?.string == "string" && sanitized["properties"]?["legacy"]?["default"] == nil, "Gemini sanitizeSchema must resolve #/definitions refs and sanitize resolved targets")
+    let external = sanitized["properties"]?["external"]
+    try expect(external?["$ref"] == nil && external?["type"]?.string == "object" && external?["description"]?.string == "External ref", "Gemini sanitizeSchema must drop unresolvable $ref cleanly")
+
+    // Non-string const conversions
+    let version = sanitized["properties"]?["version"]
+    try expect(version?["type"]?.string == "integer" && version?["minimum"]?.int == 2 && version?["maximum"]?.int == 2 && version?["const"] == nil, "Gemini sanitizeSchema must convert int const to integer min/max bounds")
+    let ratio = sanitized["properties"]?["ratio"]
+    try expect(ratio?["type"]?.string == "number" && ratio?["minimum"]?.double == 1.5 && ratio?["maximum"]?.double == 1.5 && ratio?["const"] == nil, "Gemini sanitizeSchema must convert double const to number min/max bounds")
+    let enabled = sanitized["properties"]?["enabled"]
+    try expect(enabled?["type"]?.string == "boolean" && enabled?["const"] == nil && enabled?["description"]?.string?.contains("true") == true, "Gemini sanitizeSchema must convert bool const to boolean + description constraint")
+    let empty = sanitized["properties"]?["empty"]
+    try expect(empty?["nullable"]?.bool == true && empty?["const"] == nil && empty?["description"]?.string?.contains("null") == true, "Gemini sanitizeSchema must convert null const to nullable + description constraint")
+
+    let sanitizedJSON = sanitized.compactString
+    try expect(!sanitizedJSON.contains("\"$ref\"") && !sanitizedJSON.contains("\"$defs\"") && !sanitizedJSON.contains("\"definitions\"") && !sanitizedJSON.contains("\"const\""), "Gemini sanitized schema must contain no dangling $ref, $defs, definitions, or const keywords")
+
+    // 5. WireErrorClassifier array-wrapped Gemini error and context length strings
+    let arrMsg = WireErrorClassifier.extractMessage(from: #"[{"error":{"code":400,"message":"Input token count exceeds the maximum number of tokens"}}]"#)
+    try expect(arrMsg.contains("exceeds the maximum number of tokens"), "WireErrorClassifier must unwrap array Gemini errors")
+    try expect(WireErrorClassifier.isContextLengthMessage(arrMsg), "WireErrorClassifier must recognize Gemini max-token context overflow")
+
+    print("PASS: Upstream P0 compatibility checks (OpenCode Go headers, Anthropic 4.5-5.5 adaptive/between_tools, OpenAI max_completion_tokens/reasoning, OpenRouter, Z.ai GLM-5.4, Gemini 4 thoughtSignature/thinkingLevel, WireErrorClassifier)")
+}
+
 @main
 struct Checks {
     static func main() async throws {
@@ -2136,6 +3689,8 @@ struct Checks {
         try await runOpenAIResponsesChecks(baseURL: baseURL)
         try await runRetryAndErrorChecks(baseURL: baseURL)
         try await runTruncatedStreamChecks()
+        try await runGeminiChecks(baseURL: baseURL)
+        try runUpstreamCompatibilityChecks()
     }
 }
 '''
@@ -2201,7 +3756,11 @@ def verify_server_observations(state: ServerState) -> None:
     assert_eq(ant_headers.get("x-api-key"), "sk-ant-test-key", "anthropic x-api-key header")
     assert_eq(ant_headers.get("anthropic-version"), "2023-06-01", "anthropic-version header")
     assert_eq(ant_body.get("max_tokens"), 16384, "anthropic max_tokens")
-    assert_eq(ant_body.get("thinking"), {"type": "enabled", "budget_tokens": 8192}, "anthropic thinking budget")
+    assert_eq(
+        ant_body.get("thinking"),
+        {"type": "enabled", "budget_tokens": 8192},
+        "anthropic claude-4.6 thinking budget",
+    )
 
     # Breakpoint 1: system prompt block
     assert_eq(
@@ -2408,6 +3967,179 @@ def verify_server_observations(state: ServerState) -> None:
 
     print("PASS: loopback server verified all wire headers, WireCompat/Responses JSON fields, cache_control breakpoints, and retry counts")
 
+    # 9. Gemini Files API resumable upload (start -> bytes -> poll -> DELETE) and native streamGenerateContent
+    loopback_origin = state.origin
+    video_bytes = gemini_video_bytes()
+
+    start_reqs = state.requests.get("/upload/gemini-ok/v1beta/files", [])
+    assert_eq(len(start_reqs), 1, "gemini-ok upload start attempt count")
+    start_headers = start_reqs[0]["headers"]
+    assert_eq(start_headers.get("x-goog-api-key"), GEMINI_API_KEY, "gemini-ok upload start x-goog-api-key")
+    for header_name, header_value in GEMINI_EXTRA_HEADER.items():
+        assert_eq(start_headers.get(header_name), header_value, f"gemini-ok upload start extra header {header_name}")
+    assert_eq(start_headers.get("x-goog-upload-protocol"), "resumable", "gemini-ok X-Goog-Upload-Protocol")
+    assert_eq(start_headers.get("x-goog-upload-command"), "start", "gemini-ok X-Goog-Upload-Command")
+    assert_eq(start_headers.get("x-goog-upload-header-content-length"), str(len(video_bytes)), "gemini-ok declared content length")
+    assert_eq(start_headers.get("x-goog-upload-header-content-type"), "video/mp4", "gemini-ok declared content type")
+    assert_eq(start_headers.get("content-type"), "application/json", "gemini-ok metadata body content type")
+    assert_eq(start_reqs[0]["body"], {"file": {"display_name": GEMINI_DISPLAY_NAME}}, "gemini-ok metadata body")
+
+    bytes_reqs = state.requests.get("/gemini-upload-bytes/ok", [])
+    assert_eq(len(bytes_reqs), 1, "gemini-ok upload bytes attempt count")
+    bytes_headers = bytes_reqs[0]["headers"]
+    assert_eq(bytes_headers.get("x-goog-upload-offset"), "0", "gemini-ok X-Goog-Upload-Offset")
+    assert_eq(bytes_headers.get("x-goog-upload-command"), "upload, finalize", "gemini-ok bytes X-Goog-Upload-Command")
+    assert_eq(bytes_headers.get("content-type"), "video/mp4", "gemini-ok upload bytes content type")
+    assert_eq(bytes_headers.get("content-length"), str(len(video_bytes)), "gemini-ok upload bytes content length")
+    assert_eq(bytes_reqs[0]["body"], None, "gemini-ok upload bytes must not be parsed as JSON")
+    assert_eq(bytes_reqs[0]["raw_body"], video_bytes, "gemini-ok uploaded bytes must equal the file content exactly")
+
+    ok_file_reqs = state.requests.get(GEMINI_OK_FILE_PATH, [])
+    assert_eq(
+        [req["method"] for req in ok_file_reqs],
+        ["GET", "GET", "DELETE"],
+        "gemini-ok file request sequence (PROCESSING poll, ACTIVE poll, remote DELETE)",
+    )
+    for req in ok_file_reqs:
+        assert_eq(req["headers"].get("x-goog-api-key"), GEMINI_API_KEY, f"gemini-ok {req['method']} x-goog-api-key")
+        for header_name, header_value in GEMINI_EXTRA_HEADER.items():
+            assert_eq(req["headers"].get(header_name), header_value, f"gemini-ok {req['method']} extra header {header_name}")
+    assert_eq(ok_file_reqs[0]["headers"].get("accept"), "application/json", "gemini-ok poll accept header")
+
+    assert_eq(state.attempts.get(GEMINI_OK_STREAM_PATH), 1, "gemini streamGenerateContent attempt count")
+    stream_reqs = state.requests.get(GEMINI_OK_STREAM_PATH, [])
+    stream_headers = stream_reqs[0]["headers"]
+    assert_eq(stream_headers.get("x-goog-api-key"), GEMINI_API_KEY, "gemini stream x-goog-api-key")
+    for header_name, header_value in GEMINI_EXTRA_HEADER.items():
+        assert_eq(stream_headers.get(header_name), header_value, f"gemini stream extra header {header_name}")
+    assert_eq(stream_headers.get("content-type"), "application/json", "gemini stream content type")
+    assert_eq(stream_headers.get("accept"), "text/event-stream", "gemini stream accept header")
+    stream_body = stream_reqs[0]["body"]
+    assert_eq(stream_body.get("systemInstruction"), {"parts": [{"text": GEMINI_SYSTEM_PROMPT}]}, "gemini systemInstruction")
+    assert_eq(
+        stream_body.get("contents"),
+        [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": "Describe this clip and screenshot."},
+                    {"inlineData": {"mimeType": "image/png", "data": "iVBORw0KGgo="}},
+                    {"fileData": {"mimeType": "video/mp4", "fileUri": loopback_origin + GEMINI_OK_FILE_PATH}},
+                ],
+            }
+        ],
+        "gemini contents must carry text + inlineData image + fileData video in order",
+    )
+    assert_eq(
+        stream_body.get("tools"),
+        [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": "read_file",
+                        "description": "Read a file",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "options": {
+                                    "type": "object",
+                                    "properties": {
+                                        "tags": {
+                                            "type": "array",
+                                            "items": {"type": "object", "properties": {"id": {"type": "integer"}}},
+                                        }
+                                    },
+                                },
+                            },
+                            "required": ["path"],
+                        },
+                    }
+                ]
+            }
+        ],
+        "gemini functionDeclarations must carry the sanitized tool schema",
+    )
+    # The stream request sends effort "high" under the default .openAIReasoningEffort thinking format, so
+    # gemini-2.5-pro also carries its thinkingBudget (16384) with includeThoughts inside generationConfig.
+    assert_eq(
+        stream_body.get("generationConfig"),
+        {"maxOutputTokens": 8192, "thinkingConfig": {"thinkingBudget": 16384, "includeThoughts": True}},
+        "gemini generationConfig maxOutputTokens + effort=high thinkingConfig",
+    )
+    stream_serialized = json.dumps(stream_body)
+    for forbidden in ("$schema", "additionalProperties", '"stream"', "max_tokens", "max_completion_tokens", "tool_choice", '"messages"'):
+        assert_eq(forbidden in stream_serialized, False, f"gemini payload must not contain {forbidden}")
+
+    # Failure cleanup: FAILED poll, FAILED in the upload response, and poll timeout must each DELETE the remote file.
+    assert_eq(len(state.requests.get("/upload/gemini-fail/v1beta/files", [])), 1, "gemini-fail upload start attempt count")
+    fail_bytes_reqs = state.requests.get("/gemini-upload-bytes/fail", [])
+    assert_eq(len(fail_bytes_reqs), 1, "gemini-fail upload bytes attempt count")
+    assert_eq(fail_bytes_reqs[0]["raw_body"], video_bytes, "gemini-fail uploaded bytes must equal the file content")
+    assert_eq(
+        [req["method"] for req in state.requests.get("/gemini-fail/v1beta/files/vid-fail-1", [])],
+        ["GET", "DELETE"],
+        "gemini-fail FAILED poll must trigger exactly one automatic remote DELETE",
+    )
+    assert_eq(len(state.requests.get("/upload/gemini-fail-immediate/v1beta/files", [])), 1, "gemini-fail-immediate upload start attempt count")
+    assert_eq(
+        [req["method"] for req in state.requests.get("/gemini-fail-immediate/v1beta/files/vid-fail-immediate-1", [])],
+        ["DELETE"],
+        "gemini-fail-immediate must DELETE without polling when the upload response is already FAILED",
+    )
+    assert_eq(len(state.requests.get("/upload/gemini-timeout/v1beta/files", [])), 1, "gemini-timeout upload start attempt count")
+    assert_eq(len(state.requests.get("/gemini-upload-bytes/timeout", [])), 1, "relative X-Goog-Upload-URL must resolve against the start URL")
+    assert_eq(
+        [req["method"] for req in state.requests.get("/gemini-timeout/v1beta/files/vid-timeout-1", [])],
+        ["GET", "GET", "GET", "DELETE"],
+        "gemini-timeout must poll maxPollAttempts times then DELETE the remote file",
+    )
+    for deleted_path in GEMINI_DELETABLE_FILE_PATHS[1:]:
+        delete_headers = state.requests[deleted_path][-1]["headers"]
+        assert_eq(delete_headers.get("x-goog-api-key"), GEMINI_API_KEY, f"{deleted_path} DELETE x-goog-api-key")
+    assert_eq(
+        sorted(path for path, reqs in state.requests.items() for req in reqs if req["method"] == "DELETE"),
+        sorted(GEMINI_DELETABLE_FILE_PATHS),
+        "only uploaded Gemini files may be deleted remotely (no stray DELETE for invalid names)",
+    )
+
+    # Missing X-Goog-Upload-URL aborts before any byte upload or cleanup.
+    no_url_reqs = state.requests.get("/upload/gemini-no-url/v1beta/files", [])
+    assert_eq(len(no_url_reqs), 1, "gemini-no-url upload start attempt count")
+    assert_eq(no_url_reqs[0]["headers"].get("x-goog-upload-header-content-length"), str(len(video_bytes)), "gemini-no-url declared content length")
+    assert_eq(
+        [path for path in state.requests if "gemini-no-url" in path],
+        ["/upload/gemini-no-url/v1beta/files"],
+        "missing X-Goog-Upload-URL must abort before uploading bytes",
+    )
+
+    # Empty SSE body and mid-stream error frames fail without replaying the request.
+    for route, label in (("empty", "empty SSE stream"), ("error-429", "mid-stream RESOURCE_EXHAUSTED"), ("error-400", "mid-stream INVALID_ARGUMENT")):
+        assert_eq(state.attempts.get(GEMINI_FLASH_STREAM_PATH.format(route=route)), 1, f"gemini {label} must not retry")
+    assert_eq(
+        [path for path in state.requests if "gemini" in path and "chat/completions" in path],
+        [],
+        "Gemini native transport must never call chat/completions",
+    )
+
+    print("PASS: loopback server verified Gemini Files API upload headers/bytes, poll + DELETE cleanup ordering, and native streamGenerateContent payload")
+
+    # 10. OpenAIChatTransport.listModels loopback GET: trimmed bearer key, compat extra headers, exactly one request
+    models_reqs = state.requests.get(MODELS_LIMIT_CONTEXT_PATH, [])
+    assert_eq(len(models_reqs), 1, "models-limit-context GET attempt count")
+    assert_eq(models_reqs[0]["method"], "GET", "models-limit-context method")
+    models_headers = models_reqs[0]["headers"]
+    assert_eq(models_headers.get("authorization"), f"Bearer {MODELS_LIMIT_CONTEXT_API_KEY}", "models-limit-context trimmed bearer key")
+    assert_eq(models_headers.get("accept"), "application/json", "models-limit-context accept header")
+    assert_eq(models_headers.get("x-check-profile"), "models-limit-context", "models-limit-context compat extra header")
+    assert_eq(
+        [path for path in state.requests if path.endswith("/models")],
+        [MODELS_LIMIT_CONTEXT_PATH],
+        "only the limit.context fixture may be reached through /models (no stray model discovery)",
+    )
+
+    print("PASS: loopback server verified the /models listing request carried the trimmed bearer key and compat extra headers")
+
 
 def main() -> int:
     combined_sources = []
@@ -2427,6 +4159,7 @@ def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     server.daemon_threads = True
     port = server.server_address[1]
+    state.port = port
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
 

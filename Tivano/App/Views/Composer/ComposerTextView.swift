@@ -35,7 +35,13 @@ final class ComposerController {
 
     var hasFocus: Bool {
         guard let textView else { return false }
-        return NSApp.isActive && textView.window?.isKeyWindow == true && textView.window?.firstResponder === textView
+        return (NSApp.isActive || textView.window?.isNonActivatingFloatingPanel == true)
+            && textView.window?.isKeyWindow == true
+            && textView.window?.firstResponder === textView
+    }
+
+    var isInKeyWindow: Bool {
+        textView?.window?.isKeyWindow == true
     }
 
     func focus() {

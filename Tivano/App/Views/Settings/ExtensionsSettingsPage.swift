@@ -15,32 +15,24 @@ struct ExtensionsSettingsPage: View {
                     title: "Connections",
                     detail: "MCP servers, Tivano CLI, Tivano MCP, and code hosts such as GitHub, GitLab, and Gitea."
                 ) {
-                    HStack(spacing: 10) {
-                        if settings.extensionsConnectionsEnabled {
-                            Button("Open") {
-                                SettingsNavigation.shared.page = .connections
-                            }
-                            .chromePillButton()
-                        }
-                        SettingsSwitch(isOn: $settings.extensionsConnectionsEnabled)
-                            .accessibilityLabel(Text("Connections"))
-                    }
+                    SettingsSwitch(isOn: $settings.extensionsConnectionsEnabled)
+                        .accessibilityLabel(Text("Connections"))
                 }
                 ChromeRowDivider()
                 ChromeRow(
                     title: "Token usage",
                     detail: "Daily token consumption, cost breakdowns, and provider statistics."
                 ) {
-                    HStack(spacing: 10) {
-                        if settings.extensionsTokenUsageEnabled {
-                            Button("Open") {
-                                SettingsNavigation.shared.page = .tokenUsage
-                            }
-                            .chromePillButton()
-                        }
-                        SettingsSwitch(isOn: $settings.extensionsTokenUsageEnabled)
-                            .accessibilityLabel(Text("Token usage"))
-                    }
+                    SettingsSwitch(isOn: $settings.extensionsTokenUsageEnabled)
+                        .accessibilityLabel(Text("Token usage"))
+                }
+                ChromeRowDivider()
+                ChromeRow(
+                    title: "Experimental",
+                    detail: "Early capabilities in active evaluation, including background decision-model assistance."
+                ) {
+                    SettingsSwitch(isOn: $settings.extensionsExperimentalEnabled)
+                        .accessibilityLabel(Text("Experimental"))
                 }
             }
         }

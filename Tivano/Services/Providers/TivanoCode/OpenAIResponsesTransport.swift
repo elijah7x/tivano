@@ -60,7 +60,12 @@ struct OpenAIResponsesTransport: WireTransport {
         if !trimmedKey.isEmpty {
             request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         }
-        WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
+        WireURL.applyStandardHeaders(
+            to: &request,
+            baseURL: baseURL,
+            sessionID: nil,
+            compat: compat
+        )
 
         let (data, response): (Data, URLResponse)
         do {
@@ -90,10 +95,13 @@ struct OpenAIResponsesTransport: WireTransport {
                 ?? item["context_window"]?.int
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered
@@ -566,7 +574,12 @@ struct OpenAIResponsesTransport: WireTransport {
         if !trimmedKey.isEmpty {
             urlRequest.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         }
-        WireURL.applyExtraHeaders(request.compat.extraHeaders, to: &urlRequest)
+        WireURL.applyStandardHeaders(
+            to: &urlRequest,
+            baseURL: request.baseURL,
+            sessionID: request.sessionID,
+            compat: request.compat
+        )
 
         let payload = buildPayload(request)
         urlRequest.httpBody = JSONValue.object(payload).data()
@@ -603,6 +616,14 @@ struct OpenAIResponsesTransport: WireTransport {
             payload["instructions"] = .string(request.systemPrompt)
         }
 
+        let normalizedEffort = request.effort?.trimmed.lowercased()
+        let isExplicitOff = normalizedEffort == "off" || normalizedEffort == "none"
+        let bare = Self.bareModelID(request.model.id)
+        let sendsExplicitNone = request.compat.thinkingFormat == .openAIReasoningEffort
+            && normalizedEffort == "none"
+            && request.model.reasoningEfforts.contains("none")
+            && (!Self.isOpenAIModel(bare) || Self.supportsNoneEffort(bare))
+
         if request.compat.reasoningReplay == .openAIEncrypted
             || request.compat.thinkingFormat == .openAIReasoningEffort
         {
@@ -611,11 +632,17 @@ struct OpenAIResponsesTransport: WireTransport {
 
         if request.compat.thinkingFormat == .openAIReasoningEffort {
             var reasoning: [String: JSONValue] = ["summary": "auto"]
-            let normalizedEffort = request.effort?.trimmed.lowercased()
-            if let normalizedEffort, !normalizedEffort.isEmpty,
-               normalizedEffort != "off", normalizedEffort != "none"
-            {
-                let mapped = normalizedEffort == "extra-high" ? "xhigh" : normalizedEffort
+            if sendsExplicitNone {
+                reasoning["effort"] = "none"
+            } else if let normalizedEffort, !normalizedEffort.isEmpty, !isExplicitOff {
+                var mapped = normalizedEffort == "extra-high" ? "xhigh" : normalizedEffort
+                if mapped == "max",
+                   !Self.isMetaEndpoint(request.baseURL),
+                   Self.isOpenAIModel(bare),
+                   !bare.hasPrefix("gpt-6.3-astra")
+                {
+                    mapped = "xhigh"
+                }
                 reasoning["effort"] = .string(mapped)
             }
             payload["reasoning"] = .object(reasoning)
@@ -654,6 +681,37 @@ struct OpenAIResponsesTransport: WireTransport {
         }
 
         return payload
+    }
+
+    private static func bareModelID(_ modelID: String) -> String {
+        let lower = modelID.trimmed.lowercased()
+        if let slash = lower.lastIndex(of: "/") {
+            return String(lower[lower.index(after: slash)...])
+        }
+        return lower
+    }
+
+    private static func isOpenAIModel(_ bare: String) -> Bool {
+        bare.hasPrefix("gpt-")
+            || bare.hasPrefix("o1")
+            || bare.hasPrefix("o3")
+            || bare.hasPrefix("o4")
+            || bare.hasPrefix("codex-")
+    }
+
+    private static func isMetaEndpoint(_ baseURL: String) -> Bool {
+        guard let host = URL(string: WireURL.normalizedBaseURL(baseURL))?.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        return host == "meta.ai" || host.hasSuffix(".meta.ai")
+    }
+
+    private static func supportsNoneEffort(_ bare: String) -> Bool {
+        bare.hasPrefix("gpt-5.2")
+            || bare.hasPrefix("gpt-5.4")
+            || bare.hasPrefix("gpt-6-sol")
+            || bare.hasPrefix("gpt-6-luna")
+            || bare.hasPrefix("gpt-6.1-terra")
     }
 
     private static func serializeMessage(

@@ -2,6 +2,12 @@ import AppKit
 import os
 import SwiftUI
 
+extension NSWindow {
+    var isNonActivatingFloatingPanel: Bool {
+        (self as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
+    }
+}
+
 /// Builds Tivano's windows the way the app builds its settings window: a plain titled AppKit window
 /// with a clear background and a SwiftUI glass pane, so no scene background draws a second corner.
 /// Every window is a `DCDisplayCycleGuardedWindow`: SwiftUI under a transparent title bar makes
@@ -24,7 +30,8 @@ final class WindowManager {
 
     private static let mainFrameName = "TivanoMainWindow"
 
-    var isMainVisible: Bool { mainWindow?.isVisible == true && mainWindow?.isMiniaturized == false }
+    var isMainVisible: Bool { mainWindow?.isVisible == true && mainWindow?.isMiniaturized != true }
+    var mainWindowRef: NSWindow? { mainWindow }
 
     func showMain(activating: Bool = true) {
         let window = mainWindow ?? makeMainWindow()

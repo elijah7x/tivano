@@ -206,12 +206,11 @@ extension ProductCaptures {
         runtime.isHydraPanelHidden = false
         runtime.hydraSelectedHeadID = HydraID.head2
         runtime.hydraPanelDock = .bottomTrailing
-        runtime.hydraPoppedHeadID = HydraID.head0
-        runtime.hydraPoppedPanelDock = .bottomLeading
+        runtime.hydraPoppedHeadIDs = [HydraID.head0]
         await stage.ensureActive()
         try? await Task.sleep(for: .seconds(2))
         await recorder.still("capture-panels", stage.productCaptureRect)
-        runtime.hydraPoppedHeadID = nil
+        runtime.hydraPoppedHeadIDs = []
         runtime.isHydraPanelHidden = true
     }
 
@@ -244,8 +243,7 @@ extension ProductCaptures {
         runtime.isHydraPanelHidden = false
         runtime.hydraSelectedHeadID = HydraID.head2
         runtime.hydraPanelDock = .bottomTrailing
-        runtime.hydraPoppedHeadID = HydraID.head0
-        runtime.hydraPoppedPanelDock = .bottomLeading
+        runtime.hydraPoppedHeadIDs = [HydraID.head0]
         windowHolder = window
     }
 

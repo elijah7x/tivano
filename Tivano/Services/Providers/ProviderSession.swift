@@ -17,6 +17,7 @@ struct TurnInput: Sendable {
     /// with no tools, where the session can arrange that.
     var isFinalReport = false
     var command: SlashCommand?
+    var videos: [Attachment] = []
 }
 
 /// Everything a provider session needs to launch.
@@ -79,6 +80,9 @@ struct SessionConfiguration: Sendable {
     var byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)? = nil
     /// Whether the session attaches configured MCP servers (false for metadata probes).
     var attachesMCPServers = true
+    /// Resolves the live decision-model runtime config on demand so toggling Experimental
+    /// or changing settings takes effect immediately in existing sessions.
+    var decisionConfigProvider: (@MainActor @Sendable () -> DecisionResolvedRuntimeConfig?)? = nil
 }
 
 /// One exchange of a conversation, for replaying it into a session that starts over.

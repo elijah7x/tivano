@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case connections
     case archive
     case tokenUsage
+    case experimental
     case extensions
     case about
     case credits
@@ -26,6 +27,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connections: "Connections"
         case .archive: "Storage"
         case .tokenUsage: "Token usage"
+        case .experimental: "Experimental"
         case .extensions: "Extensions"
         case .about: "Version"
         case .credits: "Credits"
@@ -42,6 +44,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connections: "puzzlepiece.extension"
         case .archive: "internaldrive"
         case .tokenUsage: "chart.bar.xaxis"
+        case .experimental: "flask"
         case .extensions: "square.grid.2x2"
         case .about: "info.circle"
         case .credits: "tag"
@@ -58,6 +61,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connections: Color(red: 0.95, green: 0.55, blue: 0.20)
         case .archive: Chrome.orange
         case .tokenUsage: Color(red: 0.36, green: 0.55, blue: 0.95)
+        case .experimental: Color(red: 0.49, green: 0.42, blue: 0.86)
         case .extensions: Color(red: 0.45, green: 0.47, blue: 0.88)
         case .about: Color(red: 0.204, green: 0.780, blue: 0.349)
         case .credits: Color(red: 0.204, green: 0.780, blue: 0.349)
@@ -75,8 +79,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "apparence", "langue", "langues", "thème", "style", "verre liquide", "texture", "création", "empattements", "transparence", "opacité", "sombre", "clair", "couleur d'accentuation", "vert avocat", "matcha", "émeraude", "glacier", "bleu mer", "bleu ciel", "lavande", "rose", "framboise", "corail", "miel", "fond d'écran", "douceur", "fenêtre météo", "taille du texte", "police",
         ]
         case .conversation: [
-            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "auto-hide", "top controls", "sleep", "power", "awake", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "quick chat", "global shortcut", "shortcut", "hotkey", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
-            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "休眠", "标题", "删除", "搁置", "快速对话", "全局快捷键", "快捷键", "语音", "麦克风", "通话",
+            "general", "conversation", "new thread", "location", "default model", "permissions", "workspace", "worktree", "downloads", "recent downloads", "finish", "finished", "sound", "chime", "predictions", "composer", "thread cues", "cue", "compact", "compact replies", "concise", "brief", "short", "auto-hide", "top controls", "sleep", "power", "awake", "lid", "clamshell", "titles", "thread titles", "delete", "confirm", "shelve", "auto-shelve", "quick chat", "global shortcut", "shortcut", "hotkey", "voice", "speech", "talk", "call", "microphone", "mic", "realtime", "orb", "codex", "style",
+            "对话", "通用", "位置", "权限", "工作区", "最近下载", "提示音", "预测", "脉络", "会话脉络", "进度线索", "极简", "极简回复", "精简", "简洁", "休眠", "合盖", "标题", "删除", "搁置", "快速对话", "全局快捷键", "快捷键", "语音", "麦克风", "通话",
             "對話", "一般", "位置", "權限", "工作區", "最近下載", "提示音", "預測", "睡眠", "標題", "刪除", "封存", "暫存", "語音", "麥克風", "通話",
             "一般", "会話", "場所", "権限", "ワークスペース", "最近のダウンロード", "チャイム", "予測", "スリープ", "タイトル", "削除", "一時退避", "音声", "マイク", "通話",
             "대화", "일반", "위치", "권한", "작업 공간", "최근 다운로드", "알림음", "예측", "잠자기", "제목", "삭제", "보관", "보류", "음성", "마이크", "통화",
@@ -130,13 +134,21 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "사용량", "통계", "비용",
             "utilisation", "statistiques", "jeton", "jetons", "coût",
         ]
+        case .experimental: [
+            "experimental", "labs", "early", "decision", "decision model", "gemini decision", "jev",
+            "实验", "实验性", "实验性功能", "决策", "决策模型",
+            "實驗", "實驗性", "實驗性功能", "決策", "決策模型",
+            "実験", "実験的機能", "意思決定モデル",
+            "실험", "실험적 기능", "결정 모델",
+            "expérimental", "modèle de décision",
+        ]
         case .extensions: [
-            "extensions", "extension", "optional", "optional features", "features", "sidebar", "connections", "mcp", "token usage", "tokens",
-            "延展", "扩展", "可选功能", "连接", "词元用量",
-            "延展", "擴充", "可選功能", "連線", "詞元用量",
-            "拡張", "拡張機能", "オプション機能", "接続", "トークン使用量",
-            "확장", "확장 기능", "선택 기능", "연결", "토큰 사용량",
-            "extensions", "extension", "fonctionnalités optionnelles", "connexions", "utilisation des jetons",
+            "extensions", "extension", "optional", "optional features", "features", "sidebar", "connections", "mcp", "token usage", "tokens", "experimental",
+            "延展", "扩展", "可选功能", "连接", "词元用量", "实验", "实验性功能",
+            "延展", "擴充", "可選功能", "連線", "詞元用量", "實驗", "實驗性功能",
+            "拡張", "拡張機能", "オプション機能", "接続", "トークン使用量", "実験",
+            "확장", "확장 기능", "선택 기능", "연결", "토큰 사용량", "실험",
+            "extensions", "extension", "fonctionnalités optionnelles", "connexions", "utilisation des jetons", "expérimental",
         ]
         case .about: [
             "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
@@ -240,6 +252,7 @@ struct SettingsSidebar: View {
             switch page {
             case .connections: settings.extensionsConnectionsEnabled
             case .tokenUsage: settings.extensionsTokenUsageEnabled
+            case .experimental: settings.extensionsExperimentalEnabled
             default: true
             }
         }
@@ -443,6 +456,7 @@ private struct SettingsPageList: View {
                                 page: item,
                                 isSelected: selected == item,
                                 hoverDistance: hoveredIndex.map { abs($0 - index) },
+                                showsDangerDot: item == .conversation && LidSleepController.shared.isSleepDisabled,
                                 showsUpdateDot: item == .about && UpdateChecker.shared.updateAvailable,
                                 showsKeepsakeDot: item == .credits && hasUnseenKeepsakes
                             ) {
@@ -528,6 +542,7 @@ private struct SettingsPlainSidebarRow: View {
     let page: SettingsPage
     let isSelected: Bool
     let hoverDistance: Int?
+    var showsDangerDot: Bool = false
     let showsUpdateDot: Bool
     let showsKeepsakeDot: Bool
     let action: () -> Void
@@ -564,7 +579,9 @@ private struct SettingsPlainSidebarRow: View {
                     .scaleEffect(textScale, anchor: .leading)
                     .offset(x: textOffset)
                 Spacer(minLength: 4)
-                if showsUpdateDot {
+                if showsDangerDot {
+                    LidSleepDisabledDot(inline: true)
+                } else if showsUpdateDot {
                     UpdateAvailableDot(inline: true)
                 } else if showsKeepsakeDot {
                     Circle()
@@ -714,6 +731,7 @@ private struct SettingsPageScroll: View {
         case .connections: ConnectionsSettingsPage(query: "")
         case .archive: StorageSettingsPage(filter: $archiveFilter)
         case .tokenUsage: TokenUsageSettingsPage()
+        case .experimental: ExperimentalSettingsPage()
         case .extensions: ExtensionsSettingsPage()
         case .about: VersionSettingsPage()
         case .credits: CreditsSettingsPage()
@@ -873,7 +891,7 @@ struct NewThreadModelPicker: View {
         let selectedOption: ModelOption? = selection?.provider == provider
             ? options.first { (option: ModelOption) -> Bool in option.id == selectedModelID }
             : nil
-        let modelTitle: String = selectedOption.map { Self.modelDisplayLabel($0, provider: provider, among: options) } ?? Chrome.localized("Choose a model")
+        let modelTitle: String = selectedOption.map(Self.modelTooltipLabel) ?? Chrome.localized("Choose a model")
         let selectedEffort: String? = selection?.effort.flatMap { (effort: String) -> String? in
             selectedOption?.efforts.contains(effort) == true ? effort : nil
         }
@@ -983,9 +1001,13 @@ struct NewThreadModelPicker: View {
         selectedOption: ModelOption?,
         modelTitle: String
     ) -> some View {
+        let optionsByID: [String: ModelOption] = Dictionary(
+            options.map { (option: ModelOption) -> (String, ModelOption) in (option.id, option) },
+            uniquingKeysWith: { (first: ModelOption, _: ModelOption) -> ModelOption in first }
+        )
         let modelOptions: [(value: String?, title: String)] = [(value: nil, title: "Choose a model")]
             + options.map { (option: ModelOption) -> (value: String?, title: String) in
-                (value: Optional(option.id), title: Self.modelDisplayLabel(option, provider: provider, among: options))
+                (value: Optional(option.id), title: option.shortName)
             }
         return editorRow("Model") {
             GlassPickerButton(
@@ -995,12 +1017,19 @@ struct NewThreadModelPicker: View {
                     set: { (id: String?) in
                         guard let provider, selectedProvider == provider,
                               registry.availableProviders.contains(provider),
-                              let id, let option = options.first(where: { (candidate: ModelOption) -> Bool in candidate.id == id }) else { return }
+                              let id, let option = optionsByID[id] else { return }
                         let effort: String? = selection?.effort.flatMap { (value: String) -> String? in option.efforts.contains(value) ? value : nil }
                         select(NewThreadModelSelection(provider: provider, modelID: id, effort: effort))
                     }
                 ),
-                maxWidth: 190
+                maxWidth: 225,
+                closedTitle: { (id: String?) -> String in
+                    guard let id else { return "Choose a model" }
+                    return optionsByID[id]?.label(among: options) ?? id
+                },
+                section: { (id: String?) -> String? in
+                    id.flatMap { (key: String) -> String? in optionsByID[key]?.group?.trimmed.nilIfEmpty }
+                }
             )
             .disabled(options.isEmpty)
             .help(Text(verbatim: modelTitle))
@@ -1064,11 +1093,11 @@ struct NewThreadModelPicker: View {
         }
     }
 
-    private static func modelDisplayLabel(_ option: ModelOption, provider: ProviderKind?, among options: [ModelOption]) -> String {
-        if provider == .tivanoCode, let group = option.group?.trimmed.nilIfEmpty {
+    private static func modelTooltipLabel(_ option: ModelOption) -> String {
+        if let group = option.group?.trimmed.nilIfEmpty {
             return "\(option.shortName) · \(group)"
         }
-        return option.label(among: options)
+        return option.shortName
     }
 
     private func editorRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
@@ -1147,6 +1176,7 @@ struct NewThreadDefaultPicker: View {
         let registry = model.providers
         let pickerPairs = model.hydraPickerPairs
         let selectedPairID = selection?.pairID
+        let isAdaptive = selection?.isAdaptive ?? false
 
         VStack(alignment: .leading, spacing: 0) {
             NewThreadModelPicker(
@@ -1157,8 +1187,44 @@ struct NewThreadDefaultPicker: View {
                 showsAutomaticChoice: showsAutomatic,
                 offSelected: selectedPairID != nil
             ) { chosen in
-                select(chosen.map(NewThreadDefault.model))
+                if isAdaptive {
+                    select(.adaptive(chosen))
+                } else {
+                    select(chosen.map(NewThreadDefault.model))
+                }
             }
+            PopoverDivider()
+                .padding(.horizontal, 6)
+            HStack(alignment: .center, spacing: 8) {
+                ChimeraMarkImage()
+                    .foregroundStyle(isAdaptive ? Chrome.accent : Chrome.secondaryText)
+                    .frame(width: 14, height: 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: Chrome.localized("Adaptive sub-agents"))
+                        .font(.ui(.body, weight: .medium))
+                        .foregroundStyle(Chrome.primaryText)
+                        .lineLimit(1)
+                    Text(verbatim: Chrome.localized("The lead splits the work into roles and matches each to a model across providers."))
+                        .font(.ui(.caption))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsSwitch(isOn: Binding(
+                    get: { isAdaptive },
+                    set: { on in
+                        if on {
+                            select(.adaptive(selection?.modelSelection))
+                        } else {
+                            select(selection?.modelSelection.map(NewThreadDefault.model))
+                        }
+                    }
+                ))
+                .accessibilityLabel(Text("Adaptive sub-agents"))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             if !pickerPairs.isEmpty {
                 PopoverDivider()
                     .padding(.horizontal, 6)
@@ -1187,7 +1253,7 @@ struct NewThreadDefaultPicker: View {
                 }
             }
         }
-        .padding(.bottom, pickerPairs.isEmpty ? 0 : 8)
+        .padding(.bottom, 8)
         .frame(width: 360)
     }
 }

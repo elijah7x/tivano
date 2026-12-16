@@ -31,13 +31,31 @@ final class TivanoTranscriptState {
     }
 
     func appendMessage(_ message: AgentMessage) async throws {
-        try await store.appendMessage(message)
+        try await store.appendMessage(Self.strippingVideoFileURIs(from: message))
         messages.append(message)
+    }
+
+    func clearVideoFileURIs() {
+        for index in messages.indices {
+            messages[index] = Self.strippingVideoFileURIs(from: messages[index])
+        }
     }
 
     func appendCompaction(_ entry: CompactionEntry) async throws {
         try await store.appendCompaction(entry)
         latestCompaction = entry
+    }
+
+    private static func strippingVideoFileURIs(from message: AgentMessage) -> AgentMessage {
+        var copy = message
+        var changed = false
+        for index in copy.blocks.indices {
+            if case .video(let mimeType, let fileURI, let name) = copy.blocks[index], fileURI != nil {
+                copy.blocks[index] = .video(mimeType: mimeType, fileURI: nil, name: name)
+                changed = true
+            }
+        }
+        return changed ? copy : message
     }
 }
 
@@ -56,6 +74,8 @@ final class AgentLoop {
 
     private static let maxTransportRetries = 2
     private static let transportRetryDelays: [Duration] = [.seconds(1), .seconds(2)]
+    private static let softMaskKeepCount = 4
+    private static let softMaskRecomputeGrowthThreshold = 4
 
     private struct StreamedRound {
         var text = ""
@@ -80,6 +100,9 @@ final class AgentLoop {
     private let fullModelID: String
     private let configuration: SessionConfiguration
     private let input: TurnInput
+    let sessionID: String?
+    private let usesGeminiNativeTransport: Bool
+    private let decisionConfigProvider: (@MainActor @Sendable () -> DecisionResolvedRuntimeConfig?)?
     private let systemPromptProvider: () -> String
     private let emitEvent: (ProviderEvent) -> Void
     private let isCancelled: @MainActor @Sendable () -> Bool
@@ -87,6 +110,8 @@ final class AgentLoop {
 
     private var lastKnownInputTokens: Int?
     private var lastKnownAnchorID: UUID?
+    private var cachedSoftMaskSignature: [String] = []
+    private var cachedSoftMaskPreserved: Set<Int> = []
 
     init(
         transcript: TivanoTranscriptState,
@@ -97,6 +122,9 @@ final class AgentLoop {
         fullModelID: String,
         configuration: SessionConfiguration,
         input: TurnInput,
+        sessionID: String? = nil,
+        usesGeminiNativeTransport: Bool = false,
+        decisionConfigProvider: (@MainActor @Sendable () -> DecisionResolvedRuntimeConfig?)? = nil,
         systemPromptProvider: @escaping () -> String,
         emitEvent: @escaping (ProviderEvent) -> Void,
         isCancelled: @escaping @MainActor @Sendable () -> Bool,
@@ -110,6 +138,9 @@ final class AgentLoop {
         self.fullModelID = fullModelID
         self.configuration = configuration
         self.input = input
+        self.sessionID = sessionID
+        self.usesGeminiNativeTransport = usesGeminiNativeTransport
+        self.decisionConfigProvider = decisionConfigProvider
         self.systemPromptProvider = systemPromptProvider
         self.emitEvent = emitEvent
         self.isCancelled = isCancelled
@@ -184,6 +215,31 @@ final class AgentLoop {
                     }
                 },
                 onResultCompleted: { result in
+                    var output = result.output
+                    if !result.images.isEmpty,
+                       let decisionConfig = self.decisionConfigProvider?(),
+                       decisionConfig.config.supportsImageInput,
+                       !self.isCancelled(),
+                       !Task.isCancelled {
+                        let artifacts = result.images.prefix(3).map { img in
+                            DecisionAssist.VisualArtifact(
+                                label: result.name,
+                                mimeType: img.mimeType,
+                                base64: img.base64,
+                                isVideo: false
+                            )
+                        }
+                        if let outcome = await DecisionAssist.inspectVisualArtifacts(
+                            runtime: decisionConfig,
+                            taskContext: self.input.text,
+                            artifacts: artifacts
+                        ),
+                           self.decisionConfigProvider?() != nil,
+                           let note = outcome.formattedNote,
+                           !note.isEmpty {
+                            output = output.isEmpty ? note : output + "\n\n" + note
+                        }
+                    }
                     let message = AgentMessage(
                         id: UUID(),
                         timestamp: .now,
@@ -191,7 +247,7 @@ final class AgentLoop {
                         blocks: [.toolResult(
                             callID: result.callID,
                             name: result.name,
-                            output: result.output,
+                            output: output,
                             isError: result.isError
                         )]
                     )
@@ -222,12 +278,13 @@ final class AgentLoop {
             try await tools.ensureMCPToolsDiscovered(isCancelled: isCancelled)
         }
 
-        let effectiveCompat = model.compatOverride ?? endpoint.compat
+        let effectiveCompat = endpoint.effectiveCompat(for: model)
         let transformTarget = MessageTransformer.Target(
             endpointID: endpoint.id,
             model: model,
-            wireProtocol: endpoint.wireProtocol,
-            compat: effectiveCompat
+            wireProtocol: endpoint.effectiveWireProtocol(for: model),
+            compat: effectiveCompat,
+            supportsNativeVideo: usesGeminiNativeTransport
         )
 
         var didAttemptContextRecovery = false
@@ -255,11 +312,13 @@ final class AgentLoop {
                     endpoint: endpoint,
                     model: model,
                     apiKey: apiKey,
-                    estimatedTokens: estimatedTokens
+                    estimatedTokens: estimatedTokens,
+                    sessionID: sessionID
                 ) {
                     try await transcript.appendCompaction(entry)
                     lastKnownInputTokens = nil
                     lastKnownAnchorID = nil
+                    resetSoftMaskCache()
                     latestCompaction = entry
                     activeMessages = transcript.activeMessages()
                     estimatedTokens = ContextCompactor.estimateContextTokens(
@@ -274,11 +333,20 @@ final class AgentLoop {
             }
 
             // Non-destructive wire-only soft masking of older tool results (never mutates transcript store).
+            let preservedIndices = await resolveSoftMaskPreservedIndices(
+                activeMessages: activeMessages,
+                estimatedTokens: estimatedTokens,
+                contextWindow: model.contextWindow,
+                force: didAttemptContextRecovery
+            )
+            try Task.checkCancellation()
+            if isCancelled() { throw CancellationError() }
             let maskedActive = ContextCompactor.applySoftMasking(
                 to: activeMessages,
                 estimatedTokens: estimatedTokens,
                 contextWindow: model.contextWindow,
-                force: didAttemptContextRecovery
+                force: didAttemptContextRecovery,
+                preservedIndices: preservedIndices
             )
             let wireInput = ContextCompactor.withCompactionSummary(
                 activeMessages: maskedActive,
@@ -294,7 +362,8 @@ final class AgentLoop {
                 messages: transformed,
                 tools: withTools ? tools.wireToolDefinitions() : [],
                 effort: input.effort,
-                compat: effectiveCompat
+                compat: effectiveCompat,
+                sessionID: sessionID
             )
 
             do {
@@ -322,19 +391,30 @@ final class AgentLoop {
                     endpoint: endpoint,
                     model: model,
                     apiKey: apiKey,
-                    estimatedTokens: currentEstimate
+                    estimatedTokens: currentEstimate,
+                    sessionID: sessionID
                 ) {
                     try await transcript.appendCompaction(entry)
                     lastKnownInputTokens = nil
                     lastKnownAnchorID = nil
+                    resetSoftMaskCache()
                     emitEvent(.notice(Notice(level: .info, message: AppText.localized("Context compacted automatically after hitting the context limit."))))
                     continue
                 }
+                let recoveryPreserved = await resolveSoftMaskPreservedIndices(
+                    activeMessages: currentActive,
+                    estimatedTokens: currentEstimate,
+                    contextWindow: model.contextWindow,
+                    force: true
+                )
+                try Task.checkCancellation()
+                if isCancelled() { throw CancellationError() }
                 let masked = ContextCompactor.applySoftMasking(
                     to: currentActive,
                     estimatedTokens: currentEstimate,
                     contextWindow: model.contextWindow,
-                    force: true
+                    force: true,
+                    preservedIndices: recoveryPreserved
                 )
                 let maskedEstimate = ContextCompactor.estimateContextTokens(
                     messages: masked,
@@ -383,7 +463,9 @@ final class AgentLoop {
     }
 
     private func performSingleStream(_ request: WireRequest) async throws -> StreamedRound {
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
+        let transport: any WireTransport = usesGeminiNativeTransport
+            ? GeminiNativeTransport()
+            : try WireTransports.transport(for: endpoint.effectiveWireProtocol(for: model))
         let messageID = nextID("message")
         let thoughtID = nextID("thought")
 
@@ -448,6 +530,68 @@ final class AgentLoop {
 
     // MARK: - Transcript & Usage Helpers
 
+    private func resetSoftMaskCache() {
+        cachedSoftMaskSignature = []
+        cachedSoftMaskPreserved = []
+    }
+
+    private func resolveSoftMaskPreservedIndices(
+        activeMessages: [AgentMessage],
+        estimatedTokens: Int,
+        contextWindow: Int,
+        force: Bool
+    ) async -> Set<Int> {
+        guard let decisionConfig = decisionConfigProvider?() else {
+            resetSoftMaskCache()
+            return []
+        }
+        let willMask = force || (
+            contextWindow > 0
+                && Double(estimatedTokens) >= Double(contextWindow) * ContextCompactor.softMaskThresholdRatio
+        )
+        guard willMask else { return [] }
+
+        let candidates = ContextCompactor.softMaskCandidates(in: activeMessages)
+        guard candidates.count > Self.softMaskKeepCount else {
+            return []
+        }
+
+        let signature = candidates.map(\.callID)
+        let isSameEpoch = !cachedSoftMaskSignature.isEmpty
+            && signature.count >= cachedSoftMaskSignature.count
+            && Array(signature.prefix(cachedSoftMaskSignature.count)) == cachedSoftMaskSignature
+        let growth = signature.count - cachedSoftMaskSignature.count
+        guard !isSameEpoch || growth >= Self.softMaskRecomputeGrowthThreshold else {
+            return cachedSoftMaskPreserved
+        }
+
+        let selected = await DecisionAssist.selectSoftMaskPreservedIndices(
+            runtime: decisionConfig,
+            goalContext: softMaskGoalContext(from: activeMessages),
+            candidates: candidates,
+            keepCount: Self.softMaskKeepCount
+        )
+        guard decisionConfigProvider?() != nil else {
+            resetSoftMaskCache()
+            return []
+        }
+        cachedSoftMaskSignature = signature
+        cachedSoftMaskPreserved = selected ?? []
+        return cachedSoftMaskPreserved
+    }
+
+    private func softMaskGoalContext(from activeMessages: [AgentMessage]) -> String {
+        let userTexts = activeMessages
+            .filter { $0.role == .user }
+            .suffix(2)
+            .map { $0.textContent.trimmed }
+            .filter { !$0.isEmpty }
+        if !userTexts.isEmpty {
+            return userTexts.joined(separator: "\n\n")
+        }
+        return input.text.trimmed
+    }
+
     private func appendSteering(_ note: String) async throws {
         let message = AgentMessage(
             id: UUID(),
@@ -482,7 +626,7 @@ final class AgentLoop {
             origin: MessageOrigin(
                 endpointID: endpoint.id,
                 modelID: model.id,
-                wireProtocol: endpoint.wireProtocol
+                wireProtocol: endpoint.effectiveWireProtocol(for: model)
             ),
             usage: round.usage,
             stopReason: round.stopReason

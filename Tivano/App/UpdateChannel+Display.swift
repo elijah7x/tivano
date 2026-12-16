@@ -20,8 +20,6 @@ extension UpdateChannel {
         }
     }
 
-    static let comparisonFootnote = "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available."
-
     func detail(runningVersion: String) -> String {
         let base = Chrome.localized(summary)
         guard let running = AppVersion(runningVersion),

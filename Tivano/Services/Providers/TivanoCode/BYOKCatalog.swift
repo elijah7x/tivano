@@ -1,5 +1,11 @@
 import Foundation
 
+struct BYOKPresetRegionOption: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let baseURL: String
+}
+
 /// Built-in BYOK endpoint presets, provider templates, model catalog builder,
 /// endpoint validator, model reference resolver, and user-facing error formatter
 /// for Tivano Code.
@@ -18,15 +24,39 @@ enum BYOKCatalog {
         ]
     }
 
-    /// Optional starter templates users can add in Settings › Tivano Code.
-    nonisolated static func endpointTemplates() -> [BYOKEndpoint] {
+    /// Official model provider starter templates users can add in Settings › Tivano Code.
+    nonisolated static func modelProviderTemplates() -> [BYOKEndpoint] {
         [
             anthropicTemplate(),
             openAITemplate(),
-            openRouterTemplate(),
             geminiTemplate(),
+            xaiTemplate(),
+            deepSeekTemplate(),
+            metaTemplate(),
+            zaiStandardTemplate(),
+            moonshotTemplate(),
+            kimiCodeTemplate(),
+            minimaxTemplate(),
+            qwenTemplate(),
+            qwenCodingTemplate(),
+        ]
+    }
+
+    /// Third-party gateway, subscription, and local-runtime starter templates.
+    nonisolated static func thirdPartyTemplates() -> [BYOKEndpoint] {
+        [
+            opencodeGoTemplate(),
+            opencodeZenTemplate(),
+            commandCodeTemplate(),
+            ollamaCloudTemplate(),
+            openRouterTemplate(),
             ollamaTemplate(),
         ]
+    }
+
+    /// Optional starter templates users can add in Settings › Tivano Code.
+    nonisolated static func endpointTemplates() -> [BYOKEndpoint] {
+        modelProviderTemplates() + thirdPartyTemplates()
     }
 
     nonisolated static func deepSeekEndpoint() -> BYOKEndpoint {
@@ -252,6 +282,7 @@ enum BYOKCatalog {
 
     nonisolated static func openAITemplate() -> BYOKEndpoint {
         var compat = WireCompat()
+        compat.maxTokensField = .maxCompletionTokens
         compat.thinkingFormat = .openAIReasoningEffort
         compat.reasoningReplay = .none
         return BYOKEndpoint(
@@ -270,7 +301,7 @@ enum BYOKCatalog {
                     contextWindow: 400_000,
                     maxOutputTokens: 128_000,
                     supportsVision: true,
-                    reasoningEfforts: ["low", "medium", "high"],
+                    reasoningEfforts: ["low", "medium", "high", "xhigh"],
                     defaultEffort: "high",
                     isDefault: true,
                     isCustom: false,
@@ -297,8 +328,8 @@ enum BYOKCatalog {
 
     nonisolated static func openRouterTemplate() -> BYOKEndpoint {
         var compat = WireCompat()
-        compat.thinkingFormat = .none
-        compat.reasoningReplay = .none
+        compat.thinkingFormat = .openRouterReasoning
+        compat.reasoningReplay = .reasoning
         return BYOKEndpoint(
             id: "openrouter",
             name: "OpenRouter",
@@ -360,11 +391,11 @@ enum BYOKCatalog {
 
     nonisolated static func ollamaTemplate() -> BYOKEndpoint {
         var compat = WireCompat()
-        compat.thinkingFormat = .none
-        compat.reasoningReplay = .none
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoning
         return BYOKEndpoint(
             id: "ollama",
-            name: "Ollama",
+            name: "Ollama (Local)",
             presetKind: .ollama,
             baseURL: "http://127.0.0.1:11434/v1",
             wireProtocol: .openAIChat,
@@ -374,6 +405,787 @@ enum BYOKCatalog {
             isEnabled: false,
             autoDiscoverModels: true
         )
+    }
+
+    nonisolated static func deepSeekTemplate() -> BYOKEndpoint {
+        var endpoint = deepSeekEndpoint()
+        endpoint.isEnabled = false
+        return endpoint
+    }
+
+    nonisolated static func metaTemplate() -> BYOKEndpoint {
+        var endpoint = metaEndpoint()
+        endpoint.isEnabled = false
+        return endpoint
+    }
+
+    nonisolated static func zaiStandardTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .zai
+        compat.reasoningReplay = .reasoningContent
+        compat.supportsToolStream = true
+        return BYOKEndpoint(
+            id: "zai-api",
+            name: "Z.ai API",
+            presetKind: .zaiStandard,
+            baseURL: "https://api.z.ai/api/paas/v4",
+            wireProtocol: .openAIChat,
+            auth: .keychain(account: "Z.ai Standard API Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "glm-5.3",
+                    name: "GLM-5.3",
+                    detail: "Best reasoning and coding · 1M context",
+                    contextWindow: ZaiAPI.contextWindow,
+                    maxOutputTokens: ZaiAPI.maxOutputTokens,
+                    supportsVision: ZaiAPI.isVisionModel("glm-5.3"),
+                    reasoningEfforts: ZaiAPI.zaiEfforts,
+                    defaultEffort: "max",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "glm-5.3-flash",
+                    name: "GLM-5.3 Flash",
+                    detail: "Fast, reads images · 1M context",
+                    contextWindow: ZaiAPI.contextWindow,
+                    maxOutputTokens: ZaiAPI.maxOutputTokens,
+                    supportsVision: ZaiAPI.isVisionModel("glm-5.3-flash"),
+                    reasoningEfforts: ZaiAPI.zaiEfforts,
+                    defaultEffort: "max",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func xaiTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .openAIEncrypted
+        return BYOKEndpoint(
+            id: "xai",
+            name: "xAI (Grok)",
+            presetKind: .xai,
+            baseURL: "https://api.x.ai/v1",
+            wireProtocol: .openAIResponses,
+            auth: .keychain(account: "xAI API Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "grok-4",
+                    name: "Grok 4",
+                    detail: "Flagship reasoning and coding · 256k context",
+                    contextWindow: 256_000,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: true,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "high",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "grok-code-fast-1",
+                    name: "Grok Code Fast 1",
+                    detail: "Fast agentic coding · 256k context",
+                    contextWindow: 256_000,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "medium",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func moonshotTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoningContent
+        return BYOKEndpoint(
+            id: "moonshot",
+            name: "Moonshot (Kimi)",
+            presetKind: .moonshot,
+            baseURL: "https://api.moonshot.ai/v1",
+            wireProtocol: .openAIChat,
+            auth: .keychain(account: "Moonshot API Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "kimi-k2.5",
+                    name: "Kimi K2.5",
+                    detail: "Flagship multimodal reasoning · 256k context",
+                    contextWindow: 262_144,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: true,
+                    reasoningEfforts: ["low", "high", "max"],
+                    defaultEffort: "high",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "kimi-k2-thinking",
+                    name: "Kimi K2 Thinking",
+                    detail: "Deep step-by-step reasoning · 256k context",
+                    contextWindow: 262_144,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "high", "max"],
+                    defaultEffort: "high",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func kimiCodeTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.supportsPromptCache = true
+        compat.thinkingFormat = .anthropic
+        compat.reasoningReplay = .anthropicSignature
+        return BYOKEndpoint(
+            id: "kimi-code",
+            name: "Kimi Code",
+            presetKind: .kimiCode,
+            baseURL: "https://api.kimi.com/coding",
+            wireProtocol: .anthropicMessages,
+            auth: .keychain(account: "Kimi Code API Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "kimi-for-coding",
+                    name: "Kimi for Coding",
+                    detail: "Dedicated coding plan model · 256k context",
+                    contextWindow: 262_144,
+                    maxOutputTokens: 32_768,
+                    supportsVision: true,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "high",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func minimaxTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.supportsPromptCache = true
+        compat.thinkingFormat = .anthropic
+        compat.reasoningReplay = .anthropicSignature
+        return BYOKEndpoint(
+            id: "minimax",
+            name: "MiniMax",
+            presetKind: .minimax,
+            baseURL: "https://api.minimax.io/anthropic",
+            wireProtocol: .anthropicMessages,
+            auth: .keychain(account: "MiniMax API Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "MiniMax-M2.5",
+                    name: "MiniMax M2.5",
+                    detail: "Flagship coding and reasoning · 204k context",
+                    contextWindow: 204_800,
+                    maxOutputTokens: 64_000,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high", "max"],
+                    defaultEffort: "high",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "MiniMax-M2.5-highspeed",
+                    name: "MiniMax M2.5 Highspeed",
+                    detail: "Fast coding and reasoning · 204k context",
+                    contextWindow: 204_800,
+                    maxOutputTokens: 64_000,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high", "max"],
+                    defaultEffort: "medium",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func qwenTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoningContent
+        return BYOKEndpoint(
+            id: "qwen",
+            name: "Qwen (DashScope)",
+            presetKind: .qwen,
+            baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            wireProtocol: .openAIChat,
+            auth: .keychain(account: "DashScope API Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "qwen3-coder-plus",
+                    name: "Qwen3 Coder Plus",
+                    detail: "Agentic coding · 1M context",
+                    contextWindow: 1_000_000,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "high",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "qwen3-max",
+                    name: "Qwen3 Max",
+                    detail: "Flagship reasoning · 256k context",
+                    contextWindow: 262_144,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "high",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "qwen-plus",
+                    name: "Qwen Plus",
+                    detail: "Balanced coding and chat · 1M context",
+                    contextWindow: 1_000_000,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "medium",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: false
+        )
+    }
+
+    nonisolated static func qwenCodingTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoningContent
+        return BYOKEndpoint(
+            id: "qwen-coding",
+            name: "Qwen Coding Plan",
+            presetKind: .qwenCoding,
+            baseURL: "https://coding.dashscope.aliyuncs.com/v1",
+            wireProtocol: .openAIChat,
+            auth: .keychain(account: "DashScope Coding Plan Key"),
+            compat: compat,
+            models: [
+                ModelSpec(
+                    id: "qwen3-coder-plus",
+                    name: "Qwen3 Coder Plus",
+                    detail: "Agentic coding · 1M context",
+                    contextWindow: 1_000_000,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "high",
+                    isDefault: true,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "qwen3-max",
+                    name: "Qwen3 Max",
+                    detail: "Flagship reasoning · 256k context",
+                    contextWindow: 262_144,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "high",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+                ModelSpec(
+                    id: "qwen3-coder-next",
+                    name: "Qwen3 Coder Next",
+                    detail: "Fast coding model · 256k context",
+                    contextWindow: 262_144,
+                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    supportsVision: false,
+                    reasoningEfforts: ["low", "medium", "high"],
+                    defaultEffort: "medium",
+                    isDefault: false,
+                    isCustom: false,
+                    compatOverride: nil
+                ),
+            ],
+            isEnabled: false,
+            autoDiscoverModels: false
+        )
+    }
+
+    nonisolated static func opencodeGoTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoningContent
+        return BYOKEndpoint(
+            id: "opencode-go",
+            name: "OpenCode Go / Plus",
+            presetKind: .opencodeGo,
+            baseURL: "https://opencode.ai/zen/go/v1",
+            wireProtocol: .openAIChat,
+            autoRouteProtocol: true,
+            auth: .keychain(account: "OpenCode API Key"),
+            compat: compat,
+            models: [],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func opencodeZenTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoningContent
+        return BYOKEndpoint(
+            id: "opencode-zen",
+            name: "OpenCode Zen",
+            presetKind: .opencodeZen,
+            baseURL: "https://opencode.ai/zen/v1",
+            wireProtocol: .openAIChat,
+            autoRouteProtocol: true,
+            auth: .keychain(account: "OpenCode API Key"),
+            compat: compat,
+            models: [],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func commandCodeTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoningContent
+        return BYOKEndpoint(
+            id: "commandcode-goat",
+            name: "Command Code GOAT",
+            presetKind: .commandCode,
+            baseURL: "https://api.commandcode.ai/provider/v1",
+            wireProtocol: .openAIChat,
+            autoRouteProtocol: true,
+            auth: .keychain(account: "Command Code Provider Key"),
+            compat: compat,
+            models: [],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func ollamaCloudTemplate() -> BYOKEndpoint {
+        var compat = WireCompat()
+        compat.thinkingFormat = .openAIReasoningEffort
+        compat.reasoningReplay = .reasoning
+        return BYOKEndpoint(
+            id: "ollama-cloud",
+            name: "Ollama Cloud / Pro",
+            presetKind: .ollamaCloud,
+            baseURL: "https://ollama.com/v1",
+            wireProtocol: .openAIChat,
+            auth: .keychain(account: "Ollama Cloud API Key"),
+            compat: compat,
+            models: [],
+            isEnabled: false,
+            autoDiscoverModels: true
+        )
+    }
+
+    nonisolated static func regionOptions(for presetKind: BuiltInPresetKind?) -> [BYOKPresetRegionOption] {
+        switch presetKind {
+        case .zaiStandard:
+            return [
+                BYOKPresetRegionOption(id: "global", title: "Global", baseURL: "https://api.z.ai/api/paas/v4"),
+                BYOKPresetRegionOption(id: "china", title: "China", baseURL: "https://open.bigmodel.cn/api/paas/v4"),
+            ]
+        case .moonshot:
+            return [
+                BYOKPresetRegionOption(id: "global", title: "Global", baseURL: "https://api.moonshot.ai/v1"),
+                BYOKPresetRegionOption(id: "china", title: "China", baseURL: "https://api.moonshot.cn/v1"),
+            ]
+        case .kimiCode:
+            return [
+                BYOKPresetRegionOption(id: "china", title: "China", baseURL: "https://api.kimi.com/coding"),
+                BYOKPresetRegionOption(id: "global", title: "Global", baseURL: "https://api.kimi.ai/coding"),
+            ]
+        case .minimax:
+            return [
+                BYOKPresetRegionOption(id: "global", title: "Global", baseURL: "https://api.minimax.io/anthropic"),
+                BYOKPresetRegionOption(id: "china", title: "China", baseURL: "https://api.minimaxi.com/anthropic"),
+            ]
+        case .qwen:
+            return [
+                BYOKPresetRegionOption(id: "china", title: "China", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+                BYOKPresetRegionOption(id: "international", title: "International", baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
+                BYOKPresetRegionOption(id: "us", title: "US", baseURL: "https://dashscope-us.aliyuncs.com/compatible-mode/v1"),
+            ]
+        case .qwenCoding:
+            return [
+                BYOKPresetRegionOption(id: "china", title: "China", baseURL: "https://coding.dashscope.aliyuncs.com/v1"),
+                BYOKPresetRegionOption(id: "international", title: "International", baseURL: "https://coding-intl.dashscope.aliyuncs.com/v1"),
+            ]
+        default:
+            return []
+        }
+    }
+
+    nonisolated static func templateDetail(for endpoint: BYOKEndpoint) -> String {
+        let trimmed = endpoint.baseURL.trimmed
+        guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty else {
+            return trimmed
+        }
+        switch endpoint.presetKind {
+        case .opencodeGo, .opencodeZen, .commandCode, .kimiCode, .zaiStandard:
+            var path = url.path
+            while path.hasSuffix("/") {
+                path.removeLast()
+            }
+            if path.hasSuffix("/v1") {
+                path = String(path.dropLast("/v1".count))
+            }
+            return path.isEmpty ? host : "\(host)\(path)"
+        default:
+            return host
+        }
+    }
+
+    private nonisolated static func normalizedBaseModelID(_ modelID: String) -> String {
+        let lower = modelID.trimmed.lowercased()
+        if let slash = lower.firstIndex(of: "/") {
+            let remainder = String(lower[lower.index(after: slash)...])
+            if !remainder.isEmpty {
+                return remainder
+            }
+        }
+        return lower
+    }
+
+    private nonisolated static func isOpenAIReasoningOSeries(_ base: String) -> Bool {
+        for prefix in ["o1", "o3", "o4"] {
+            if base == prefix || base.hasPrefix(prefix + "-") || base.hasPrefix(prefix + ".") {
+                return true
+            }
+        }
+        return false
+    }
+
+    nonisolated static let advertisedEffortSource = "advertised"
+    nonisolated static let inferredEffortSource = "inferred"
+    private nonisolated static let legacyNarrowInferredEfforts = ["low", "medium", "high"]
+
+    private nonisolated static func shouldInferReasoningEfforts(
+        existingEfforts: [String],
+        isCustom: Bool,
+        source: String?
+    ) -> Bool {
+        if source == Self.advertisedEffortSource {
+            return false
+        }
+        if existingEfforts.isEmpty {
+            return true
+        }
+        return !isCustom && source == nil && existingEfforts == legacyNarrowInferredEfforts
+    }
+
+    private nonisolated static func normalizedDisplayName(_ displayName: String?) -> String {
+        guard let displayName else { return "" }
+        let parts = displayName.trimmed.lowercased().split(whereSeparator: \.isWhitespace)
+        return parts.joined(separator: "-")
+    }
+
+    nonisolated static func inferredReasoningProfile(
+        for modelID: String,
+        displayName: String? = nil,
+        in endpoint: BYOKEndpoint,
+        discoveredSupportsReasoning: Bool? = nil,
+        discoveredEfforts: [String]? = nil
+    ) -> (efforts: [String], defaultEffort: String?) {
+        let base = normalizedBaseModelID(modelID)
+        guard !base.isEmpty else { return ([], nil) }
+        let normalizedDisplay = normalizedDisplayName(displayName)
+        let candidates = normalizedDisplay.isEmpty ? [base] : [base, normalizedDisplay]
+
+        func matches(_ marker: String) -> Bool {
+            candidates.contains { $0.contains(marker) }
+        }
+        func matchesAny(_ markers: [String]) -> Bool {
+            markers.contains { matches($0) }
+        }
+
+        let nonChatMarkers = [
+            "embed", "rerank", "whisper", "tts", "dall-e",
+            "moderation", "audio", "realtime", "transcribe",
+            "imagen", "veo",
+        ]
+        if matchesAny(nonChatMarkers) {
+            return ([], nil)
+        }
+
+        if discoveredSupportsReasoning == false {
+            return ([], nil)
+        }
+
+        if let discoveredEfforts, !discoveredEfforts.isEmpty {
+            let ordered = ModelOption.orderedEfforts(discoveredEfforts)
+            let preferredDefault: String? = if ordered.contains("high") {
+                "high"
+            } else if ordered.contains("medium") {
+                "medium"
+            } else {
+                ordered.last(where: { $0 != "off" && $0 != "none" }) ?? ordered.first
+            }
+            return (ordered, preferredDefault)
+        }
+
+        let nonReasoningMarkers = [
+            "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-3.5",
+            "gemini-1.5", "gemini-2.0",
+            "claude-3-haiku", "claude-3-sonnet", "claude-3-opus",
+            "claude-3-5", "claude-3.5",
+        ]
+        if !matches("thinking"), matchesAny(nonReasoningMarkers) {
+            return ([], nil)
+        }
+
+        let effectiveThinking = (inferredProtocolOverride(for: modelID, in: endpoint)?.compat ?? endpoint.compat).thinkingFormat
+        // Only expose "off" when the active wire format actually encodes an explicit disable
+        // distinct from omitting the parameter (Default).
+        let supportsExplicitOff: Bool = switch effectiveThinking {
+        case .anthropic, .openRouterReasoning, .deepseek:
+            true
+        case .openAIReasoningEffort, .zai, .none:
+            false
+        }
+        func withOptionalOff(_ levels: [String]) -> [String] {
+            supportsExplicitOff ? ["off"] + levels : levels
+        }
+
+        if endpoint.presetKind == .zaiStandard, matches("glm") {
+            return (ZaiAPI.zaiEfforts, "max")
+        }
+        if endpoint.presetKind == .moonshot, matches("kimi") {
+            return (["low", "high", "max"], matches("k3") ? "max" : "high")
+        }
+        if endpoint.presetKind == .xai,
+           matches("grok-4") || matches("grok-3-mini") || matches("grok-code") {
+            return (["low", "medium", "high", "max"], (matches("fast") || matches("mini")) ? "medium" : "high")
+        }
+        if endpoint.presetKind == .qwen || endpoint.presetKind == .qwenCoding {
+            let qwenMarkers = ["qwen3", "qwen-3", "qwq", "qwen-plus", "qwen-max", "qwen-flash"]
+            if matchesAny(qwenMarkers) {
+                return (withOptionalOff(["low", "medium", "high", "max"]), (matches("flash") || matches("mini")) ? "medium" : "high")
+            }
+        }
+        if endpoint.presetKind == .kimiCode {
+            return (["low", "medium", "high", "max"], "high")
+        }
+        if endpoint.presetKind == .minimax {
+            return (["low", "medium", "high", "max"], matches("highspeed") ? "medium" : "high")
+        }
+
+        let claudeReasoningMarkers = [
+            "claude-opus-4", "claude-sonnet-4", "claude-haiku-4",
+            "claude-opus-5", "claude-sonnet-5", "claude-haiku-5",
+            "claude-4", "claude-5", "claude-3-7", "claude-3.7",
+        ]
+        if matchesAny(claudeReasoningMarkers) {
+            if matches("haiku") || matches("3-7") || matches("3.7") {
+                return (withOptionalOff(["low", "medium", "high", "max"]), "medium")
+            }
+            return (withOptionalOff(["low", "medium", "high", "xhigh", "max"]), "high")
+        }
+
+        if matches("gpt-5") || matches("gpt-6") || matches("codex") || matches("luna") {
+            return (["low", "medium", "high", "xhigh", "max"], (matches("mini") || matches("nano")) ? "medium" : "high")
+        }
+        if candidates.contains(where: { isOpenAIReasoningOSeries($0) }) {
+            return (["low", "medium", "high"], "high")
+        }
+
+        let geminiMarkers = [
+            "gemini-2.5", "gemini-2-5", "gemini-3", "gemini-4", "gemini-thinking",
+            "hy4", "hy-4", "hydrogen", "argon", "carbon", "neon",
+        ]
+        if matchesAny(geminiMarkers) {
+            let isFastVariant = matches("flash") || matches("lite")
+            if endpoint.presetKind == .gemini {
+                // GeminiNativeTransport encodes distinct budgets for 2.5 (with off=0 on flash/lite only)
+                // and distinct thinkingLevel values LOW/MEDIUM/HIGH for Gemini 3/4.
+                if matches("gemini-2.5") || matches("gemini-2-5") || matches("gemini-thinking") {
+                    let levels = isFastVariant
+                        ? ["off", "low", "medium", "high", "max"]
+                        : ["low", "medium", "high", "max"]
+                    return (levels, isFastVariant ? "medium" : "high")
+                }
+                return (["low", "medium", "high"], isFastVariant ? "medium" : "high")
+            }
+            return (
+                withOptionalOff(["low", "medium", "high", "xhigh", "max"]),
+                isFastVariant ? "medium" : "high"
+            )
+        }
+
+        let metaReasoningMarkers = ["muse", "spark", "beam", "iceman"]
+        if matchesAny(metaReasoningMarkers) {
+            return (["minimal", "low", "medium", "high", "xhigh", "max"], "high")
+        }
+
+        let deepSeekMarkers = [
+            "deepseek-r1", "deepseek-reasoner", "deepseek-v3", "deepseek-v4",
+            "deepseek-chat", "deepseek-flash", "deepseek-speciale",
+        ]
+        if matchesAny(deepSeekMarkers) {
+            return (withOptionalOff(["low", "medium", "high", "max"]), "high")
+        }
+
+        let glmMarkers = ["glm-5", "glm-4.5", "glm-4.6", "glm-4.7", "glm-z1"]
+        if matchesAny(glmMarkers) {
+            return (withOptionalOff(["low", "high", "max"]), "high")
+        }
+
+        let kimiMarkers = ["kimi-k2", "kimi-k3", "kimi-for-coding", "kimi-thinking"]
+        if matchesAny(kimiMarkers) {
+            return (["low", "medium", "high", "max"], "high")
+        }
+
+        if matches("minimax-m2") || matches("minimax-m1") {
+            return (["low", "medium", "high", "max"], matches("highspeed") ? "medium" : "high")
+        }
+
+        if matches("grok-4") || matches("grok-3-mini") || matches("grok-code") {
+            return (["low", "medium", "high", "max"], (matches("fast") || matches("mini")) ? "medium" : "high")
+        }
+
+        if matches("qwen3") || matches("qwen-3") || matches("qwq") {
+            return (withOptionalOff(["low", "medium", "high", "max"]), (matches("flash") || matches("mini")) ? "medium" : "high")
+        }
+
+        let genericReasoningMarkers = [
+            "gpt-oss", "nemotron", "cogito", "magistral",
+            "mirothinker", "mimo-v2", "seed-thinking",
+            "jev", "-r1", "reasoner", "thinking",
+        ]
+        if matchesAny(genericReasoningMarkers) {
+            return (["low", "medium", "high", "max"], "high")
+        }
+
+        let isMultiModelGateway: Bool = switch endpoint.presetKind {
+        case .opencodeGo, .opencodeZen, .commandCode, .openrouter, .ollamaCloud:
+            true
+        default:
+            false
+        }
+        if isMultiModelGateway || discoveredSupportsReasoning == true {
+            return (["low", "medium", "high", "max"], "high")
+        }
+
+        return ([], nil)
+    }
+
+    nonisolated static func inferredSupportsVision(for modelID: String) -> Bool {
+        let base = normalizedBaseModelID(modelID)
+        guard !base.isEmpty else { return false }
+
+        let nonChatMarkers = [
+            "embed", "rerank", "whisper", "tts", "dall-e",
+            "moderation", "transcribe", "imagen", "veo",
+        ]
+        if nonChatMarkers.contains(where: { base.contains($0) }) {
+            return false
+        }
+
+        if base == "o3" || base.hasPrefix("o3-") || base.hasPrefix("o3.")
+            || base == "o4" || base.hasPrefix("o4-") || base.hasPrefix("o4.") {
+            return true
+        }
+
+        let visionMarkers = [
+            "claude-3", "claude-4", "claude-5",
+            "claude-opus-4", "claude-sonnet-4", "claude-haiku-4",
+            "claude-opus-5", "claude-sonnet-5", "claude-haiku-5",
+            "gpt-4o", "gpt-4.1", "gpt-5",
+            "gemini-2", "gemini-3",
+            "grok-4",
+            "kimi-k2.5", "kimi-k3", "kimi-for-coding",
+            "glm-4.5v", "glm-4.6v", "glm-5",
+            "qwen3-vl", "qwen-vl", "qwen2.5-vl", "qwen2-vl",
+            "pixtral",
+            "llama-4",
+        ]
+        return visionMarkers.contains(where: { base.contains($0) })
+    }
+
+    nonisolated static func inferredProtocolOverride(
+        for modelID: String,
+        in endpoint: BYOKEndpoint
+    ) -> (wireProtocol: WireProtocol, compat: WireCompat)? {
+        guard endpoint.autoRouteProtocol,
+              let preset = endpoint.presetKind,
+              preset == .opencodeGo || preset == .opencodeZen || preset == .commandCode else {
+            return nil
+        }
+        let base = normalizedBaseModelID(modelID)
+        guard !base.isEmpty else { return nil }
+
+        if base.contains("claude") {
+            var compat = WireCompat()
+            compat.supportsPromptCache = true
+            compat.thinkingFormat = .anthropic
+            compat.reasoningReplay = .anthropicSignature
+            compat.useBearerAuth = true
+            compat.extraHeaders = endpoint.compat.extraHeaders
+            return (.anthropicMessages, compat)
+        }
+
+        if (preset == .opencodeZen || preset == .commandCode),
+           (base.hasPrefix("gpt-5")
+               || base.contains("codex")
+               || base == "o1" || base.hasPrefix("o1-")
+               || base == "o3" || base.hasPrefix("o3-")
+               || base == "o4" || base.hasPrefix("o4-")) {
+            var compat = WireCompat()
+            compat.maxTokensField = .maxCompletionTokens
+            compat.thinkingFormat = .openAIReasoningEffort
+            compat.reasoningReplay = .openAIEncrypted
+            compat.extraHeaders = endpoint.compat.extraHeaders
+            return (.openAIResponses, compat)
+        }
+
+        return nil
     }
 
     /// Creates a starter custom endpoint for OpenAI Chat, Anthropic Messages, or OpenAI Responses.
@@ -395,7 +1207,7 @@ enum BYOKCatalog {
             compat.reasoningReplay = .anthropicSignature
             defaultName = "Custom Anthropic"
         case .openAIChat:
-            compat.thinkingFormat = .none
+            compat.thinkingFormat = .openAIReasoningEffort
             compat.reasoningReplay = .none
             defaultName = "Custom OpenAI"
         case .openAIResponses:
@@ -422,6 +1234,7 @@ enum BYOKCatalog {
     enum EndpointValidation: Equatable, Sendable {
         case valid
         case rejected
+        case failed
         case unverifiable
     }
 
@@ -468,7 +1281,8 @@ enum BYOKCatalog {
                 return .unverifiable
             case .httpError(let statusCode, _):
                 if statusCode == 401 || statusCode == 403 { return .rejected }
-                if (500...599).contains(statusCode) { return .unverifiable }
+                if statusCode == 400 || statusCode == 404 { return .failed }
+                if statusCode == 405 || (500...599).contains(statusCode) { return .unverifiable }
                 return .valid
             case .rateLimited, .overloaded, .contextLengthExceeded:
                 return .valid
@@ -652,6 +1466,101 @@ enum BYOKCatalog {
         return endpoint.models.first(where: \.isDefault) ?? endpoint.models.first
     }
 
+    nonisolated static func defaultMaxOutputTokens(
+        for endpoint: BYOKEndpoint,
+        effectiveProtocol: WireProtocol
+    ) -> Int {
+        if endpoint.presetKind == .kimiCode {
+            return 32_768
+        }
+        if effectiveProtocol == .anthropicMessages {
+            return 64_000
+        }
+        return defaultFallbackMaxOutputTokens
+    }
+
+    /// Refreshes cached `.tivanoCode` model options whose effort lists are empty or stuck on
+    /// the legacy narrow `["low", "medium", "high"]` scale without altering user-custom options
+    /// that already carry explicit efforts.
+    nonisolated static func upgradedCachedCatalog(
+        _ options: [ModelOption],
+        endpoints: [BYOKEndpoint]
+    ) -> [ModelOption] {
+        guard !options.isEmpty, !endpoints.isEmpty else { return options }
+        let endpointsByID = Dictionary(endpoints.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return options.map { option in
+            guard !option.variants.contains(where: { $0.effort != nil }) else { return option }
+            guard let ref = BYOKModelRef.parse(option.id)
+                ?? option.variants.first.flatMap({ BYOKModelRef.parse($0.id) }),
+                let endpoint = endpointsByID[ref.endpointID]
+            else {
+                return option
+            }
+            let configuredSpec = endpoint.models.first { $0.id == ref.modelID }
+            if configuredSpec?.isCustom == true, !(configuredSpec?.reasoningEfforts.isEmpty ?? true) {
+                return option
+            }
+            let effectiveSource = configuredSpec?.reasoningEffortSource ?? option.reasoningEffortSource
+            guard shouldInferReasoningEfforts(
+                existingEfforts: option.efforts,
+                isCustom: option.isCustom,
+                source: effectiveSource
+            ) else {
+                return option
+            }
+            let protoOverride = inferredProtocolOverride(for: ref.modelID, in: endpoint)
+            let effectiveThinking = (configuredSpec?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
+            guard effectiveThinking != .none || protoOverride != nil else { return option }
+
+            let inferred = inferredReasoningProfile(
+                for: ref.modelID,
+                displayName: option.name,
+                in: endpoint
+            )
+            guard !inferred.efforts.isEmpty else { return option }
+
+            var updated = option
+            updated.efforts = inferred.efforts
+            updated.reasoningEffortSource = Self.inferredEffortSource
+            if let currentDefault = option.defaultEffort, inferred.efforts.contains(currentDefault) {
+                updated.defaultEffort = currentDefault
+            } else {
+                updated.defaultEffort = inferred.defaultEffort
+            }
+            return updated
+        }
+    }
+
+    private nonisolated static func enrichedSpec(_ spec: ModelSpec, in endpoint: BYOKEndpoint) -> ModelSpec {
+        var enriched = spec
+        let protoOverride = inferredProtocolOverride(for: spec.id, in: endpoint)
+        if enriched.wireProtocolOverride == nil, let wireOverride = protoOverride?.wireProtocol {
+            enriched.wireProtocolOverride = wireOverride
+        }
+        if enriched.compatOverride == nil, let compatOverride = protoOverride?.compat {
+            enriched.compatOverride = compatOverride
+        }
+        let effectiveThinking = (enriched.compatOverride ?? endpoint.compat).thinkingFormat
+        if shouldInferReasoningEfforts(
+            existingEfforts: enriched.reasoningEfforts,
+            isCustom: enriched.isCustom,
+            source: enriched.reasoningEffortSource
+        ),
+           (effectiveThinking != .none || protoOverride != nil) {
+            let inferred = inferredReasoningProfile(for: spec.id, displayName: spec.name, in: endpoint)
+            if !inferred.efforts.isEmpty {
+                enriched.reasoningEfforts = inferred.efforts
+                enriched.reasoningEffortSource = Self.inferredEffortSource
+                if let currentDefault = enriched.defaultEffort, inferred.efforts.contains(currentDefault) {
+                    enriched.defaultEffort = currentDefault
+                } else {
+                    enriched.defaultEffort = inferred.defaultEffort
+                }
+            }
+        }
+        return enriched
+    }
+
     private nonisolated static func mergedSpecs(
         for endpoint: BYOKEndpoint,
         discovered: [DiscoveredWireModel]
@@ -668,7 +1577,7 @@ enum BYOKCatalog {
 
         if discovered.isEmpty {
             for spec in endpoint.models {
-                upsert(spec)
+                upsert(enrichedSpec(spec, in: endpoint))
             }
         } else {
             for item in discovered {
@@ -677,11 +1586,11 @@ enum BYOKCatalog {
                 }
             }
             for spec in endpoint.models where spec.isCustom {
-                upsert(spec)
+                upsert(enrichedSpec(spec, in: endpoint))
             }
             if order.isEmpty {
                 for spec in endpoint.models {
-                    upsert(spec)
+                    upsert(enrichedSpec(spec, in: endpoint))
                 }
             }
         }
@@ -740,21 +1649,139 @@ enum BYOKCatalog {
                 isCustom: false,
                 compatOverride: existing?.compatOverride
             )
+        case .gemini:
+            let strippedID = item.id.lowercased().hasPrefix("models/")
+                ? String(item.id.dropFirst("models/".count))
+                : item.id
+            let matchedExisting = existing ?? endpoint.models.first { $0.id == strippedID }
+            let trimmedDisplayName = item.displayName?.trimmed ?? ""
+            let resolvedName = matchedExisting?.name ?? (trimmedDisplayName.isEmpty ? strippedID : trimmedDisplayName)
+            let protoOverride = inferredProtocolOverride(for: item.id, in: endpoint)
+            let effectiveThinking = (matchedExisting?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
+            let hasAdvertisedMetadata = item.supportsReasoning == false || !(item.reasoningEfforts?.isEmpty ?? true)
+            let shouldInferEfforts = effectiveThinking != .none
+                && (matchedExisting == nil
+                    || (hasAdvertisedMetadata && matchedExisting!.isCustom == false)
+                    || shouldInferReasoningEfforts(
+                        existingEfforts: matchedExisting!.reasoningEfforts,
+                        isCustom: matchedExisting!.isCustom,
+                        source: matchedExisting!.reasoningEffortSource
+                    ))
+            let resolvedEfforts: [String]
+            let resolvedDefault: String?
+            let resolvedSource: String?
+            if shouldInferEfforts {
+                let inferred = inferredReasoningProfile(
+                    for: item.id,
+                    displayName: item.displayName ?? matchedExisting?.name,
+                    in: endpoint,
+                    discoveredSupportsReasoning: item.supportsReasoning,
+                    discoveredEfforts: item.reasoningEfforts
+                )
+                if item.supportsReasoning == false {
+                    resolvedEfforts = []
+                    resolvedDefault = nil
+                    resolvedSource = Self.advertisedEffortSource
+                } else if !inferred.efforts.isEmpty {
+                    resolvedEfforts = inferred.efforts
+                    resolvedSource = !(item.reasoningEfforts?.isEmpty ?? true)
+                        ? Self.advertisedEffortSource
+                        : Self.inferredEffortSource
+                    if let currentDefault = matchedExisting?.defaultEffort, inferred.efforts.contains(currentDefault) {
+                        resolvedDefault = currentDefault
+                    } else {
+                        resolvedDefault = inferred.defaultEffort
+                    }
+                } else {
+                    resolvedEfforts = matchedExisting?.reasoningEfforts ?? []
+                    resolvedDefault = matchedExisting?.defaultEffort
+                    resolvedSource = matchedExisting?.reasoningEffortSource
+                }
+            } else {
+                resolvedEfforts = matchedExisting?.reasoningEfforts ?? []
+                resolvedDefault = matchedExisting?.defaultEffort
+                resolvedSource = matchedExisting?.reasoningEffortSource
+            }
+            return ModelSpec(
+                id: item.id,
+                name: resolvedName,
+                detail: matchedExisting?.detail,
+                contextWindow: item.contextWindow ?? matchedExisting?.contextWindow ?? 1_048_576,
+                maxOutputTokens: matchedExisting?.maxOutputTokens ?? 65_536,
+                supportsVision: matchedExisting?.supportsVision
+                    ?? (GeminiNativeTransport.isMultimodalGeminiModel(item.id) || inferredSupportsVision(for: item.id)),
+                reasoningEfforts: resolvedEfforts,
+                defaultEffort: resolvedDefault,
+                reasoningEffortSource: resolvedSource,
+                isDefault: matchedExisting?.isDefault ?? false,
+                isCustom: matchedExisting?.isCustom ?? false,
+                compatOverride: matchedExisting?.compatOverride ?? protoOverride?.compat,
+                wireProtocolOverride: matchedExisting?.wireProtocolOverride ?? protoOverride?.wireProtocol
+            )
         default:
             let trimmedDisplayName = item.displayName?.trimmed ?? ""
             let resolvedName = existing?.name ?? (trimmedDisplayName.isEmpty ? item.id : trimmedDisplayName)
+            let protoOverride = inferredProtocolOverride(for: item.id, in: endpoint)
+            let effectiveThinking = (existing?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
+            let effectiveProtocol = existing?.wireProtocolOverride ?? protoOverride?.wireProtocol ?? endpoint.wireProtocol
+            let hasAdvertisedMetadata = item.supportsReasoning == false || !(item.reasoningEfforts?.isEmpty ?? true)
+            let shouldInferEfforts = effectiveThinking != .none
+                && (existing == nil
+                    || (hasAdvertisedMetadata && existing!.isCustom == false)
+                    || shouldInferReasoningEfforts(
+                        existingEfforts: existing!.reasoningEfforts,
+                        isCustom: existing!.isCustom,
+                        source: existing!.reasoningEffortSource
+                    ))
+            let resolvedEfforts: [String]
+            let resolvedDefault: String?
+            let resolvedSource: String?
+            if shouldInferEfforts {
+                let inferred = inferredReasoningProfile(
+                    for: item.id,
+                    displayName: item.displayName ?? existing?.name,
+                    in: endpoint,
+                    discoveredSupportsReasoning: item.supportsReasoning,
+                    discoveredEfforts: item.reasoningEfforts
+                )
+                if item.supportsReasoning == false {
+                    resolvedEfforts = []
+                    resolvedDefault = nil
+                    resolvedSource = Self.advertisedEffortSource
+                } else if !inferred.efforts.isEmpty {
+                    resolvedEfforts = inferred.efforts
+                    resolvedSource = !(item.reasoningEfforts?.isEmpty ?? true)
+                        ? Self.advertisedEffortSource
+                        : Self.inferredEffortSource
+                    if let currentDefault = existing?.defaultEffort, inferred.efforts.contains(currentDefault) {
+                        resolvedDefault = currentDefault
+                    } else {
+                        resolvedDefault = inferred.defaultEffort
+                    }
+                } else {
+                    resolvedEfforts = existing?.reasoningEfforts ?? []
+                    resolvedDefault = existing?.defaultEffort
+                    resolvedSource = existing?.reasoningEffortSource
+                }
+            } else {
+                resolvedEfforts = existing?.reasoningEfforts ?? []
+                resolvedDefault = existing?.defaultEffort
+                resolvedSource = existing?.reasoningEffortSource
+            }
             return ModelSpec(
                 id: item.id,
                 name: resolvedName,
                 detail: existing?.detail,
                 contextWindow: item.contextWindow ?? existing?.contextWindow ?? defaultFallbackContextWindow,
-                maxOutputTokens: existing?.maxOutputTokens ?? defaultFallbackMaxOutputTokens,
-                supportsVision: existing?.supportsVision ?? false,
-                reasoningEfforts: existing?.reasoningEfforts ?? [],
-                defaultEffort: existing?.defaultEffort,
+                maxOutputTokens: existing?.maxOutputTokens ?? defaultMaxOutputTokens(for: endpoint, effectiveProtocol: effectiveProtocol),
+                supportsVision: existing?.supportsVision ?? inferredSupportsVision(for: item.id),
+                reasoningEfforts: resolvedEfforts,
+                defaultEffort: resolvedDefault,
+                reasoningEffortSource: resolvedSource,
                 isDefault: existing?.isDefault ?? false,
                 isCustom: existing?.isCustom ?? false,
-                compatOverride: existing?.compatOverride
+                compatOverride: existing?.compatOverride ?? protoOverride?.compat,
+                wireProtocolOverride: existing?.wireProtocolOverride ?? protoOverride?.wireProtocol
             )
         }
     }
@@ -771,7 +1798,7 @@ enum BYOKCatalog {
             if !configured.isCustom, let liveWindow = catalogMatch?.contextWindow, liveWindow > 0 {
                 configured.contextWindow = liveWindow
             }
-            return configured
+            return enrichedSpec(configured, in: endpoint)
         }
 
         let discovered = DiscoveredWireModel(
@@ -788,34 +1815,41 @@ enum BYOKCatalog {
             break
         }
         if let catalogMatch {
-            return ModelSpec(
-                id: modelID,
-                name: catalogMatch.name,
-                detail: catalogMatch.detail,
-                contextWindow: catalogMatch.contextWindow ?? defaultFallbackContextWindow,
-                maxOutputTokens: catalogMatch.maxOutputTokens ?? defaultFallbackMaxOutputTokens,
-                supportsVision: catalogMatch.supportsVision ?? false,
-                reasoningEfforts: catalogMatch.efforts,
-                defaultEffort: catalogMatch.defaultEffort,
-                isDefault: catalogMatch.isDefault,
-                isCustom: catalogMatch.isCustom
+            return enrichedSpec(
+                ModelSpec(
+                    id: modelID,
+                    name: catalogMatch.name,
+                    detail: catalogMatch.detail,
+                    contextWindow: catalogMatch.contextWindow ?? defaultFallbackContextWindow,
+                    maxOutputTokens: catalogMatch.maxOutputTokens ?? defaultFallbackMaxOutputTokens,
+                    supportsVision: catalogMatch.supportsVision ?? inferredSupportsVision(for: modelID),
+                    reasoningEfforts: catalogMatch.efforts,
+                    defaultEffort: catalogMatch.defaultEffort,
+                    reasoningEffortSource: catalogMatch.reasoningEffortSource,
+                    isDefault: catalogMatch.isDefault,
+                    isCustom: catalogMatch.isCustom
+                ),
+                in: endpoint
             )
         }
         if let presetSpec = specFromDiscovered(discovered, in: endpoint) {
-            return presetSpec
+            return enrichedSpec(presetSpec, in: endpoint)
         }
-        return ModelSpec(
-            id: modelID,
-            name: modelID,
-            detail: nil,
-            contextWindow: defaultFallbackContextWindow,
-            maxOutputTokens: defaultFallbackMaxOutputTokens,
-            supportsVision: false,
-            reasoningEfforts: [],
-            defaultEffort: nil,
-            isDefault: false,
-            isCustom: true,
-            compatOverride: nil
+        return enrichedSpec(
+            ModelSpec(
+                id: modelID,
+                name: modelID,
+                detail: nil,
+                contextWindow: defaultFallbackContextWindow,
+                maxOutputTokens: defaultFallbackMaxOutputTokens,
+                supportsVision: inferredSupportsVision(for: modelID),
+                reasoningEfforts: [],
+                defaultEffort: nil,
+                isDefault: false,
+                isCustom: true,
+                compatOverride: nil
+            ),
+            in: endpoint
         )
     }
 
@@ -860,6 +1894,7 @@ enum BYOKCatalog {
         base.maxOutputTokens = spec.maxOutputTokens
         base.supportsVision = spec.supportsVision
         base.isCustom = spec.isCustom
+        base.reasoningEffortSource = spec.reasoningEffortSource
         return base
     }
 
@@ -948,8 +1983,8 @@ enum BYOKCatalog {
             return AppText.localized("The conversation no longer fits the model's context window. Start a new thread or compact first.")
         }
 
-        // Z.ai business codes (often returned inside HTTP 429 or 400/401 payloads).
-        if endpoint.presetKind == .zai || businessCode != nil {
+        // Z.ai Coding Plan business codes (often returned inside HTTP 429 or 400/401 payloads).
+        if endpoint.presetKind == .zai {
             if let zaiMessage = zaiFriendlyError(message: message, lower: lower, statusCode: statusCode, businessCode: businessCode) {
                 return zaiMessage
             }
@@ -1099,9 +2134,37 @@ enum BYOKCatalog {
     private nonisolated static func detectedZaiBusinessCode(in lower: String) -> Int? {
         let knownCodes = [1113, 1211, 1302, 1305, 1308, 1309, 1310, 1311, 1313, 1314, 1315, 1316, 1317, 1318, 1319, 1320, 1321]
         for code in knownCodes {
-            if lower.contains("\(code)") { return code }
+            if containsWordBoundedCode("\(code)", in: lower) { return code }
         }
         return nil
+    }
+
+    private nonisolated static func containsWordBoundedCode(_ code: String, in text: String) -> Bool {
+        func isASCIIWordCharacter(_ character: Character) -> Bool {
+            guard character.isASCII else { return false }
+            return character.isLetter || character.isNumber || character == "_"
+        }
+
+        var searchStart = text.startIndex
+        while let range = text.range(of: code, range: searchStart..<text.endIndex) {
+            let beforeOK: Bool
+            if range.lowerBound == text.startIndex {
+                beforeOK = true
+            } else {
+                beforeOK = !isASCIIWordCharacter(text[text.index(before: range.lowerBound)])
+            }
+            let afterOK: Bool
+            if range.upperBound == text.endIndex {
+                afterOK = true
+            } else {
+                afterOK = !isASCIIWordCharacter(text[range.upperBound])
+            }
+            if beforeOK && afterOK {
+                return true
+            }
+            searchStart = range.upperBound
+        }
+        return false
     }
 
     private nonisolated static func planRefusedModel(in message: String) -> String {

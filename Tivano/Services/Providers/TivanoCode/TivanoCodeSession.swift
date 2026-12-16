@@ -137,7 +137,8 @@ final class TivanoCodeSession: ProviderSession {
             endpoint: resolved.endpoint,
             model: resolved.spec,
             apiKey: apiKey,
-            estimatedTokens: estimatedTokens
+            estimatedTokens: estimatedTokens,
+            sessionID: initialSessionID
         ) else {
             onEvent?(.notice(Notice(level: .info, message: AppText.localized("Nothing to compact yet."))))
             return
@@ -191,14 +192,80 @@ final class TivanoCodeSession: ProviderSession {
 
         currentModelRef = resolved.ref.rawValue
 
+        var uploadedVideos: [(attachment: Attachment, file: GeminiUploadedFile)] = []
+        let effectiveCompat = resolved.spec.compatOverride ?? resolved.endpoint.compat
+
+        if !input.videos.isEmpty {
+            guard GeminiNativeTransport.supportsNativeVideo(
+                endpoint: resolved.endpoint,
+                modelID: resolved.spec.id,
+                supportsVision: resolved.spec.supportsVision
+            ) else {
+                let message = String(
+                    format: AppText.localized("%@ (%@) does not support native video attachments."),
+                    resolved.endpoint.name,
+                    resolved.spec.name
+                )
+                onEvent?(.turnCompleted(status: .failed, error: message))
+                return
+            }
+
+            do {
+                for video in input.videos {
+                    try Task.checkCancellation()
+                    if interrupted || isStopping { throw CancellationError() }
+                    let mimeType = video.mimeType.trimmed.nilIfEmpty ?? "video/mp4"
+                    let uploaded = try await GeminiNativeTransport.uploadVideo(
+                        at: video.url,
+                        mimeType: mimeType,
+                        displayName: video.name,
+                        baseURL: resolved.endpoint.baseURL,
+                        apiKey: apiKey,
+                        compat: effectiveCompat
+                    )
+                    uploadedVideos.append((attachment: video, file: uploaded))
+                }
+            } catch is CancellationError {
+                await cleanupUploadedVideos(
+                    uploadedVideos.map(\.file.name),
+                    baseURL: resolved.endpoint.baseURL,
+                    apiKey: apiKey,
+                    compat: effectiveCompat
+                )
+                finishInterrupted()
+                return
+            } catch {
+                await cleanupUploadedVideos(
+                    uploadedVideos.map(\.file.name),
+                    baseURL: resolved.endpoint.baseURL,
+                    apiKey: apiKey,
+                    compat: effectiveCompat
+                )
+                if interrupted || isStopping || Task.isCancelled {
+                    finishInterrupted()
+                } else {
+                    let message = BYOKCatalog.friendlyError(endpoint: resolved.endpoint, error: error)
+                    onEvent?(.turnCompleted(status: .failed, error: message))
+                }
+                return
+            }
+        }
+
         let userMessage = await buildUserMessage(
             text: input.text,
             images: input.images,
+            videos: uploadedVideos,
             supportsVision: resolved.spec.supportsVision
         )
         do {
             try await transcript.appendMessage(userMessage)
         } catch {
+            await cleanupUploadedVideos(
+                uploadedVideos.map(\.file.name),
+                baseURL: resolved.endpoint.baseURL,
+                apiKey: apiKey,
+                compat: effectiveCompat
+            )
             let message = String(
                 format: AppText.localized("Could not save Tivano Code conversation history: %@"),
                 error.localizedDescription
@@ -217,6 +284,9 @@ final class TivanoCodeSession: ProviderSession {
             fullModelID: resolved.ref.rawValue,
             configuration: configuration,
             input: input,
+            sessionID: initialSessionID,
+            usesGeminiNativeTransport: !uploadedVideos.isEmpty,
+            decisionConfigProvider: configuration.decisionConfigProvider,
             systemPromptProvider: { [weak self] in
                 guard let self else { return "" }
                 return self.buildSystemPrompt(endpoint: resolved.endpoint, model: resolved.spec)
@@ -237,12 +307,30 @@ final class TivanoCodeSession: ProviderSession {
         do {
             outcome = try await loop.run()
         } catch is CancellationError {
+            await cleanupUploadedVideos(
+                uploadedVideos.map(\.file.name),
+                baseURL: resolved.endpoint.baseURL,
+                apiKey: apiKey,
+                compat: effectiveCompat
+            )
             finishInterrupted()
             return
         } catch let error as ProviderError {
+            await cleanupUploadedVideos(
+                uploadedVideos.map(\.file.name),
+                baseURL: resolved.endpoint.baseURL,
+                apiKey: apiKey,
+                compat: effectiveCompat
+            )
             onEvent?(.turnCompleted(status: .failed, error: error.localizedDescription))
             return
         } catch {
+            await cleanupUploadedVideos(
+                uploadedVideos.map(\.file.name),
+                baseURL: resolved.endpoint.baseURL,
+                apiKey: apiKey,
+                compat: effectiveCompat
+            )
             if interrupted || isStopping || Task.isCancelled {
                 finishInterrupted()
             } else {
@@ -251,6 +339,13 @@ final class TivanoCodeSession: ProviderSession {
             }
             return
         }
+
+        await cleanupUploadedVideos(
+            uploadedVideos.map(\.file.name),
+            baseURL: resolved.endpoint.baseURL,
+            apiKey: apiKey,
+            compat: effectiveCompat
+        )
 
         if interrupted || isStopping || Task.isCancelled {
             finishInterrupted()
@@ -346,21 +441,52 @@ final class TivanoCodeSession: ProviderSession {
         )
     }
 
-    private func buildUserMessage(text: String, images: [Attachment], supportsVision: Bool) async -> AgentMessage {
-        let usable = Array(images.filter(\.isImage).prefix(4))
-        guard !usable.isEmpty else {
-            return AgentMessage(id: UUID(), timestamp: .now, role: .user, blocks: [.text(text)])
-        }
-        guard supportsVision else {
-            let names = usable.map(\.name).joined(separator: ", ")
-            let fallbackText = text + "\n\n[Attached images (model cannot see them): \(names)]"
-            return AgentMessage(id: UUID(), timestamp: .now, role: .user, blocks: [.text(fallbackText)])
-        }
+    private func buildUserMessage(
+        text: String,
+        images: [Attachment],
+        videos: [(attachment: Attachment, file: GeminiUploadedFile)],
+        supportsVision: Bool
+    ) async -> AgentMessage {
         var blocks: [AgentContentBlock] = [.text(text)]
-        for (image, base64) in await Attachment.base64Images(usable) {
-            blocks.append(.image(mimeType: image.mimeType, base64: base64, name: image.name))
+        let usableImages = Array(images.filter(\.isImage).prefix(8))
+        if !usableImages.isEmpty {
+            if supportsVision {
+                for (image, base64) in await Attachment.base64Images(usableImages) {
+                    blocks.append(.image(mimeType: image.mimeType, base64: base64, name: image.name))
+                }
+            } else {
+                let names = usableImages.map(\.name).joined(separator: ", ")
+                blocks = [.text(text + "\n\n[Attached images (model cannot see them): \(names)]")]
+            }
+        }
+        for entry in videos {
+            blocks.append(.video(
+                mimeType: entry.file.mimeType,
+                fileURI: entry.file.uri,
+                name: entry.attachment.name
+            ))
         }
         return AgentMessage(id: UUID(), timestamp: .now, role: .user, blocks: blocks)
+    }
+
+    private func cleanupUploadedVideos(
+        _ fileNames: [String],
+        baseURL: String,
+        apiKey: String,
+        compat: WireCompat
+    ) async {
+        transcript.clearVideoFileURIs()
+        guard !fileNames.isEmpty else { return }
+        await Task.detached(priority: .utility) {
+            for fileName in fileNames {
+                await GeminiNativeTransport.deleteFile(
+                    named: fileName,
+                    baseURL: baseURL,
+                    apiKey: apiKey,
+                    compat: compat
+                )
+            }
+        }.value
     }
 
     private func finishInterrupted() {

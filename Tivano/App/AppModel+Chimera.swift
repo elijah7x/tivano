@@ -64,6 +64,13 @@ extension AppModel {
         guard canSwitchChimeraMode(id), let thread = thread(id),
               thread.chimeraEnabled != on else { return }
         guard !on || chimeraAvailable(thread) else { return }
+        let isEmptyNewChat: Bool = {
+            guard !thread.hasStartedTurn, thread.lastStatus == nil else { return false }
+            if let runtime = existingRuntime(for: id) {
+                return runtime.turns.isEmpty && !runtime.hasSentPrompts
+            }
+            return true
+        }()
         if openHydraJob(of: id) != nil {
             endHydraJobsForHydraOff(of: id)
         }
@@ -79,8 +86,13 @@ extension AppModel {
                 $0.chimeraEnabled = true
                 $0.hydraEnabled = false
             }
+            if isEmptyNewChat {
+                settings.hydraDefaultEnabled = true
+            }
+            settings.chimeraDefaultEnabled = true
         } else {
             restoreHydra(fromChimera: id)
+            settings.chimeraDefaultEnabled = false
         }
     }
 

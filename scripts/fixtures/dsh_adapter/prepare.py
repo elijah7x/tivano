@@ -33,6 +33,7 @@ def prepare(root, kit):
         'Tivano/Core/Models/Provider.swift',
         'Tivano/Core/Models/ProviderAccount.swift',
         'Tivano/Core/Models/BYOKConfig.swift',
+        'Tivano/Core/Models/DecisionModel.swift',
         'Tivano/Core/Models/ModelFamilies.swift',
         'Tivano/Core/Models/DshAgentMode.swift',
         'Tivano/Core/Models/Voice.swift',

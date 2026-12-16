@@ -16,6 +16,11 @@ enum MCPHubError: LocalizedError, Sendable {
     }
 }
 
+struct MCPImagePayload: Equatable, Sendable {
+    let mimeType: String
+    let base64: String
+}
+
 actor MCPHub {
     private static let log = Logger(subsystem: "dev.tivano.Tivano", category: "mcp-hub")
     static let shared = MCPHub()
@@ -59,6 +64,7 @@ actor MCPHub {
     struct Result: Sendable {
         let text: String
         let isError: Bool
+        var images: [MCPImagePayload] = []
     }
 
     private var specs: [String: MCPServerSpec]?
@@ -232,6 +238,8 @@ private enum MCPServerSpec: Sendable {
 }
 
 private actor MCPClient {
+    private static let maxImagesPerToolCall = 6
+
     let id: String
     let spec: MCPServerSpec
 
@@ -300,6 +308,7 @@ private actor MCPClient {
             throw MCPResponseError.invalidToolResult
         }
         var lines: [String] = []
+        var images: [MCPImagePayload] = []
         for item in content {
             guard item.object != nil, let type = item["type"]?.string else {
                 throw MCPResponseError.invalidToolResult
@@ -308,11 +317,19 @@ private actor MCPClient {
             case "text":
                 guard let text = item["text"]?.string else { throw MCPResponseError.invalidToolResult }
                 lines.append(text)
-            case "image", "audio":
+            case "image":
+                guard let data = item["data"]?.string, let mimeType = item["mimeType"]?.string else {
+                    throw MCPResponseError.invalidToolResult
+                }
+                lines.append("[image]")
+                if mimeType.hasPrefix("image/"), !data.isEmpty, images.count < Self.maxImagesPerToolCall {
+                    images.append(MCPImagePayload(mimeType: mimeType, base64: data))
+                }
+            case "audio":
                 guard item["data"]?.string != nil, item["mimeType"]?.string != nil else {
                     throw MCPResponseError.invalidToolResult
                 }
-                lines.append(type == "image" ? "[image]" : "[audio]")
+                lines.append("[audio]")
             case "resource_link":
                 guard let uri = item["uri"]?.string, item["name"]?.string != nil else {
                     throw MCPResponseError.invalidToolResult
@@ -334,7 +351,11 @@ private actor MCPClient {
                 throw MCPResponseError.invalidToolResult
             }
         }
-        return MCPHub.Result(text: lines.joined(separator: "\n"), isError: result["isError"]?.bool ?? false)
+        return MCPHub.Result(
+            text: lines.joined(separator: "\n"),
+            isError: result["isError"]?.bool ?? false,
+            images: images
+        )
     }
 
     private func rpc(method: String, params: JSONValue?, timeout: TimeInterval) async throws -> JSONValue {

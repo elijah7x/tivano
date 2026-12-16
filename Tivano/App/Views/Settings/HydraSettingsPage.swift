@@ -12,50 +12,8 @@ struct HydraSettingsPage: View {
     ]
     private static let checkoutOptions = [(true, "Own copy"), (false, "Shared")]
     private static let detailOptions = [(false, "Progress bar"), (true, "Live steps")]
-    private enum PanelLayout: Hashable {
-        case single, independent, off
-
-        var symbol: String {
-            switch self {
-            case .single: "rectangle"
-            case .independent: "square.grid.2x2"
-            case .off: "rectangle.slash"
-            }
-        }
-    }
-    private static let panelOptions = [(PanelLayout.single, "Single panel"), (.independent, "One per sub-agent"), (.off, "Off")]
 
     private var trimmedQuery: String { query.trimmed }
-
-    private var panelLayoutBinding: Binding<PanelLayout> {
-        Binding(
-            get: {
-                if !model.settings.hydraAutoOpensPanels { return .off }
-                return model.settings.hydraAutoPopsHeads ? .independent : .single
-            },
-            set: { layout in
-                switch layout {
-                case .single:
-                    model.settings.hydraAutoOpensPanels = true
-                    model.settings.hydraAutoPopsHeads = false
-                case .independent:
-                    model.settings.hydraAutoOpensPanels = true
-                    model.settings.hydraAutoPopsHeads = true
-                case .off:
-                    model.settings.hydraAutoOpensPanels = false
-                }
-            }
-        )
-    }
-
-    private var panelLayoutDetail: String {
-        if !model.settings.hydraAutoOpensPanels {
-            return "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself."
-        }
-        return model.settings.hydraAutoPopsHeads
-            ? "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow."
-            : "Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually."
-    }
 
     private func shows(_ keys: [String]) -> Bool {
         guard !trimmedQuery.isEmpty else { return true }
@@ -133,9 +91,6 @@ struct HydraSettingsPage: View {
             "Relaxed (4–8)",
             "Unlimited",
             "Floating panel content",
-            "Floating panel layout",
-            "Off",
-            "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.",
         ])
         let showsDelegation = shows([
             "Delegation",
@@ -205,15 +160,6 @@ struct HydraSettingsPage: View {
                     ) {
                         ChromeVisualPicker(options: Self.detailOptions, selection: $settings.hydraShowsHeadDetails) { showsSteps in
                             Image(systemName: showsSteps ? "list.number" : "chart.bar")
-                        }
-                    }
-                    ChromeRowDivider()
-                    ChromeRow(
-                        title: "Floating panel layout",
-                        detail: panelLayoutDetail
-                    ) {
-                        ChromeVisualPicker(options: Self.panelOptions, selection: panelLayoutBinding) { layout in
-                            Image(systemName: layout.symbol)
                         }
                     }
                 }

@@ -114,6 +114,8 @@ enum SystemPromptBuilder {
 enum ContextCompactor {
     /// Conservative flat token budget per attached image.
     static let tokensPerImage = 1_600
+    /// Conservative flat token budget per attached video.
+    static let tokensPerVideo = 8_000
     /// Soft masking starts at 65% of the active model's context window.
     static let softMaskThresholdRatio = 0.65
     /// Recent tool results stay intact so edits can reference just-read content.
@@ -177,6 +179,8 @@ enum ContextCompactor {
             return estimateTokens(text: text) + (redactedData.map(estimateTokens(text:)) ?? 0)
         case .image:
             return tokensPerImage
+        case .video:
+            return tokensPerVideo
         case .toolCall(_, let name, let argumentsJSON):
             return estimateTokens(text: name) + estimateTokens(text: argumentsJSON) + 16
         case .toolResult(_, let name, let output, _):
@@ -218,14 +222,63 @@ enum ContextCompactor {
         return systemTokens + compactionTokens + historyTokens
     }
 
+    /// Collects maskable `.toolResult` blocks before the protected recent tail of
+    /// `softMaskKeepRecentToolResults` (8), matching each `.toolResult`'s `callID`
+    /// back to its corresponding `.toolCall` `argumentsJSON` when present.
+    /// Each candidate's `index` is its 0-based position in `maskTargets`.
+    nonisolated static func softMaskCandidates(
+        in messages: [AgentMessage]
+    ) -> [DecisionAssist.ToolMaskCandidate] {
+        var argumentsByCallID: [String: String] = [:]
+        var locations: [(messageIndex: Int, blockIndex: Int)] = []
+
+        for (messageIndex, message) in messages.enumerated() {
+            for (blockIndex, block) in message.blocks.enumerated() {
+                switch block {
+                case .toolCall(let id, _, let argumentsJSON):
+                    if !id.isEmpty {
+                        argumentsByCallID[id] = argumentsJSON
+                    }
+                case .toolResult:
+                    locations.append((messageIndex, blockIndex))
+                default:
+                    break
+                }
+            }
+        }
+
+        guard locations.count > softMaskKeepRecentToolResults else { return [] }
+        let maskTargets = locations.dropLast(softMaskKeepRecentToolResults)
+
+        var candidates: [DecisionAssist.ToolMaskCandidate] = []
+        candidates.reserveCapacity(maskTargets.count)
+        for (candidatePosition, location) in maskTargets.enumerated() {
+            let block = messages[location.messageIndex].blocks[location.blockIndex]
+            guard case .toolResult(let callID, let name, let output, let isError) = block else { continue }
+            guard output.utf8.count > softMaskMinBytes, !output.contains(softMaskMarker) else { continue }
+            let args = argumentsByCallID[callID] ?? ""
+            candidates.append(DecisionAssist.ToolMaskCandidate(
+                index: candidatePosition,
+                callID: callID,
+                toolName: name,
+                argumentsPreview: args,
+                outputPreview: output,
+                isError: isError
+            ))
+        }
+        return candidates
+    }
+
     /// Returns a wire-only copy of `messages` with toolResult outputs older than
     /// the most recent 8 masked once estimated tokens reach 65% of the model's
-    /// context window. Never mutates persisted transcript history.
+    /// context window. Indices in `preservedIndices` (0-based in `maskTargets`)
+    /// stay verbatim. Never mutates persisted transcript history or `.toolCall` blocks.
     nonisolated static func applySoftMasking(
         to messages: [AgentMessage],
         estimatedTokens: Int,
         contextWindow: Int,
-        force: Bool = false
+        force: Bool = false,
+        preservedIndices: Set<Int> = []
     ) -> [AgentMessage] {
         guard force || (contextWindow > 0 && Double(estimatedTokens) >= Double(contextWindow) * softMaskThresholdRatio) else {
             return messages
@@ -244,7 +297,8 @@ enum ContextCompactor {
         let maskTargets = locations.dropLast(softMaskKeepRecentToolResults)
         var masked = messages
 
-        for location in maskTargets {
+        for (candidatePosition, location) in maskTargets.enumerated() {
+            if preservedIndices.contains(candidatePosition) { continue }
             let block = masked[location.messageIndex].blocks[location.blockIndex]
             guard case .toolResult(let callID, let name, let output, let isError) = block else { continue }
             guard output.utf8.count > softMaskMinBytes, !output.contains(softMaskMarker) else { continue }
@@ -325,7 +379,8 @@ enum ContextCompactor {
         endpoint: BYOKEndpoint,
         model: ModelSpec,
         apiKey: String,
-        estimatedTokens: Int
+        estimatedTokens: Int,
+        sessionID: String? = nil
     ) async throws -> CompactionEntry? {
         guard let cutIndex = findCutIndex(in: activeMessages, contextWindow: model.contextWindow) else {
             return nil
@@ -347,7 +402,8 @@ enum ContextCompactor {
                     previousSummary: runningSummary,
                     endpoint: endpoint,
                     model: model,
-                    apiKey: apiKey
+                    apiKey: apiKey,
+                    sessionID: sessionID
                 )
                 let cleaned = generated.trimmed
                 runningSummary = cleaned.isEmpty
@@ -410,7 +466,8 @@ enum ContextCompactor {
         previousSummary: String?,
         endpoint: BYOKEndpoint,
         model: ModelSpec,
-        apiKey: String
+        apiKey: String,
+        sessionID: String? = nil
     ) async throws -> String {
         try Task.checkCancellation()
         let serialized = serializeForSummarizer(previousSummary: previousSummary, messages: messages)
@@ -431,7 +488,7 @@ enum ContextCompactor {
         )
         var summaryModel = model
         summaryModel.maxOutputTokens = min(2_048, max(512, model.maxOutputTokens))
-        let compat = model.compatOverride ?? endpoint.compat
+        let compat = endpoint.effectiveCompat(for: model)
         let request = WireRequest(
             baseURL: endpoint.baseURL,
             apiKey: apiKey,
@@ -440,9 +497,10 @@ enum ContextCompactor {
             messages: [userMessage],
             tools: [],
             effort: nil,
-            compat: compat
+            compat: compat,
+            sessionID: sessionID
         )
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
+        let transport = try WireTransports.transport(for: endpoint.effectiveWireProtocol(for: model))
         var output = ""
         for try await event in transport.stream(request) {
             try Task.checkCancellation()
@@ -473,6 +531,8 @@ enum ContextCompactor {
                 continue
             case .image(let mimeType, _, let name):
                 lines.append("[attached image: \(name) (\(mimeType))]")
+            case .video(let mimeType, _, let name):
+                lines.append("[attached video: \(name) (\(mimeType))]")
             case .toolCall(_, let name, let argumentsJSON):
                 lines.append("call \(name)(\(truncateUTF8(argumentsJSON, maxBytes: 400)))")
             case .toolResult(_, let name, let output, let isError):
