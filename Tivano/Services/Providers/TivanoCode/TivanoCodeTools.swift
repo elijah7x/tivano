@@ -6,6 +6,7 @@ struct TivanoToolExecutionResult: Sendable {
     var name: String
     var output: String
     var isError: Bool
+    var images: [MCPImagePayload] = []
 }
 
 /// Local coding tools + progressive MCP hub tools for `TivanoCodeSession`.
@@ -704,18 +705,60 @@ final class TivanoCodeTools {
             guard !Task.isCancelled, !isCancelled() else {
                 return TivanoToolExecutionResult(callID: callID, name: toolName, output: "Stopped.", isError: true)
             }
+            let attachments: [Attachment]
+            if result.images.isEmpty {
+                attachments = []
+            } else {
+                let imageBlocks: [JSONValue] = result.images.map { image in
+                    .object([
+                        "type": .string("image"),
+                        "data": .string(image.base64),
+                        "mimeType": .string(image.mimeType),
+                    ])
+                }
+                attachments = await ToolImages.blocks(JSONValue.array(imageBlocks))
+                guard !Task.isCancelled, !isCancelled() else {
+                    return TivanoToolExecutionResult(callID: callID, name: toolName, output: "Stopped.", isError: true)
+                }
+            }
             let capped = Self.truncateModelOutput(
                 result.text,
                 maxBytes: Self.mcpOutputMaxBytes,
                 maxLines: Self.mcpOutputMaxLines
             )
             if result.isError {
-                emitEvent(.toolUpdated(id: callID, update: ToolUpdate(output: Self.timelineSummary(result.text, limit: 12_000), status: .failed)))
+                emitEvent(.toolUpdated(
+                    id: callID,
+                    update: ToolUpdate(
+                        output: Self.timelineSummary(result.text, limit: 12_000),
+                        status: .failed,
+                        images: attachments.isEmpty ? nil : attachments
+                    )
+                ))
                 let message = capped.isEmpty ? "Error: the MCP tool reported failure with no output." : capped
-                return TivanoToolExecutionResult(callID: callID, name: toolName, output: message, isError: true)
+                return TivanoToolExecutionResult(
+                    callID: callID,
+                    name: toolName,
+                    output: message,
+                    isError: true,
+                    images: result.images
+                )
             }
-            emitEvent(.toolUpdated(id: callID, update: ToolUpdate(output: Self.timelineSummary(result.text, limit: 12_000), status: .completed)))
-            return TivanoToolExecutionResult(callID: callID, name: toolName, output: capped.isEmpty ? "(no output)" : capped, isError: false)
+            emitEvent(.toolUpdated(
+                id: callID,
+                update: ToolUpdate(
+                    output: Self.timelineSummary(result.text, limit: 12_000),
+                    status: .completed,
+                    images: attachments.isEmpty ? nil : attachments
+                )
+            ))
+            return TivanoToolExecutionResult(
+                callID: callID,
+                name: toolName,
+                output: capped.isEmpty ? "(no output)" : capped,
+                isError: false,
+                images: result.images
+            )
         } catch {
             guard !Task.isCancelled, !isCancelled() else {
                 return TivanoToolExecutionResult(callID: callID, name: toolName, output: "Stopped.", isError: true)

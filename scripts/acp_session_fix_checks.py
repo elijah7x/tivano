@@ -73,6 +73,7 @@ SWIFT_SOURCES: Tuple[str, ...] = (
     "Tivano/Core/Support/ShellReadOnlyApproval.swift",
     "Tivano/Core/Support/Coding.swift",
     "Tivano/Core/Models/BYOKConfig.swift",
+    "Tivano/Core/Models/DecisionModel.swift",
     "Tivano/Core/Models/Provider.swift",
     "Tivano/Core/Models/ProviderAccount.swift",
     "Tivano/Core/Models/ModelFamilies.swift",

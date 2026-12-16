@@ -19,15 +19,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Settings › Conversation on MacBooks now lets you temporarily turn off lid-close sleep with administrator authentication so tasks can finish while closed, even unplugged, and dims the screen when you close the lid. A red indicator on the Settings button and Conversation tab stays visible until you restore normal sleep.
 - Companion macOS apps can now send images and videos to supported models in background agent runs. They can also add videos alongside images and text to a chat's draft for you to review before sending.
 - Settings › Conversation adds an optional Compact replies toggle that folds mid-turn progress updates into the turn's steps, keeping only the final answer in view while leaving the full trace one click away.
+- Settings › Extensions now includes an optional Experimental page (off by default) where you can configure your own decision model—such as Google AI Studio, OpenRouter, TypeSafe (Jev), OpenAI, or a custom endpoint—to quietly retain key context in long Tivano Code sessions, prioritize high-risk changes and subtle rule checks in large sub-agent reviews, and run quick visual checks on interface screenshots.
 
 ### Bug fixes
 
 - New threads set to Last selection now remember and carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
 - Adaptive sub-agent dispatches now appear as the compact dispatch card while streaming and stay out of copied replies, matching same-model and combo sub-agents instead of showing raw JSON.
+- Tivano Code endpoints now stay compatible with OpenCode Go, newer Claude, GPT-5/GPT-6, Gemini 3/4, OpenRouter, and Z.ai GLM-5.3/5.4 models, fixing rejected requests caused by missing session headers, outdated thinking settings, or token-limit mismatches.
 
 ### Refinements
 
 - Settings › Extensions rows now show only the toggle switch without a neighboring Open button, avoiding confusion next to the switch.
+- Settings › Version removes the redundant update channel comparison footnote below the version card, keeping each channel's description directly under the picker.
 - Inactive Other models slots in the Settings › Sub-agent Modes routing table stay blank until hovered, keeping your saved custom picks ready to restore with a click.
 - One-shot helper runs through Codex, Claude Code, and pi—such as title generation, follow-up suggestions, thread cues, commit messages, and reviews—now record aggregate-only token counts locally so companion usage trackers can include them without storing prompts or replies.
 
@@ -40,15 +43,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - MacBook 现可在「设置 › 对话」中经管理员授权临时关闭合盖休眠，不插电也能合盖跑完任务并在合盖时自动熄屏；开启期间设置按钮与「对话」标签会持续亮红点提醒及时恢复。
 - 本机配套应用在后台运行智能体时，现可直接向支持的模型传入图片与视频。添加对话草稿时也支持附带视频，连同图片和文字一起交由你检查后发送。
 - 「设置 › 对话」新增可选的「极简回复」开关，可将工具调用前的过程旁白收进回合步骤折叠区，正文只保留最终答复，展开步骤仍可查看完整过程。
+- 「设置 › 延展」新增默认关闭的「实验性功能」入口，可在其中配置自有决策模型（支持 Google AI Studio、OpenRouter、TypeSafe (Jev)、OpenAI 或自定义端点），在长对话上下文保留、大规模子代理审查与界面截图视觉核查中静默提供辅助。
 
 ### 问题修复
 
 - 新对话默认配置选为「上一次选择」时，现会正确沿用当前对话或上次选择的自适应子代理模式（含重开应用后），不再自动退回同模型子代理。
 - 自适应子代理在流式派发时现已与其他子代理模式一样显示为紧凑派发卡片，复制回复时也会自动略过，不再在正文中露出原始派发 JSON。
+- 修复 Tivano Code 在对接 OpenCode Go 及新版 Claude、GPT-5/GPT-6、Gemini 3/4、OpenRouter 与 Z.ai GLM-5.3/5.4 模型时因会话标识、思考模式或长度限制不兼容导致请求被拒的问题。
 
 ### 优化改进
 
 - 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
+- 「设置 › 版本」移除了版本卡片下方与选项重复的更新通道对比说明，只保留选择器下方对应通道的简介。
 - 「设置 › 子代理模式」路由表右侧未启用的「其他模型」槽位现改为默认留白、悬停显形，减少视觉干扰；此前选过的自选模型仍会保留，点击圆点即可恢复。
 - 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用（如生成标题、续写建议、线程提示、提交说明和评审）现会在本机记录仅含聚合数字的 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
 

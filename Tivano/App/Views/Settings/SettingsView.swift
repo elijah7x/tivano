@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case connections
     case archive
     case tokenUsage
+    case experimental
     case extensions
     case about
     case credits
@@ -26,6 +27,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connections: "Connections"
         case .archive: "Storage"
         case .tokenUsage: "Token usage"
+        case .experimental: "Experimental"
         case .extensions: "Extensions"
         case .about: "Version"
         case .credits: "Credits"
@@ -42,6 +44,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connections: "puzzlepiece.extension"
         case .archive: "internaldrive"
         case .tokenUsage: "chart.bar.xaxis"
+        case .experimental: "flask"
         case .extensions: "square.grid.2x2"
         case .about: "info.circle"
         case .credits: "tag"
@@ -58,6 +61,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connections: Color(red: 0.95, green: 0.55, blue: 0.20)
         case .archive: Chrome.orange
         case .tokenUsage: Color(red: 0.36, green: 0.55, blue: 0.95)
+        case .experimental: Color(red: 0.49, green: 0.42, blue: 0.86)
         case .extensions: Color(red: 0.45, green: 0.47, blue: 0.88)
         case .about: Color(red: 0.204, green: 0.780, blue: 0.349)
         case .credits: Color(red: 0.204, green: 0.780, blue: 0.349)
@@ -130,13 +134,21 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "사용량", "통계", "비용",
             "utilisation", "statistiques", "jeton", "jetons", "coût",
         ]
+        case .experimental: [
+            "experimental", "labs", "early", "decision", "decision model", "gemini decision", "jev",
+            "实验", "实验性", "实验性功能", "决策", "决策模型",
+            "實驗", "實驗性", "實驗性功能", "決策", "決策模型",
+            "実験", "実験的機能", "意思決定モデル",
+            "실험", "실험적 기능", "결정 모델",
+            "expérimental", "modèle de décision",
+        ]
         case .extensions: [
-            "extensions", "extension", "optional", "optional features", "features", "sidebar", "connections", "mcp", "token usage", "tokens",
-            "延展", "扩展", "可选功能", "连接", "词元用量",
-            "延展", "擴充", "可選功能", "連線", "詞元用量",
-            "拡張", "拡張機能", "オプション機能", "接続", "トークン使用量",
-            "확장", "확장 기능", "선택 기능", "연결", "토큰 사용량",
-            "extensions", "extension", "fonctionnalités optionnelles", "connexions", "utilisation des jetons",
+            "extensions", "extension", "optional", "optional features", "features", "sidebar", "connections", "mcp", "token usage", "tokens", "experimental",
+            "延展", "扩展", "可选功能", "连接", "词元用量", "实验", "实验性功能",
+            "延展", "擴充", "可選功能", "連線", "詞元用量", "實驗", "實驗性功能",
+            "拡張", "拡張機能", "オプション機能", "接続", "トークン使用量", "実験",
+            "확장", "확장 기능", "선택 기능", "연결", "토큰 사용량", "실험",
+            "extensions", "extension", "fonctionnalités optionnelles", "connexions", "utilisation des jetons", "expérimental",
         ]
         case .about: [
             "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
@@ -240,6 +252,7 @@ struct SettingsSidebar: View {
             switch page {
             case .connections: settings.extensionsConnectionsEnabled
             case .tokenUsage: settings.extensionsTokenUsageEnabled
+            case .experimental: settings.extensionsExperimentalEnabled
             default: true
             }
         }
@@ -718,6 +731,7 @@ private struct SettingsPageScroll: View {
         case .connections: ConnectionsSettingsPage(query: "")
         case .archive: StorageSettingsPage(filter: $archiveFilter)
         case .tokenUsage: TokenUsageSettingsPage()
+        case .experimental: ExperimentalSettingsPage()
         case .extensions: ExtensionsSettingsPage()
         case .about: VersionSettingsPage()
         case .credits: CreditsSettingsPage()

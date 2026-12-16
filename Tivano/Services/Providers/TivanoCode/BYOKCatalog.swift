@@ -252,6 +252,7 @@ enum BYOKCatalog {
 
     nonisolated static func openAITemplate() -> BYOKEndpoint {
         var compat = WireCompat()
+        compat.maxTokensField = .maxCompletionTokens
         compat.thinkingFormat = .openAIReasoningEffort
         compat.reasoningReplay = .none
         return BYOKEndpoint(
@@ -297,7 +298,7 @@ enum BYOKCatalog {
 
     nonisolated static func openRouterTemplate() -> BYOKEndpoint {
         var compat = WireCompat()
-        compat.thinkingFormat = .none
+        compat.thinkingFormat = .openRouterReasoning
         compat.reasoningReplay = .none
         return BYOKEndpoint(
             id: "openrouter",
@@ -422,6 +423,7 @@ enum BYOKCatalog {
     enum EndpointValidation: Equatable, Sendable {
         case valid
         case rejected
+        case failed
         case unverifiable
     }
 
@@ -468,7 +470,8 @@ enum BYOKCatalog {
                 return .unverifiable
             case .httpError(let statusCode, _):
                 if statusCode == 401 || statusCode == 403 { return .rejected }
-                if (500...599).contains(statusCode) { return .unverifiable }
+                if statusCode == 400 || statusCode == 404 { return .failed }
+                if statusCode == 405 || (500...599).contains(statusCode) { return .unverifiable }
                 return .valid
             case .rateLimited, .overloaded, .contextLengthExceeded:
                 return .valid
@@ -1119,9 +1122,37 @@ enum BYOKCatalog {
     private nonisolated static func detectedZaiBusinessCode(in lower: String) -> Int? {
         let knownCodes = [1113, 1211, 1302, 1305, 1308, 1309, 1310, 1311, 1313, 1314, 1315, 1316, 1317, 1318, 1319, 1320, 1321]
         for code in knownCodes {
-            if lower.contains("\(code)") { return code }
+            if containsWordBoundedCode("\(code)", in: lower) { return code }
         }
         return nil
+    }
+
+    private nonisolated static func containsWordBoundedCode(_ code: String, in text: String) -> Bool {
+        func isASCIIWordCharacter(_ character: Character) -> Bool {
+            guard character.isASCII else { return false }
+            return character.isLetter || character.isNumber || character == "_"
+        }
+
+        var searchStart = text.startIndex
+        while let range = text.range(of: code, range: searchStart..<text.endIndex) {
+            let beforeOK: Bool
+            if range.lowerBound == text.startIndex {
+                beforeOK = true
+            } else {
+                beforeOK = !isASCIIWordCharacter(text[text.index(before: range.lowerBound)])
+            }
+            let afterOK: Bool
+            if range.upperBound == text.endIndex {
+                afterOK = true
+            } else {
+                afterOK = !isASCIIWordCharacter(text[range.upperBound])
+            }
+            if beforeOK && afterOK {
+                return true
+            }
+            searchStart = range.upperBound
+        }
+        return false
     }
 
     private nonisolated static func planRefusedModel(in message: String) -> String {

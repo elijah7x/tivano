@@ -77,6 +77,7 @@ struct WireCompat: Codable, Hashable, Sendable {
     enum ThinkingFormat: String, Codable, Hashable, Sendable {
         case none
         case openAIReasoningEffort
+        case openRouterReasoning
         case deepseek
         case zai
         case anthropic
@@ -106,6 +107,7 @@ struct WireCompat: Codable, Hashable, Sendable {
     var requiresStrictToolOrdering: Bool = false
     var supportsParallelToolCalls: Bool = true
     var extraHeaders: [String: String] = [:]
+    var useBearerAuth: Bool = false
 
     init(
         maxTokensField: MaxTokensField = .maxTokens,
@@ -117,7 +119,8 @@ struct WireCompat: Codable, Hashable, Sendable {
         supportsPromptCache: Bool = true,
         requiresStrictToolOrdering: Bool = false,
         supportsParallelToolCalls: Bool = true,
-        extraHeaders: [String: String] = [:]
+        extraHeaders: [String: String] = [:],
+        useBearerAuth: Bool = false
     ) {
         self.maxTokensField = maxTokensField
         self.systemRole = systemRole
@@ -129,6 +132,7 @@ struct WireCompat: Codable, Hashable, Sendable {
         self.requiresStrictToolOrdering = requiresStrictToolOrdering
         self.supportsParallelToolCalls = supportsParallelToolCalls
         self.extraHeaders = extraHeaders
+        self.useBearerAuth = useBearerAuth
     }
 
     init(from decoder: Decoder) throws {
@@ -143,6 +147,7 @@ struct WireCompat: Codable, Hashable, Sendable {
         requiresStrictToolOrdering = container.value(.requiresStrictToolOrdering, default: false)
         supportsParallelToolCalls = container.value(.supportsParallelToolCalls, default: true)
         extraHeaders = container.value(.extraHeaders, default: [:])
+        useBearerAuth = container.value(.useBearerAuth, default: false)
     }
 }
 
@@ -249,6 +254,38 @@ struct BYOKEndpoint: Codable, Hashable, Identifiable, Sendable {
         models = container.value(.models, default: [Lenient<ModelSpec>]()).compactMap(\.value)
         isEnabled = container.value(.isEnabled, default: true)
         autoDiscoverModels = container.value(.autoDiscoverModels, default: true)
+    }
+
+    /// One-time forward migration bringing persisted built-in presets in line with updated
+    /// template `WireCompat` defaults while leaving custom endpoints and user overrides intact.
+    @discardableResult
+    static func migrateBuiltInPresetCompat(_ endpoints: inout [BYOKEndpoint]) -> Bool {
+        var changed = false
+        for index in endpoints.indices {
+            let endpoint = endpoints[index]
+            guard endpoint.wireProtocol == .openAIChat,
+                  let host = URL(string: endpoint.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?
+                    .host?
+                    .lowercased() else {
+                continue
+            }
+            switch endpoint.presetKind {
+            case .openrouter:
+                let isOpenRouterHost = host == "openrouter.ai" || host.hasSuffix(".openrouter.ai")
+                if isOpenRouterHost, endpoint.compat.thinkingFormat == .none {
+                    endpoints[index].compat.thinkingFormat = .openRouterReasoning
+                    changed = true
+                }
+            case .openai:
+                if host == "api.openai.com", endpoint.compat.maxTokensField == .maxTokens {
+                    endpoints[index].compat.maxTokensField = .maxCompletionTokens
+                    changed = true
+                }
+            default:
+                break
+            }
+        }
+        return changed
     }
 }
 

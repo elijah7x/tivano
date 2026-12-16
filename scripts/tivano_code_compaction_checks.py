@@ -57,6 +57,17 @@ struct TranscriptMessage: Sendable {
 
 struct HydraLaunch: Sendable {}
 
+enum DecisionAssist {
+    struct ToolMaskCandidate: Equatable, Sendable {
+        let index: Int
+        let callID: String
+        let toolName: String
+        let argumentsPreview: String
+        let outputPreview: String
+        let isError: Bool
+    }
+}
+
 enum HydraPrompts {
     nonisolated static func fallbackPolicy(_ launch: HydraLaunch) -> String {
         "[Hydra policy]"
@@ -87,6 +98,7 @@ struct WireRequest: Sendable {
     var tools: [WireToolDefinition]
     var effort: String?
     var compat: WireCompat
+    var sessionID: String? = nil
 }
 
 enum WireStreamEvent: Sendable {

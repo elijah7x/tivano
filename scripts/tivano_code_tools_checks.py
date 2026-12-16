@@ -105,6 +105,25 @@ struct ToolCall: Codable, Hashable, Sendable {
     var edits: [FileEdit] = []
 }
 
+struct Attachment: Codable, Hashable, Sendable {
+    var path: String
+    var name: String
+    var mimeType: String
+}
+
+enum ToolImages {
+    nonisolated static func blocks(_ value: JSONValue?) async -> [Attachment] {
+        guard let items = value?.array else { return [] }
+        return items.enumerated().compactMap { index, item in
+            guard item["type"]?.string == "image",
+                  let mimeType = item["mimeType"]?.string,
+                  let data = item["data"]?.string,
+                  !data.isEmpty else { return nil }
+            return Attachment(path: "/tmp/stub-image-\(index).png", name: "Image.png", mimeType: mimeType)
+        }
+    }
+}
+
 struct ToolUpdate: Sendable {
     var title: String? = nil
     var detail: String? = nil
@@ -112,6 +131,7 @@ struct ToolUpdate: Sendable {
     var status: ToolCall.Status? = nil
     var exitCode: Int? = nil
     var edits: [FileEdit]? = nil
+    var images: [Attachment]? = nil
     var kind: ToolCall.Kind? = nil
 }
 
@@ -199,6 +219,11 @@ private final class LockedBox<Value>: @unchecked Sendable {
     }
 }
 
+struct MCPImagePayload: Equatable, Sendable {
+    let mimeType: String
+    let base64: String
+}
+
 actor MCPHub {
     static let shared = MCPHub()
 
@@ -214,10 +239,12 @@ actor MCPHub {
     struct Result: Sendable {
         let text: String
         let isError: Bool
+        var images: [MCPImagePayload] = []
     }
 
     private static let configuredIDsBox = LockedBox<[String]>([])
     private var stubTools: [Tool] = []
+    private var stubCallResult: Result? = nil
 
     nonisolated static func setConfiguredServerIDs(_ ids: [String]) {
         configuredIDsBox.set(ids)
@@ -241,12 +268,17 @@ actor MCPHub {
         stubTools = tools
     }
 
+    func setStubCallResult(_ result: Result?) {
+        stubCallResult = result
+    }
+
     func tools() async throws -> [Tool] {
         stubTools
     }
 
     func call(_ callName: String, arguments: JSONValue) async throws -> Result {
-        Result(text: "stub:\(callName)", isError: false)
+        if let stubCallResult { return stubCallResult }
+        return Result(text: "stub:\(callName)", isError: false)
     }
 }
 
@@ -734,6 +766,57 @@ func runAll() async throws {
     try await checkProgressiveMCPExposure(workDir: resolvedWorkDir)
     try checkTruncateModelOutput()
     try await checkWriteFileEditSnapshotsDiff(workDir: resolvedWorkDir)
+    try await checkMCPImagePreservation(workDir: resolvedWorkDir)
+}
+
+@MainActor
+func checkMCPImagePreservation(workDir: String) async throws {
+    let recorder = EventRecorder()
+    let stubTool = MCPHub.Tool(
+        server: "browser",
+        name: "screenshot",
+        description: "Capture screenshot",
+        inputSchema: .object(["type": .string("object")])
+    )
+    let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    await MCPHub.shared.setStubTools([stubTool])
+    await MCPHub.shared.setStubCallResult(
+        MCPHub.Result(
+            text: "[image]",
+            isError: false,
+            images: [MCPImagePayload(mimeType: "image/png", base64: pngBase64)]
+        )
+    )
+    defer {
+        Task { await MCPHub.shared.setStubCallResult(nil) }
+    }
+
+    let ids = IDCounter()
+    let tools = TivanoCodeTools(
+        workingDirectory: workDir,
+        additionalDirectories: [],
+        readOnlyFiles: [],
+        deniesShell: false,
+        runtimeMode: .fullAccess,
+        interactionMode: .build,
+        emitEvent: { recorder.append($0) },
+        nextID: { ids.next($0) }
+    )
+    try await tools.ensureMCPToolsDiscovered(isCancelled: { false })
+    let results = await tools.executeBatch(
+        [WirePendingToolCall(id: "call_mcp_img", name: "mcp__browser__screenshot", argumentsJSON: "{}")],
+        isCancelled: { false },
+        onToolAccounted: { _ in }
+    )
+    try expect(results.count == 1, "Expected 1 MCP tool result")
+    try expect(results[0].images.count == 1, "Expected MCP image payload preserved on TivanoToolExecutionResult")
+    try expect(results[0].images[0].mimeType == "image/png" && results[0].images[0].base64 == pngBase64, "Preserved MCP image payload mismatch")
+    let updatedImages = recorder.events.compactMap { event -> [Attachment]? in
+        guard case .toolUpdated(let id, let update) = event, id == "call_mcp_img" else { return nil }
+        return update.images
+    }.flatMap { $0 }
+    try expect(updatedImages.count == 1 && updatedImages[0].mimeType == "image/png", "Expected ToolUpdate.images attachment for MCP screenshot")
+    print("PASS: MCP image payloads preserved on TivanoToolExecutionResult and ToolUpdate.images")
 }
 
 @main

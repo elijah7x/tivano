@@ -17,6 +17,29 @@ struct WireRequest: Sendable {
     var tools: [WireToolDefinition]
     var effort: String?
     var compat: WireCompat
+    var sessionID: String? = nil
+
+    init(
+        baseURL: String,
+        apiKey: String,
+        model: ModelSpec,
+        systemPrompt: String,
+        messages: [AgentMessage],
+        tools: [WireToolDefinition],
+        effort: String?,
+        compat: WireCompat,
+        sessionID: String? = nil
+    ) {
+        self.baseURL = baseURL
+        self.apiKey = apiKey
+        self.model = model
+        self.systemPrompt = systemPrompt
+        self.messages = messages
+        self.tools = tools
+        self.effort = effort
+        self.compat = compat
+        self.sessionID = sessionID
+    }
 }
 
 /// A fully assembled tool invocation emitted by a streaming wire transport.
@@ -371,6 +394,14 @@ actor StreamCoalescer {
 // MARK: - Shared Transport Helpers
 
 enum WireURL {
+    private nonisolated static let defaultUserAgent: String = {
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?.trimmed ?? ""
+        let version = raw.isEmpty ? "1.0" : raw
+        return "Tivano/\(version)"
+    }()
+
+    private nonisolated static let fallbackOpenCodeSessionID = "tivano-\(UUID().uuidString.lowercased())"
+
     static func normalizedBaseURL(_ raw: String) -> String {
         var trimmed = raw.trimmed
         while trimmed.hasSuffix("/") {
@@ -387,6 +418,30 @@ enum WireURL {
         for (key, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: key)
         }
+    }
+
+    nonisolated static func isOpenCodeHost(_ baseURL: String) -> Bool {
+        guard let host = URL(string: normalizedBaseURL(baseURL))?.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        return host == "opencode.ai" || host.hasSuffix(".opencode.ai")
+    }
+
+    nonisolated static func applyStandardHeaders(
+        to request: inout URLRequest,
+        baseURL: String,
+        sessionID: String?,
+        compat: WireCompat
+    ) {
+        if !hasHeader("User-Agent", in: compat.extraHeaders) {
+            request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if isOpenCodeHost(baseURL), !hasHeader("x-opencode-session", in: compat.extraHeaders) {
+            let trimmedSessionID = sessionID?.trimmed ?? ""
+            let resolvedSessionID = trimmedSessionID.isEmpty ? fallbackOpenCodeSessionID : trimmedSessionID
+            request.setValue(resolvedSessionID, forHTTPHeaderField: "x-opencode-session")
+        }
+        applyExtraHeaders(compat.extraHeaders, to: &request)
     }
 }
 
@@ -437,14 +492,21 @@ enum WireErrorClassifier {
     }
 
     static func extractMessage(from rawBody: String) -> String {
-        if let json = JSONValue.parse(rawBody) {
-            if let message = json["response"]?["error"]?["message"]?.string, !message.isEmpty {
+        if let parsed = JSONValue.parse(rawBody) {
+            let root = parsed.array?.first ?? parsed
+            if let message = root["response"]?["error"]?["message"]?.string, !message.isEmpty {
                 return message
             }
-            if let message = json["error"]?["message"]?.string, !message.isEmpty {
+            if let message = root["response"]?["error"]?.string, !message.isEmpty {
                 return message
             }
-            if let message = json["message"]?.string, !message.isEmpty {
+            if let message = root["error"]?["message"]?.string, !message.isEmpty {
+                return message
+            }
+            if let message = root["error"]?.string, !message.isEmpty {
+                return message
+            }
+            if let message = root["message"]?.string, !message.isEmpty {
                 return message
             }
         }
@@ -461,6 +523,9 @@ enum WireErrorClassifier {
             || lower.contains("maximum context length")
             || lower.contains("exceeds the context")
             || lower.contains("context window exceeded")
+            || lower.contains("exceeds the maximum number of tokens")
+            || lower.contains("too many tokens")
+            || lower.contains("maximum number of tokens")
         {
             return true
         }

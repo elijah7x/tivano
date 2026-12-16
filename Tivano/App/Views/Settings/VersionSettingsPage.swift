@@ -32,12 +32,6 @@ struct VersionSettingsPage: View {
             .clipped()
             ChromeSection(title: "Version information") {
                 appCard
-                if showsUpdateControls {
-                    Text(verbatim: Chrome.localized(UpdateChannel.comparisonFootnote))
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .padding(.horizontal, 4)
-                }
             }
         }
     }

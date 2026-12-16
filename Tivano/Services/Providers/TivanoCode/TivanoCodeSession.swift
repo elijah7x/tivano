@@ -137,7 +137,8 @@ final class TivanoCodeSession: ProviderSession {
             endpoint: resolved.endpoint,
             model: resolved.spec,
             apiKey: apiKey,
-            estimatedTokens: estimatedTokens
+            estimatedTokens: estimatedTokens,
+            sessionID: initialSessionID
         ) else {
             onEvent?(.notice(Notice(level: .info, message: AppText.localized("Nothing to compact yet."))))
             return
@@ -283,7 +284,9 @@ final class TivanoCodeSession: ProviderSession {
             fullModelID: resolved.ref.rawValue,
             configuration: configuration,
             input: input,
+            sessionID: initialSessionID,
             usesGeminiNativeTransport: !uploadedVideos.isEmpty,
+            decisionConfigProvider: configuration.decisionConfigProvider,
             systemPromptProvider: { [weak self] in
                 guard let self else { return "" }
                 return self.buildSystemPrompt(endpoint: resolved.endpoint, model: resolved.spec)

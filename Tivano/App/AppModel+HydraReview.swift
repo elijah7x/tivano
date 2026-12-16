@@ -86,6 +86,7 @@ extension AppModel {
             }
         }
         var patch = ""
+        var checkoutPatches: [(root: String, patch: String)] = []
         var skippedNonGitChanges = false
         for root in paths.keys.sorted() {
             let git = Git(root)
@@ -115,10 +116,43 @@ extension AppModel {
                 checkoutPatch += diff.output
                 start += chunk.count
             }
-            if !checkoutPatch.trimmed.isEmpty { patch += "# checkout: \(root)\n\(checkoutPatch)\n" }
+            if !checkoutPatch.trimmed.isEmpty {
+                patch += "# checkout: \(root)\n\(checkoutPatch)\n"
+                checkoutPatches.append((root: root, patch: checkoutPatch))
+            }
         }
         guard !patch.trimmed.isEmpty else {
             return skip(skippedNonGitChanges ? "not applicable: not a Git checkout" : "no changes")
+        }
+
+        let hasMultipleCheckouts = checkoutPatches.count > 1
+        var slices: [ReviewDiffSlice] = []
+        for entry in checkoutPatches {
+            slices.append(contentsOf: Self.reviewDiffSlices(
+                from: entry.patch,
+                root: entry.root,
+                prefixWithRoot: hasMultipleCheckouts
+            ))
+        }
+
+        func closedReviewOutcome() -> HydraReviewOutcome? {
+            guard existingRuntime(for: leadID) === runtime else { return .pending }
+            guard let stillOpen = openHydraJob(of: leadID), stillOpen.id == jobID, stillOpen.ending == nil,
+                  stillOpen.reviewEngine == nil, stillOpen.reviewSkipped == nil else { return .skipped }
+            return nil
+        }
+
+        if let decisionRuntime = settings.activeDecisionRuntimeConfig, patch.count > 80_000, slices.count > 1 {
+            let prioritized = await DecisionAssist.prioritizePatchForReview(
+                runtime: decisionRuntime,
+                request: job.request,
+                slices: slices,
+                maxChars: 80_000
+            )
+            if let closed = closedReviewOutcome() { return closed }
+            if settings.activeDecisionRuntimeConfig != nil, !prioritized.patch.trimmed.isEmpty {
+                patch = prioritized.patch
+            }
         }
         if patch.count > 80_000 {
             let notice = "\n\n[Patch truncated to 80,000 characters.]"
@@ -134,6 +168,20 @@ extension AppModel {
             if let unfinished = notes.unfinished { fields.append("Unfinished \(unfinished)") }
             if let uncertain = notes.uncertain { fields.append("Uncertain \(uncertain)") }
             if !fields.isEmpty { noteLines.append("\(info.persona.name): \(fields.joined(separator: " / "))") }
+        }
+        if let decisionRuntime = settings.activeDecisionRuntimeConfig {
+            let auditFindings = await DecisionAssist.auditDiffSemanticInvariants(
+                runtime: decisionRuntime,
+                request: job.request,
+                notes: noteLines.joined(separator: "\n"),
+                patch: patch
+            )
+            if let closed = closedReviewOutcome() { return closed }
+            if settings.activeDecisionRuntimeConfig != nil {
+                for finding in auditFindings {
+                    noteLines.append("Decision check: \(finding)")
+                }
+            }
         }
         let prompt = HydraPrompts.v2ReviewPrompt(request: job.request, notes: noteLines.joined(separator: "\n"), patch: patch)
         let findings: String
@@ -211,5 +259,101 @@ extension AppModel {
             return (engine, reviewer, provider)
         }
         return nil
+    }
+
+    private nonisolated static func reviewDiffSlices(
+        from checkoutPatch: String,
+        root: String,
+        prefixWithRoot: Bool
+    ) -> [ReviewDiffSlice] {
+        var lines = checkoutPatch.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+        }
+        if lines.last == "" { lines.removeLast() }
+
+        var slices: [ReviewDiffSlice] = []
+        var currentLines: [String] = []
+
+        func flushCurrent() {
+            guard !currentLines.isEmpty else { return }
+            let block = currentLines.joined(separator: "\n")
+            guard !block.trimmed.isEmpty else {
+                currentLines.removeAll(keepingCapacity: true)
+                return
+            }
+            let filePath = extractReviewDiffPath(from: currentLines)
+            let resolvedPath: String
+            if filePath.isEmpty {
+                resolvedPath = root
+            } else if prefixWithRoot {
+                resolvedPath = (root as NSString).appendingPathComponent(filePath)
+            } else {
+                resolvedPath = filePath
+            }
+            var churn = 0
+            for line in currentLines {
+                if line.hasPrefix("+++") || line.hasPrefix("---") {
+                    continue
+                }
+                if line.hasPrefix("+") || line.hasPrefix("-") {
+                    churn += 1
+                }
+            }
+            slices.append(
+                ReviewDiffSlice(
+                    path: resolvedPath,
+                    diffText: "# checkout: \(root)\n\(block)",
+                    churn: churn
+                )
+            )
+            currentLines.removeAll(keepingCapacity: true)
+        }
+
+        for line in lines {
+            if line.hasPrefix("diff --git ") {
+                flushCurrent()
+                currentLines.append(line)
+            } else if !currentLines.isEmpty {
+                currentLines.append(line)
+            }
+        }
+        flushCurrent()
+        return slices
+    }
+
+    private nonisolated static func extractReviewDiffPath(from lines: [String]) -> String {
+        var path = ""
+        if let first = lines.first, first.hasPrefix("diff --git ") {
+            let rest = first.dropFirst("diff --git ".count)
+            if let range = rest.range(of: " \"b/", options: .backwards) {
+                path = stripDiffPathPrefix(String(rest[range.lowerBound...]).trimmed)
+            } else if let range = rest.range(of: " b/", options: .backwards) {
+                path = stripDiffPathPrefix(String(rest[range.upperBound...]))
+            } else {
+                path = stripDiffPathPrefix(String(rest))
+            }
+        }
+        for line in lines.dropFirst() {
+            if line.hasPrefix("@@") { break }
+            if line.hasPrefix("rename to ") {
+                path = stripDiffPathPrefix(String(line.dropFirst("rename to ".count)))
+            } else if line.hasPrefix("+++ "), line != "+++ /dev/null" {
+                path = stripDiffPathPrefix(String(line.dropFirst(4)))
+            } else if line.hasPrefix("--- "), path.isEmpty, line != "--- /dev/null" {
+                path = stripDiffPathPrefix(String(line.dropFirst(4)))
+            }
+        }
+        return path
+    }
+
+    private nonisolated static func stripDiffPathPrefix(_ raw: String) -> String {
+        var value = raw.trimmed
+        if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
+            value = String(value.dropFirst().dropLast())
+        }
+        if value.hasPrefix("a/") || value.hasPrefix("b/") {
+            value.removeFirst(2)
+        }
+        return value
     }
 }

@@ -562,6 +562,143 @@ func testChipNameAndModelFamilies() throws {
     print("PASS ModelOption.chipName(for:) vendor preservation and ModelFamilies.collapsed distinct endpoint separation")
 }
 
+func testBuiltInPresetCompatMigration() throws {
+    // 1. Persisted built-in OpenRouter preset with legacy .none upgrades to .openRouterReasoning
+    //    while preserving user-customized name, headers, models, and auth.
+    var legacyOpenRouterCompat = WireCompat()
+    legacyOpenRouterCompat.thinkingFormat = .none
+    legacyOpenRouterCompat.reasoningReplay = .none
+    legacyOpenRouterCompat.extraHeaders = ["HTTP-Referer": "https://example.test"]
+    let customModel = ModelSpec(id: "anthropic/claude-opus-4-7", name: "Opus 4.7", isCustom: true)
+    let legacyOpenRouter = BYOKEndpoint(
+        id: "openrouter",
+        name: "My OpenRouter",
+        presetKind: .openrouter,
+        baseURL: "https://openrouter.ai/api/v1",
+        wireProtocol: .openAIChat,
+        auth: .env(variable: "CUSTOM_OR_KEY"),
+        compat: legacyOpenRouterCompat,
+        models: [customModel],
+        isEnabled: true,
+        autoDiscoverModels: false
+    )
+
+    // 2. Persisted built-in OpenAI preset with legacy .maxTokens upgrades to .maxCompletionTokens.
+    var legacyOpenAICompat = WireCompat()
+    legacyOpenAICompat.maxTokensField = .maxTokens
+    legacyOpenAICompat.thinkingFormat = .openAIReasoningEffort
+    let legacyOpenAI = BYOKEndpoint(
+        id: "openai",
+        name: "OpenAI",
+        presetKind: .openai,
+        baseURL: "https://api.openai.com/v1",
+        wireProtocol: .openAIChat,
+        auth: .keychain(account: "OpenAI API Key"),
+        compat: legacyOpenAICompat,
+        models: [],
+        isEnabled: true,
+        autoDiscoverModels: true
+    )
+
+    // 3. Customized presets and custom endpoints must remain untouched.
+    var proxyOpenRouterCompat = WireCompat()
+    proxyOpenRouterCompat.thinkingFormat = .none
+    let proxyOpenRouter = BYOKEndpoint(
+        id: "openrouter-proxy",
+        name: "OpenRouter Proxy",
+        presetKind: .openrouter,
+        baseURL: "https://gateway.internal/v1",
+        wireProtocol: .openAIChat,
+        auth: .none,
+        compat: proxyOpenRouterCompat
+    )
+
+    var explicitOpenRouterCompat = WireCompat()
+    explicitOpenRouterCompat.thinkingFormat = .openAIReasoningEffort
+    let explicitOpenRouter = BYOKEndpoint(
+        id: "openrouter-explicit",
+        name: "OpenRouter Explicit",
+        presetKind: .openrouter,
+        baseURL: "https://openrouter.ai/api/v1",
+        wireProtocol: .openAIChat,
+        auth: .none,
+        compat: explicitOpenRouterCompat
+    )
+
+    var customEndpointCompat = WireCompat()
+    customEndpointCompat.thinkingFormat = .none
+    customEndpointCompat.maxTokensField = .maxTokens
+    let customOpenRouter = BYOKEndpoint(
+        id: "custom-or",
+        name: "Custom OpenRouter",
+        presetKind: nil,
+        baseURL: "https://openrouter.ai/api/v1",
+        wireProtocol: .openAIChat,
+        auth: .none,
+        compat: customEndpointCompat
+    )
+
+    var customOpenAICompat = WireCompat()
+    customOpenAICompat.maxTokensField = .omit
+    let customOpenAI = BYOKEndpoint(
+        id: "openai-omit",
+        name: "OpenAI Omit",
+        presetKind: .openai,
+        baseURL: "https://api.openai.com/v1",
+        wireProtocol: .openAIChat,
+        auth: .none,
+        compat: customOpenAICompat
+    )
+
+    var endpoints = [
+        legacyOpenRouter,
+        legacyOpenAI,
+        proxyOpenRouter,
+        explicitOpenRouter,
+        customOpenRouter,
+        customOpenAI,
+    ]
+    let changedFirst = BYOKEndpoint.migrateBuiltInPresetCompat(&endpoints)
+    try require(changedFirst, "migrateBuiltInPresetCompat must report change for legacy built-in presets")
+    try require(
+        endpoints[0].compat.thinkingFormat == .openRouterReasoning,
+        "legacy OpenRouter preset must migrate thinkingFormat from .none to .openRouterReasoning"
+    )
+    try require(
+        endpoints[0].name == "My OpenRouter"
+            && endpoints[0].auth == .env(variable: "CUSTOM_OR_KEY")
+            && endpoints[0].compat.extraHeaders == ["HTTP-Referer": "https://example.test"]
+            && endpoints[0].models == [customModel]
+            && endpoints[0].autoDiscoverModels == false,
+        "migrated OpenRouter preset must preserve all user customizations"
+    )
+    try require(
+        endpoints[1].compat.maxTokensField == .maxCompletionTokens,
+        "legacy OpenAI preset must migrate maxTokensField from .maxTokens to .maxCompletionTokens"
+    )
+    try require(
+        endpoints[2].compat.thinkingFormat == .none,
+        "OpenRouter preset pointing at a custom proxy host must stay untouched"
+    )
+    try require(
+        endpoints[3].compat.thinkingFormat == .openAIReasoningEffort,
+        "OpenRouter preset with an already-customized thinkingFormat must stay untouched"
+    )
+    try require(
+        endpoints[4].compat.thinkingFormat == .none && endpoints[4].compat.maxTokensField == .maxTokens,
+        "custom endpoint (presetKind == nil) must stay untouched"
+    )
+    try require(
+        endpoints[5].compat.maxTokensField == .omit,
+        "OpenAI preset with custom maxTokensField (.omit) must stay untouched"
+    )
+
+    let changedSecond = BYOKEndpoint.migrateBuiltInPresetCompat(&endpoints)
+    try require(!changedSecond, "migrateBuiltInPresetCompat must be idempotent on repeated calls")
+
+    print("PASS BYOKEndpoint.migrateBuiltInPresetCompat upgrades legacy OpenRouter/OpenAI presets while preserving custom configs")
+}
+
 @main
 enum TivanoCodeMigrationChecks {
     static func main() {
@@ -572,6 +709,7 @@ enum TivanoCodeMigrationChecks {
             try testHydraPairMigration()
             try testChimeraPickAndTokenSpendMigration()
             try testChipNameAndModelFamilies()
+            try testBuiltInPresetCompatMigration()
             print("OK: tivano code migration checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -594,6 +732,14 @@ def main() -> int:
     for rel in PRODUCTION_SOURCES:
         if not (ROOT / rel).is_file():
             fail(f"missing required source file: {rel}")
+
+    app_settings_text = (ROOT / "Tivano/App/AppSettings.swift").read_text(encoding="utf-8")
+    for marker in (
+        'static let byokPresetCompatMigratedV1 = "byokPresetCompatMigratedV1"',
+        "BYOKEndpoint.migrateBuiltInPresetCompat(&loadedEndpoints)",
+    ):
+        if marker not in app_settings_text:
+            fail(f"missing expected preset compat migration wiring in AppSettings.swift: {marker}")
 
     try:
         sdk = subprocess.check_output(
