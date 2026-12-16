@@ -621,6 +621,16 @@ CHECKS = (
            'Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift',
            'Tivano/App/Views/Settings/ProviderSelectionSection.swift',
            'Tivano/App/Views/Settings/TivanoCodeSettingsSection.swift')),
+    check('tivano_code_presets_checks', 'fast', (), 180, SWIFT,
+          (*paths(MODELS, 'BYOKConfig.swift Provider.swift ZaiRegion.swift'),
+           *paths(SUPPORT, 'CaptureRun.swift Coding.swift JSONValue.swift SSEByteFramer.swift'),
+           *paths(PROVIDERS, 'OpenAICompatibleAPI.swift DeepSeekAPI.swift MetaAPI.swift ZaiAPI.swift PlanLimits.swift ProviderCredits.swift '
+                  'TivanoCode/AgentMessage.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
+                  'TivanoCode/OpenAIChatTransport.swift TivanoCode/OpenAIResponsesTransport.swift '
+                  'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/GeminiNativeTransport.swift TivanoCode/BYOKCatalog.swift'),
+           'Tivano/App/AppSettings.swift',
+           'Tivano/App/Views/Settings/TivanoCodeSettingsSection.swift',
+           'Tivano/Resources/Localizable.xcstrings')),
     check('tivano_code_compaction_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',
            *paths(PROVIDERS, 'TivanoCode/AgentMessage.swift TivanoCode/ContextCompactor.swift '

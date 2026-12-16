@@ -90,6 +90,7 @@ struct OpenAIChatTransport: WireTransport {
                 ?? item["context_window"]?.int
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
+                ?? item["limit"]?["context"]?.int
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
@@ -322,7 +323,7 @@ struct OpenAIChatTransport: WireTransport {
             payload["stream_options"] = ["include_usage": true]
         }
 
-        applyThinkingConfig(&payload, compat: request.compat, effort: request.effort)
+        applyThinkingConfig(&payload, model: request.model, compat: request.compat, effort: request.effort)
 
         if !request.tools.isEmpty {
             payload["tools"] = .array(request.tools.map { tool in
@@ -421,6 +422,7 @@ struct OpenAIChatTransport: WireTransport {
 
     private static func applyThinkingConfig(
         _ payload: inout [String: JSONValue],
+        model: ModelSpec,
         compat: WireCompat,
         effort: String?
     ) {
@@ -432,8 +434,19 @@ struct OpenAIChatTransport: WireTransport {
             break
 
         case .openAIReasoningEffort:
+            if normalizedEffort == "none" && model.reasoningEfforts.contains("none") {
+                payload["reasoning_effort"] = .string("none")
+                return
+            }
             guard !isExplicitOff, let mapped = openAIReasoningEffort(normalizedEffort) else { return }
             payload["reasoning_effort"] = .string(mapped)
+
+        case .openRouterReasoning:
+            if isExplicitOff {
+                payload["reasoning"] = ["effort": "none"]
+            } else if let mapped = openAIReasoningEffort(normalizedEffort) {
+                payload["reasoning"] = ["effort": .string(mapped)]
+            }
 
         case .deepseek:
             if isExplicitOff {
@@ -447,6 +460,10 @@ struct OpenAIChatTransport: WireTransport {
 
         case .zai:
             if isExplicitOff {
+                // GLM-5.3/5.4 return HTTP 400 on `thinking.type = "disabled"`; omit `thinking` for GLM 5+.
+                if (glmMajorVersion(model.id) ?? 0) >= 5 {
+                    return
+                }
                 payload["thinking"] = ["type": "disabled"]
                 return
             }
@@ -455,6 +472,24 @@ struct OpenAIChatTransport: WireTransport {
                 payload["reasoning_effort"] = .string(mapped)
             }
         }
+    }
+
+    /// Parses the major version from `glm-<major>.<minor>` or `glm-<major>` model IDs (with optional
+    /// provider prefix or `-<suffix>`). Kept self-contained so standalone transport checks compile without `ZaiAPI`.
+    private static func glmMajorVersion(_ id: String) -> Int? {
+        var normalized = id.trimmed.lowercased()
+        if let slash = normalized.lastIndex(of: "/") {
+            normalized = String(normalized[normalized.index(after: slash)...])
+        }
+        guard normalized.hasPrefix("glm-") else { return nil }
+        let body = normalized.dropFirst(4)
+        let pieces = body.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        if pieces.count == 2 && pieces[1].isEmpty { return nil }
+        let parts = pieces[0].split(separator: ".", omittingEmptySubsequences: false)
+        guard (parts.count == 1 || parts.count == 2),
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) }),
+              let major = Int(parts[0]) else { return nil }
+        return major
     }
 
     private static func openAIReasoningEffort(_ effort: String?) -> String? {

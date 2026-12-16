@@ -292,6 +292,7 @@ final class AppSettings {
         static let retiredTivanoCodeMerged = "retiredTivanoCodeProvidersMerged"
         static let byokEndpoints = "byokEndpoints"
         static let byokMetaResponsesMigrated = "byokMetaResponsesMigrated"
+        static let byokReasoningCompatMigrated = "byokReasoningCompatMigrated"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -1046,7 +1047,15 @@ final class AppSettings {
         case .openai: "OPENAI_API_KEY"
         case .openrouter: "OPENROUTER_API_KEY"
         case .gemini: "GEMINI_API_KEY"
-        case .ollama, nil: nil
+        case .xai: "XAI_API_KEY"
+        case .moonshot: "MOONSHOT_API_KEY"
+        case .kimiCode: "KIMI_API_KEY"
+        case .minimax: "MINIMAX_API_KEY"
+        case .qwen: "DASHSCOPE_API_KEY"
+        case .opencodeGo, .opencodeZen: "OPENCODE_API_KEY"
+        case .commandCode: "COMMAND_CODE_API_KEY"
+        case .ollamaCloud: "OLLAMA_API_KEY"
+        case .zaiStandard, .qwenCoding, .ollama, nil: nil
         }
     }
 
@@ -1654,6 +1663,45 @@ final class AppSettings {
                 }
             }
             if migratedMeta,
+               defaults.object(forKey: Key.byokEndpoints) != nil,
+               let data = try? JSONEncoder().encode(loadedEndpoints) {
+                defaults.set(data, forKey: Key.byokEndpoints)
+            }
+        }
+        // One-time migration upgrading BYOK reasoning and token compat defaults; delete in the next minor release.
+        if !defaults.bool(forKey: Key.byokReasoningCompatMigrated) {
+            defaults.set(true, forKey: Key.byokReasoningCompatMigrated)
+            var migratedReasoningCompat = false
+            for index in loadedEndpoints.indices {
+                switch loadedEndpoints[index].presetKind {
+                case .openrouter:
+                    if loadedEndpoints[index].compat.thinkingFormat == .none {
+                        loadedEndpoints[index].compat.thinkingFormat = .openRouterReasoning
+                        loadedEndpoints[index].compat.reasoningReplay = .reasoning
+                        migratedReasoningCompat = true
+                    }
+                case .ollama:
+                    if loadedEndpoints[index].compat.thinkingFormat == .none {
+                        loadedEndpoints[index].compat.thinkingFormat = .openAIReasoningEffort
+                        loadedEndpoints[index].compat.reasoningReplay = .reasoning
+                        migratedReasoningCompat = true
+                    }
+                case .openai:
+                    if loadedEndpoints[index].compat.maxTokensField == .maxTokens {
+                        loadedEndpoints[index].compat.maxTokensField = .maxCompletionTokens
+                        migratedReasoningCompat = true
+                    }
+                case nil:
+                    if loadedEndpoints[index].wireProtocol == .openAIChat,
+                       loadedEndpoints[index].compat.thinkingFormat == .none {
+                        loadedEndpoints[index].compat.thinkingFormat = .openAIReasoningEffort
+                        migratedReasoningCompat = true
+                    }
+                default:
+                    break
+                }
+            }
+            if migratedReasoningCompat,
                defaults.object(forKey: Key.byokEndpoints) != nil,
                let data = try? JSONEncoder().encode(loadedEndpoints) {
                 defaults.set(data, forKey: Key.byokEndpoints)

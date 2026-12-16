@@ -435,7 +435,7 @@ enum ContextCompactor {
         )
         var summaryModel = model
         summaryModel.maxOutputTokens = min(2_048, max(512, model.maxOutputTokens))
-        let compat = model.compatOverride ?? endpoint.compat
+        let compat = endpoint.effectiveCompat(for: model)
         let request = WireRequest(
             baseURL: endpoint.baseURL,
             apiKey: apiKey,
@@ -446,7 +446,7 @@ enum ContextCompactor {
             effort: nil,
             compat: compat
         )
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
+        let transport = try WireTransports.transport(for: endpoint.effectiveWireProtocol(for: model))
         var output = ""
         for try await event in transport.stream(request) {
             try Task.checkCancellation()
