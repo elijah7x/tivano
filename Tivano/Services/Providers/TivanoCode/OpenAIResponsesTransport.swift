@@ -612,8 +612,10 @@ struct OpenAIResponsesTransport: WireTransport {
         if request.compat.thinkingFormat == .openAIReasoningEffort {
             var reasoning: [String: JSONValue] = ["summary": "auto"]
             let normalizedEffort = request.effort?.trimmed.lowercased()
-            if let normalizedEffort, !normalizedEffort.isEmpty,
-               normalizedEffort != "off", normalizedEffort != "none"
+            if normalizedEffort == "none" && request.model.reasoningEfforts.contains("none") {
+                reasoning["effort"] = "none"
+            } else if let normalizedEffort, !normalizedEffort.isEmpty,
+                      normalizedEffort != "off", normalizedEffort != "none"
             {
                 let mapped = normalizedEffort == "extra-high" ? "xhigh" : normalizedEffort
                 reasoning["effort"] = .string(mapped)

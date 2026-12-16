@@ -1,7 +1,7 @@
 import Foundation
 
 /// Partitions a turn's assistant messages into intermediate narration (preceding tool work)
-/// and final response, for pure render-layer reply compaction.
+/// and final response, for default render-layer pre-tool narration folding.
 enum TurnReplyPartition {
     /// Returns true for tool calls that represent real agent work, excluding inline image
     /// pseudo-tool rows that only carry generated or returned images without tool details.
@@ -23,7 +23,7 @@ enum TurnReplyPartition {
     }
 
     /// Indices of intermediate narration assistant messages to fold behind a finished turn's
-    /// steps disclosure when compact replies are enabled.
+    /// steps disclosure as default render-layer behavior.
     static func foldedNarrationIndices(in items: [TimelineItem]) -> Set<Int> {
         guard let lastWorkIndex = items.lastIndex(where: isWorkBoundary) else {
             return []

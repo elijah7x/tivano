@@ -14624,6 +14624,17 @@
         }
       }
     },
+    "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要求模型先给结论、少废话，省略寒暄、重复总结与未要求的大段代码；不重置当前会话，从下一条消息起立即生效。"
+          }
+        }
+      }
+    },
     "Ask the lead to send this sub-agent back": {
       "extractionState": "manual",
       "localizations": {
@@ -20233,6 +20244,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "選擇供應商"
+          }
+        }
+      }
+    },
+    "Choose the regional endpoint where your API key was issued.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择签发该 API 密钥对应的区域端点。"
           }
         }
       }
@@ -37697,17 +37719,6 @@
         }
       }
     },
-    "Fold progress updates written before tool calls into the turn's steps, leaving only the final answer in view.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将工具调用前的过程旁白收进步骤折叠区，正文只保留最终回复；展开步骤仍可查看完整过程。"
-          }
-        }
-      }
-    },
     "Folder": {
       "extractionState": "manual",
       "localizations": {
@@ -43053,6 +43064,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "介面字體大小"
+          }
+        }
+      }
+    },
+    "International": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "国际"
           }
         }
       }
@@ -49383,6 +49405,17 @@
         }
       }
     },
+    "Model providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大模型原厂"
+          }
+        }
+      }
+    },
     "Model selection": {
       "extractionState": "manual",
       "localizations": {
@@ -49948,6 +49981,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "发挥各家所长"
+          }
+        }
+      }
+    },
+    "Multi-protocol": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多协议自动路由"
           }
         }
       }
@@ -54154,6 +54198,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前 Shell 环境中未设置该变量。"
+          }
+        }
+      }
+    },
+    "Not enough vertical space for another panel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纵向空间不足，无法继续弹出面板"
           }
         }
       }
@@ -86562,6 +86617,17 @@
         }
       }
     },
+    "Third-party & plans": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三方与套餐"
+          }
+        }
+      }
+    },
     "Third-party notices": {
       "extractionState": "manual",
       "localizations": {
@@ -91539,6 +91605,17 @@
         }
       }
     },
+    "US": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "美国"
+          }
+        }
+      }
+    },
     "Unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -93530,6 +93607,17 @@
         }
       }
     },
+    "Use a DashScope Coding Plan key (sk-sp-…); standard DashScope keys will not work here. Stored in your Keychain. Get one at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用阿里云百炼 Coding Plan 密钥（sk-sp-…）；标准按量密钥无法在此使用。密钥保存在钥匙串中，可在 %@ 获取。"
+          }
+        }
+      }
+    },
     "Use a GLM Coding Plan key; Standard API keys will not work here. Stored in your Keychain. Get one at %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -93596,6 +93684,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "為此對話使用新的 worktree"
+          }
+        }
+      }
+    },
+    "Use a standard pay-as-you-go API key; GLM Coding Plan keys will not work here. Stored in your Keychain. Get one at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请使用按量付费标准 API 密钥；GLM Coding Plan 密钥无法在此使用。密钥保存在钥匙串中，可在 %@ 获取。"
           }
         }
       }

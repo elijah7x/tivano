@@ -9,6 +9,48 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
 
+## [3.3.1-beta.5] - 2026-12-16
+
+### English
+
+### New features
+
+- Tivano Code organizes endpoint presets into Model providers and Third-party & plans—adding xAI (Grok), Moonshot (Kimi), Kimi Code, MiniMax, Qwen, Qwen Coding Plan, Z.ai API, OpenCode Go / Plus, OpenCode Zen, Command Code GOAT, and Ollama Cloud / Pro—with region switchers for multi-region providers.
+- Settings › Conversation upgrades Compact replies (off by default) to ask models across providers for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Switching it takes effect on your next message without resetting existing chats.
+
+### Bug fixes
+
+- Models added through OpenCode Go, OpenCode Zen, Command Code GOAT, OpenRouter, Ollama Cloud, and custom Tivano Code endpoints now unlock adjustable reasoning effort instead of staying locked to the default level.
+
+### Refinements
+
+- Progress updates written before tool calls now fold automatically into each turn's steps by default, keeping the final answer in view while leaving the full trace one click away.
+- Floating sub-agent panels now stack in a single right-hand column, starting with one panel and letting you pop out more as vertical room allows. Each card moves its status and timer below the activity counts so the close button never clips, the running sub-agents list shows each model beside its name, and the Settings › Sub-agent Modes layout toggle is retired.
+- The floating chat window now matches the main window's elevated message box card for clearer separation and uses distinct list and open-window icons in its header.
+- Hovering a slot in the Settings › Sub-agent Modes routing table now lights up only that dot instead of the entire column.
+
+### 简体中文
+
+### 新功能
+
+- Tivano Code 添加端点菜单现分为「大模型原厂」与「第三方与套餐」，内置 xAI（Grok）、Moonshot（Kimi）、Kimi Code、MiniMax、通义千问及 Coding Plan、Z.ai 按量接口、OpenCode Go / Plus、OpenCode Zen、Command Code GOAT 与 Ollama Cloud / Pro，并为多区域服务商提供一键切区。
+- 「设置 › 对话」中的「极简回复」（默认关闭）现升级为真正的极简回答模式，会在各服务商对话中要求模型先给结论、少废话，省略寒暄、重复总结与未要求的大段代码；切换后从下一条消息起立即生效，不重置现有对话。
+
+### 问题修复
+
+- 通过 OpenCode Go、OpenCode Zen、Command Code GOAT、OpenRouter、Ollama Cloud 及自定义 Tivano Code 端点接入的推理模型现可正常调节推理强度，不再固定锁在「默认推理强度」。
+
+### 优化改进
+
+- 工具调用前的过程旁白现默认自动收进每轮的步骤折叠区，正文只保留最终答复，点开步骤仍可查看完整过程。
+- 子代理悬浮面板改为右侧单列排布：默认显示单个面板，点击弹出箭头可按纵向空间继续弹出更多面板并在排不下时自动置灰，并移除「设置 › 子代理模式」里的排布开关。卡片状态与计时移至统计下方避免关闭按钮被裁切，运行中子代理列表改为在名称旁直接显示模型名。
+- 悬浮对话窗底部输入框卡片现与主窗口保持一致的悬浮分离质感，顶栏「切换对话」与「在 Tivano 中打开」改为更清晰区分的列表与窗口图标。
+- 「设置 › 子代理模式」路由表悬停时现只点亮当前光标所在的圆点，不再整列高亮分散注意力。
+
+### Thanks
+
+- No outside contributors.
+
 ## [3.3.1-beta.4] - 2026-12-16
 
 ### English

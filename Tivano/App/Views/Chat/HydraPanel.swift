@@ -28,6 +28,7 @@ struct HydraPanel: View {
     let onDragEnd: () -> Void
     /// Pops the head on stage out into its own panel; nil where it cannot go anywhere.
     var popOut: ((UUID) -> Void)? = nil
+    var canPopOut = true
     /// Dismisses the panel; for a popped-out one, puts its head back in the team panel.
     let dismiss: () -> Void
 
@@ -185,6 +186,7 @@ struct HydraPanel: View {
             HStack(spacing: 8) {
                 if !isPoppedOut {
                     HydraHeadsButton(runtime: runtime, heads: heads, dismiss: dismiss)
+                        .layoutPriority(1)
                 }
                 // Observe pending decisions without subscribing to streaming progress.
                 if let selected, let info = selected.hydra {
@@ -197,19 +199,24 @@ struct HydraPanel: View {
                         }
                         HydraNameText(persona: info.persona, size: 12.5, weight: .medium, color: Chrome.primaryText.opacity(0.92))
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         // The provider's mark: the strip says whose model is at work on
                         // stage, whether or not it is the lead's own.
                         ProviderIcon(provider: selected.provider, size: 12)
                             .foregroundStyle(Chrome.secondaryText)
                             .help(model.providers.model(selected.model, for: selected.provider)?.shortName ?? selected.provider.displayName)
-                        Text(verbatim: waiting.map { Chrome.localized($0.title) } ?? HydraStatusText.short(info))
-                            .font(.ui(.callout))
-                            .foregroundStyle(waiting.map { Chrome.threadStatusColor($0, isDark: colorScheme == .dark) } ?? Chrome.secondaryText)
-                            .lineLimit(1)
-                        // How long the head has been at it, or took: its own clock, so the
-                        // strip itself is still drawn once.
-                        if waiting == nil {
-                            HydraElapsedTime(startedAt: info.startedAt, finishedAt: info.finishedAt, isRunning: info.status == .running)
+                        if model.settings.hydraShowsHeadDetails {
+                            if let waiting {
+                                Text(verbatim: Chrome.localized(waiting.title))
+                                    .font(.ui(.callout))
+                                    .foregroundStyle(Chrome.threadStatusColor(waiting, isDark: colorScheme == .dark))
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                            } else {
+                                HydraElapsedTime(startedAt: info.startedAt, finishedAt: info.finishedAt, isRunning: info.status == .running)
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                            }
                         }
                         // Under the pointer the name reads as a way in: the chevron says the
                         // chat opens. Its room is kept, so the capsule never changes width.
@@ -221,7 +228,7 @@ struct HydraPanel: View {
                     .padding(.horizontal, Chrome.capsuleHorizontalPadding)
                     .frame(height: Chrome.capsuleContentHeight)
                     .padding(.vertical, Chrome.capsuleVerticalPadding)
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
                     .background {
                         Capsule(style: .continuous)
                             .fill(Chrome.overlay(isNameHovering ? 0.08 : 0))
@@ -243,17 +250,21 @@ struct HydraPanel: View {
                         .accessibilityAddTraits(.isButton)
                     }
                     .transition(.softAppear)
+                    .layoutPriority(0)
                 }
             }
+            .frame(minWidth: 0)
             .padding(.top, Chrome.chromeTopPadding)
             .padding(.leading, Chrome.chromeHorizontalPadding)
+            .layoutPriority(1)
             // The handle. Invisible, like a window's title bar with no title; the cursor
             // says what it does.
             PanelDragHandle(onDrag: onDrag, onDragEnd: onDragEnd)
-                .frame(maxWidth: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: Self.stripHeight)
                 .help(Text(verbatim: Chrome.localized("Drag to move")))
                 .accessibilityLabel(Text("Drag to move"))
+                .layoutPriority(-1)
             HStack(spacing: 8) {
                 if isPoppedOut {
                     ChromeCircleButton(symbol: "arrow.down.left", help: String(format: Chrome.localized("Put %@ back in the team panel"), selected?.hydra?.displayName ?? Chrome.localized("the sub-agent"))) {
@@ -263,9 +274,15 @@ struct HydraPanel: View {
                     // The head on stage pops out into a second panel, as long as another
                     // head stays behind to keep this one.
                     if let selected, let popOut, heads.count > 1 {
-                        ChromeCircleButton(symbol: "arrow.up.right", help: String(format: Chrome.localized("Pop %@ out into its own panel"), selected.hydra?.displayName ?? Chrome.localized("this sub-agent"))) {
+                        let popHelp = canPopOut
+                            ? String(format: Chrome.localized("Pop %@ out into its own panel"), selected.hydra?.displayName ?? Chrome.localized("this sub-agent"))
+                            : Chrome.localized("Not enough vertical space for another panel")
+                        ChromeCircleButton(symbol: "arrow.up.right", help: popHelp) {
+                            guard canPopOut else { return }
                             popOut(selected.id)
                         }
+                        .disabled(!canPopOut)
+                        .opacity(canPopOut ? 1 : 0.38)
                         .transition(.softAppear)
                     }
                     ChromeCircleButton(symbol: "xmark", help: "Dismiss the panel; sub-agents keep working") {
@@ -275,6 +292,8 @@ struct HydraPanel: View {
             }
             .padding(.top, Chrome.chromeTopPadding)
             .padding(.trailing, Chrome.chromeHorizontalPadding)
+            .fixedSize()
+            .layoutPriority(2)
         }
         .animation(liveResize.isActive ? nil : Chrome.panelSlide, value: selected?.id)
         .animation(liveResize.isActive ? nil : Chrome.panelSlide, value: heads.count > 1)
@@ -310,6 +329,7 @@ extension HydraPanel {
         } else {
             if let popOut, heads.count > 1 {
                 Button(String(format: Chrome.localized("Pop %@ out into its own panel"), name)) { popOut(head.id) }
+                    .disabled(!canPopOut)
             }
             Button(Chrome.localized("Dismiss the panel; sub-agents keep working")) { dismiss() }
         }
@@ -450,6 +470,9 @@ private struct HydraHeadRow: View {
             // record; this row is the one view that follows them.
             let info = HydraLiveInfo.shown(stored, model.existingRuntime(for: head.id))
             let waiting = hydraWaitingStatus(info.status, runtime: model.existingRuntime(for: head.id))
+            let badge = HydraPopoverModelBadge.resolve(for: head, registry: model.providers)
+            let statusLabel = waiting.map { Chrome.localized($0.title) } ?? HydraStatusText.short(info)
+            let taskLabel = info.task.isEmpty ? Chrome.localized("Waiting for a task") : info.task
             HStack(spacing: 10) {
                 Button(action: select) {
                     HStack(spacing: 10) {
@@ -460,19 +483,25 @@ private struct HydraHeadRow: View {
                             HydraGlyph(persona: info.persona, size: 22, isRunning: info.status == .running, status: info.status)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
+                            HStack(alignment: .center, spacing: 8) {
                                 HydraNameText(persona: info.persona, size: 13, weight: .medium, color: Chrome.primaryText)
-                                // The provider's mark, so the list says whose model each
-                                // head runs on.
-                                ProviderIcon(provider: head.provider, size: 11)
-                                    .foregroundStyle(Chrome.secondaryText)
-                                    .help(model.providers.model(head.model, for: head.provider)?.shortName ?? head.provider.displayName)
-                                Text(verbatim: waiting.map { Chrome.localized($0.title) } ?? HydraStatusText.long(info))
-                                    .font(.ui(.subheadline))
-                                    .foregroundStyle(waiting.map { Chrome.threadStatusColor($0, isDark: colorScheme == .dark) } ?? (info.status == .failed ? Chrome.danger : Chrome.secondaryText))
-                                    .lineLimit(1)
+                                    .fixedSize()
+                                HydraPopoverModelTag(badge: badge)
+                                if let waiting {
+                                    Text(verbatim: Chrome.localized(waiting.title))
+                                        .font(.ui(.subheadline))
+                                        .foregroundStyle(Chrome.threadStatusColor(waiting, isDark: colorScheme == .dark))
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                } else if info.status != .running {
+                                    Text(verbatim: HydraStatusText.short(info))
+                                        .font(.ui(.subheadline))
+                                        .foregroundStyle(info.status == .failed ? Chrome.danger : Chrome.secondaryText)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
                             }
-                            Text(verbatim: info.task.isEmpty ? Chrome.localized("Waiting for a task") : info.task)
+                            Text(verbatim: taskLabel)
                                 .font(.ui(.callout))
                                 .foregroundStyle(Chrome.secondaryText)
                                 .lineLimit(1)
@@ -500,7 +529,7 @@ private struct HydraHeadRow: View {
                 withAnimation(Chrome.hover) { isHovering = hovering }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: String(format: Chrome.localized(isOnStage ? "%@, %@, %@, on stage" : "%@, %@, %@"), info.displayName, waiting.map { Chrome.localized($0.title) } ?? HydraStatusText.long(info), info.task)))
+            .accessibilityLabel(Text(verbatim: String(format: Chrome.localized(isOnStage ? "%@, %@, %@, on stage" : "%@, %@, %@"), "\(info.displayName), \(badge.name)", statusLabel, taskLabel)))
         }
     }
 }
@@ -694,13 +723,17 @@ enum HydraLiveInfo {
 
 /// The words for a head's state.
 enum HydraStatusText {
-    static func short(_ info: HydraHeadInfo) -> String {
-        switch info.status {
+    static func short(_ status: HydraHeadInfo.Status, stopReason: HydraHeadInfo.StopReason? = nil) -> String {
+        switch status {
         case .running: Chrome.localized("working")
         case .completed: Chrome.localized("done")
         case .failed: Chrome.localized("failed")
-        case .stopped: Chrome.localized(stoppedWord(info.stopReason, capitalized: false))
+        case .stopped: Chrome.localized(stoppedWord(stopReason, capitalized: false))
         }
+    }
+
+    static func short(_ info: HydraHeadInfo) -> String {
+        short(info.status, stopReason: info.stopReason)
     }
 
     static func long(_ info: HydraHeadInfo) -> String {

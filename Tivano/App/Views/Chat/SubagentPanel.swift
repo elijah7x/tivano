@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Every floating panel of a chat, for its place in a corner's stack.
+/// Every floating panel of a chat, for its place in the right column's stack.
 enum FloatingPanelID: Hashable {
-    case subagent, hydra, popped, auto(UUID)
+    case subagent, hydra, popped(UUID)
 }
 
 /// The side of the chat column a docked panel sits on.
@@ -145,7 +145,6 @@ struct SubagentPanelLayout: Equatable {
     }
 
     /// Whether a panel on each side of the chat box still leaves a box worth typing in.
-    /// Below this, panels dock on one side only (see `PanelScene.lockedSide`).
     var fitsBothSides: Bool {
         pane.width - 2 * Self.sideMargin - 2 * (panelWidth + Self.gap) >= Self.minComposerWidth
     }
@@ -160,6 +159,12 @@ struct SubagentPanelLayout: Equatable {
     var verticalRoom: CGFloat {
         let below = sitsBesideComposer ? Self.bottomMargin : composerAreaHeight + Self.gap
         return pane.height - Chrome.contentTopInset - below
+    }
+
+    /// How many complete panels fit stacked vertically in the single right column.
+    var maxColumnPanels: Int {
+        let unit = (compact ? Self.compactHeight : Self.minHeight) + Self.gap
+        return max(1, Int(floor((verticalRoom + Self.gap) / unit)))
     }
 
     var panelHeight: CGFloat {
@@ -200,28 +205,36 @@ struct SubagentPanelLayout: Equatable {
         return CGPoint(x: corner.side == .leading ? Self.sideMargin : pane.width - Self.sideMargin - panelWidth, y: y)
     }
 
-    /// The corner a panel at `origin` belongs in: the side of the pane its centre is on, and
-    /// the nearer of the top and bottom spots. The corner it has keeps it until its centre
-    /// is `cornerSlack` past the middle, so a panel held on the line settles on one side.
+    /// The origin of the `indexFromBottom`-th panel (0 = bottom-most) in the single right column.
+    func rightColumnOrigin(indexFromBottom: Int, reserve: PanelReserve) -> CGPoint {
+        let bottomY = pane.height - (sitsBesideComposer ? Self.bottomMargin : composerAreaHeight + Self.gap) - panelHeight
+        let y = max(Chrome.contentTopInset, bottomY - CGFloat(max(0, indexFromBottom)) * (panelHeight + Self.gap))
+        let x = dockedOrigin(.bottomTrailing, reserve: reserve).x
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Which index from the bottom (0 = bottom-most) a dragged panel at `origin` sits nearest
+    /// in a right column of `count` panels.
+    func rightColumnIndex(at origin: CGPoint, count: Int) -> Int {
+        guard count > 1 else { return 0 }
+        let bottomY = pane.height - (sitsBesideComposer ? Self.bottomMargin : composerAreaHeight + Self.gap) - panelHeight
+        let step = panelHeight + Self.gap
+        guard step > 0 else { return 0 }
+        return min(count - 1, max(0, Int(((bottomY - origin.y) / step).rounded())))
+    }
+
+    /// The corner a panel at `origin` belongs in: always on the trailing side of the chat
+    /// column, at the nearer of the top and bottom spots. Keeps its vertical edge until its
+    /// centre is `cornerSlack` past the middle, so a panel held on the line settles cleanly.
     func dockCorner(nearest origin: CGPoint, keeping current: PanelDockCorner, docks: PanelDocks) -> PanelDockCorner {
-        let centre = CGPoint(x: origin.x + panelWidth / 2, y: origin.y + panelHeight / 2)
-        let middle = CGPoint(x: pane.width / 2, y: (docks.topLeading.y + docks.bottomLeading.y + panelHeight) / 2)
-        let side: PanelDockSide = switch centre.x - middle.x {
-        case ..<(-Self.cornerSlack): .leading
-        case Self.cornerSlack...: .trailing
-        default: current.side
-        }
-        let isTop: Bool = switch centre.y - middle.y {
+        let centreY = origin.y + panelHeight / 2
+        let middleY = (docks.topTrailing.y + docks.bottomTrailing.y + panelHeight) / 2
+        let isTop: Bool = switch centreY - middleY {
         case ..<(-Self.cornerSlack): true
         case Self.cornerSlack...: false
         default: current.isTop
         }
-        switch (side, isTop) {
-        case (.leading, true): return .topLeading
-        case (.trailing, true): return .topTrailing
-        case (.leading, false): return .bottomLeading
-        case (.trailing, false): return .bottomTrailing
-        }
+        return isTop ? .topTrailing : .bottomTrailing
     }
 
     /// Which slot of the side's grid of `slots` slots a panel whose top-left

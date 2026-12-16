@@ -243,11 +243,11 @@ final class AgentLoop {
             try await tools.ensureMCPToolsDiscovered(isCancelled: isCancelled)
         }
 
-        let effectiveCompat = model.compatOverride ?? endpoint.compat
+        let effectiveCompat = endpoint.effectiveCompat(for: model)
         let transformTarget = MessageTransformer.Target(
             endpointID: endpoint.id,
             model: model,
-            wireProtocol: endpoint.wireProtocol,
+            wireProtocol: endpoint.effectiveWireProtocol(for: model),
             compat: effectiveCompat,
             supportsNativeVideo: usesGeminiNativeTransport
         )
@@ -407,7 +407,7 @@ final class AgentLoop {
     private func performSingleStream(_ request: WireRequest) async throws -> StreamedRound {
         let transport: any WireTransport = usesGeminiNativeTransport
             ? GeminiNativeTransport()
-            : try WireTransports.transport(for: endpoint.wireProtocol)
+            : try WireTransports.transport(for: endpoint.effectiveWireProtocol(for: model))
         let messageID = nextID("message")
         let thoughtID = nextID("thought")
 
@@ -506,7 +506,7 @@ final class AgentLoop {
             origin: MessageOrigin(
                 endpointID: endpoint.id,
                 modelID: model.id,
-                wireProtocol: endpoint.wireProtocol
+                wireProtocol: endpoint.effectiveWireProtocol(for: model)
             ),
             usage: round.usage,
             stopReason: round.stopReason

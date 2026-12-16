@@ -706,14 +706,85 @@ struct GeminiNativeTransport: WireTransport {
             ]
         }
 
+        var generationConfig: [String: JSONValue] = [:]
         if request.compat.maxTokensField != .omit,
-           let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
-            payload["generationConfig"] = [
-                "maxOutputTokens": .int(maxTokens),
-            ]
+           let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens)
+        {
+            generationConfig["maxOutputTokens"] = .int(maxTokens)
+        }
+        if request.compat.thinkingFormat == .openAIReasoningEffort,
+           let thinking = Self.thinkingConfig(for: request.effort, modelID: request.model.id)
+        {
+            generationConfig["thinkingConfig"] = thinking
+        }
+        if !generationConfig.isEmpty {
+            payload["generationConfig"] = .object(generationConfig)
         }
 
         return payload
+    }
+
+    static func thinkingConfig(for effort: String?, modelID: String) -> JSONValue? {
+        guard let normalizedEffort = effort?.trimmed.lowercased(), !normalizedEffort.isEmpty else {
+            return nil
+        }
+        var normalizedModel = modelID.trimmed.lowercased()
+        if let slash = normalizedModel.lastIndex(of: "/") {
+            normalizedModel = String(normalizedModel[normalizedModel.index(after: slash)...])
+        }
+
+        if normalizedModel.contains("gemini-3") {
+            if normalizedEffort == "off" || normalizedEffort == "none" {
+                return nil
+            }
+            let level: String
+            switch normalizedEffort {
+            case "minimal", "low":
+                level = "LOW"
+            case "medium":
+                level = "MEDIUM"
+            case "high", "xhigh", "extra-high", "max":
+                level = "HIGH"
+            default:
+                return nil
+            }
+            return [
+                "thinkingLevel": .string(level),
+                "includeThoughts": true,
+            ]
+        }
+
+        if normalizedModel.contains("gemini-2.5")
+            || normalizedModel.contains("gemini-2-5")
+            || normalizedModel.contains("thinking")
+        {
+            if normalizedEffort == "off" || normalizedEffort == "none" {
+                return (normalizedModel.contains("flash") || normalizedModel.contains("lite"))
+                    ? ["thinkingBudget": .int(0)]
+                    : nil
+            }
+            let budget: Int
+            switch normalizedEffort {
+            case "minimal":
+                budget = 1_024
+            case "low":
+                budget = 2_048
+            case "medium":
+                budget = 8_192
+            case "high":
+                budget = 16_384
+            case "xhigh", "extra-high", "max":
+                budget = 24_576
+            default:
+                return nil
+            }
+            return [
+                "thinkingBudget": .int(budget),
+                "includeThoughts": true,
+            ]
+        }
+
+        return nil
     }
 
     static func sanitizeSchema(_ value: JSONValue) -> JSONValue {

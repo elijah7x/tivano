@@ -75,7 +75,6 @@ struct FloatingOrbPodView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .environment(\.isOnGlassPanel, true)
         .modifier(
             FloatingOrbPodSurface(
                 opacity: backdropOpacity,
@@ -306,7 +305,7 @@ private struct FloatingOrbPodHeader: View {
                     Button {
                         showsSwitchPopover.toggle()
                     } label: {
-                        Image.themed("arrow.left.arrow.right")
+                        Image.themed("list.bullet")
                             .font(Chrome.iconFont)
                             .foregroundStyle(
                                 showsSwitchPopover
@@ -355,7 +354,7 @@ private struct FloatingOrbPodHeader: View {
                 }
 
                 ChromeIconButton(
-                    symbol: "arrow.up.left.and.arrow.down.right",
+                    symbol: "arrow.up.forward.app",
                     help: "Open in Tivano"
                 ) {
                     controller.openInMainWindow()
@@ -562,14 +561,7 @@ private struct FloatingOrbEmptyPodBody: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Chrome.overlay(0.06))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Chrome.overlay(0.09), lineWidth: 1)
-                    }
-            }
+            .modifier(ComposerSurface())
             .padding(.horizontal, 14)
             .padding(.bottom, 14)
         }

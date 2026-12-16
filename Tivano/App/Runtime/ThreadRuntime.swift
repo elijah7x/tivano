@@ -528,26 +528,11 @@ final class ThreadRuntime {
     var hydraPanelDock: PanelDockCorner = .bottomTrailing
     /// The head whose timeline the Hydra panel shows.
     var hydraSelectedHeadID: UUID?
-    /// The head popped out of the Hydra panel into a second panel of its own, if any, and
-    /// the corner that panel sits in.
-    var hydraPoppedHeadID: UUID?
-    var hydraPoppedPanelDock: PanelDockCorner = .bottomLeading
-    /// Heads whose automatic panel the user closed, so they stay in the team panel while
-    /// the others fill the room.
-    var hydraAutoPopHeld: Set<UUID> = []
-    /// The order the user gave the panels inside their corners by dragging; a panel not
-    /// listed comes after the listed ones, in the built-in order: helper, team, popped
-    /// head, heads popped out automatically.
+    /// Heads popped out of the Hydra panel into their own panels in the right column, in order.
+    var hydraPoppedHeadIDs: [UUID] = []
+    /// The order the user gave the panels in the right column by dragging (bottom to top);
+    /// panels not listed follow in the default order.
     var panelStackOrder: [FloatingPanelID] = []
-    /// Heads whose automatic panel the user dragged: they keep that corner and count
-    /// against its room.
-    var hydraAutoPanelDocks: [UUID: PanelDockCorner] = [:]
-    /// The corner each automatic panel was first given, with the team panel's corner and
-    /// whether the pane held both sides then. A head keeps it while that corner has room and
-    /// the team panel and the pane's width class are unchanged, so a new head arriving or
-    /// another leaving never moves a panel already on screen. Not observed: it records what
-    /// is on screen and never decides a render alone.
-    @ObservationIgnored var hydraAutoPanelPlaced: [UUID: (corner: PanelDockCorner, team: PanelDockCorner, bothSides: Bool)] = [:]
     /// The Hydra panel was dismissed; the next head to start brings it back.
     var isHydraPanelHidden = false
     /// Heads by the tool row that stands for them in this timeline, so the row can show
@@ -729,6 +714,7 @@ final class ThreadRuntime {
     /// session; a restarted, retried or explicitly compacted session takes it again
     /// (see `releaseSession`, `compact`).
     @ObservationIgnored private var continuationSent = false
+    @ObservationIgnored var compactReplyState = CompactReplySessionState(systemBaseline: false)
     @ObservationIgnored private var forwardedContinuation: ThreadContinuation?
     /// Which session the runtime is listening to. Every session made carries the count it
     /// was made under, and its events are dropped once the count has moved on: a CLI that
@@ -2304,6 +2290,11 @@ final class ThreadRuntime {
                 promptBody = notice + promptBody
                 addedContextOrPrefix = true
             }
+            let compactEpoch = sessionEpoch
+            let sentCompactReminder = prependCompactReplyReminder(
+                to: &promptBody, addedContextOrPrefix: &addedContextOrPrefix,
+                thread: thread, app: app, text: text, isFinalReport: isFinalReport, hydraHeads: hydraHeads
+            )
             let prompt = Self.assembleTurnPrompt(
                 originalText: text,
                 leadingCommandToken: leadingCommandToken,
@@ -2340,6 +2331,9 @@ final class ThreadRuntime {
                     saveRevision += 1
                     saveNow()
                 }
+            }
+            if let sentCompactReminder, sessionEpoch == compactEpoch {
+                commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app)
             }
             // A session started outside a send (voice) skipped the commit; the first
             // delivered message makes it.
@@ -2381,43 +2375,6 @@ final class ThreadRuntime {
     /// it, and the switch-off holds for every turn and every relaunch.
     private static func keepsHydraPolicyInSystemPrompt(_ provider: ProviderKind) -> Bool {
         AppModel.hydraDefinesPolicyAtLaunch(provider) || provider.isAPIKeyBased
-    }
-
-    /// Whether the active thread's model accepts image attachments.
-    var supportsImages: Bool {
-        guard let thread else { return false }
-        let modelOption = app?.providers.model(thread.model, for: thread.provider)
-        return modelOption?.supportsVision ?? thread.provider.supportsImages
-    }
-
-    /// Codex takes fast mode per turn as a service tier; models without a fast tier send none.
-    private func serviceTier(for thread: ChatThread) -> String? {
-        guard thread.provider == .codex,
-              let tier = app?.providers.model(thread.model, for: thread.provider)?.fastTier else { return nil }
-        return thread.fastMode ? tier : "default"
-    }
-
-    /// A thread with no model yet takes the provider's default, so the session launches
-    /// with the model the app would show.
-    private func ensureModel(_ thread: ChatThread) async {
-        guard let app, thread.model == nil || thread.provider == .dsh else { return }
-        await app.providers.loadCatalog(thread.provider)
-        if let selected = thread.model {
-            if let model = app.providers.model(selected, for: thread.provider), model.id != selected {
-                app.updateThread(threadID) {
-                    guard $0.model == selected else { return }
-                    $0.model = model.id
-                }
-            }
-            return
-        }
-        if let model = app.providers.defaultModel(for: thread.provider) {
-            app.updateThread(threadID) {
-                guard $0.model == nil else { return }
-                $0.model = model.id
-                $0.effort = $0.effort ?? model.defaultEffort
-            }
-        }
     }
 
     /// The provider process, started while the user is still typing the first message,
@@ -2609,12 +2566,14 @@ final class ThreadRuntime {
             try validateExternalSubmission(external.turnID, idle: false)
         }
 
+        let compactLaunch = compactReplyLaunchPrompt(for: thread, app: app)
+
         if thread.provider.isAPIKeyBased {
             try validateTivanoCodeReady(for: thread, app: app)
             let transcript = apiTranscript(excludingTurnID: currentTurnID)
             func makeAPISession(resumeID: String?) -> any ProviderSession {
                 let created = TivanoCodeSession(configuration: makeTivanoCodeConfiguration(
-                    for: thread, app: app, directory: directory, hydra: hydra, transcript: transcript, resumeID: resumeID, readOnlyFiles: snapshotFiles
+                    for: thread, app: app, directory: directory, hydra: hydra, transcript: transcript, resumeID: resumeID, readOnlyFiles: snapshotFiles, appendSystemPrompt: compactLaunch.appendSystemPrompt
                 ))
                 observe(created)
                 return created
@@ -2622,6 +2581,7 @@ final class ThreadRuntime {
             var candidate = makeAPISession(resumeID: thread.providerSessionID)
             session = candidate
             sessionSignature = signature
+            installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
             let sessionID: String
             var started = false
             defer {
@@ -2644,6 +2604,7 @@ final class ThreadRuntime {
                 candidate = makeAPISession(resumeID: nil)
                 session = candidate
                 sessionSignature = signature
+                installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
                 sessionID = try await startCandidate(candidate, provider: thread.provider)
             }
             guard session === candidate, !Task.isCancelled else { throw CancellationError() }
@@ -2685,6 +2646,7 @@ final class ThreadRuntime {
                 dshFinalReport: signature.dshFinalReport,
                 claudeAccountID: claudeAccount?.id,
                 claudeIdentity: claudeIdentity,
+                appendSystemPrompt: compactLaunch.appendSystemPrompt,
                 additionalDirectories: thread.provider.isAPIKeyBased || snapshotFiles.isEmpty
                     ? []
                     : [StoragePaths.threadRefsDirectory(for: threadID).path],
@@ -2709,6 +2671,7 @@ final class ThreadRuntime {
         var candidate = makeSession(resumeID: resumedID)
         session = candidate
         sessionSignature = signature
+        installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: resumedID)
         let sessionID: String
         var started = false
         isStartingSession = true
@@ -2736,12 +2699,14 @@ final class ThreadRuntime {
             releaseSession(stop: true)
             try await waitForReplacedSessions()
             app.updateThread(threadID) { $0.providerResumeAt = nil }
+            clearCompactReplyTranscriptOverride(app: app)
             if currentTurnID != nil {
                 appendNotice(.warning, String(format: Chrome.localized("%@ no longer has this conversation. It starts a new one here, without the messages above."), thread.provider.displayName))
             }
             candidate = makeSession(resumeID: nil)
             session = candidate
             sessionSignature = signature
+            installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
             sessionID = try await startCandidate(candidate, provider: thread.provider)
         }
         guard session === candidate, !Task.isCancelled else { throw CancellationError() }
@@ -2753,6 +2718,7 @@ final class ThreadRuntime {
             }
         }
         started = true
+        if resumedID == nil { clearCompactReplyTranscriptOverride(app: app) }
         if resumedID == nil || sessionID != resumedID || app.thread(threadID)?.providerSessionID == resumedID {
             recordSessionID(sessionID)
         }
@@ -3618,6 +3584,7 @@ final class ThreadRuntime {
         // land in. Reset before any early return, so a session that was never made still
         // leaves the next one to deliver it.
         continuationSent = false
+        compactReplyState = CompactReplySessionState(systemBaseline: false)
         guard let old = session else { return }
         app?.voice.sessionEnded(for: threadID)
         session = nil

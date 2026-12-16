@@ -419,7 +419,11 @@ struct AnthropicMessagesTransport: WireTransport {
         request.setValue(apiVersion, forHTTPHeaderField: "anthropic-version")
         let trimmedKey = apiKey.trimmed
         if !trimmedKey.isEmpty && !WireURL.hasHeader("Authorization", in: compat.extraHeaders) {
-            request.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
+            if compat.useBearerAuth {
+                request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+            } else {
+                request.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
+            }
         }
         WireURL.applyExtraHeaders(compat.extraHeaders, to: &request)
     }
@@ -473,14 +477,19 @@ struct AnthropicMessagesTransport: WireTransport {
             payload["tools"] = .array(toolObjects.map(JSONValue.object))
         }
 
-        // Extended thinking budget mapped from effort and clamped strictly below max_tokens.
-        if request.compat.thinkingFormat == .anthropic,
-           let budget = thinkingBudgetTokens(for: request.effort, maxTokens: maxTokens)
-        {
-            payload["thinking"] = [
-                "type": "enabled",
-                "budget_tokens": .int(budget),
-            ]
+        // Adaptive thinking on Claude 4.7+/5+; extended thinking budget on earlier Claude models.
+        if request.compat.thinkingFormat == .anthropic {
+            if Self.usesAdaptiveThinking(for: request.model.id) {
+                if let mapped = Self.adaptiveThinkingEffort(for: request.effort) {
+                    payload["thinking"] = ["type": "adaptive"]
+                    payload["output_config"] = ["effort": .string(mapped)]
+                }
+            } else if let budget = thinkingBudgetTokens(for: request.effort, maxTokens: maxTokens) {
+                payload["thinking"] = [
+                    "type": "enabled",
+                    "budget_tokens": .int(budget),
+                ]
+            }
         }
 
         return payload
@@ -611,6 +620,65 @@ struct AnthropicMessagesTransport: WireTransport {
                 return
             }
             messageIndex -= 1
+        }
+    }
+
+    static func usesAdaptiveThinking(for modelID: String) -> Bool {
+        var normalized = modelID.trimmed.lowercased()
+        if let slash = normalized.lastIndex(of: "/") {
+            normalized = String(normalized[normalized.index(after: slash)...])
+        }
+        guard let claudeRange = normalized.range(of: "claude") else { return false }
+
+        let suffix = normalized[claudeRange.upperBound...]
+        let tokens = suffix.split { $0 == "-" || $0 == "_" || $0 == ":" || $0 == "@" }
+
+        func parseSmallInt(_ part: Substring) -> Int? {
+            guard !part.isEmpty, part.count <= 2, part.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                return nil
+            }
+            return Int(part)
+        }
+
+        for index in tokens.indices {
+            let token = tokens[index]
+            if token.contains(".") {
+                let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+                if parts.count == 2,
+                   let major = parseSmallInt(parts[0]),
+                   let minor = parseSmallInt(parts[1])
+                {
+                    return major >= 5 || (major == 4 && minor >= 7)
+                }
+            } else if let major = parseSmallInt(token) {
+                let nextIndex = tokens.index(after: index)
+                let minor = nextIndex < tokens.endIndex ? (parseSmallInt(tokens[nextIndex]) ?? 0) : 0
+                return major >= 5 || (major == 4 && minor >= 7)
+            }
+        }
+        return false
+    }
+
+    static func adaptiveThinkingEffort(for effort: String?) -> String? {
+        guard let rawEffort = effort?.trimmed.lowercased(),
+              !rawEffort.isEmpty,
+              rawEffort != "off",
+              rawEffort != "none" else {
+            return nil
+        }
+        switch rawEffort {
+        case "minimal", "low":
+            return "low"
+        case "medium":
+            return "medium"
+        case "high":
+            return "high"
+        case "xhigh", "extra-high":
+            return "xhigh"
+        case "max":
+            return "max"
+        default:
+            return "medium"
         }
     }
 

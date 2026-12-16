@@ -292,6 +292,7 @@ final class AppSettings {
         static let retiredTivanoCodeMerged = "retiredTivanoCodeProvidersMerged"
         static let byokEndpoints = "byokEndpoints"
         static let byokMetaResponsesMigrated = "byokMetaResponsesMigrated"
+        static let byokReasoningCompatMigrated = "byokReasoningCompatMigrated"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -337,7 +338,6 @@ final class AppSettings {
         static let hydraReviewFirst = "hydraReviewFirst"
         static let hydraReviewSecond = "hydraReviewSecond"
         static let hydraShowsHeadDetails = "hydraShowsHeadDetails"
-        static let hydraAutoPopsHeads = "hydraAutoPopsHeads"
         static let hydraAutoOpensPanels = "hydraAutoOpensPanels"
         static let hydraTempersHeadEffort = "hydraTempersHeadEffort"
         static let hydraConcurrencyTier = "hydraConcurrencyTier"
@@ -1046,7 +1046,15 @@ final class AppSettings {
         case .openai: "OPENAI_API_KEY"
         case .openrouter: "OPENROUTER_API_KEY"
         case .gemini: "GEMINI_API_KEY"
-        case .ollama, nil: nil
+        case .xai: "XAI_API_KEY"
+        case .moonshot: "MOONSHOT_API_KEY"
+        case .kimiCode: "KIMI_API_KEY"
+        case .minimax: "MINIMAX_API_KEY"
+        case .qwen: "DASHSCOPE_API_KEY"
+        case .opencodeGo, .opencodeZen: "OPENCODE_API_KEY"
+        case .commandCode: "COMMAND_CODE_API_KEY"
+        case .ollamaCloud: "OLLAMA_API_KEY"
+        case .zaiStandard, .qwenCoding, .ollama, nil: nil
         }
     }
 
@@ -1462,12 +1470,6 @@ final class AppSettings {
         didSet { defaults.set(hydraShowsHeadDetails, forKey: Key.hydraShowsHeadDetails) }
     }
 
-    /// While there is room beside the chat, each head after the first gets a panel of
-    /// its own, on the left and the right, until each side is full (see `PanelScene.autoPopped`).
-    var hydraAutoPopsHeads: Bool {
-        didSet { defaults.set(hydraAutoPopsHeads, forKey: Key.hydraAutoPopsHeads) }
-    }
-
     /// Turning panel auto-opening off hides panels without interrupting any sub-agent work.
     var hydraAutoOpensPanels: Bool {
         didSet {
@@ -1659,6 +1661,45 @@ final class AppSettings {
                 defaults.set(data, forKey: Key.byokEndpoints)
             }
         }
+        // One-time migration upgrading BYOK reasoning and token compat defaults; delete in the next minor release.
+        if !defaults.bool(forKey: Key.byokReasoningCompatMigrated) {
+            defaults.set(true, forKey: Key.byokReasoningCompatMigrated)
+            var migratedReasoningCompat = false
+            for index in loadedEndpoints.indices {
+                switch loadedEndpoints[index].presetKind {
+                case .openrouter:
+                    if loadedEndpoints[index].compat.thinkingFormat == .none {
+                        loadedEndpoints[index].compat.thinkingFormat = .openRouterReasoning
+                        loadedEndpoints[index].compat.reasoningReplay = .reasoning
+                        migratedReasoningCompat = true
+                    }
+                case .ollama:
+                    if loadedEndpoints[index].compat.thinkingFormat == .none {
+                        loadedEndpoints[index].compat.thinkingFormat = .openAIReasoningEffort
+                        loadedEndpoints[index].compat.reasoningReplay = .reasoning
+                        migratedReasoningCompat = true
+                    }
+                case .openai:
+                    if loadedEndpoints[index].compat.maxTokensField == .maxTokens {
+                        loadedEndpoints[index].compat.maxTokensField = .maxCompletionTokens
+                        migratedReasoningCompat = true
+                    }
+                case nil:
+                    if loadedEndpoints[index].wireProtocol == .openAIChat,
+                       loadedEndpoints[index].compat.thinkingFormat == .none {
+                        loadedEndpoints[index].compat.thinkingFormat = .openAIReasoningEffort
+                        migratedReasoningCompat = true
+                    }
+                default:
+                    break
+                }
+            }
+            if migratedReasoningCompat,
+               defaults.object(forKey: Key.byokEndpoints) != nil,
+               let data = try? JSONEncoder().encode(loadedEndpoints) {
+                defaults.set(data, forKey: Key.byokEndpoints)
+            }
+        }
         binaryPaths = defaults.dictionary(forKey: Key.binaryPaths) as? [String: String] ?? [:]
         let rawDefaultProvider = defaults.string(forKey: Key.defaultProvider)
         let rawLastModels = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
@@ -1818,8 +1859,7 @@ final class AppSettings {
             hydraReviewSecond = .defaultSecond
         }
         hydraShowsHeadDetails = defaults.object(forKey: Key.hydraShowsHeadDetails) as? Bool ?? false
-        hydraAutoPopsHeads = defaults.object(forKey: Key.hydraAutoPopsHeads) as? Bool ?? false
-        hydraAutoOpensPanels = defaults.object(forKey: Key.hydraAutoOpensPanels) as? Bool ?? true
+        hydraAutoOpensPanels = true
         hydraTempersHeadEffort = defaults.object(forKey: Key.hydraTempersHeadEffort) as? Bool ?? true
         var loadedPresets = Self.load([Lenient<ChimeraPreset>].self, forKey: Key.chimeraPresets)?.compactMap(\.value) ?? []
         let storedCatalogVersion = defaults.integer(forKey: Key.chimeraCatalogVersion)

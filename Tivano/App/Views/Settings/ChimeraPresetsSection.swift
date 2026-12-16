@@ -1064,7 +1064,7 @@ private struct ChimeraRoutingDotButton: View {
     @State private var isCellHovering = false
 
     var body: some View {
-        let isCellHot = isCellHovering || columnHover.isHovered(columnIndex)
+        let isCellHot = isCellHovering
 
         Button(action: onSelect) {
             ZStack {
