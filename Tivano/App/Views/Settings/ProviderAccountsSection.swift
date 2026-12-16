@@ -197,10 +197,16 @@ private struct ProviderAccountSettingsRow: View {
                 }
             }
             Spacer(minLength: 12)
-            VStack(alignment: .trailing) {
-                ForEach(windows) { window in
-                    Text(verbatim: AccountSupport.windowSummary(window))
-                        .monospacedDigit()
+            if !windows.isEmpty {
+                VStack(alignment: .trailing, spacing: 2) {
+                    ForEach(windows) { window in
+                        Text(verbatim: AccountSupport.windowSummary(window))
+                            .font(.ui(.subheadline))
+                            .foregroundStyle(AccountSupport.summaryTint(for: window))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
             }
             ProviderAccountMenu(
@@ -377,13 +383,37 @@ private struct ProviderAccountMenu: View {
 private enum AccountSupport {
     static func windows(for account: ProviderAccount, state: ProviderAccounts.State?) -> [PlanLimits.Window] {
         guard !account.requiresClaudeActivation, !account.requiresClaudeCleanup else { return [] }
-        let windows = (state?.limits?.windows ?? []).filter { !$0.id.contains("extra") }
+        let windows = (state?.limits?.windows ?? []).filter { $0.kind == .quota && !$0.id.contains("extra") }
         let selected = [windows.first { $0.title.hasPrefix("5-hour") }, windows.first { $0.title.hasPrefix("Weekly") }].compactMap { $0 }
         return selected.isEmpty ? Array(windows.prefix(2)) : selected
     }
 
     static func windowSummary(_ window: PlanLimits.Window) -> String {
-        String(format: Chrome.localized("%@ · %lld%%"), Chrome.localized(window.title), Int(window.percent.rounded()))
+        switch window.kind {
+        case .quota:
+            String(
+                format: Chrome.localized("%@ · %@"),
+                Chrome.localized(window.title),
+                String(format: Chrome.localized("%@ remaining"), window.remainingPercentText)
+            )
+        case .credits(let remaining):
+            String(
+                format: Chrome.localized("%@ · %@"),
+                Chrome.localized(window.title),
+                String(format: Chrome.localized("%lld remaining"), remaining)
+            )
+        }
+    }
+
+    static func summaryTint(for window: PlanLimits.Window) -> Color {
+        switch window.kind {
+        case .quota:
+            if window.remainingFraction <= 0.05 { return Chrome.danger }
+            if window.remainingFraction <= 0.20 { return Chrome.warning }
+            return Chrome.secondaryText
+        case .credits(let remaining):
+            return remaining <= 0 ? Chrome.danger : Chrome.secondaryText
+        }
     }
 
     static func isAuthProblem(_ problem: String, limits: PlanLimits?) -> Bool {

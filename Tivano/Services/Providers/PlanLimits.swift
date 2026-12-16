@@ -2,13 +2,45 @@ import Foundation
 import Synchronization
 
 /// A provider's subscription limits: each rolling window, how much of it is used and when it resets.
+/// `Window.percent` stores the consumed percentage (`0...100`) internally, while UI displays remaining headroom.
 struct PlanLimits: Sendable, Equatable {
     struct Window: Sendable, Equatable, Identifiable {
+        enum Kind: Sendable, Equatable {
+            case quota
+            case credits(remaining: Int)
+        }
+
         var id: String
         var title: String
         var percent: Double
         var resetsAt: Date?
         var detail: String? = nil
+        var kind: Kind = .quota
+
+        var remainingFraction: Double {
+            guard !percent.isNaN else { return 0 }
+            return min(max(1 - percent / 100, 0), 1)
+        }
+
+        var remainingPercent: Double {
+            remainingFraction * 100
+        }
+
+        var isIdle: Bool {
+            kind == .quota && !id.contains("extra") && resetsAt == nil && !percent.isNaN && percent <= 0
+        }
+
+        var remainingPercentText: String {
+            Self.compactRemainingPercentText(remainingFraction: remainingFraction)
+        }
+
+        static func compactRemainingPercentText(remainingFraction: Double) -> String {
+            let clamped = remainingFraction.isNaN ? 0 : min(max(remainingFraction, 0), 1)
+            if clamped > 0.0 && clamped < 0.01 {
+                return "<1%"
+            }
+            return "\(Int((clamped * 100.0).rounded()))%"
+        }
     }
 
     var planName: String?

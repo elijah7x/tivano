@@ -41,7 +41,7 @@ struct PlanLimitsView: View {
                             ?? Chrome.localized("Usage appears after this chat binds to an account."), localizesDetail: false) {}
             }
             HStack(spacing: 8) {
-                Text(verbatim: limits?.planName.map { String(format: Chrome.localized("Plan usage limits · %@"), $0) } ?? Chrome.localized("Plan usage limits"))
+                Text(verbatim: limits?.planName.map { String(format: Chrome.localized("Remaining plan limits · %@"), $0) } ?? Chrome.localized("Remaining plan limits"))
                     .font(.ui(.body))
                     .foregroundStyle(Chrome.secondaryText)
                 Spacer(minLength: 8)
@@ -210,39 +210,84 @@ struct CreditsView: View {
 private struct LimitRow: View {
     let window: PlanLimits.Window
 
+    private var remainingText: String {
+        String(format: Chrome.localized("%@ remaining"), window.remainingPercentText)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                Text(verbatim: Chrome.localized(window.title))
-                    .font(.ui(.body))
-                    .foregroundStyle(Chrome.primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let resetsAt = window.resetsAt {
-                    Text(verbatim: String(format: Chrome.localized("Resets %@"), Self.resetText(resetsAt)))
+            switch window.kind {
+            case .credits(let remaining):
+                HStack(spacing: 10) {
+                    Text(verbatim: Chrome.localized(window.title))
+                        .font(.ui(.body))
+                        .foregroundStyle(Chrome.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    Text(verbatim: String(format: Chrome.localized("%lld remaining"), remaining))
                         .font(.ui(.callout))
+                        .foregroundStyle(remaining <= 0 ? Chrome.danger : Chrome.secondaryText)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if let detail = window.detail {
+                    Text(verbatim: Chrome.localized(detail))
+                        .font(.ui(.subheadline))
                         .foregroundStyle(Chrome.secondaryText)
                         .lineLimit(1)
                 }
-                Text(verbatim: "\(Int(window.percent.rounded()))%")
-                    .font(.ui(.callout))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .monospacedDigit()
+            case .quota:
+                HStack(spacing: 10) {
+                    Text(verbatim: Chrome.localized(window.title))
+                        .font(.ui(.body))
+                        .foregroundStyle(Chrome.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    if let resetsAt = window.resetsAt {
+                        Text(verbatim: String(format: Chrome.localized("Resets %@"), Self.resetText(resetsAt)))
+                            .font(.ui(.callout))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .lineLimit(1)
+                    } else if window.isIdle {
+                        Text(verbatim: Chrome.localized("Idle"))
+                            .font(.ui(.callout))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Text(verbatim: remainingText)
+                        .font(.ui(.callout))
+                        .foregroundStyle(Self.valueTint(for: window.remainingFraction))
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if let detail = window.detail {
+                    Text(verbatim: Chrome.localized(detail))
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .lineLimit(1)
+                }
+                UsageBar(
+                    fraction: window.remainingFraction,
+                    tint: Self.barTint(for: window.remainingFraction),
+                    label: Chrome.localized(window.title),
+                    valueDescription: remainingText
+                )
             }
-            if let detail = window.detail {
-                Text(verbatim: Chrome.localized(detail))
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .lineLimit(1)
-            }
-            UsageBar(fraction: window.percent / 100, tint: Self.tint(for: window.percent), label: Chrome.localized(window.title))
         }
     }
 
-    private static func tint(for percent: Double) -> Color {
-        if percent >= 90 { return Chrome.danger }
-        if percent >= 75 { return Chrome.warning }
+    private static func barTint(for remainingFraction: Double) -> Color {
+        if remainingFraction <= 0.05 { return Chrome.danger }
+        if remainingFraction <= 0.20 { return Chrome.warning }
         return Chrome.accent
+    }
+
+    private static func valueTint(for remainingFraction: Double) -> Color {
+        if remainingFraction <= 0.05 { return Chrome.danger }
+        if remainingFraction <= 0.20 { return Chrome.warning }
+        return Chrome.secondaryText
     }
 
     /// "in 3 hr 34 min" within a day, a weekday and time within a week, and a date beyond that.
@@ -446,20 +491,25 @@ struct UsageBar: View {
     /// What the bar measures, for VoiceOver. The percentage on its own said nothing about
     /// which window or balance it belonged to.
     var label = "Used"
+    var valueDescription: String? = nil
 
     var body: some View {
+        let clamped = fraction.isNaN ? 0 : min(max(fraction, 0), 1)
         GeometryReader { proxy in
+            let fillWidth: CGFloat = clamped <= 0 || proxy.size.width <= 0
+                ? 0
+                : min(proxy.size.width, max(5, proxy.size.width * clamped))
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
                     .fill(Chrome.overlay(0.1))
                 Capsule(style: .continuous)
                     .fill(tint)
-                    .frame(width: max(fraction > 0 ? 5 : 0, proxy.size.width * min(max(fraction, 0), 1)))
+                    .frame(width: fillWidth)
             }
         }
         .frame(height: 5)
         .accessibilityElement()
         .accessibilityLabel(Text(verbatim: Chrome.localized(label)))
-        .accessibilityValue(Text(verbatim: String(format: Chrome.localized("%lld%% used"), Int((max(fraction, 0) * 100).rounded()))))
+        .accessibilityValue(Text(verbatim: valueDescription ?? String(format: Chrome.localized("%lld%% used"), Int((max(clamped, 0) * 100).rounded()))))
     }
 }

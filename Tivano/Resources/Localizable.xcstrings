@@ -1981,6 +1981,17 @@
         }
       }
     },
+    "%@ of %@ calls remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 次调用"
+          }
+        }
+      }
+    },
     "%@ of %@ credits": {
       "extractionState": "manual",
       "localizations": {
@@ -2012,6 +2023,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已用 %@ / %@ 額度"
+          }
+        }
+      }
+    },
+    "%@ of %@ credits remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 额度"
           }
         }
       }
@@ -2349,6 +2371,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 拒絕了此 API 金鑰。請前往「設定 › 供應商管理 › %@」檢查。"
+          }
+        }
+      }
+    },
+    "%@ remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@"
           }
         }
       }
@@ -6221,6 +6254,17 @@
         }
       }
     },
+    "%lld remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %lld"
+          }
+        }
+      }
+    },
     "%lld roles": {
       "extractionState": "manual",
       "localizations": {
@@ -9062,6 +9106,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法讀取子代理的歷史紀錄，尚未將其工作標記為完成：%@。"
+          }
+        }
+      }
+    },
+    "AI credits": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 额度"
           }
         }
       }
@@ -63602,6 +63657,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "剩餘額度"
+          }
+        }
+      }
+    },
+    "Remaining plan limits": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐剩余额度"
+          }
+        }
+      }
+    },
+    "Remaining plan limits · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐剩余额度 · %@"
           }
         }
       }

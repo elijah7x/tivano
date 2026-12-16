@@ -39,6 +39,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - One-shot helper runs through Codex, Claude Code, and pi—such as title generation, follow-up suggestions, thread cues, commit messages, and reviews—now record aggregate-only token counts locally so companion usage trackers can include them without storing prompts or replies.
 - Model dropdown menus in Settings and sub-agent pickers now group Tivano Code models under endpoint section headers and show clean model names in buttons and rows instead of repeating long endpoint names that truncate the model title.
 - Mid-turn progress updates written before tool calls now fold automatically into each turn's steps by default, keeping the final answer in view while leaving the full trace one click away.
+- Plan limits across the usage popover, Settings › Providers, and multi-account summaries now display remaining quota with full-to-empty bars, clear low-quota warning tints, Idle indicators for untouched windows, and plain balance rows for non-percentage AI credits.
 
 ### 简体中文
 
@@ -69,6 +70,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用（如生成标题、续写建议、线程提示、提交说明和评审）现会在本机记录仅含聚合数字的 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
 - 设置与子代理选择器中的 Tivano Code 模型下拉菜单现按端点分组标题展示，按钮与列表行直接显示完整模型名，不再每行拼接过长端点名导致模型名被截断。
 - 工具调用前的过程旁白现默认自动收进每轮的步骤折叠区，正文只保留最终答复，点开步骤即可查看完整过程。
+- 用量弹窗、设置中的服务商卡片与多账号摘要现统一改为剩余额度口径，采用满格递减进度条与低额预警色，未开始周期标注「空闲」，无总额上限的 AI 额度改为纯余额行展示，不再将未使用与已用尽混为一谈。
 
 ## [3.3.0] - 2026-12-14
 

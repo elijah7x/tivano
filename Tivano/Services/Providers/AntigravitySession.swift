@@ -484,10 +484,52 @@ enum AntigravitySession {
         return PlanLimits(planName: nil, windows: windows)
     }
 
+    nonisolated static func formatBucketTitle(group: String?, bucket: String?) -> String {
+        let rawGroup = (group ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseGroup = rawGroup.isEmpty ? "Models" : rawGroup
+        let cleanGroup: String
+        if let range = baseGroup.range(of: " models", options: [.anchored, .backwards, .caseInsensitive]) {
+            let stripped = String(baseGroup[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            cleanGroup = stripped.isEmpty ? baseGroup : stripped
+        } else {
+            cleanGroup = baseGroup
+        }
+
+        let rawBucket = (bucket ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let loweredBucket = rawBucket.lowercased()
+        let cleanBucket: String
+        if loweredBucket.contains("weekly") || loweredBucket.contains("seven") {
+            cleanBucket = AppText.localized("Weekly")
+        } else if loweredBucket.contains("five")
+            || loweredBucket.contains("5-hour")
+            || loweredBucket.contains("5 hour")
+            || loweredBucket.contains("5h") {
+            cleanBucket = AppText.localized("5-hour limit")
+        } else if loweredBucket.contains("daily")
+            || loweredBucket.contains("24-hour")
+            || loweredBucket.contains("24 hour")
+            || loweredBucket.contains("24h") {
+            cleanBucket = AppText.localized("Daily")
+        } else if loweredBucket.contains("monthly") {
+            cleanBucket = AppText.localized("Monthly")
+        } else {
+            var stripped = rawBucket
+            for suffix in [" limit remaining", " remaining"] {
+                if let range = stripped.range(of: suffix, options: [.anchored, .backwards, .caseInsensitive]) {
+                    stripped = String(stripped[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    break
+                }
+            }
+            cleanBucket = stripped.isEmpty ? AppText.localized("Usage limit") : stripped
+        }
+
+        return String(format: AppText.localized("%@ · %@"), cleanGroup, cleanBucket)
+    }
+
     /// The structured envelope: groups of models sharing a weekly and a
     /// 5-hour bucket. `remaining_fraction` is what is left, so the usage
     /// panel's percent is the complement.
-    private static func parseUsage(_ data: JSONValue?, fallback response: String?) -> [PlanLimits.Window] {
+    nonisolated static func parseUsage(_ data: JSONValue?, fallback response: String?) -> [PlanLimits.Window] {
         var windows: [PlanLimits.Window] = []
         for group in data?["groups"]?.array ?? [] {
             let groupName = group["name"]?.string ?? "Models"
@@ -495,7 +537,7 @@ enum AntigravitySession {
                 guard let remaining = bucket["remaining_fraction"]?.double else { continue }
                 windows.append(PlanLimits.Window(
                     id: bucket["id"]?.string ?? "\(groupName)-\(windows.count)",
-                    title: "\(groupName) · \(bucket["name"]?.string ?? "Limit")",
+                    title: Self.formatBucketTitle(group: group["name"]?.string, bucket: bucket["name"]?.string),
                     percent: max(0, min(100, (1 - remaining) * 100)),
                     resetsAt: bucket["reset_time"]?.string.flatMap(ISO8601.date(from:))
                 ))
@@ -507,7 +549,7 @@ enum AntigravitySession {
 
     /// Older CLIs without the structured envelope: `Group<TAB>Bucket<TAB>95%<TAB><ISO date>`
     /// rows, where the percent is what remains.
-    private static func parseUsageText(_ response: String) -> [PlanLimits.Window] {
+    nonisolated static func parseUsageText(_ response: String) -> [PlanLimits.Window] {
         var windows: [PlanLimits.Window] = []
         for line in response.components(separatedBy: .newlines) {
             let parts = line.split(separator: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -517,7 +559,7 @@ enum AntigravitySession {
             let reset = parts.count >= 4 ? ISO8601.date(from: parts[3]) : nil
             windows.append(PlanLimits.Window(
                 id: "usage-\(windows.count)",
-                title: "\(parts[0]) · \(parts[1])",
+                title: Self.formatBucketTitle(group: parts[0], bucket: parts[1]),
                 percent: max(0, min(100, 100 - remaining)),
                 resetsAt: reset
             ))
@@ -525,13 +567,14 @@ enum AntigravitySession {
         return windows
     }
 
-    private static func parseCredits(_ data: JSONValue?, fallback response: String?) -> PlanLimits.Window? {
+    nonisolated static func parseCredits(_ data: JSONValue?, fallback response: String?) -> PlanLimits.Window? {
         if let remaining = data?["remaining_credits"]?.int {
             return PlanLimits.Window(
                 id: "ai-credits",
-                title: String(format: AppText.localized("AI credits · %d remaining"), remaining),
+                title: "AI credits",
                 percent: remaining > 0 ? 0 : 100,
-                resetsAt: nil
+                resetsAt: nil,
+                kind: .credits(remaining: remaining)
             )
         }
         guard let response else { return nil }
@@ -541,9 +584,10 @@ enum AntigravitySession {
                   let remaining = Int(parts[1]) else { continue }
             return PlanLimits.Window(
                 id: "ai-credits",
-                title: String(format: AppText.localized("AI credits · %d remaining"), remaining),
+                title: "AI credits",
                 percent: remaining > 0 ? 0 : 100,
-                resetsAt: nil
+                resetsAt: nil,
+                kind: .credits(remaining: remaining)
             )
         }
         return nil

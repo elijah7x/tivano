@@ -614,7 +614,7 @@ final class ProviderAccounts {
     func receiveLimits(_ limits: PlanLimits, for accountID: UUID, startedAt: Date = .distantPast) {
         guard limits.problem == nil, !limits.windows.isEmpty else { return }
         states[accountID, default: State()].limits = limits
-        let exhausted = limits.windows.filter { !$0.id.contains("extra") && $0.percent >= 100 }
+        let exhausted = limits.windows.filter { $0.kind == .quota && !$0.id.contains("extra") && $0.percent >= 100 }
         if exhausted.isEmpty {
             guard startedAt > limitNotedAt[accountID] ?? .distantPast else { return }
             states[accountID]?.exhaustedUntil = nil
@@ -638,7 +638,7 @@ final class ProviderAccounts {
     /// reset time has passed counts as empty, so an old full reading does not shut it out.
     private func usablePeak(_ accountID: UUID) -> Double? {
         guard let state = states[accountID], case .signedIn? = state.auth, !isExhausted(accountID) else { return nil }
-        let percents = (state.limits?.windows ?? []).filter { !$0.id.contains("extra") }.map { window in
+        let percents = (state.limits?.windows ?? []).filter { $0.kind == .quota && !$0.id.contains("extra") }.map { window in
             window.resetsAt.map { $0 <= .now } == true ? 0 : window.percent
         }
         guard percents.allSatisfy({ $0 < 100 }) else { return nil }

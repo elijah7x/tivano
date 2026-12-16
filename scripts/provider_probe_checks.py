@@ -117,11 +117,13 @@ enum ProviderRegistry {
 
 struct PlanLimits: Sendable, Equatable {
     struct Window: Sendable, Equatable, Identifiable {
+        enum Kind: Sendable, Equatable { case quota; case credits(remaining: Int) }
         var id: String
         var title: String
         var percent: Double
         var resetsAt: Date?
         var detail: String? = nil
+        var kind: Kind = .quota
     }
 
     var planName: String?

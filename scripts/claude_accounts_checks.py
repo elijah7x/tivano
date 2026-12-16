@@ -77,7 +77,13 @@ struct ProviderStatus {
     enum Auth: Equatable { case unknown, signedOut, signedIn(String?) }
 }
 struct PlanLimits: Equatable, Sendable {
-    struct Window: Equatable, Sendable { var id: String; var percent: Double; var resetsAt: Date? }
+    struct Window: Equatable, Sendable {
+        enum Kind: Equatable, Sendable { case quota; case credits(remaining: Int) }
+        var id: String
+        var percent: Double
+        var resetsAt: Date?
+        var kind: Kind = .quota
+    }
     var windows: [Window] = []
     var planName: String?
     var problem: String?
