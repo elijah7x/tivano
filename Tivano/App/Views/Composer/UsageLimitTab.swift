@@ -13,7 +13,9 @@ struct UsageLimitTab: View {
         // Half a minute is fine enough for a countdown in minutes, and moves the tab from
         // "resets at" to "has reset" on its own when nobody chose.
         Group {
-            if columnVisibility.isShown && FrontMonitor.shared.isVisible {
+            if columnVisibility.isShown
+                && (FrontMonitor.shared.isVisible
+                    || (columnVisibility.isFloatingPanel && FrontMonitor.shared.hasVisibleFloatingTimeline)) {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     content(at: context.date)
                 }

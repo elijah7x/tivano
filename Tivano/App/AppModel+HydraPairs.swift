@@ -103,6 +103,7 @@ extension AppModel {
         settings.defaultProvider = provider
         settings.lastHydraPairID = temporary ? nil : pair.id
         settings.hydraDefaultEnabled = true
+        settings.chimeraDefaultEnabled = false
     }
 
     /// The model, effort, fast mode and DeepSeek Harness agent mode a chat runs on as a pair's lead.

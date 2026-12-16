@@ -740,6 +740,26 @@ enum BYOKCatalog {
                 isCustom: false,
                 compatOverride: existing?.compatOverride
             )
+        case .gemini:
+            let strippedID = item.id.lowercased().hasPrefix("models/")
+                ? String(item.id.dropFirst("models/".count))
+                : item.id
+            let matchedExisting = existing ?? endpoint.models.first { $0.id == strippedID }
+            let trimmedDisplayName = item.displayName?.trimmed ?? ""
+            let resolvedName = matchedExisting?.name ?? (trimmedDisplayName.isEmpty ? strippedID : trimmedDisplayName)
+            return ModelSpec(
+                id: item.id,
+                name: resolvedName,
+                detail: matchedExisting?.detail,
+                contextWindow: item.contextWindow ?? matchedExisting?.contextWindow ?? 1_048_576,
+                maxOutputTokens: matchedExisting?.maxOutputTokens ?? 65_536,
+                supportsVision: matchedExisting?.supportsVision ?? GeminiNativeTransport.isMultimodalGeminiModel(item.id),
+                reasoningEfforts: matchedExisting?.reasoningEfforts ?? [],
+                defaultEffort: matchedExisting?.defaultEffort,
+                isDefault: matchedExisting?.isDefault ?? false,
+                isCustom: matchedExisting?.isCustom ?? false,
+                compatOverride: matchedExisting?.compatOverride
+            )
         default:
             let trimmedDisplayName = item.displayName?.trimmed ?? ""
             let resolvedName = existing?.name ?? (trimmedDisplayName.isEmpty ? item.id : trimmedDisplayName)

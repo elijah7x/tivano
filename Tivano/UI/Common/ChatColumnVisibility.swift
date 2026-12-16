@@ -9,6 +9,9 @@ import SwiftUI
 @Observable
 final class ChatColumnVisibility {
     var isShown: Bool
+    /// Whether this visibility belongs to a non-activating floating panel (such as the
+    /// floating conversation pod) rather than a column in the main app window.
+    let isFloatingPanel: Bool
     /// The message box the column hands the keyboard to when it is shown: the newest one
     /// built to take focus as it appears. A recycled column builds its box for the new
     /// thread in the update that shows it, and SwiftUI hands the box it replaces the new
@@ -16,8 +19,9 @@ final class ChatColumnVisibility {
     /// Weak, so a box that is gone frees it; never observed, so claiming re-evaluates nothing.
     @ObservationIgnored private weak var keyboardOwner: AnyObject?
 
-    init(isShown: Bool) {
+    init(isShown: Bool = true, isFloatingPanel: Bool = false) {
         self.isShown = isShown
+        self.isFloatingPanel = isFloatingPanel
     }
 
     /// Called as a box that takes focus on appear is built; the newest claim wins.

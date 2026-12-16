@@ -91,5 +91,6 @@ extension AppModel {
         if thread.hydraEnabled, thread.hydraPairID != nil {
             settings.hydraDefaultEnabled = true
         }
+        settings.chimeraDefaultEnabled = thread.chimeraEnabled
     }
 }

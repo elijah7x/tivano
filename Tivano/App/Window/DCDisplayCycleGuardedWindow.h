@@ -33,4 +33,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface DCDisplayCycleGuardedWindow : NSWindow
 @end
 
+/// An `NSPanel` counterpart to `DCDisplayCycleGuardedWindow`, catching the same per-cycle
+/// AppKit display-cycle pass limit exception and re-posting on the next run loop turn.
+@interface DCDisplayCycleGuardedPanel : NSPanel
+@end
+
 NS_ASSUME_NONNULL_END
