@@ -86,10 +86,13 @@ struct AnthropicMessagesTransport: WireTransport {
             guard seen.insert(id).inserted else { continue }
             let displayName = item["display_name"]?.string
             let contextWindow = item["context_window"]?.int ?? item["max_input_tokens"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered

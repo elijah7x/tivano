@@ -90,10 +90,13 @@ struct OpenAIResponsesTransport: WireTransport {
                 ?? item["context_window"]?.int
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
+            let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                supportsReasoning: reasoning.supportsReasoning,
+                reasoningEfforts: reasoning.reasoningEfforts
             ))
         }
         return discovered

@@ -452,11 +452,21 @@ struct HydraPairEditor: View {
         leadEfforts: [String]
     ) -> some View {
         let providerOptions: [(ProviderKind, String)] = providers.map { ($0, $0.displayName) }
+        let optionsByID: [String: ModelOption] = Dictionary(
+            options.map { (option: ModelOption) -> (String, ModelOption) in (option.id, option) },
+            uniquingKeysWith: { (first: ModelOption, _: ModelOption) -> ModelOption in first }
+        )
         let leadModelOptions: [(String?, String)] = [(String?.none, "Chat's model")]
             + options.map { (option: ModelOption) -> (String?, String) in
-                let label = pair.provider == .tivanoCode ? (option.group?.trimmed.nilIfEmpty.map { "\(option.shortName) · \($0)" } ?? option.label(among: options)) : option.label(among: options)
-                return (Optional(option.id), label)
+                (Optional(option.id), option.shortName)
             }
+        let leadModelHelp: String = Self.modelHelpTitle(
+            id: pair.orchestratorModel,
+            defaultTitle: "Chat's model",
+            provider: pair.provider,
+            optionsByID: optionsByID,
+            registry: registry
+        )
         let dshModeOptions: [(DshAgentMode, String)] = DshAgentMode.allCases.map { ($0, $0.title) }
         SubagentEditor.sectionLabel("Lead")
         SubagentEditor.row("Provider") {
@@ -503,8 +513,16 @@ struct HydraPairEditor: View {
                         }
                     }
                 ),
-                maxWidth: 190
+                maxWidth: 220,
+                closedTitle: { (id: String?) -> String in
+                    guard let id else { return "Chat's model" }
+                    return (optionsByID[id] ?? registry.model(id, for: pair.provider))?.label(among: options) ?? id
+                },
+                section: { (id: String?) -> String? in
+                    id.flatMap { (key: String) -> String? in optionsByID[key]?.group?.trimmed.nilIfEmpty }
+                }
             )
+            .help(Text(verbatim: leadModelHelp))
         }
         if !leadEfforts.isEmpty {
             SubagentEditor.row("Effort") {
@@ -544,11 +562,21 @@ struct HydraPairEditor: View {
         let defaultWorkerModelLabel: String = pair.sendsHeadsElsewhere
             ? String(format: Chrome.localized("%@'s default"), pair.headsProvider.displayName)
             : "Same as the chat"
+        let headsOptionsByID: [String: ModelOption] = Dictionary(
+            headsOptions.map { (option: ModelOption) -> (String, ModelOption) in (option.id, option) },
+            uniquingKeysWith: { (first: ModelOption, _: ModelOption) -> ModelOption in first }
+        )
         let workerModelOptions: [(String?, String)] = [(String?.none, defaultWorkerModelLabel)]
             + headsOptions.map { (option: ModelOption) -> (String?, String) in
-                let label = pair.headsProvider == .tivanoCode ? (option.group?.trimmed.nilIfEmpty.map { "\(option.shortName) · \($0)" } ?? option.label(among: headsOptions)) : option.label(among: headsOptions)
-                return (Optional(option.id), label)
+                (Optional(option.id), option.shortName)
             }
+        let workerModelHelp: String = Self.modelHelpTitle(
+            id: pair.workerModel,
+            defaultTitle: defaultWorkerModelLabel,
+            provider: pair.headsProvider,
+            optionsByID: headsOptionsByID,
+            registry: registry
+        )
         let dshModeOptions: [(DshAgentMode, String)] = DshAgentMode.allCases.map { ($0, $0.title) }
         SubagentEditor.sectionLabel("Sub-agents")
         SubagentEditor.row("Provider") {
@@ -586,8 +614,16 @@ struct HydraPairEditor: View {
                         }
                     }
                 ),
-                maxWidth: 190
+                maxWidth: 220,
+                closedTitle: { (id: String?) -> String in
+                    guard let id else { return defaultWorkerModelLabel }
+                    return (headsOptionsByID[id] ?? registry.model(id, for: pair.headsProvider))?.label(among: headsOptions) ?? id
+                },
+                section: { (id: String?) -> String? in
+                    id.flatMap { (key: String) -> String? in headsOptionsByID[key]?.group?.trimmed.nilIfEmpty }
+                }
             )
+            .help(Text(verbatim: workerModelHelp))
         }
         if !workerEfforts.isEmpty {
             SubagentEditor.row("Effort") {
@@ -643,6 +679,21 @@ struct HydraPairEditor: View {
     /// and in that order, so the pickers and the loading notes cover both.
     private static func catalogProviders(_ pair: HydraPair) -> [ProviderKind] {
         pair.sendsHeadsElsewhere ? [pair.provider, pair.headsProvider] : [pair.provider]
+    }
+
+    private static func modelHelpTitle(
+        id: String?,
+        defaultTitle: String,
+        provider: ProviderKind,
+        optionsByID: [String: ModelOption],
+        registry: ProviderRegistry
+    ) -> String {
+        guard let id else { return Chrome.localized(defaultTitle) }
+        guard let option = optionsByID[id] ?? registry.model(id, for: provider) else { return id }
+        if let group = option.group?.trimmed.nilIfEmpty {
+            return "\(option.shortName) · \(group)"
+        }
+        return option.shortName
     }
 }
 

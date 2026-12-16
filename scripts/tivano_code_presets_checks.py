@@ -150,9 +150,20 @@ func checkResolved(_ ref: String, endpoints: [BYOKEndpoint], catalog: [ModelOpti
     return (match.endpoint, match.spec)
 }
 
-let reasoningEfforts = ["low", "medium", "high"]
-let claudeEfforts = ["low", "medium", "high", "max"]
-let gpt5Efforts = ["low", "medium", "high", "xhigh"]
+let deepSeekEfforts = ["low", "medium", "high", "max"]
+let deepSeekOpenRouterEfforts = ["off", "low", "medium", "high", "max"]
+let glmEfforts = ["low", "high", "max"]
+let kimiEfforts = ["low", "medium", "high", "max"]
+let qwenEfforts = ["low", "medium", "high", "max"]
+let claudeEfforts = ["off", "low", "medium", "high", "xhigh", "max"]
+let claudeHaikuEfforts = ["off", "low", "medium", "high", "max"]
+let gpt5Efforts = ["low", "medium", "high", "xhigh", "max"]
+let geminiGatewayEfforts = ["low", "medium", "high", "xhigh", "max"]
+let geminiNative3PlusEfforts = ["low", "medium", "high"]
+let geminiNative25ProEfforts = ["low", "medium", "high", "max"]
+let geminiNative25FlashEfforts = ["off", "low", "medium", "high", "max"]
+let metaEfforts = ["minimal", "low", "medium", "high", "xhigh", "max"]
+let gatewayFallbackEfforts = ["low", "medium", "high", "max"]
 
 // MARK: - Grouped templates
 
@@ -251,7 +262,7 @@ func testGroupedTemplates() throws {
         }
     }
     try require(kimiCode.models.first?.maxOutputTokens == 32_768 && kimiCode.models.first?.reasoningEfforts == ["low", "medium", "high"], "Kimi Code starter model must use 32k output cap with low/medium/high")
-    try require(minimax.models.allSatisfy { $0.maxOutputTokens == 64_000 && $0.reasoningEfforts == claudeEfforts }, "MiniMax starter models must use 64k output cap with low/medium/high/max")
+    try require(minimax.models.allSatisfy { $0.maxOutputTokens == 64_000 && $0.reasoningEfforts == ["low", "medium", "high", "max"] }, "MiniMax starter models must use 64k output cap with low/medium/high/max")
     try require(BYOKCatalog.xaiTemplate().wireProtocol == .openAIResponses, "xAI (Grok) must speak OpenAI Responses")
     try require(
         BYOKCatalog.opencodeGoTemplate().autoRouteProtocol
@@ -409,14 +420,20 @@ func testOpenCodeGoDiscoveryRouting() throws {
         "the first discovered OpenCode Go model becomes the catalog default"
     )
 
-    for id in ["deepseek-v3.2", "glm-5.3", "kimi-k2.5", "qwen3-coder"] {
+    let expectedPerModel: [(String, [String])] = [
+        ("deepseek-v3.2", deepSeekEfforts),
+        ("glm-5.3", glmEfforts),
+        ("kimi-k2.5", kimiEfforts),
+        ("qwen3-coder", qwenEfforts),
+    ]
+    for (id, expected) in expectedPerModel {
         let option = try catalogOption("opencode-go/\(id)", in: catalog)
         try require(
-            option.efforts == reasoningEfforts && option.defaultEffort == "high",
-            "OpenCode Go \(id) must expose inferred efforts \(reasoningEfforts) default high, got \(option.efforts) \(String(describing: option.defaultEffort))"
+            option.efforts == expected && option.defaultEffort == "high",
+            "OpenCode Go \(id) must expose inferred efforts \(expected) default high, got \(option.efforts) \(String(describing: option.defaultEffort))"
         )
         let match = try checkResolved("opencode-go/\(id)", endpoints: [go], catalog: catalog)
-        try require(match.spec.reasoningEfforts == reasoningEfforts, "resolved \(id) must keep inferred efforts, got \(match.spec.reasoningEfforts)")
+        try require(match.spec.reasoningEfforts == expected, "resolved \(id) must keep inferred efforts, got \(match.spec.reasoningEfforts)")
         try require(match.spec.defaultEffort == "high", "resolved \(id) default effort must be high")
         try require(
             match.endpoint.effectiveWireProtocol(for: match.spec) == .openAIChat && match.spec.wireProtocolOverride == nil,
@@ -513,9 +530,9 @@ func testZenAndCommandCodeRouting() throws {
             deepseek.endpoint.effectiveCompat(for: deepseek.spec) == endpoint.compat,
             "\(endpoint.id) deepseek-v3.2 must keep the endpoint-level compat"
         )
-        try require(deepseek.spec.reasoningEfforts == reasoningEfforts, "\(endpoint.id) deepseek-v3.2 must infer \(reasoningEfforts), got \(deepseek.spec.reasoningEfforts)")
+        try require(deepseek.spec.reasoningEfforts == deepSeekEfforts, "\(endpoint.id) deepseek-v3.2 must infer \(deepSeekEfforts), got \(deepseek.spec.reasoningEfforts)")
         let deepseekOption = try catalogOption("\(endpoint.id)/deepseek-v3.2", in: catalog)
-        try require(deepseekOption.efforts == reasoningEfforts, "\(endpoint.id) deepseek-v3.2 catalog efforts")
+        try require(deepseekOption.efforts == deepSeekEfforts, "\(endpoint.id) deepseek-v3.2 catalog efforts")
         try require(claude.spec.maxOutputTokens == 64_000, "\(endpoint.id) discovered Anthropic-routed Claude model must default to 64k output cap, got \(claude.spec.maxOutputTokens)")
 
         // Explicit fixed protocol override: when the user switches off Multi-protocol to OpenAI Chat,
@@ -555,7 +572,7 @@ func testLegacyCachedCustomEndpointEnrichment() throws {
     try require(catalog.map(\.id) == ["legacy-cache/deepseek-v3.2", "legacy-cache/my-plain-model"], "legacy models keep their order, got \(catalog.map(\.id))")
     try require(!catalog[0].isCustom && catalog[1].isCustom, "custom flags must survive the catalog")
     try require(
-        catalog[0].efforts == reasoningEfforts && catalog[0].defaultEffort == "high",
+        catalog[0].efforts == deepSeekEfforts && catalog[0].defaultEffort == "high",
         "legacy non-custom deepseek-v3.2 must gain inferred efforts, got \(catalog[0].efforts) \(String(describing: catalog[0].defaultEffort))"
     )
     try require(
@@ -563,11 +580,11 @@ func testLegacyCachedCustomEndpointEnrichment() throws {
         "explicit custom model must keep empty reasoning efforts, got \(catalog[1].efforts)"
     )
     let enriched = try checkResolved("legacy-cache/deepseek-v3.2", endpoints: [endpoint], catalog: catalog)
-    try require(enriched.spec.reasoningEfforts == reasoningEfforts, "resolveModel must enrich the legacy non-custom spec, got \(enriched.spec.reasoningEfforts)")
+    try require(enriched.spec.reasoningEfforts == deepSeekEfforts, "resolveModel must enrich the legacy non-custom spec, got \(enriched.spec.reasoningEfforts)")
     let plain = try checkResolved("legacy-cache/my-plain-model", endpoints: [endpoint], catalog: catalog)
     try require(plain.spec.reasoningEfforts.isEmpty && plain.spec.isCustom, "resolveModel must leave the explicit custom spec alone")
     let withoutCatalog = try checkResolved("legacy-cache/deepseek-v3.2", endpoints: [endpoint], catalog: [])
-    try require(withoutCatalog.spec.reasoningEfforts == reasoningEfforts, "enrichment must not depend on the catalog, got \(withoutCatalog.spec.reasoningEfforts)")
+    try require(withoutCatalog.spec.reasoningEfforts == deepSeekEfforts, "enrichment must not depend on the catalog, got \(withoutCatalog.spec.reasoningEfforts)")
 
     // Manually added OpenCode Go reasoning models with an empty effort list still infer supported efforts
     // both offline and when live discovery returns them, while explicit custom efforts are preserved.
@@ -584,7 +601,7 @@ func testLegacyCachedCustomEndpointEnrichment() throws {
     )
     let customDeepSeek = try catalogOption("opencode-go/deepseek-v3.2", in: goCustomDiscovered)
     try require(
-        customDeepSeek.efforts == reasoningEfforts && customDeepSeek.defaultEffort == "high",
+        customDeepSeek.efforts == deepSeekEfforts && customDeepSeek.defaultEffort == "high",
         "manually added OpenCode Go deepseek-v3.2 with empty efforts must infer efforts, got \(customDeepSeek.efforts)"
     )
     let customPinnedGLM = try catalogOption("opencode-go/glm-5.3", in: goCustomDiscovered)
@@ -758,6 +775,164 @@ func testBYOKConfigCodableCompatibility() throws {
     print("PASS BYOKConfig Codable compatibility: legacy useBearerAuth/wireProtocolOverride defaults, lenient enums, routing round-trips")
 }
 
+// MARK: - Expanded frontier codenames, server-advertised hints, and cached catalog upgrades
+
+func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
+    var go = BYOKCatalog.opencodeGoTemplate()
+    go.isEnabled = true
+    let discovered: [DiscoveredWireModel] = [
+        DiscoveredWireModel(id: "deepseek-v4.1-flash", displayName: "DeepSeek V4.1 Flash", contextWindow: nil),
+        DiscoveredWireModel(id: "6-luna", displayName: "6 Luna", contextWindow: nil),
+        DiscoveredWireModel(id: "beam-contributor", displayName: "Beam Contributor", contextWindow: nil),
+        DiscoveredWireModel(id: "iceman-contributor", displayName: "Iceman Contributor", contextWindow: nil),
+        DiscoveredWireModel(id: "gemini-4-argon", displayName: "Gemini 4 Argon", contextWindow: nil),
+        DiscoveredWireModel(id: "hy4-flash", displayName: "Hy4 flash", contextWindow: nil),
+        DiscoveredWireModel(id: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", contextWindow: nil),
+        DiscoveredWireModel(id: "jev-1.14", displayName: "Jev 1.14", contextWindow: nil),
+        DiscoveredWireModel(id: "mystery-frontier-1", displayName: "Mystery Frontier 1", contextWindow: nil),
+        DiscoveredWireModel(id: "explicit-off", displayName: "Explicit Non-Reasoning", contextWindow: nil, supportsReasoning: false, reasoningEfforts: nil),
+        DiscoveredWireModel(id: "server-ladder", displayName: "Server Ladder", contextWindow: nil, supportsReasoning: true, reasoningEfforts: ["max", "low", "off"]),
+    ]
+    let catalog = BYOKCatalog.buildCatalog(endpoints: [go], keyResolver: testKey, discoveredByEndpoint: [go.id: discovered])
+    func expectCatalogEfforts(_ id: String, _ expected: [String], _ label: String) throws {
+        let option = try catalogOption(id, in: catalog)
+        try require(option.efforts == expected, "\(label): expected \(expected), got \(option.efforts)")
+    }
+    try expectCatalogEfforts("opencode-go/deepseek-v4.1-flash", deepSeekEfforts, "DeepSeek V4.1 Flash efforts")
+    try expectCatalogEfforts("opencode-go/6-luna", gpt5Efforts, "6 Luna efforts")
+    try expectCatalogEfforts("opencode-go/beam-contributor", metaEfforts, "Beam Contributor efforts")
+    try expectCatalogEfforts("opencode-go/iceman-contributor", metaEfforts, "Iceman Contributor efforts")
+    try expectCatalogEfforts("opencode-go/gemini-4-argon", geminiGatewayEfforts, "Gemini 4 Argon efforts")
+    try expectCatalogEfforts("opencode-go/hy4-flash", geminiGatewayEfforts, "Hy4 flash efforts")
+    try expectCatalogEfforts("opencode-go/claude-haiku-5-5", claudeHaikuEfforts, "Claude Haiku 5.5 efforts")
+    try expectCatalogEfforts("opencode-go/jev-1.14", gatewayFallbackEfforts, "Jev 1.14 efforts")
+    try expectCatalogEfforts("opencode-go/mystery-frontier-1", gatewayFallbackEfforts, "gateway fallback efforts")
+    try expectCatalogEfforts("opencode-go/explicit-off", [], "explicit supportsReasoning=false must stay empty")
+    try expectCatalogEfforts("opencode-go/server-ladder", ["off", "low", "max"], "server-advertised effort ladder must order and take precedence")
+
+    // Finding 1 & 2: advertised provenance survives cache upgrade and request resolution without fabrication or expansion.
+    let explicitOffOption = try catalogOption("opencode-go/explicit-off", in: catalog)
+    try require(explicitOffOption.reasoningEffortSource == BYOKCatalog.advertisedEffortSource, "explicit-off must carry advertised provenance")
+    let advertisedNarrow = DiscoveredWireModel(
+        id: "deepseek-v4.1-flash",
+        displayName: "DeepSeek V4.1 Flash",
+        contextWindow: nil,
+        supportsReasoning: true,
+        reasoningEfforts: ["low", "medium", "high"]
+    )
+    let narrowCatalog = BYOKCatalog.buildCatalog(
+        endpoints: [go],
+        keyResolver: testKey,
+        discoveredByEndpoint: [go.id: [advertisedNarrow, DiscoveredWireModel(id: "explicit-off", displayName: "Plain", contextWindow: nil, supportsReasoning: false, reasoningEfforts: nil)]]
+    )
+    let narrowOption = try catalogOption("opencode-go/deepseek-v4.1-flash", in: narrowCatalog)
+    try require(
+        narrowOption.efforts == ["low", "medium", "high"] && narrowOption.reasoningEffortSource == BYOKCatalog.advertisedEffortSource,
+        "advertised low/medium/high must preserve exact ladder and advertised provenance"
+    )
+    let roundTrippedNarrow = try decodeJSON([ModelOption].self, String(decoding: try JSONEncoder().encode(narrowCatalog), as: UTF8.self))
+    let upgradedNarrow = BYOKCatalog.upgradedCachedCatalog(roundTrippedNarrow, endpoints: [go])
+    try require(
+        upgradedNarrow[0].efforts == ["low", "medium", "high"],
+        "cache upgrade must not expand advertised low/medium/high ladder, got \(upgradedNarrow[0].efforts)"
+    )
+    try require(
+        upgradedNarrow[1].efforts.isEmpty,
+        "cache upgrade must not fabricate efforts for advertised non-reasoning model, got \(upgradedNarrow[1].efforts)"
+    )
+    let resolvedNarrow = try checkResolved("opencode-go/deepseek-v4.1-flash", endpoints: [go], catalog: upgradedNarrow)
+    try require(
+        resolvedNarrow.spec.reasoningEfforts == ["low", "medium", "high"],
+        "resolveModel must preserve advertised low/medium/high ladder, got \(resolvedNarrow.spec.reasoningEfforts)"
+    )
+    let resolvedExplicitOff = try checkResolved("opencode-go/explicit-off", endpoints: [go], catalog: upgradedNarrow)
+    try require(
+        resolvedExplicitOff.spec.reasoningEfforts.isEmpty,
+        "resolveModel must preserve advertised non-reasoning empty ladder, got \(resolvedExplicitOff.spec.reasoningEfforts)"
+    )
+
+    // Finding 3: WireHelpers.parseDiscoveredReasoning recognizes reasoning_effort and gives explicit fields precedence.
+    let openRouterItem = JSONValue.object([
+        "id": .string("provider/non-reasoner"),
+        "supported_parameters": .array([.string("temperature"), .string("top_p")]),
+    ])
+    let parsedFalse = WireHelpers.parseDiscoveredReasoning(from: openRouterItem)
+    try require(parsedFalse.supportsReasoning == false && parsedFalse.reasoningEfforts == nil, "supported_parameters without reasoning must report false")
+
+    let reasoningEffortParamItem = JSONValue.object([
+        "id": .string("provider/oai-compat-reasoner"),
+        "supported_parameters": .array([.string("temperature"), .string("reasoning_effort")]),
+    ])
+    let parsedEffortParam = WireHelpers.parseDiscoveredReasoning(from: reasoningEffortParamItem)
+    try require(parsedEffortParam.supportsReasoning == true, "supported_parameters containing reasoning_effort must report supportsReasoning=true")
+
+    let precedenceItem = JSONValue.object([
+        "id": .string("provider/explicit-wins"),
+        "supported_parameters": .array([.string("temperature")]),
+        "reasoning": .bool(true),
+        "supported_efforts": .array([.string("max"), .string("low")]),
+    ])
+    let parsedPrecedence = WireHelpers.parseDiscoveredReasoning(from: precedenceItem)
+    try require(
+        parsedPrecedence.supportsReasoning == true && parsedPrecedence.reasoningEfforts == ["low", "max"],
+        "explicit reasoning/efforts must take precedence over incomplete supported_parameters"
+    )
+
+    let advertisedItem = JSONValue.object([
+        "id": .string("provider/custom-r"),
+        "reasoning": .bool(true),
+        "supported_efforts": .array([.string("max"), .string("high"), .string("low"), .string("invalid-tier")]),
+    ])
+    let parsedTrue = WireHelpers.parseDiscoveredReasoning(from: advertisedItem)
+    try require(parsedTrue.supportsReasoning == true && parsedTrue.reasoningEfforts == ["low", "high", "max"], "supported_efforts must filter and order recognized efforts")
+
+    // Finding 4: OpenRouter (.openRouterReasoning) encodes explicit off via reasoning.effort=none, whereas OpenAI Chat (.openAIReasoningEffort) omits unsupported off.
+    var openRouter = BYOKCatalog.openRouterTemplate()
+    openRouter.isEnabled = true
+    let orCatalog = BYOKCatalog.buildCatalog(
+        endpoints: [openRouter],
+        keyResolver: testKey,
+        discoveredByEndpoint: [openRouter.id: makeDiscovered(["deepseek/deepseek-v4"])]
+    )
+    let orDeepSeek = try catalogOption("openrouter/deepseek/deepseek-v4", in: orCatalog)
+    try require(orDeepSeek.efforts == deepSeekOpenRouterEfforts, "OpenRouter DeepSeek must include explicit off, got \(orDeepSeek.efforts)")
+
+    // Finding 5: Native Gemini endpoint only exposes distinct levels represented by GeminiNativeTransport.thinkingConfig.
+    var gemini = BYOKCatalog.geminiTemplate()
+    gemini.isEnabled = true
+    let geminiDiscovered = makeDiscovered(["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-argon"])
+    let geminiCatalog = BYOKCatalog.buildCatalog(
+        endpoints: [gemini],
+        keyResolver: testKey,
+        discoveredByEndpoint: [gemini.id: geminiDiscovered]
+    )
+    for (modelID, expected) in [
+        ("gemini-2.5-pro", geminiNative25ProEfforts),
+        ("gemini-2.5-flash", geminiNative25FlashEfforts),
+        ("gemini-3-pro", geminiNative3PlusEfforts),
+        ("gemini-4-argon", geminiNative3PlusEfforts),
+    ] {
+        let opt = try catalogOption("gemini/\(modelID)", in: geminiCatalog)
+        try require(opt.efforts == expected, "native Gemini \(modelID) must expose \(expected), got \(opt.efforts)")
+        let encoded = opt.efforts.compactMap { GeminiNativeTransport.thinkingConfig(for: $0, modelID: modelID) }
+        try require(encoded.count == opt.efforts.count && Set(encoded).count == opt.efforts.count,
+                    "every native Gemini effort for \(modelID) must encode a distinct non-nil thinkingConfig")
+    }
+
+    // Cached UserDefaults catalog entries with empty or narrow legacy ["low","medium","high"] scales upgrade on launch.
+    let cached: [ModelOption] = [
+        ModelOption(id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", efforts: ["low", "medium", "high"], defaultEffort: "high", group: go.name),
+        ModelOption(id: "opencode-go/6-luna", name: "6 Luna", efforts: [], defaultEffort: nil, group: go.name),
+        ModelOption(id: "opencode-go/pinned-custom", name: "Pinned", efforts: ["low"], defaultEffort: "low", group: go.name, isCustom: true),
+    ]
+    let upgraded = BYOKCatalog.upgradedCachedCatalog(cached, endpoints: [go])
+    try require(upgraded[0].efforts == deepSeekEfforts && upgraded[0].defaultEffort == "high", "cached narrow DeepSeek must upgrade to full ladder")
+    try require(upgraded[1].efforts == gpt5Efforts && upgraded[1].defaultEffort == "high", "cached empty 6 Luna must gain inferred ladder")
+    try require(upgraded[2].efforts == ["low"] && upgraded[2].defaultEffort == "low", "custom explicit effort must stay untouched")
+
+    print("PASS frontier codenames, server-advertised reasoning hints, and cached catalog upgrades")
+}
+
 @main
 enum TivanoCodePresetsChecks {
     static func main() {
@@ -769,6 +944,7 @@ enum TivanoCodePresetsChecks {
             try testLegacyCachedCustomEndpointEnrichment()
             try testZaiStandardReasoningAndFriendlyErrors()
             try testBYOKConfigCodableCompatibility()
+            try testFrontierEffortsDiscoveryAndCacheUpgrade()
             print("OK: tivano code preset checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -961,6 +1137,23 @@ def check_capture_catalog() -> None:
     print("PASS CaptureRun refreshes the in-memory Tivano Code catalog through all three entry points")
 
 
+def check_grouped_model_picker() -> None:
+    chrome = read_required("Tivano/UI/Chrome/Chrome.swift")
+    settings = read_required("Tivano/App/Views/Settings/SettingsView.swift")
+    combos = read_required("Tivano/App/Views/Settings/ComboSettingsSection.swift")
+    chimera_picker = read_required("Tivano/App/Views/Common/ChimeraPickPicker.swift")
+
+    for marker in ("var closedTitle: ((Value) -> String)? = nil", "var section: ((Value) -> String?)? = nil", "PopoverSectionHeader(group.name)"):
+        if marker not in chrome:
+            fail(f"Chrome.swift GlassPickerButton missing grouped-menu marker {marker!r}")
+    for path, src in (("SettingsView.swift", settings), ("ComboSettingsSection.swift", combos)):
+        if "closedTitle:" not in src or "section:" not in src:
+            fail(f"{path} must pass closedTitle and section to GlassPickerButton so endpoint names group cleanly without truncating model names")
+    if "option?.label(among:" not in chimera_picker:
+        fail("ChimeraPickPicker.swift must lead with option?.label(among:) instead of prepending endpoint group before model name")
+    print("PASS grouped model picker renders endpoint section headers without truncating model names")
+
+
 def check_localizations() -> None:
     try:
         catalog = json.loads(read_required(LOCALIZATION_CATALOG_PATH))
@@ -1073,6 +1266,7 @@ def main() -> int:
         fail("requires macOS and xcrun")
 
     check_capture_catalog()
+    check_grouped_model_picker()
     check_localizations()
     run_swift_checks()
     print("PASS: tivano code preset checks (compiled Swift + localization)")

@@ -61,6 +61,7 @@ enum ModelFamilies {
         let bakesEffort = variants.contains { $0.effort != nil }
         let efforts: [String]
         let defaultEffort: String?
+        let reasoningEffortSource: String?
         if bakesEffort {
             var seen = Set<String>()
             let listed = variants.compactMap(\.effort).filter { seen.insert($0).inserted }
@@ -70,10 +71,12 @@ enum ModelFamilies {
             // no recommendation, so such a family starts at medium, else high.
             defaultEffort = listed != efforts ? lead.effort
                 : efforts.first { $0 == "medium" } ?? efforts.first { $0 == "high" } ?? lead.effort
+            reasoningEffortSource = nil
         } else {
             let scaled = members.first { !$0.isFast && !$0.option.efforts.isEmpty } ?? members.first { !$0.option.efforts.isEmpty }
             efforts = scaled?.option.efforts ?? []
             defaultEffort = scaled?.option.defaultEffort
+            reasoningEffortSource = (scaled ?? lead).option.reasoningEffortSource
         }
         return ModelOption(
             id: sharedStem(variants.map(\.id)) ?? variants[0].id,
@@ -88,7 +91,8 @@ enum ModelFamilies {
             contextWindow: lead.option.contextWindow,
             maxOutputTokens: lead.option.maxOutputTokens,
             supportsVision: lead.option.supportsVision,
-            isCustom: members.contains { $0.option.isCustom }
+            isCustom: members.contains { $0.option.isCustom },
+            reasoningEffortSource: reasoningEffortSource
         )
     }
 

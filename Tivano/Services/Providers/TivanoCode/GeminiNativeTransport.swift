@@ -733,7 +733,8 @@ struct GeminiNativeTransport: WireTransport {
             normalizedModel = String(normalizedModel[normalizedModel.index(after: slash)...])
         }
 
-        if normalizedModel.contains("gemini-3") {
+        let gemini3PlusMarkers = ["gemini-3", "gemini-4", "hy4", "hy-4", "argon", "hydrogen", "carbon"]
+        if gemini3PlusMarkers.contains(where: { normalizedModel.contains($0) }) {
             if normalizedEffort == "off" || normalizedEffort == "none" {
                 return nil
             }

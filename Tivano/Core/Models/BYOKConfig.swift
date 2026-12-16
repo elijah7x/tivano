@@ -177,6 +177,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
     var supportsVision: Bool = false
     var reasoningEfforts: [String] = []
     var defaultEffort: String? = nil
+    var reasoningEffortSource: String? = nil
     var isDefault: Bool = false
     var isCustom: Bool = false
     var compatOverride: WireCompat? = nil
@@ -191,6 +192,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         supportsVision: Bool = false,
         reasoningEfforts: [String] = [],
         defaultEffort: String? = nil,
+        reasoningEffortSource: String? = nil,
         isDefault: Bool = false,
         isCustom: Bool = false,
         compatOverride: WireCompat? = nil,
@@ -204,6 +206,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         self.supportsVision = supportsVision
         self.reasoningEfforts = reasoningEfforts
         self.defaultEffort = defaultEffort
+        self.reasoningEffortSource = reasoningEffortSource
         self.isDefault = isDefault
         self.isCustom = isCustom
         self.compatOverride = compatOverride
@@ -220,6 +223,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         supportsVision = container.value(.supportsVision, default: false)
         reasoningEfforts = container.value(.reasoningEfforts, default: [])
         defaultEffort = container.value(.defaultEffort, default: nil)
+        reasoningEffortSource = container.value(.reasoningEffortSource, default: nil)
         isDefault = container.value(.isDefault, default: false)
         isCustom = container.value(.isCustom, default: false)
         compatOverride = container.value(.compatOverride, default: nil)

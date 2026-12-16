@@ -280,6 +280,7 @@ final class ProviderRegistry {
                 var restored = (provider.namesModelVariants || provider == .tivanoCode) ? ModelFamilies.collapsed(ordered) : ordered
                 // A Pi list cached before account routes were merged keeps one row per route.
                 if provider == .pi { restored = ModelFamilies.mergedRoutes(restored) }
+                if provider == .tivanoCode { restored = BYOKCatalog.upgradedCachedCatalog(restored, endpoints: settings.byokEndpoints) }
                 initialCatalogs[provider] = restored
             }
         }

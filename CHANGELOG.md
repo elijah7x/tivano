@@ -23,7 +23,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
-- Models added through OpenCode Go, OpenCode Zen, Command Code GOAT, OpenRouter, Ollama Cloud, and custom Tivano Code endpoints now unlock adjustable reasoning effort instead of staying locked to the default level.
+- Models added through OpenCode Go, OpenCode Zen, Command Code GOAT, OpenRouter, Ollama Cloud, and custom Tivano Code endpoints now unlock full adjustable reasoning effort tiers—including off, extra-high, and max where supported, server-advertised reasoning capabilities, and frontier gateway models—instead of staying locked or capped at high.
 - New threads set to Last selection now remember and carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
 - Adaptive sub-agent dispatches now appear as the compact dispatch card while streaming and stay out of copied replies, matching same-model and combo sub-agents instead of showing raw JSON.
 
@@ -34,6 +34,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Settings › Extensions rows now show only the toggle switch without a neighboring Open button, avoiding confusion next to the switch.
 - In the Settings › Sub-agent Modes routing table, hovering a slot now lights up only that dot instead of the whole column, and inactive Other models slots stay blank until hovered while keeping saved custom picks ready to restore with a click.
 - One-shot helper runs through Codex, Claude Code, and pi—such as title generation, follow-up suggestions, thread cues, commit messages, and reviews—now record aggregate-only token counts locally so companion usage trackers can include them without storing prompts or replies.
+- Model dropdown menus in Settings and sub-agent pickers now group Tivano Code models under endpoint section headers and show clean model names in buttons and rows instead of repeating long endpoint names that truncate the model title.
 - Mid-turn progress updates written before tool calls now fold automatically into each turn's steps by default, keeping the final answer in view while leaving the full trace one click away.
 
 ### 简体中文
@@ -49,7 +50,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 问题修复
 
-- 通过 OpenCode Go、OpenCode Zen、Command Code GOAT、OpenRouter、Ollama Cloud 及自定义 Tivano Code 端点接入的推理模型现可正常调节推理强度，不再固定锁在「默认推理强度」。
+- 通过 OpenCode Go、OpenCode Zen、Command Code GOAT、OpenRouter、Ollama Cloud 及自定义 Tivano Code 端点接入的模型现已完整解锁对应推理强度档位（含关闭、超高与最高），并支持读取服务端推理能力字段与覆盖网关新模型，不再被锁死或只到「高」。
 - 新对话默认配置选为「上一次选择」时，现会正确沿用当前对话或上次选择的自适应子代理模式（含重开应用后），不再自动退回同模型子代理。
 - 自适应子代理在流式派发时现已与其他子代理模式一样显示为紧凑派发卡片，复制回复时也会自动略过，不再在正文中露出原始派发 JSON。
 
@@ -60,6 +61,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 「设置 › 延展」各行现仅保留右侧开关，移除紧邻开关的「打开」按钮，避免与开关状态产生误解。
 - 「设置 › 子代理模式」路由表悬停时现仅点亮当前光标所在圆点（不再整列高亮），右侧未启用的「其他模型」槽位默认留白、悬停显形，此前选过的自选模型仍会保留，点击圆点即可恢复。
 - 通过 Codex、Claude Code 和 pi 执行的一次性辅助调用（如生成标题、续写建议、线程提示、提交说明和评审）现会在本机记录仅含聚合数字的 token 用量，方便配套用量工具纳入统计，且不保存任何提示词或回复内容。
+- 设置与子代理选择器中的 Tivano Code 模型下拉菜单现按端点分组标题展示，按钮与列表行直接显示完整模型名，不再每行拼接过长端点名导致模型名被截断。
 - 工具调用前的过程旁白现默认自动收进每轮的步骤折叠区，正文只保留最终答复，点开步骤即可查看完整过程。
 
 ## [3.3.0] - 2026-12-14

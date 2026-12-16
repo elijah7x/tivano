@@ -877,7 +877,7 @@ struct NewThreadModelPicker: View {
         let selectedOption: ModelOption? = selection?.provider == provider
             ? options.first { (option: ModelOption) -> Bool in option.id == selectedModelID }
             : nil
-        let modelTitle: String = selectedOption.map { Self.modelDisplayLabel($0, provider: provider, among: options) } ?? Chrome.localized("Choose a model")
+        let modelTitle: String = selectedOption.map(Self.modelTooltipLabel) ?? Chrome.localized("Choose a model")
         let selectedEffort: String? = selection?.effort.flatMap { (effort: String) -> String? in
             selectedOption?.efforts.contains(effort) == true ? effort : nil
         }
@@ -987,9 +987,13 @@ struct NewThreadModelPicker: View {
         selectedOption: ModelOption?,
         modelTitle: String
     ) -> some View {
+        let optionsByID: [String: ModelOption] = Dictionary(
+            options.map { (option: ModelOption) -> (String, ModelOption) in (option.id, option) },
+            uniquingKeysWith: { (first: ModelOption, _: ModelOption) -> ModelOption in first }
+        )
         let modelOptions: [(value: String?, title: String)] = [(value: nil, title: "Choose a model")]
             + options.map { (option: ModelOption) -> (value: String?, title: String) in
-                (value: Optional(option.id), title: Self.modelDisplayLabel(option, provider: provider, among: options))
+                (value: Optional(option.id), title: option.shortName)
             }
         return editorRow("Model") {
             GlassPickerButton(
@@ -999,12 +1003,19 @@ struct NewThreadModelPicker: View {
                     set: { (id: String?) in
                         guard let provider, selectedProvider == provider,
                               registry.availableProviders.contains(provider),
-                              let id, let option = options.first(where: { (candidate: ModelOption) -> Bool in candidate.id == id }) else { return }
+                              let id, let option = optionsByID[id] else { return }
                         let effort: String? = selection?.effort.flatMap { (value: String) -> String? in option.efforts.contains(value) ? value : nil }
                         select(NewThreadModelSelection(provider: provider, modelID: id, effort: effort))
                     }
                 ),
-                maxWidth: 190
+                maxWidth: 225,
+                closedTitle: { (id: String?) -> String in
+                    guard let id else { return "Choose a model" }
+                    return optionsByID[id]?.label(among: options) ?? id
+                },
+                section: { (id: String?) -> String? in
+                    id.flatMap { (key: String) -> String? in optionsByID[key]?.group?.trimmed.nilIfEmpty }
+                }
             )
             .disabled(options.isEmpty)
             .help(Text(verbatim: modelTitle))
@@ -1068,11 +1079,11 @@ struct NewThreadModelPicker: View {
         }
     }
 
-    private static func modelDisplayLabel(_ option: ModelOption, provider: ProviderKind?, among options: [ModelOption]) -> String {
-        if provider == .tivanoCode, let group = option.group?.trimmed.nilIfEmpty {
+    private static func modelTooltipLabel(_ option: ModelOption) -> String {
+        if let group = option.group?.trimmed.nilIfEmpty {
             return "\(option.shortName) · \(group)"
         }
-        return option.label(among: options)
+        return option.shortName
     }
 
     private func editorRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {

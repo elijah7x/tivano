@@ -72,6 +72,8 @@ struct DiscoveredWireModel: Sendable, Hashable {
     var id: String
     var displayName: String?
     var contextWindow: Int?
+    var supportsReasoning: Bool? = nil
+    var reasoningEfforts: [String]? = nil
 }
 
 /// Wire protocol adapter for streaming completions and discovering models.
@@ -484,5 +486,75 @@ enum WireHelpers {
     static func optionalPositiveInt(_ value: Int?) -> Int? {
         guard let value, value > 0 else { return nil }
         return value
+    }
+
+    private static let validEffortRanks: [String: Int] = [
+        "off": -1,
+        "none": 0,
+        "minimal": 1,
+        "low": 2,
+        "medium": 3,
+        "high": 4,
+        "xhigh": 5,
+        "extra-high": 5,
+        "max": 6,
+    ]
+
+    /// Parses optional server-advertised reasoning hints from a `/models` JSON item.
+    /// Effort ordering matches `ModelOption.orderedEfforts` while staying self-contained so
+    /// standalone transport checks compile without `Provider.swift`.
+    static func parseDiscoveredReasoning(
+        from item: JSONValue
+    ) -> (supportsReasoning: Bool?, reasoningEfforts: [String]?) {
+        var rawCandidates: [String] = []
+        if let array = item["supported_efforts"]?.array
+            ?? item["reasoning_efforts"]?.array
+            ?? item["efforts"]?.array
+        {
+            rawCandidates.append(contentsOf: array.compactMap(\.string))
+        }
+        if let variants = item["variants"]?.object {
+            rawCandidates.append(contentsOf: variants.keys.sorted())
+        }
+
+        var seen = Set<String>()
+        var filtered: [(token: String, rank: Int, offset: Int)] = []
+        for candidate in rawCandidates {
+            let token = candidate.trimmed.lowercased()
+            guard let rank = validEffortRanks[token], seen.insert(token).inserted else { continue }
+            filtered.append((token: token, rank: rank, offset: filtered.count))
+        }
+
+        var orderedEfforts: [String]?
+        if filtered.isEmpty {
+            orderedEfforts = nil
+        } else {
+            orderedEfforts = filtered.sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+                return lhs.offset < rhs.offset
+            }.map(\.token)
+        }
+
+        // Explicit capability booleans and advertised effort lists take precedence over
+        // `supported_parameters`, which gateways sometimes emit incompletely.
+        let supportsReasoning: Bool?
+        if let explicit = item["reasoning"]?.bool ?? item["capabilities"]?["reasoning"]?.bool {
+            supportsReasoning = explicit
+            if !explicit {
+                orderedEfforts = nil
+            }
+        } else if orderedEfforts != nil {
+            supportsReasoning = true
+        } else if let supportedParams = item["supported_parameters"]?.array, !supportedParams.isEmpty {
+            let params = Set(supportedParams.compactMap { $0.string?.trimmed.lowercased() })
+            supportsReasoning = params.contains("reasoning")
+                || params.contains("include_reasoning")
+                || params.contains("reasoning_effort")
+                || params.contains("thinking")
+        } else {
+            supportsReasoning = nil
+        }
+
+        return (supportsReasoning, orderedEfforts)
     }
 }
