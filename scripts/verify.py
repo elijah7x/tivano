@@ -631,6 +631,8 @@ CHECKS = (
                   'TivanoCode/AgentMessage.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
                   'TivanoCode/OpenAIChatTransport.swift TivanoCode/OpenAIResponsesTransport.swift '
                   'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/GeminiNativeTransport.swift TivanoCode/BYOKCatalog.swift'),
+           'Tivano/Services/Providers/ProviderRegistry.swift',
+           'Tivano/App/AppModel.swift',
            'Tivano/App/AppSettings.swift',
            'Tivano/App/Views/Settings/TivanoCodeSettingsSection.swift',
            'Tivano/Resources/Localizable.xcstrings')),
@@ -750,7 +752,16 @@ CHECKS = (
            'Tivano/App/Views/Chat/ChatView.swift',
            'Tivano/App/Views/RootView.swift',
            'Tivano/Resources/Localizable.xcstrings')),
-    check('compact_replies_checks', 'fast', (), 240, SWIFT, ('Tivano/',)),
+    check('compact_replies_checks', 'fast', (), 240, SWIFT,
+          ('Tivano/',  # The setting allowlist scans every Swift file.
+           'Tivano/Core/Models/CompactReplyPolicy.swift',
+           'Tivano/Core/Models/Provider.swift',
+           'Tivano/App/Runtime/ThreadRuntime.swift',
+           'Tivano/App/Runtime/ThreadRuntime+CompactReplies.swift',
+           'Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift',
+           'Tivano/App/Views/Settings/SettingsView.swift',
+           'Tivano/Services/Providers/TivanoCode/TivanoCodeSession.swift',
+           'Tivano/Services/Providers/PiSession.swift')),
     check('runtime_storage_checks', 'slow', (), 7200, (*SWIFT, 'unprivileged'),
           (*paths(SUPPORT, 'HangWatchdog.swift JSONValue.swift ISO8601.swift RuntimeStorageUsage.swift '
                   'CaptureRun.swift StoragePaths.swift Text.swift'),

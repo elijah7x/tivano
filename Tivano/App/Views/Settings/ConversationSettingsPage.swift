@@ -72,7 +72,7 @@ struct ConversationSettingsPage: View {
                 ChromeRowDivider()
                 ChromeRow(
                     title: "Compact replies",
-                    detail: "Fold progress updates written before tool calls into the turn's steps, leaving only the final answer in view."
+                    detail: "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats."
                 ) {
                     SettingsSwitch(isOn: $settings.compactReplies)
                         .accessibilityLabel(Text("Compact replies"))

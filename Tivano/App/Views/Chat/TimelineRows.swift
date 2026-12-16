@@ -2534,7 +2534,6 @@ struct TurnFinishedBlock: View {
     let continueAction: (() -> Void)?
     let continueDisabled: Bool
     var turnHasOutput = true
-    let compactReplies: Bool
 
     @Environment(\.timelineBlockID) private var blockID
     @State private var fallbackExpanded: Bool
@@ -2562,7 +2561,7 @@ struct TurnFinishedBlock: View {
             : String(format: Chrome.localized("Show %lld earlier steps (%lld hidden)"), next, hidden)
     }
 
-    init(runtime: ThreadRuntime, turnID: UUID, summary: TurnSummary, userEntries: [TimelineEntry], content: [TimelineEntry], workingDirectory: String?, canUndo: Bool, chronological: Bool, continueAction: (() -> Void)?, continueDisabled: Bool, turnHasOutput: Bool = true, compactReplies: Bool = false) {
+    init(runtime: ThreadRuntime, turnID: UUID, summary: TurnSummary, userEntries: [TimelineEntry], content: [TimelineEntry], workingDirectory: String?, canUndo: Bool, chronological: Bool, continueAction: (() -> Void)?, continueDisabled: Bool, turnHasOutput: Bool = true) {
         self.runtime = runtime
         self.turnID = turnID
         self.summary = summary
@@ -2574,7 +2573,6 @@ struct TurnFinishedBlock: View {
         self.continueAction = continueAction
         self.continueDisabled = continueDisabled
         self.turnHasOutput = turnHasOutput
-        self.compactReplies = compactReplies
         _fallbackExpanded = State(initialValue: chronological)
     }
     @Environment(\.revealTimelineEnd) private var revealBox
@@ -2590,18 +2588,16 @@ struct TurnFinishedBlock: View {
         private var key: [(id: ObjectIdentifier, hasImages: Bool, hasText: Bool)] = []
         private var expanded = false
         private var stepLimit = 0
-        private var compactReplies = false
         private var derived: Derived?
 
-        func resolve(content: [TimelineEntry], expanded: Bool, stepLimit: Int, compactReplies: Bool) -> Derived {
-            if let derived, expanded == self.expanded, stepLimit == self.stepLimit, compactReplies == self.compactReplies, matches(content) {
+        func resolve(content: [TimelineEntry], expanded: Bool, stepLimit: Int) -> Derived {
+            if let derived, expanded == self.expanded, stepLimit == self.stepLimit, matches(content) {
                 return derived
             }
-            let next = Derived(content: content, expanded: expanded, stepLimit: stepLimit, compactReplies: compactReplies)
+            let next = Derived(content: content, expanded: expanded, stepLimit: stepLimit)
             key = content.map { (ObjectIdentifier($0), TimelineGroup.hasImages($0), Self.hasText($0)) }
             self.expanded = expanded
             self.stepLimit = stepLimit
-            self.compactReplies = compactReplies
             self.derived = next
             return next
         }
@@ -2652,10 +2648,8 @@ struct TurnFinishedBlock: View {
         var hiddenStepCount = 0
 
         @MainActor
-        init(content: [TimelineEntry], expanded: Bool, stepLimit: Int, compactReplies: Bool) {
-            let foldedIndices: Set<Int> = compactReplies
-                ? TurnReplyPartition.foldedNarrationIndices(in: content.map(\.item))
-                : []
+        init(content: [TimelineEntry], expanded: Bool, stepLimit: Int) {
+            let foldedIndices = TurnReplyPartition.foldedNarrationIndices(in: content.map(\.item))
             var foldedNarration: Set<ObjectIdentifier> = []
             for (index, entry) in content.enumerated() {
                 switch entry.kind {
@@ -2749,7 +2743,7 @@ struct TurnFinishedBlock: View {
 
     var body: some View {
         let currentStepLimit = isExpanded ? stepLimit : 60
-        let derived = derivedCache.resolve(content: content, expanded: isExpanded, stepLimit: currentStepLimit, compactReplies: compactReplies)
+        let derived = derivedCache.resolve(content: content, expanded: isExpanded, stepLimit: currentStepLimit)
         let showsHeads = !derived.headEntries.isEmpty
         let showsImages = !derived.imageEntries.isEmpty
         // The files as the turn's own diff saw them, or as an older turn's were worked out
@@ -2819,8 +2813,7 @@ struct TurnFinishedBlock: View {
                             group: group,
                             runtime: runtime,
                             workingDirectory: workingDirectory,
-                            turnID: turnID,
-                            styleAssistantAsNarration: compactReplies
+                            turnID: turnID
                         )
                     }
                 }
@@ -2903,18 +2896,13 @@ private struct TurnStepGroupRow: View {
     let runtime: ThreadRuntime
     let workingDirectory: String?
     var turnID: UUID? = nil
-    var styleAssistantAsNarration = false
 
     var body: some View {
         switch group {
         case .single(let entry):
             switch entry.kind {
             case .assistant:
-                if styleAssistantAsNarration {
-                    ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)
-                } else {
-                    AssistantMessageRow(entry: entry, summary: nil, runtime: runtime)
-                }
+                ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)
             case .tool:
                 WorkGroup(entries: [entry], runtime: runtime, workingDirectory: workingDirectory)
             case .plan:

@@ -1,33 +1,9 @@
 #!/usr/bin/env python3
-"""Offline regression checks for compact replies (the pure render-layer reply fold).
+"""Offline guards for unconditional narration folding and opt-in compact prompts.
 
-Part A: static wiring guards over the files that carry the feature. Every failure names the
-file and the missing marker.
-- `AppSettings.swift` persists `compactReplies` under `Key.compactReplies` and defaults to false.
-- `ConversationSettingsPage.swift` binds one `ChromeRow` switch to `$settings.compactReplies`.
-- `Localizable.xcstrings` carries both strings with non-empty zh-Hans translations.
-- `ThreadTimeline.swift` threads `model.settings.compactReplies` through `RowContext` into
-  `TurnFinishedBlock`, and gates `TurnRunningBlock`'s live partition, which reads
-  `unobservedItem` so streaming text never re-partitions a running turn.
-- `TimelineRows.swift` keys `TurnFinishedBlock.DerivedCache` on the fold, derives it through
-  `TurnReplyPartition.foldedNarrationIndices`, routes folded narration through
-  `TurnStepGroupRow` -> `ActivityNarrationStep`, and expands `WorkSteps` without animation
-  while skipping blank `.assistant` rows.
-- `ActivityTree.swift` passes `turnID` through `ActivityNarrationStep` to `.messageMenu`.
-- Render-layer guard: `compactReplies` stays out of `ThreadRuntime.swift` (so out of
-  `SessionSignature`), out of every provider session / prompt file, and out of everything
-  else outside the four files above.
-Thirteen of these guards and both catalog guards are proven by self-mutation negative controls.
-
-Part B: compiled Swift 6 behavioral tests. `Tivano/Core/Models/Timeline.swift` and
-`Tivano/Core/Models/TurnReplyPartition.swift` compile with their minimal Core dependencies
-(`Coding.swift`, `Text.swift`, `FileChangeSummary.swift`, `TokenSpend.swift`,
-`ThreadContinuation.swift`) and two stub types into a temporary directory, then run against
-every fold boundary: plain replies, multi-step turns, trailing replies, turns ending on a
-tool, interruptions, blank streaming stubs, plans, inline-image pseudo-tools, picture-returning
-tools, sub-agent calls, and the live running partition.
-
-100% offline: no app launch, network, Keychain or user data is touched.
+Part A checks Swift wiring and localized settings with in-memory negative controls.
+Part B compiles the real partition, provider enum, policy and session state with Swift 6.
+No app launch, network, Keychain or user data is needed.
 """
 from __future__ import annotations
 
@@ -54,40 +30,61 @@ APP_SETTINGS = "Tivano/App/AppSettings.swift"
 CONVERSATION_SETTINGS = "Tivano/App/Views/Settings/ConversationSettingsPage.swift"
 CATALOG = "Tivano/Resources/Localizable.xcstrings"
 THREAD_RUNTIME = "Tivano/App/Runtime/ThreadRuntime.swift"
+THREAD_RUNTIME_COMPACT = "Tivano/App/Runtime/ThreadRuntime+CompactReplies.swift"
 PROVIDER_SESSION = "Tivano/Services/Providers/ProviderSession.swift"
 SWIFT_TREE = "Tivano"
 
-# Part B compiles the two files under test plus the Core files they reach into; `ProviderKind`
-# and `HydraPrompts` (the only non-Core reach) are stubbed in SHIMS_SWIFT.
+POLICY = "Tivano/Core/Models/CompactReplyPolicy.swift"
+SETTINGS_VIEW = "Tivano/App/Views/Settings/SettingsView.swift"
+CODE_RUNTIME = "Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift"
+CODE_SESSION = "Tivano/Services/Providers/TivanoCode/TivanoCodeSession.swift"
+PI_SESSION = "Tivano/Services/Providers/PiSession.swift"
+
 COMPILE_SOURCES = (
+    POLICY,
+    "Tivano/Core/Models/Provider.swift",
     TURN_REPLY_PARTITION,
     TIMELINE,
     "Tivano/Core/Models/FileChangeSummary.swift",
     "Tivano/Core/Models/TokenSpend.swift",
     "Tivano/Core/Models/ThreadContinuation.swift",
     "Tivano/Core/Support/Coding.swift",
+    "Tivano/Core/Support/JSONValue.swift",
     "Tivano/Core/Support/Text.swift",
 )
 
-# The only Swift files allowed to mention the setting: persistence, the toggle, the render layer.
-COMPACT_REPLIES_FILES = frozenset({APP_SETTINGS, CONVERSATION_SETTINGS, THREAD_TIMELINE, TIMELINE_ROWS})
+COMPACT_REPLIES_FILES = frozenset({APP_SETTINGS, CONVERSATION_SETTINGS, THREAD_RUNTIME_COMPACT, POLICY})
 
 GUARDED_SOURCES = (
+    SETTINGS_VIEW,
+    CODE_RUNTIME,
+    CODE_SESSION,
+    PI_SESSION,
     APP_SETTINGS,
     CONVERSATION_SETTINGS,
     THREAD_TIMELINE,
     TIMELINE_ROWS,
     ACTIVITY_TREE,
     THREAD_RUNTIME,
+    THREAD_RUNTIME_COMPACT,
     PROVIDER_SESSION,
     *COMPILE_SOURCES,
 )
 
 SETTINGS_TITLE = "Compact replies"
 SETTINGS_DETAIL = (
-    "Fold progress updates written before tool calls into the turn's steps, "
-    "leaving only the final answer in view."
+    "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. "
+    "Takes effect immediately on your next message without resetting existing chats."
 )
+ZH_HANS = {
+    SETTINGS_TITLE: "极简回复",
+    SETTINGS_DETAIL: "要求模型先给结论、少废话，省略寒暄、重复总结与未要求的大段代码；不重置当前会话，从下一条消息起立即生效。",
+}
+START_TURN = r"\bfunc\s+startTurn\s*\("
+ENSURE = r"\bfunc\s+ensureSession\s*\("
+RELEASE = r"\bfunc\s+releaseSession\s*\("
+BASELINE = "installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)"
+RESUMED_BASELINE = "installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: resumedID)"
 REQUIRED_LOCALIZATION_KEYS = (SETTINGS_TITLE, SETTINGS_DETAIL)
 
 # (file, brace-block scope pattern or None for the whole file, old text, replacement, label)
@@ -110,36 +107,18 @@ NEGATIVE_CONTROLS = (
         "$settings.threadCuesEnabled",
         "Compact replies switch bound to another setting",
     ),
-    (
-        THREAD_TIMELINE, None,
-        "compactReplies: model.settings.compactReplies",
-        "compactReplies: false",
-        "RowContext no longer reading the setting",
-    ),
-    (
-        THREAD_TIMELINE, r"\bstruct\s+DisplayBlockView\b[^{]*\{",
-        "compactReplies: context.compactReplies",
-        "compactReplies: false",
-        "TurnFinishedBlock no longer receiving the fold",
-    ),
-    (
-        THREAD_TIMELINE, r"\bstruct\s+TurnRunningBlock\b[^{]*\{",
-        "entries.map(\\.unobservedItem))",
-        "entries.map(\\.item))",
-        "live partition reading observed items",
-    ),
-    (
-        TIMELINE_ROWS, r"\bfinal\s+class\s+DerivedCache\b[^{]*\{",
-        "compactReplies == self.compactReplies, ",
-        "",
-        "DerivedCache key dropping the fold",
-    ),
-    (
-        TIMELINE_ROWS, r"\bstruct\s+Derived\b[^{]*\{",
-        "? TurnReplyPartition.foldedNarrationIndices(in: content.map(\\.item))",
-        "? []",
-        "Derived no longer partitioning narration",
-    ),
+    (CONVERSATION_SETTINGS, None, SETTINGS_DETAIL, "Fold progress updates.", "stale render-only detail"),
+    (SETTINGS_VIEW, None, '"compact replies"', '"fold replies"', "missing compact search term"),
+    (THREAD_TIMELINE, None, "let liveSuperseded = ", "let liveSuperseded = context.compactReplies ? ",
+     "live fold gated by compactReplies"),
+    (THREAD_TIMELINE, None, "let liveSuperseded = ", "let liveSuperseded = enabled ? ",
+     "conditional live partition"),
+    (THREAD_TIMELINE, r"\bstruct\s+TurnRunningBlock\b", r"entries.map(\.unobservedItem))",
+     r"entries.map(\.item))", "live partition reading observed items"),
+    (TIMELINE_ROWS, None, "let foldedIndices = TurnReplyPartition",
+     "let foldedIndices = compactReplies ? TurnReplyPartition", "finished fold gated by compactReplies"),
+    (TIMELINE_ROWS, None, "let foldedIndices = TurnReplyPartition",
+     "let foldedIndices = enabled ? TurnReplyPartition", "conditional finished partition"),
     (
         TIMELINE_ROWS, r"\bstruct\s+TurnStepGroupRow\b[^{]*\{",
         "ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)",
@@ -164,12 +143,49 @@ NEGATIVE_CONTROLS = (
         "struct SessionSignature: Equatable {\n        var compactReplies = false",
         "compactReplies leaking into SessionSignature",
     ),
-    (
-        PROVIDER_SESSION, None,
-        "import Foundation\n",
-        'import Foundation\n\nlet compactRepliesPromptProbe = "compactReplies"\n',
-        "compactReplies leaking into the provider session layer",
-    ),
+    *((path, None, "import Foundation\n", "import Foundation\nlet compactReplies = false\n",
+       "direct setting reference in " + path) for path in (PROVIDER_SESSION, CODE_SESSION, PI_SESSION)),
+    (THREAD_RUNTIME_COMPACT, None, "let baseline = !thread.isHelper",
+     "let baseline = true", "helper launch"),
+    (THREAD_RUNTIME_COMPACT, None, "(resumedID != nil && !thread.isHelper)",
+     "(resumedID != nil)", "helper resumed override"),
+    (THREAD_RUNTIME_COMPACT, None, "CompactReplyPolicy.supportsNativeSystemPrompt(thread.provider)",
+     "true", "non-native launch"),
+    (THREAD_RUNTIME_COMPACT, None, "&& app.settings.compactReplies", "&& true", "ignoring launch preference"),
+    (THREAD_RUNTIME_COMPACT, None, "compactReplies: baseline", "compactReplies: false",
+     "ignoring launch snapshot"),
+    *((THREAD_RUNTIME, rf"\bfunc\s+{factory}\(", "appendSystemPrompt: compactLaunch.appendSystemPrompt",
+       "appendSystemPrompt: nil", factory + " dropping prompt") for factory in ("makeAPISession", "makeSession")),
+    (CODE_RUNTIME, None, "appendSystemPrompt: appendSystemPrompt", "appendSystemPrompt: nil",
+     "Tivano Code dropping prompt"),
+    (THREAD_RUNTIME, RELEASE, "compactReplyState = CompactReplySessionState(systemBaseline: false)",
+     "", "stale release state"),
+    (THREAD_RUNTIME, ENSURE, "makeAPISession(resumeID: thread.providerSessionID)",
+     "makeAPISession(resumeID: nil)", "API initial candidate"),
+    (THREAD_RUNTIME, ENSURE, "makeSession(resumeID: resumedID)", "makeSession(resumeID: nil)", "CLI initial candidate"),
+    (THREAD_RUNTIME_COMPACT, None, "!thread.isHelper && !isFinalReport", "!isFinalReport", "helper reminder"),
+    (THREAD_RUNTIME_COMPACT, None, "!thread.isHelper && !isFinalReport", "!thread.isHelper", "final report reminder"),
+    (THREAD_RUNTIME_COMPACT, None, "hydraHeads?.isEmpty != true", "true", "Hydra review reminder"),
+    (THREAD_RUNTIME_COMPACT, None, "&& SlashCommand.name(in: text) == nil,", ",", "slash command reminder"),
+    (THREAD_RUNTIME_COMPACT, None, "compactReplyState.nextReminder(enabled: app.settings.compactReplies)",
+     "compactReplyState.nextReminder(enabled: false)", "stale turn preference"),
+    (THREAD_RUNTIME, START_TURN, "let compactEpoch = sessionEpoch", "let compactEpoch = 0", "stale epoch"),
+    (THREAD_RUNTIME_COMPACT, None, "promptBody.isEmpty ? reminderText", "promptBody.isEmpty ? promptBody",
+     "reminder absent from prompt"),
+    (THREAD_RUNTIME, START_TURN, "try await session.send(",
+     "if let sentCompactReminder { commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app) }\ntry await session.send(",
+     "recording before send"),
+    (THREAD_RUNTIME, START_TURN, "try await session.send(",
+     "compactReplyState = CompactReplySessionState()\ntry await session.send(", "reset before send"),
+    (THREAD_RUNTIME, START_TURN, "sessionEpoch == compactEpoch", "true", "wrong session epoch"),
+    (THREAD_RUNTIME, START_TURN, "runtimeGeneration: sending.runtimeGeneration) else { return }",
+     "runtimeGeneration: sending.runtimeGeneration) || true else { return }", "unowned send result"),
+    (THREAD_RUNTIME, START_TURN, "commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app)", "", "missing send commit"),
+    (THREAD_RUNTIME_COMPACT, None, "compactReplyState.recordSent(reminder)", "", "missing state recordSent"),
+    (THREAD_RUNTIME_COMPACT, None, "$0.compactReplyTranscriptOverride = reminder.rawValue", "", "missing persisted transcript override"),
+    (THREAD_RUNTIME_COMPACT, None, "resumedTranscriptOverride: resumedOverride", "resumedTranscriptOverride: nil", "missing resumed transcript override"),
+    (THREAD_RUNTIME, ENSURE, "if resumedID == nil { clearCompactReplyTranscriptOverride(app: app) }", "", "missing fresh-session override clear"),
+    (THREAD_RUNTIME, ENSURE, "resumedID: resumedID)", "resumedID: nil)", "dropping resumedID on CLI install"),
 )
 
 
@@ -381,7 +397,7 @@ def check_structure(sources: dict, catalog) -> list:
           'a single `ChromeRow(title: "Compact replies", detail: ...) { SettingsSwitch(isOn: $settings.compactReplies) }` '
           "wiring the switch to the setting")
 
-    # --- Localizable.xcstrings: both keys with non-empty zh-Hans ---
+    # --- Localizable.xcstrings: exact prompt-mode copy in both languages ---
     if catalog is None:
         failures.append(f"{CATALOG}: could not be read as a JSON string catalog")
     else:
@@ -395,28 +411,22 @@ def check_structure(sources: dict, catalog) -> list:
                 zh_hans = localizations.get("zh-Hans") if isinstance(localizations, dict) else None
                 unit = zh_hans.get("stringUnit") if isinstance(zh_hans, dict) else None
                 value = unit.get("value") if isinstance(unit, dict) else None
-                if not isinstance(value, str) or not value.strip():
-                    failures.append(f"{CATALOG}: key {key!r} needs a non-empty zh-Hans stringUnit value")
+                if value != ZH_HANS[key]:
+                    failures.append(f"{CATALOG}: expected zh-Hans {ZH_HANS[key]!r} for {key!r}")
 
-    # --- ThreadTimeline.swift: RowContext, DisplayBlockView -> TurnFinishedBlock, TurnRunningBlock ---
+    keywords = strip_comments(sources[SETTINGS_VIEW])
+    for word in ("compact replies", ZH_HANS[SETTINGS_TITLE]):
+        guard(keywords, SETTINGS_VIEW, r'case\s+\.conversation:\s*\[[^\]]*"' + re.escape(word) + '"',
+              f"conversation search keyword {word!r}")
+
+    # Layer A always folds superseded narration, independent of the prompt preference.
     code = strip_comments(sources[THREAD_TIMELINE])
-    row_context = block(code, THREAD_TIMELINE, r"\bstruct\s+RowContext\b[^{]*\{", "struct RowContext")
-    guard(row_context, THREAD_TIMELINE, r"\bvar\s+compactReplies\s*(?::\s*Bool)?\s*=\s*false\b",
-          "`var compactReplies = false` on `RowContext`")
-    context_call = call(code, THREAD_TIMELINE, r"\bRowContext\s*\(", "RowContext(...)")
-    guard(context_call, THREAD_TIMELINE, r"\bcompactReplies\s*:\s*model\s*\.\s*settings\s*\.\s*compactReplies\b",
-          "`compactReplies: model.settings.compactReplies` passed into `RowContext(...)`")
-    display = block(code, THREAD_TIMELINE, r"\bstruct\s+DisplayBlockView\b[^{]*\{", "struct DisplayBlockView")
-    finished_call = call(display, THREAD_TIMELINE, r"\bTurnFinishedBlock\s*\(", "DisplayBlockView TurnFinishedBlock(...)")
-    guard(finished_call, THREAD_TIMELINE, r"\bcompactReplies\s*:\s*context\s*\.\s*compactReplies\b",
-          "`compactReplies: context.compactReplies` passed into `TurnFinishedBlock(...)`")
     running = block(code, THREAD_TIMELINE, r"\bstruct\s+TurnRunningBlock\b[^{]*\{", "struct TurnRunningBlock")
-    guard(running, THREAD_TIMELINE, r"\bif\s+context\s*\.\s*compactReplies\s*\{",
-          "the `if context.compactReplies {` gate in `TurnRunningBlock`")
     guard(running, THREAD_TIMELINE,
-          r"\bTurnReplyPartition\s*\.\s*liveSupersededNarrationIndices\s*\(\s*in\s*:\s*entries\s*\.\s*map\s*\(\s*\\\.\s*unobservedItem\s*\)\s*\)",
-          "`TurnReplyPartition.liveSupersededNarrationIndices(in: entries.map(\\.unobservedItem))` in `TurnRunningBlock` "
-          "(reading `unobservedItem` keeps streaming text out of the partition)")
+          r"\blet\s+liveSuperseded\s*=\s*TurnReplyPartition\.liveSupersededNarrationIndices"
+          r"\(in:\s*entries\.map\(\\\.unobservedItem\)\)\s*"
+          r"let\s+supersededNarration\s*=\s*Set\(liveSuperseded\.map\s*\{\s*ObjectIdentifier\(entries\[\$0\]\)\s*\}\)",
+          "unconditional live partition using unobservedItem and mapping indices to entries")
     guard(running, THREAD_TIMELINE,
           r"\bcase\s+\.single\s*\(\s*let\s+entry\s*\)\s+where\s+supersededNarration\s*\.\s*contains\s*\(\s*ObjectIdentifier\s*\(\s*entry\s*\)\s*\)\s*:\s*"
           r"liveWork\s*\.\s*append\s*\(\s*entry\s*\)",
@@ -426,37 +436,13 @@ def check_structure(sources: dict, catalog) -> list:
     # --- TimelineRows.swift: TurnFinishedBlock, DerivedCache, Derived, TurnStepGroupRow, WorkSteps ---
     code = strip_comments(sources[TIMELINE_ROWS])
     finished = block(code, TIMELINE_ROWS, r"\bstruct\s+TurnFinishedBlock\b[^{]*\{", "struct TurnFinishedBlock")
-    guard(finished, TIMELINE_ROWS, r"\blet\s+compactReplies\s*:\s*Bool\b", "`let compactReplies: Bool` on `TurnFinishedBlock`")
-    init_call = call(finished, TIMELINE_ROWS, r"\binit\s*\(\s*runtime\s*:", "TurnFinishedBlock.init(...)")
-    guard(init_call, TIMELINE_ROWS, r"\bcompactReplies\s*:\s*Bool\s*=\s*false\s*\)\s*$",
-          "`compactReplies: Bool = false` as the last `init` parameter")
-    init_body = block(finished, TIMELINE_ROWS, r"\binit\s*\(\s*runtime\s*:[^{]*\{", "TurnFinishedBlock.init body")
-    guard(init_body, TIMELINE_ROWS, r"\bself\s*\.\s*compactReplies\s*=\s*compactReplies\b",
-          "`self.compactReplies = compactReplies` in `init`")
-    cache = block(finished, TIMELINE_ROWS, r"\bfinal\s+class\s+DerivedCache\b[^{]*\{", "TurnFinishedBlock.DerivedCache")
-    guard(cache, TIMELINE_ROWS, r"\bprivate\s+var\s+compactReplies\s*(?::\s*Bool)?\s*=\s*false\b",
-          "`private var compactReplies = false` in the `DerivedCache` key")
-    guard(cache, TIMELINE_ROWS,
-          r"\bfunc\s+resolve\s*\(\s*content\s*:\s*\[TimelineEntry\]\s*,\s*expanded\s*:\s*Bool\s*,\s*stepLimit\s*:\s*Int\s*,\s*"
-          r"compactReplies\s*:\s*Bool\s*\)\s*->\s*Derived\b",
-          "`resolve(content:expanded:stepLimit:compactReplies:) -> Derived`")
-    guard(cache, TIMELINE_ROWS, r"\bcompactReplies\s*==\s*self\s*\.\s*compactReplies\b",
-          "`compactReplies == self.compactReplies` in the cache hit test")
-    guard(cache, TIMELINE_ROWS, r"\bself\s*\.\s*compactReplies\s*=\s*compactReplies\b",
-          "`self.compactReplies = compactReplies` stored on a cache miss")
-    guard(cache, TIMELINE_ROWS,
-          r"\bDerived\s*\(\s*content\s*:\s*content\s*,\s*expanded\s*:\s*expanded\s*,\s*stepLimit\s*:\s*stepLimit\s*,\s*"
-          r"compactReplies\s*:\s*compactReplies\s*\)",
-          "`Derived(content:expanded:stepLimit:compactReplies:)` built with the fold")
     derived = block(finished, TIMELINE_ROWS, r"\bstruct\s+Derived\b[^{]*\{", "TurnFinishedBlock.Derived")
     guard(derived, TIMELINE_ROWS,
-          r"@\s*MainActor\s+init\s*\(\s*content\s*:\s*\[TimelineEntry\]\s*,\s*expanded\s*:\s*Bool\s*,\s*stepLimit\s*:\s*Int\s*,\s*"
-          r"compactReplies\s*:\s*Bool\s*\)",
-          "`Derived.init(content:expanded:stepLimit:compactReplies:)`")
-    guard(derived, TIMELINE_ROWS,
-          r"\blet\s+foldedIndices\s*:\s*Set<Int>\s*=\s*compactReplies\s*\?\s*"
-          r"TurnReplyPartition\s*\.\s*foldedNarrationIndices\s*\(\s*in\s*:\s*content\s*\.\s*map\s*\(\s*\\\.\s*item\s*\)\s*\)\s*:\s*\[\s*\]",
-          "`TurnReplyPartition.foldedNarrationIndices(in: content.map(\\.item))` gated on `compactReplies`")
+          r"\binit\(content:\s*\[TimelineEntry\],\s*expanded:\s*Bool,\s*stepLimit:\s*Int\)\s*\{\s*"
+          r"let\s+foldedIndices\s*=\s*TurnReplyPartition\.foldedNarrationIndices\(in:\s*content\.map\(\\\.item\)\)\s*"
+          r"var\s+foldedNarration\b", "unconditional finished narration partition")
+    guard(derived, TIMELINE_ROWS, r"case\s+\.assistant:\s*foldedNarration\.contains\(id\)",
+          "folded narration counted among steps")
     guard(derived, TIMELINE_ROWS,
           r"\bif\s+foldedIndices\s*\.\s*contains\s*\(\s*index\s*\)\s*\{\s*"
           r"foldedNarration\s*\.\s*insert\s*\(\s*ObjectIdentifier\s*\(\s*entry\s*\)\s*\)\s*continue\s*\}",
@@ -478,22 +464,18 @@ def check_structure(sources: dict, catalog) -> list:
           "earlier-steps pager button displaying `derived.hiddenStepCount`")
     guard(finished, TIMELINE_ROWS,
           r"\bderivedCache\s*\.\s*resolve\s*\(\s*content\s*:\s*content\s*,\s*expanded\s*:\s*isExpanded\s*,\s*"
-          r"stepLimit\s*:\s*currentStepLimit\s*,\s*compactReplies\s*:\s*compactReplies\s*\)",
-          "`derivedCache.resolve(content:expanded:stepLimit:compactReplies:)` in `body`")
+          r"stepLimit\s*:\s*currentStepLimit\s*\)",
+          "derivedCache.resolve(content:expanded:stepLimit:) in body")
     step_call = call(finished, TIMELINE_ROWS, r"\bTurnStepGroupRow\s*\(", "TurnFinishedBlock TurnStepGroupRow(...)")
     guard(step_call, TIMELINE_ROWS, r"\bturnID\s*:\s*turnID\b", "`turnID: turnID` passed into `TurnStepGroupRow(...)`")
-    guard(step_call, TIMELINE_ROWS, r"\bstyleAssistantAsNarration\s*:\s*compactReplies\b",
-          "`styleAssistantAsNarration: compactReplies` passed into `TurnStepGroupRow(...)`")
     step_row = block(code, TIMELINE_ROWS, r"\bstruct\s+TurnStepGroupRow\b[^{]*\{", "struct TurnStepGroupRow")
     guard(step_row, TIMELINE_ROWS, r"\bvar\s+turnID\s*:\s*UUID\?\s*=\s*nil\b", "`var turnID: UUID? = nil` on `TurnStepGroupRow`")
-    guard(step_row, TIMELINE_ROWS, r"\bvar\s+styleAssistantAsNarration\s*(?::\s*Bool)?\s*=\s*false\b",
-          "`var styleAssistantAsNarration = false` on `TurnStepGroupRow`")
     guard(step_row, TIMELINE_ROWS,
-          r"\bif\s+styleAssistantAsNarration\s*\{\s*"
+          r"\bcase\s+\.assistant:\s*"
           r"ActivityNarrationStep\s*\(\s*entry\s*:\s*entry\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*turnID\s*\)",
-          "`ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)` under `if styleAssistantAsNarration`")
+          "`ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)` for assistant rows")
     work_steps = block(code, TIMELINE_ROWS, r"\bstruct\s+WorkSteps\b[^{]*\{", "struct WorkSteps")
-    guard(work_steps, TIMELINE_ROWS, r"\btransaction\s*\.\s*disablesAnimations\s*=\s*true\b",
+    guard(work_steps, TIMELINE_ROWS, r"\btransaction\s*\.\s*disablesAnimations\s*=\s*true\s*withTransaction\(transaction\)\s*\{\s*showsAll\s*=\s*true\b",
           "`transaction.disablesAnimations = true` when expanding earlier steps in `WorkSteps`")
     guard(work_steps, TIMELINE_ROWS,
           r"\bif\s+case\s+\.assistant\s*\(\s*let\s+message\s*\)\s*=\s*entry\s*\.\s*item\s*\.\s*content\s*\{\s*"
@@ -511,16 +493,96 @@ def check_structure(sources: dict, catalog) -> list:
           r"\.\s*messageMenu\s*\(\s*text\s*:\s*message\s*\.\s*text\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*turnID\s*\)",
           "`.messageMenu(text: message.text, runtime: runtime, turnID: turnID)` passing `turnID` through")
 
-    # --- Render-layer guard: the setting never leaves the four files above ---
+    # Layer B snapshots the native prompt only at session creation.
+    runtime = strip_comments(sources[THREAD_RUNTIME])
+    signature = block(runtime, THREAD_RUNTIME, r"\bstruct\s+SessionSignature\b", "session signature")
+    if signature and "compactReplies" in signature:
+        failures.append(f"{THREAD_RUNTIME}: compactReplies must not affect SessionSignature")
+
+    def function(source, path, pattern):
+        body = block(source, path, pattern, pattern)
+        return re.sub(r"\s+", " ", body or "")
+
+    launch = function(runtime, THREAD_RUNTIME, ENSURE)
+    release = function(runtime, THREAD_RUNTIME, RELEASE)
+    turn = function(runtime, THREAD_RUNTIME, START_TURN)
+    compact_ext = re.sub(r"\s+", " ", strip_comments(sources[THREAD_RUNTIME_COMPACT]))
+    code_config = function(strip_comments(sources[CODE_RUNTIME]), CODE_RUNTIME, r"\bfunc\s+makeTivanoCodeConfiguration\(")
+
+    def require_text(body, marker, path=THREAD_RUNTIME):
+        if marker not in body:
+            failures.append(f"{path}: missing {marker!r}")
+
+    require_text(launch, "let compactLaunch = compactReplyLaunchPrompt(for: thread, app: app)")
+    require_text(compact_ext, "let baseline = !thread.isHelper && "
+                 "CompactReplyPolicy.supportsNativeSystemPrompt(thread.provider) && app.settings.compactReplies "
+                 "let appendSystemPrompt = CompactReplyPolicy.combineAppendSystemPrompt( "
+                 "nil, compactReplies: baseline )", THREAD_RUNTIME_COMPACT)
+    require_text(compact_ext, "let resumedOverride: CompactReplyPolicy.PendingReminder? = (resumedID != nil && !thread.isHelper) "
+                 "? thread.compactReplyTranscriptOverride.flatMap(CompactReplyPolicy.PendingReminder.init(rawValue:)) : nil "
+                 "compactReplyState = CompactReplySessionState( systemBaseline: baseline, resumedTranscriptOverride: resumedOverride )",
+                 THREAD_RUNTIME_COMPACT)
+    require_text(compact_ext, "guard !thread.isHelper && !isFinalReport && hydraHeads?.isEmpty != true "
+                 "&& SlashCommand.name(in: text) == nil, "
+                 "let reminder = compactReplyState.nextReminder(enabled: app.settings.compactReplies) else { return nil } "
+                 "let reminderText = CompactReplyPolicy.reminderText(for: reminder) "
+                 r'promptBody = promptBody.isEmpty ? reminderText : reminderText + "\n\n" + promptBody '
+                 "addedContextOrPrefix = true return reminder", THREAD_RUNTIME_COMPACT)
+    require_text(compact_ext, "compactReplyState.recordSent(reminder) "
+                 "if !thread.provider.isAPIKeyBased { "
+                 "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue } }",
+                 THREAD_RUNTIME_COMPACT)
+    require_text(compact_ext, "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = nil }",
+                 THREAD_RUNTIME_COMPACT)
+    require_text(release, "compactReplyState = CompactReplySessionState(systemBaseline: false)")
+    for body, path, name, value in (
+        (launch, THREAD_RUNTIME, "makeTivanoCodeConfiguration", "compactLaunch.appendSystemPrompt"),
+        (launch, THREAD_RUNTIME, "SessionConfiguration", "compactLaunch.appendSystemPrompt"),
+        (code_config, CODE_RUNTIME, "SessionConfiguration", "appendSystemPrompt"),
+    ):
+        config = call(body, path, rf"\b{name}\(", name)
+        guard(config, path, rf"\bappendSystemPrompt: {value}\s*[,)]", f"{name} forwarding {value}")
+    for candidate, assignment in (
+        ("var candidate = makeAPISession(resumeID: thread.providerSessionID)", BASELINE),
+        ("candidate = makeAPISession(resumeID: nil)", BASELINE),
+        ("var candidate = makeSession(resumeID: resumedID)", RESUMED_BASELINE),
+        ("candidate = makeSession(resumeID: nil)", BASELINE),
+    ):
+        require_text(launch, f"{candidate} session = candidate sessionSignature = signature {assignment}")
+    if launch.count("clearCompactReplyTranscriptOverride(app: app)") != 2:
+        failures.append(f"{THREAD_RUNTIME}: expected fresh-session and resume-fallback clears of compactReplyTranscriptOverride")
+    if launch.count("installCompactReplyState(") != 4:
+        failures.append(f"{THREAD_RUNTIME}: expected exactly four launch and retry state assignments")
+
+    # A failed send or a replaced session cannot acknowledge a pending reminder.
+    require_text(turn, "let compactEpoch = sessionEpoch let sentCompactReminder = prependCompactReplyReminder( "
+                 "to: &promptBody, addedContextOrPrefix: &addedContextOrPrefix, "
+                 "thread: thread, app: app, text: text, isFinalReport: isFinalReport, hydraHeads: hydraHeads )")
+    send = call(turn, THREAD_RUNTIME, r"\bsession\.send\(", "session.send")
+    if send:
+        owned = ("try await " + send + " guard let sending, "
+                 "ownsSendResult(turnID: turn.id, provider: sending.session, epoch: sending.epoch, "
+                 "runtimeGeneration: sending.runtimeGeneration) else { return }")
+        commit = ("if let sentCompactReminder, sessionEpoch == compactEpoch { "
+                  "commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app) }")
+        require_text(send, "TurnInput( text: prompt,")
+        require_text(turn, owned)
+        require_text(turn.partition(owned)[2].split("} catch", 1)[0], commit)
+        if ("compactReplyState" in turn
+                or turn.count("prependCompactReplyReminder(") != 1
+                or turn.count("commitCompactReplyReminder(") != 1
+                or turn.find("prependCompactReplyReminder(") > turn.index(send)
+                or turn.find("commitCompactReplyReminder(") < turn.index(send)):
+            failures.append(f"{THREAD_RUNTIME}: only prepend reminder before send and commit once after success")
+
+    # The setting must never leak into either renderer or any provider session.
     for rel in sorted(sources):
         if not rel.endswith(".swift") or rel in COMPACT_REPLIES_FILES or "compactReplies" not in sources[rel]:
             continue
         count = strip_comments(sources[rel]).count("compactReplies")
         if count:
             failures.append(
-                f"{rel}: {count} `compactReplies` reference(s); compact replies are a pure render layer, so the setting "
-                f"must stay out of the runtime (`{THREAD_RUNTIME}` and its `SessionSignature`), provider sessions and prompts; "
-                f"only {', '.join(sorted(COMPACT_REPLIES_FILES))} may mention it"
+                f"{rel}: {count} unexpected compactReplies reference(s) outside settings, policy and runtime"
             )
 
     return failures
@@ -554,16 +616,33 @@ def run_negative_controls(sources: dict, catalog) -> None:
             fail(f"negative control failed: structural checker did not catch {label!r} ({len(failures)} failures)")
         caught += 1
 
+    # Each factory installs state twice. Mutate one assignment at a time.
+    runtime = sources[THREAD_RUNTIME]
+    baseline_pattern = re.compile(r"installCompactReplyState\([^)]*\)")
+    launch_assignments = list(baseline_pattern.finditer(runtime))
+    if len(launch_assignments) != 4:
+        fail(f"negative control requires four launch/retry baselines, found {len(launch_assignments)}")
+    for index, match in enumerate(launch_assignments):
+        changed = runtime[:match.start()] + runtime[match.end():]
+        if not any(THREAD_RUNTIME in msg for msg in check_structure({**sources, THREAD_RUNTIME: changed}, catalog)):
+            fail(f"negative control failed: missing baseline #{index + 1}")
+        caught += 1
+
     blanked = copy.deepcopy(catalog)
     blanked["strings"][SETTINGS_TITLE]["localizations"]["zh-Hans"]["stringUnit"]["value"] = "   "
     if not any(CATALOG in message for message in check_structure(sources, blanked)):
         fail("negative control failed: structural checker did not catch a blank zh-Hans 'Compact replies' translation")
     caught += 1
 
-    dropped = copy.deepcopy(catalog)
-    del dropped["strings"][SETTINGS_DETAIL]
-    if not any(CATALOG in message for message in check_structure(sources, dropped)):
-        fail("negative control failed: structural checker did not catch the missing zh-Hans fold description")
+    stale = copy.deepcopy(catalog)
+    stale["strings"][SETTINGS_DETAIL]["localizations"]["zh-Hans"]["stringUnit"]["value"] = "折叠进度"
+    if not any(CATALOG in message for message in check_structure(sources, stale)):
+        fail("negative control failed: structural checker did not catch the stale zh-Hans description")
+    caught += 1
+
+    del stale["strings"][SETTINGS_DETAIL]
+    if not any(CATALOG in message for message in check_structure(sources, stale)):
+        fail("negative control failed: missing compact reply description")
     caught += 1
 
     print(f"PASS {caught} negative-control mutations caught")
@@ -574,13 +653,6 @@ def run_negative_controls(sources: dict, catalog) -> None:
 # ---------------------------------------------------------------------------
 
 SHIMS_SWIFT = r'''import Foundation
-
-/// Stand-ins for the two types the compiled Core files reach into outside the compile set.
-/// Nothing in `TurnReplyPartition` touches them; they only let the real `Timeline.swift`
-/// dependencies compile unmodified.
-enum ProviderKind: String, Codable, Hashable, Sendable {
-    case codex, claude
-}
 
 enum HydraPrompts {
     static func withoutDelegationBlock(_ text: String) -> String { text }
@@ -908,7 +980,90 @@ func testLiveSupersededNarration() throws {
     print("PASS (11) live superseded narration tracks work boundaries only, never streaming text")
 }
 
+// MARK: - Prompt policy and per-session delivery
+
+func testCompactPrompts() throws {
+    typealias Policy = CompactReplyPolicy
+    let native: Set<ProviderKind> = [.claude, .codex, .copilot, .omp, .pi, .tivanoCode]
+    let turnOnly: Set<ProviderKind> = [
+        .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode, .zcode
+    ]
+    try require(native.union(turnOnly) == Set(ProviderKind.allCases), "unclassified ProviderKind")
+    for provider in ProviderKind.allCases {
+        let supported = Policy.supportsNativeSystemPrompt(provider)
+        try require(supported == native.contains(provider), "\(provider) native system prompt capability")
+        // A turn-only provider has no system baseline even when enabled at launch.
+        if turnOnly.contains(provider) {
+            try checkSequence(provider.rawValue, baseline: supported, turns: [
+                (true, .turnOn), (true, .turnOn), (false, .turnOff), (false, nil), (true, .turnOn)
+            ])
+        }
+    }
+
+    let instructions = Policy.systemInstructions
+    try require(instructions.hasPrefix("[Tivano compact replies]"), "missing system instructions")
+    for existing: String? in [nil, "", "  \n\t", " \nKeep this.\t "] {
+        try require(Policy.combineAppendSystemPrompt(existing, compactReplies: false) == existing,
+                    "disabled mode must preserve \(String(describing: existing)) verbatim")
+        let expected = existing == " \nKeep this.\t " ? "Keep this.\n\n" + instructions : instructions
+        try require(Policy.combineAppendSystemPrompt(existing, compactReplies: true) == expected,
+                    "incorrect combined prompt for \(String(describing: existing))")
+    }
+    try require(Policy.reminderText(for: .turnOn).hasPrefix("[Compact replies enabled:"), "ON reminder")
+    try require(Policy.reminderText(for: .turnOff).hasPrefix("[Compact replies disabled:"), "OFF reminder")
+    print("PASS compact system prompts and turn-only reminders across all 15 providers")
+}
+
+func checkSequence(_ name: String, baseline: Bool, turns: [(Bool, CompactReplyPolicy.PendingReminder?)]) throws {
+    var state = CompactReplySessionState(systemBaseline: baseline)
+    for (index, turn) in turns.enumerated() {
+        let (enabled, expected) = turn
+        let reminder = state.nextReminder(enabled: enabled)
+        try require(reminder == expected, "\(name) turn \(index + 1) got \(String(describing: reminder))")
+        if let reminder { state.recordSent(reminder) }
+    }
+}
+
+func testCompactDelivery() throws {
+    try checkSequence("native initially off", baseline: false, turns: [
+        (false, nil), (true, .turnOn), (true, .turnOn), (false, .turnOff), (false, nil)
+    ])
+    try checkSequence("native initially on", baseline: true, turns: [
+        (true, nil), (false, .turnOff), (false, .turnOff), (true, .turnOn), (true, nil)
+    ])
+    for baseline in [false, true] {
+        var state = CompactReplySessionState(systemBaseline: baseline)
+        let change: CompactReplyPolicy.PendingReminder = baseline ? .turnOff : .turnOn
+        let restore: CompactReplyPolicy.PendingReminder = baseline ? .turnOn : .turnOff
+        // Both the override and its one-shot cancellation can fail independently.
+        try require(state.nextReminder(enabled: !baseline) == change, "initial override")
+        try require(state.nextReminder(enabled: baseline) == nil, "failed override must not need cancellation")
+        try require(state.nextReminder(enabled: !baseline) == change, "retry failed override")
+        state.recordSent(change)
+        try require(state.nextReminder(enabled: baseline) == restore, "restore baseline")
+        try require(state.nextReminder(enabled: baseline) == restore, "retry failed restoration")
+        state.recordSent(restore)
+        try require(state.nextReminder(enabled: baseline) == nil, "restoration must be sent exactly once")
+    }
+    // Resumed sessions preserve prior transcript overrides across restarts/evictions.
+    var resumedAfterOn = CompactReplySessionState(systemBaseline: false, resumedTranscriptOverride: .turnOn)
+    try require(resumedAfterOn.nextReminder(enabled: false) == .turnOff, "resumed OFF after prior ON must cancel once")
+    resumedAfterOn.recordSent(.turnOff)
+    try require(resumedAfterOn.nextReminder(enabled: false) == nil, "resumed OFF cancellation fires once")
+    var resumedAfterOff = CompactReplySessionState(systemBaseline: true, resumedTranscriptOverride: .turnOff)
+    try require(resumedAfterOff.nextReminder(enabled: true) == .turnOn, "resumed ON after prior OFF must re-enable once")
+    resumedAfterOff.recordSent(.turnOn)
+    try require(resumedAfterOff.nextReminder(enabled: true) == nil, "resumed ON restoration fires once")
+    let resumedMatchingOff = CompactReplySessionState(systemBaseline: false, resumedTranscriptOverride: .turnOff)
+    try require(resumedMatchingOff.nextReminder(enabled: false) == nil, "resumed matching OFF needs no reminder")
+    let resumedMatchingOn = CompactReplySessionState(systemBaseline: true, resumedTranscriptOverride: .turnOn)
+    try require(resumedMatchingOn.nextReminder(enabled: true) == nil, "resumed matching ON needs no reminder")
+    print("PASS native baseline transitions, resume overrides, and retry after failed sends")
+}
+
 do {
+    try testCompactPrompts()
+    try testCompactDelivery()
     try testPredicates()
     try testPlainReplies()
     try testMultiStepTurn()
@@ -984,7 +1139,7 @@ def main() -> int:
         if not (ROOT / rel).is_file():
             fail(f"missing required source file: {rel}")
 
-    # Every Swift file under Tivano/, for the render-layer guard.
+    # Scan the whole Swift tree for direct preference reads outside the allowlist.
     sources: dict = {}
     for path in sorted((ROOT / SWIFT_TREE).rglob("*.swift")):
         try:
@@ -1007,14 +1162,13 @@ def main() -> int:
         return 1
     print(f"PASS static wiring guards across AppSettings, ConversationSettingsPage, ThreadTimeline, TimelineRows, "
           f"ActivityTree and {len(REQUIRED_LOCALIZATION_KEYS)} zh-Hans keys")
-    print(f"PASS render-layer guard: `compactReplies` appears only in {', '.join(sorted(COMPACT_REPLIES_FILES))}; "
-          f"{THREAD_RUNTIME} (`SessionSignature`) and every provider session stay clean")
+    print("PASS unconditional narration folding and session-scoped compact prompt wiring")
 
     run_negative_controls(sources, catalog)
     run_swift_checks()
 
     print(f"OK: compact_replies_checks passed (static wiring guards, negative controls, "
-          f"TurnReplyPartition Swift harness on {platform.machine() or 'arm64'})")
+          f"TurnReplyPartition and CompactReplyPolicy Swift harness on {platform.machine() or 'arm64'})")
     return 0
 
 

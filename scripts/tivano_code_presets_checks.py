@@ -931,6 +931,36 @@ def build_extracted_support() -> str:
     )
 
 
+def check_capture_catalog() -> None:
+    registry = mask_swift(read_required("Tivano/Services/Providers/ProviderRegistry.swift"))
+    model = mask_swift(read_required("Tivano/App/AppModel.swift"))
+
+    def body(source: str, signature: str, label: str) -> str:
+        declaration = extract_declaration(source, source, r"\bfunc\s+" + signature, label)
+        return declaration.split("{", 1)[1][:-1].strip()
+
+    local = body(registry, r"syncTivanoCodeCatalogLocally\(\)", "ProviderRegistry.syncTivanoCodeCatalogLocally")
+    if re.search(r"\b(?:updateCatalog|storeCatalogDates)\s*\(", local):
+        fail("ProviderRegistry.syncTivanoCodeCatalogLocally must not persist capture catalogs or dates")
+    if not re.search(r"\bBYOKCatalog\.buildCatalog\s*\(", local) or not re.search(
+        r"\bcatalogs\[\.tivanoCode\]\s*=(?!=)", local
+    ):
+        fail("ProviderRegistry.syncTivanoCodeCatalogLocally must rebuild the in-memory BYOK catalog")
+
+    for source, signature, label in (
+        (registry, r"refresh\(_ provider: ProviderKind\)", "ProviderRegistry.refresh"),
+        (registry, r"loadCatalog\(_ provider: ProviderKind, force: Bool = false\)", "ProviderRegistry.loadCatalog"),
+        (model, r"scheduleBYOKRefresh\(\)", "AppModel.scheduleBYOKRefresh"),
+    ):
+        method = body(source, signature, label)
+        sync = r"syncTivanoCodeCatalogLocally\s*\(\s*\)"
+        action = (r"providers\." + sync if source is model else
+                  r"if\s+provider\s*==\s*\.tivanoCode\s*\{\s*" + sync + r"\s*\}")
+        if not re.match(r"if\s+CaptureRun\.isEnabled\s*\{\s*" + action + r"\s*return\s*\}", method):
+            fail(f"{label} must sync the local Tivano Code catalog and return immediately during CaptureRun")
+    print("PASS CaptureRun refreshes the in-memory Tivano Code catalog through all three entry points")
+
+
 def check_localizations() -> None:
     try:
         catalog = json.loads(read_required(LOCALIZATION_CATALOG_PATH))
@@ -1042,6 +1072,7 @@ def main() -> int:
     if sys.platform != "darwin":
         fail("requires macOS and xcrun")
 
+    check_capture_catalog()
     check_localizations()
     run_swift_checks()
     print("PASS: tivano code preset checks (compiled Swift + localization)")
