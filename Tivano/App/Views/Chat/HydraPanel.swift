@@ -347,6 +347,7 @@ private struct HydraHeadsButton: View {
         let waiting = runtime.chimeraCasting == nil ? runtime.hydraWaitingCount : 0
         let running = heads.count { $0.hydra?.status == .running }
         let showsCount = !isPoppedOut && (heads.count > 1 || waiting > 0)
+        let showsCountChip = !isPoppedOut && (showsCount || selected == nil)
         let showsDetails = model.settings.hydraShowsHeadDetails && panelWidth >= 380
         let nameMaxWidth: CGFloat = panelWidth >= 340 ? (showsDetails ? 76 : 88) : 64
         let activeLabel = heads.count == 1 ? Chrome.localized("1 sub-agent") : String(format: Chrome.localized("%d sub-agents"), heads.count)
@@ -415,21 +416,38 @@ private struct HydraHeadsButton: View {
                 }
             }
 
-            if showsCount || selected == nil {
-                HStack(spacing: 1) {
-                    Text(verbatim: "\(heads.count)")
-                        .font(.ui(size: 12, weight: .medium).monospacedDigit())
-                    if waiting > 0 {
-                        Text(verbatim: "+\(waiting)")
-                            .font(.ui(size: 11.5, weight: .medium).monospacedDigit())
+            if showsCountChip {
+                let chipFillOpacity: Double = isHovering || isPresented
+                    ? (colorScheme == .dark ? 0.11 : 0.085)
+                    : (colorScheme == .dark ? 0.10 : 0.075)
+                let chipForeground = isHovering || isPresented
+                    ? Chrome.primaryText.opacity(0.92)
+                    : Chrome.secondaryText
+                HStack(spacing: 3.5) {
+                    HStack(spacing: 1) {
+                        Text(verbatim: "\(heads.count)")
+                            .font(.ui(size: 11, weight: .semibold).monospacedDigit())
+                        if waiting > 0 {
+                            Text(verbatim: "+\(waiting)")
+                                .font(.ui(size: 10.5, weight: .medium).monospacedDigit())
+                                .opacity(0.85)
+                        }
                     }
+                    Image(systemName: "chevron.down")
+                        .font(Chrome.chevronFont)
                 }
-                .foregroundStyle(Chrome.secondaryText)
+                .foregroundStyle(chipForeground)
+                .padding(.leading, 7.5)
+                .padding(.trailing, 6.5)
+                .frame(height: 22)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(Chrome.overlay(chipFillOpacity))
+                }
+                .padding(.leading, selected == nil ? 0 : 2)
                 .fixedSize()
                 .layoutPriority(2)
-            }
-
-            if !isPoppedOut {
+            } else if !isPoppedOut {
                 Image(systemName: "chevron.down")
                     .font(Chrome.chevronFont)
                     .foregroundStyle(Chrome.secondaryText)
@@ -437,7 +455,8 @@ private struct HydraHeadsButton: View {
                     .layoutPriority(2)
             }
         }
-        .padding(.horizontal, Chrome.capsuleHorizontalPadding)
+        .padding(.leading, showsCountChip && selected == nil ? 5 : Chrome.capsuleHorizontalPadding)
+        .padding(.trailing, showsCountChip ? 5 : Chrome.capsuleHorizontalPadding)
         .frame(height: Chrome.capsuleContentHeight)
         .padding(.vertical, Chrome.capsuleVerticalPadding)
         .background {

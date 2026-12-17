@@ -10,6 +10,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Refinements
+
+- The sub-agent count and menu arrow in the floating sub-agent panel header now sit together inside a soft trailing pill, keeping the count visually distinct from the active model's name.
+
+### 简体中文
+
+### 优化改进
+
+- 子代理悬浮面板顶栏中的团队数量与下拉箭头现收进右侧柔雾微签内，不再与当前模型名连成一体引起误读。
+
 ## [3.4.1] - 2026-12-17
 
 ### English
