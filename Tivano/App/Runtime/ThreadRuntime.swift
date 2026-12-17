@@ -708,7 +708,7 @@ final class ThreadRuntime {
     /// conversation found", and the chat was told its agent had lost a conversation that
     /// never was. So the ID reaches the thread with the first message, and a session
     /// replaced before then is followed by one that starts fresh.
-    @ObservationIgnored private var unsentSessionID: String?
+    @ObservationIgnored var unsentSessionID: String?
     @ObservationIgnored private var lastFlushAt = ContinuousClock.now - .seconds(1)
     @ObservationIgnored private var sessionSignature: SessionSignature?
     /// Whether the forwarded continuation has already gone out as a prefix on this

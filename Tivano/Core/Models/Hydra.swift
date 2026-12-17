@@ -1135,22 +1135,104 @@ enum HydraPrompts {
         return cursor == line.endIndex
     }
 
-    /// Every line-start opening fence of a delegation block in `text`, in order: three
-    /// backticks at the start of a line, the word hydra (or chimera when enabled) in any
-    /// case, and the end of that line.
-    private static func delegationOpeners(in text: String) -> [Range<String.Index>] {
-        guard mayOpenDelegationFence(text) else { return [] }
-        let matches = acceptsChimeraFence
-            ? text.matches(of: chimeraBlockOpener)
-            : text.matches(of: hydraBlockOpener)
-        return matches.compactMap { match in
-            let range = match.range
-            return isLineStart(range.lowerBound, in: text) ? range : nil
+    /// Whether `line` opens a CommonMark non-delegation fenced code block (0–3 leading
+    /// spaces followed by 3+ backticks with no backtick in the info string, or 3+ tildes).
+    private static func nonDelegationFenceOpener(_ line: Substring) -> (char: Character, length: Int)? {
+        var cursor = line.startIndex
+        var leadingSpaces = 0
+        while cursor < line.endIndex, line[cursor] == " ", leadingSpaces < 3 {
+            leadingSpaces += 1
+            cursor = line.index(after: cursor)
         }
+        guard cursor < line.endIndex else { return nil }
+        let marker = line[cursor]
+        guard marker == "`" || marker == "~" else { return nil }
+        var length = 0
+        while cursor < line.endIndex, line[cursor] == marker {
+            length += 1
+            cursor = line.index(after: cursor)
+        }
+        guard length >= 3 else { return nil }
+        if marker == "`", line[cursor...].contains("`") { return nil }
+        return (marker, length)
     }
 
-    /// The first line-start opening fence of a delegation block: three backticks, the
-    /// word hydra in any case, and the end of that line.
+    /// Whether `line` closes `outer` (0–3 leading spaces, at least `outer.length` fence
+    /// characters, and only optional horizontal whitespace after).
+    private static func closesOuterFence(_ line: Substring, outer: (char: Character, length: Int)) -> Bool {
+        var cursor = line.startIndex
+        var leadingSpaces = 0
+        while cursor < line.endIndex, line[cursor] == " ", leadingSpaces < 3 {
+            leadingSpaces += 1
+            cursor = line.index(after: cursor)
+        }
+        var length = 0
+        while cursor < line.endIndex, line[cursor] == outer.char {
+            length += 1
+            cursor = line.index(after: cursor)
+        }
+        guard length >= outer.length else { return false }
+        while cursor < line.endIndex, line[cursor] == " " || line[cursor] == "\t" {
+            cursor = line.index(after: cursor)
+        }
+        return cursor == line.endIndex
+    }
+
+    private static func delegationOpenerMatch(at lineStart: String.Index, in text: String) -> Range<String.Index>? {
+        acceptsChimeraFence
+            ? text[lineStart...].prefixMatch(of: chimeraBlockOpener)?.range
+            : text[lineStart...].prefixMatch(of: hydraBlockOpener)?.range
+    }
+
+    /// Every top-level line-start opening fence of a delegation block in `text`, in order,
+    /// ignoring fences nested inside ordinary fenced code blocks.
+    private static func delegationOpeners(in text: String) -> [Range<String.Index>] {
+        guard mayOpenDelegationFence(text) else { return [] }
+        var openers: [Range<String.Index>] = []
+        var outerFence: (char: Character, length: Int)?
+        var lineStart = text.startIndex
+
+        while lineStart < text.endIndex {
+            let lineEnd = text[lineStart...].firstIndex(where: \.isNewline) ?? text.endIndex
+            let line = text[lineStart..<lineEnd]
+            let nextLineStart = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+
+            if let outer = outerFence {
+                if closesOuterFence(line, outer: outer) {
+                    outerFence = nil
+                }
+                lineStart = nextLineStart
+                continue
+            }
+
+            if let opener = delegationOpenerMatch(at: lineStart, in: text) {
+                openers.append(opener)
+                let fences = lineStartFences(in: text, from: opener.upperBound, before: text.endIndex)
+                let end = parsedDelegationBlock(in: text, opener: opener, fences: fences, limit: text.endIndex)?.end
+                    ?? fallbackDelegationBlockEnd(in: text, fences: fences, limit: text.endIndex)
+                if end <= opener.upperBound {
+                    lineStart = nextLineStart
+                } else if end >= text.endIndex {
+                    lineStart = text.endIndex
+                } else if isLineStart(end, in: text) {
+                    lineStart = end
+                } else if let nl = text[end...].firstIndex(where: \.isNewline) {
+                    lineStart = text.index(after: nl)
+                } else {
+                    lineStart = text.endIndex
+                }
+                continue
+            }
+
+            if let fence = nonDelegationFenceOpener(line) {
+                outerFence = fence
+            }
+            lineStart = nextLineStart
+        }
+        return openers
+    }
+
+    /// The first top-level line-start opening fence of a delegation block.
     private static func delegationOpener(in text: String) -> Range<String.Index>? {
         delegationOpeners(in: text).first
     }
@@ -1177,10 +1259,12 @@ enum HydraPrompts {
     /// Fallback end index for an unreadable delegation block: walks `fences` in order with a
     /// single-level nesting flag for quoted snippets. A fence whose remaining line is empty or
     /// whitespace is bare; any other fence carries an info string (`bash`, `swift`, ...). At
-    /// depth 0, a bare fence ends the block (returning its `upperBound`) and an info-string
-    /// fence opens a quoted snippet (depth 1). At depth 1, a bare fence closes the snippet
-    /// (back to depth 0) and an info-string fence is snippet content. Returns `limit` if
-    /// nothing closes the block at depth 0, so it never swallows past a subsequent opener.
+    /// depth 0, a bare fence ends the block (returning its `upperBound`), a new delegation
+    /// opener stops immediately before it (returning its `lowerBound`), and any other
+    /// info-string fence opens a quoted snippet (depth 1). At depth 1, a bare fence closes
+    /// the snippet (back to depth 0) and an info-string fence is snippet content. Returns
+    /// `limit` if nothing closes the block at depth 0, so it never swallows past a
+    /// subsequent opener.
     private static func fallbackDelegationBlockEnd(
         in text: String,
         fences: [Range<String.Index>],
@@ -1195,6 +1279,8 @@ enum HydraPrompts {
                 if isBare { insideQuotedSnippet = false }
             } else if isBare {
                 return fence.upperBound
+            } else if delegationOpenerMatch(at: fence.lowerBound, in: text) != nil {
+                return fence.lowerBound
             } else {
                 insideQuotedSnippet = true
             }
@@ -1262,37 +1348,53 @@ enum HydraPrompts {
 
     /// The same test over a tail of a reply still streaming: a block is there once its
     /// opening fence is, so a reader that has scanned the text up to some point only
-    /// needs to scan what arrived since (see `HydraButton`).
+    /// needs to scan what arrived since (see `HydraButton`). Ignores fences nested inside
+    /// ordinary fenced code blocks within `tail`.
     static func hasDelegationOpener(in tail: Substring) -> Bool {
-        let matches = acceptsChimeraFence
-            ? tail.matches(of: chimeraBlockOpener)
-            : tail.matches(of: hydraBlockOpener)
-        return matches.contains { match in
-            let lower = match.range.lowerBound
-            return lower == tail.base.startIndex || tail.base[tail.base.index(before: lower)].isNewline
+        let base = tail.base
+        var outerFence: (char: Character, length: Int)?
+        var lineStart = tail.startIndex
+        if lineStart < tail.endIndex, !isLineStart(lineStart, in: base) {
+            guard let nl = tail[lineStart...].firstIndex(where: \.isNewline) else { return false }
+            lineStart = tail.index(after: nl)
         }
+        while lineStart < tail.endIndex {
+            let lineEnd = tail[lineStart...].firstIndex(where: \.isNewline) ?? tail.endIndex
+            let line = tail[lineStart..<lineEnd]
+            let nextLineStart = lineEnd < tail.endIndex ? tail.index(after: lineEnd) : tail.endIndex
+            if let outer = outerFence {
+                if closesOuterFence(line, outer: outer) { outerFence = nil }
+                lineStart = nextLineStart
+                continue
+            }
+            let opener = acceptsChimeraFence
+                ? tail[lineStart...].prefixMatch(of: chimeraBlockOpener)
+                : tail[lineStart...].prefixMatch(of: hydraBlockOpener)
+            if opener != nil {
+                return true
+            }
+            if let fence = nonDelegationFenceOpener(line) {
+                outerFence = fence
+            }
+            lineStart = nextLineStart
+        }
+        return false
     }
 
     /// The delegation block at the end of a reply, if the lead wrote one. When multiple
-    /// line-start delegation openers appear in the same reply, openers are tried from last
-    /// to first (each capped before the next opener) so a self-corrected trailing block wins.
-    /// Within a block, the body up to the last fence is tried first; when that does not parse,
-    /// every earlier fence is tried in turn, and lastly the block's limit for a block whose
-    /// closer never came. An empty array is a block that asks for no heads (the lead did the
-    /// work itself) and comes back as an empty list, not as nil.
+    /// top-level delegation openers appear in the same reply, only the last one is parsed:
+    /// a valid trailing correction supersedes earlier drafts, while an unreadable final
+    /// block returns nil instead of silently dispatching an obsolete earlier block.
+    /// Openers nested inside ordinary fenced code blocks are ignored.
+    /// Within the final block, the body up to the last fence is tried first; when that does
+    /// not parse, every earlier fence is tried in turn, and lastly the end of the text for
+    /// a block whose closer never came. An empty array is a block that asks for no heads
+    /// (the lead did the work itself) and comes back as an empty list, not as nil.
     /// While the reply streams, `streamedDelegations(in:)` reads the same block entry by entry.
     static func delegations(in text: String) -> [HydraDelegation]? {
-        let openers = delegationOpeners(in: text)
-        guard !openers.isEmpty else { return nil }
-        for index in openers.indices.reversed() {
-            let opener = openers[index]
-            let limit = index + 1 < openers.count ? openers[index + 1].lowerBound : text.endIndex
-            let fences = lineStartFences(in: text, from: opener.upperBound, before: limit)
-            if let parsed = parsedDelegationBlock(in: text, opener: opener, fences: fences, limit: limit) {
-                return parsed.delegations
-            }
-        }
-        return nil
+        guard let opener = delegationOpeners(in: text).last else { return nil }
+        let fences = lineStartFences(in: text, from: opener.upperBound, before: text.endIndex)
+        return parsedDelegationBlock(in: text, opener: opener, fences: fences, limit: text.endIndex)?.delegations
     }
 
     /// The heads a block body asks for: a JSON array of entries (or one bare entry),

@@ -220,23 +220,41 @@ NEGATIVE_CONTROLS = (
      "if !thread.provider.isAPIKeyBased { app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue } }",
      "API-key provider skipping persisted transcript override"),
     (THREAD_RUNTIME_COMPACT, None,
-     "updateTurn(targetTurnID) { $0.compactReplyReminder = reminder.rawValue }",
+     "let previousOverride = currentThread?.compactReplyTranscriptOverride",
+     "let previousOverride: String? = nil",
+     "commitCompactReplyReminder dropping prior override snapshot"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "let activeSessionID = currentThread?.providerSessionID ?? unsentSessionID",
+     "let activeSessionID: String? = nil",
+     "commitCompactReplyReminder dropping active provider session ID"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "$0.compactReplyReminder = reminder.rawValue",
      "", "missing per-turn compactReplyReminder record"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "$0.compactReplyPreviousOverride = previousOverride",
+     "", "missing per-turn compactReplyPreviousOverride record"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "$0.compactReplyReminderSessionID = activeSessionID",
+     "", "missing per-turn compactReplyReminderSessionID record"),
     (THREAD_RUNTIME_COMPACT, None, "resumedTranscriptOverride: resumedOverride", "resumedTranscriptOverride: nil", "missing resumed transcript override"),
     (THREAD_RUNTIME_COMPACT, None,
-     "if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty",
-     "if app.thread(threadID)?.providerSessionID == nil",
+     "guard let currentSessionID = app.thread(threadID)?.providerSessionID, !turns.isEmpty else",
+     "guard let currentSessionID = app.thread(threadID)?.providerSessionID else",
      "revert reconcile not clearing on empty turns"),
     (THREAD_RUNTIME_COMPACT, None,
-     "if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty",
-     "if turns.isEmpty",
+     "guard let currentSessionID = app.thread(threadID)?.providerSessionID, !turns.isEmpty else",
+     "guard !turns.isEmpty, let currentSessionID = Optional(\"ignored\") else",
      "revert reconcile not clearing on nil providerSessionID"),
     (THREAD_RUNTIME_COMPACT, None,
-     "let surviving = turns.last(where: { $0.compactReplyReminder != nil })?.compactReplyReminder",
-     "let surviving: String? = nil",
-     "revert reconcile not restoring last surviving turn reminder"),
-    (THREAD_RUNTIME_COMPACT, None, "$0.compactReplyTranscriptOverride = surviving", "",
-     "revert reconcile not writing surviving override"),
+     "turn.compactReplyReminderSessionID == currentSessionID",
+     "true",
+     "revert reconcile ignoring provider session boundary"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "let restored = firstRemoved.compactReplyPreviousOverride",
+     "let restored: String? = nil ?? firstRemoved.compactReplyPreviousOverride.map { _ in \"\" }",
+     "revert reconcile ignoring compactReplyPreviousOverride"),
+    (THREAD_RUNTIME_COMPACT, None, "$0.compactReplyTranscriptOverride = restored", "",
+     "revert reconcile not writing restored override"),
     (THREAD_RUNTIME, ENSURE, "if resumedID == nil { clearCompactReplyTranscriptOverride(app: app) }", "", "missing fresh-session override clear"),
     (THREAD_RUNTIME, ENSURE, "resumedID: resumedID)", "resumedID: nil)", "dropping resumedID on CLI install"),
     (THREAD_RUNTIME, REVERT, "reconcileCompactReplyOverrideAfterRevert(removed: removed, app: app)", "",
@@ -250,9 +268,21 @@ NEGATIVE_CONTROLS = (
     (TIMELINE, r"\bstruct\s+TurnRecord\b[^{]*\{",
      "var compactReplyReminder: String? = nil", "",
      "TurnRecord dropping compactReplyReminder property"),
+    (TIMELINE, r"\bstruct\s+TurnRecord\b[^{]*\{",
+     "var compactReplyPreviousOverride: String? = nil", "",
+     "TurnRecord dropping compactReplyPreviousOverride property"),
+    (TIMELINE, r"\bstruct\s+TurnRecord\b[^{]*\{",
+     "var compactReplyReminderSessionID: String? = nil", "",
+     "TurnRecord dropping compactReplyReminderSessionID property"),
     (TIMELINE, r"\bextension\s+TurnRecord\b[^{]*\{",
      "compactReplyReminder = container.value(.compactReplyReminder, default: nil)", "",
      "TurnRecord decoder dropping compactReplyReminder"),
+    (TIMELINE, r"\bextension\s+TurnRecord\b[^{]*\{",
+     "compactReplyPreviousOverride = container.value(.compactReplyPreviousOverride, default: nil)", "",
+     "TurnRecord decoder dropping compactReplyPreviousOverride"),
+    (TIMELINE, r"\bextension\s+TurnRecord\b[^{]*\{",
+     "compactReplyReminderSessionID = container.value(.compactReplyReminderSessionID, default: nil)", "",
+     "TurnRecord decoder dropping compactReplyReminderSessionID"),
     (HYDRA, r"\benum\s+HydraPrompts\b[^{]*\{",
      "static let compactReportStyleRule =", "static let compactReportStyleRuleRemoved =",
      "HydraPrompts missing compactReportStyleRule"),
@@ -569,15 +599,17 @@ def check_structure(sources: dict, catalog) -> list:
           r"\.\s*messageMenu\s*\(\s*text\s*:\s*message\s*\.\s*text\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*turnID\s*\)",
           "`.messageMenu(text: message.text, runtime: runtime, turnID: turnID)` passing `turnID` through")
 
-    # --- Timeline.swift: TurnRecord persists and decodes compactReplyReminder ---
+    # --- Timeline.swift: TurnRecord persists and decodes compactReplyReminder, previous override & session ID ---
     timeline_code = strip_comments(sources[TIMELINE])
     turn_record = block(timeline_code, TIMELINE, r"\bstruct\s+TurnRecord\b[^{]*\{", "struct TurnRecord")
-    guard(turn_record, TIMELINE, r"\bvar\s+compactReplyReminder\s*:\s*String\?\s*=\s*nil\b",
-          "`var compactReplyReminder: String? = nil` on `TurnRecord`")
+    for prop in ("compactReplyReminder", "compactReplyPreviousOverride", "compactReplyReminderSessionID"):
+        guard(turn_record, TIMELINE, rf"\bvar\s+{prop}\s*:\s*String\?\s*=\s*nil\b",
+              f"`var {prop}: String? = nil` on `TurnRecord`")
     turn_record_ext = block(timeline_code, TIMELINE, r"\bextension\s+TurnRecord\b[^{]*\{", "extension TurnRecord")
-    guard(turn_record_ext, TIMELINE,
-          r"\bcompactReplyReminder\s*=\s*container\s*\.\s*value\s*\(\s*\.compactReplyReminder\s*,\s*default\s*:\s*nil\s*\)",
-          "`compactReplyReminder = container.value(.compactReplyReminder, default: nil)` in `TurnRecord.init(from:)`")
+    for prop in ("compactReplyReminder", "compactReplyPreviousOverride", "compactReplyReminderSessionID"):
+        guard(turn_record_ext, TIMELINE,
+              rf"\b{prop}\s*=\s*container\s*\.\s*value\s*\(\s*\.{prop}\s*,\s*default\s*:\s*nil\s*\)",
+              f"`{prop} = container.value(.{prop}, default: nil)` in `TurnRecord.init(from:)`")
 
     # --- Hydra.swift & HydraPrompts+V2.swift: compact report style rule ---
     hydra_code = strip_comments(sources[HYDRA])
@@ -635,20 +667,32 @@ def check_structure(sources: dict, catalog) -> list:
                  r'promptBody = promptBody.isEmpty ? reminderText : reminderText + "\n\n" + promptBody '
                  "addedContextOrPrefix = true return reminder", THREAD_RUNTIME_COMPACT)
     require_text(compact_ext,
+                 "let currentThread = app.thread(threadID) "
+                 "let previousOverride = currentThread?.compactReplyTranscriptOverride "
+                 "let activeSessionID = currentThread?.providerSessionID ?? unsentSessionID "
                  "compactReplyState.recordSent(reminder) "
                  "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue } "
                  "if let targetTurnID = turnID ?? currentTurnID { "
-                 "updateTurn(targetTurnID) { $0.compactReplyReminder = reminder.rawValue } }",
+                 "updateTurn(targetTurnID) { "
+                 "$0.compactReplyReminder = reminder.rawValue "
+                 "$0.compactReplyPreviousOverride = previousOverride "
+                 "$0.compactReplyReminderSessionID = activeSessionID } }",
                  THREAD_RUNTIME_COMPACT)
     require_text(compact_ext, "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = nil }",
                  THREAD_RUNTIME_COMPACT)
     require_text(compact_ext,
                  "func reconcileCompactReplyOverrideAfterRevert(removed: [TurnRecord], app: AppModel) { "
-                 "if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty { "
+                 "guard let currentSessionID = app.thread(threadID)?.providerSessionID, !turns.isEmpty else { "
                  "clearCompactReplyTranscriptOverride(app: app) return } "
-                 "if removed.contains(where: { $0.compactReplyReminder != nil }) { "
-                 "let surviving = turns.last(where: { $0.compactReplyReminder != nil })?.compactReplyReminder "
-                 "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = surviving } } }",
+                 "guard let firstRemoved = removed.first(where: { turn in "
+                 "turn.compactReplyReminder != nil "
+                 "&& (turn.compactReplyReminderSessionID == nil || turn.compactReplyReminderSessionID == currentSessionID) "
+                 "}) else { return } "
+                 "let restored = firstRemoved.compactReplyPreviousOverride "
+                 "?? turns.last(where: { "
+                 "$0.compactReplyReminder != nil && $0.compactReplyReminderSessionID == currentSessionID "
+                 "})?.compactReplyReminder "
+                 "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = restored } }",
                  THREAD_RUNTIME_COMPACT)
     require_text(release, "compactReplyState = CompactReplySessionState(systemBaseline: false)")
     for body, path, name, value in (
@@ -1384,7 +1428,7 @@ func testDelegationAndSubstantiveFolding() throws {
 func testTurnRecordCompactReplyReminderCodable() throws {
     let encoder = JSONEncoder.storage
     let decoder = JSONDecoder.storage
-    for value: String? in ["on", "off", nil] {
+    for (value, prev, sid): (String?, String?, String?) in [("on", nil, "sess-1"), ("off", "on", "sess-2"), (nil, nil, nil)] {
         let id = UUID()
         let record = TurnRecord(
             id: id,
@@ -1401,7 +1445,9 @@ func testTurnRecordCompactReplyReminderCodable() throws {
             touchedPaths: nil,
             tokenSpends: nil,
             hydraMerged: false,
-            compactReplyReminder: value
+            compactReplyReminder: value,
+            compactReplyPreviousOverride: prev,
+            compactReplyReminderSessionID: sid
         )
         let data = try encoder.encode(record)
         let decoded = try decoder.decode(TurnRecord.self, from: data)
@@ -1423,10 +1469,12 @@ func testTurnRecordCompactReplyReminderCodable() throws {
         "legacy TurnRecord fields should decode intact"
     )
     try require(
-        legacyDecoded.compactReplyReminder == nil,
-        "legacy TurnRecord without compactReplyReminder must default to nil"
+        legacyDecoded.compactReplyReminder == nil
+            && legacyDecoded.compactReplyPreviousOverride == nil
+            && legacyDecoded.compactReplyReminderSessionID == nil,
+        "legacy TurnRecord without compact-reply metadata must default all three fields to nil"
     )
-    print("PASS TurnRecord Codable round-trip (on/off/nil) and legacy JSON default nil")
+    print("PASS TurnRecord Codable round-trip (reminder/previous/session) and legacy JSON default nil")
 }
 
 // MARK: - Prompt policy and per-session delivery

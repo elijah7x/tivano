@@ -348,6 +348,10 @@ struct TurnRecord: Codable, Identifiable, Hashable, Sendable {
     var hydraMerged = false
     /// Compact-reply reminder (`on` / `off`) committed when this turn was sent, if any.
     var compactReplyReminder: String? = nil
+    /// Thread `compactReplyTranscriptOverride` immediately before this turn committed its reminder.
+    var compactReplyPreviousOverride: String? = nil
+    /// Provider session ID active when this turn committed its compact-reply reminder.
+    var compactReplyReminderSessionID: String? = nil
 }
 
 extension TurnRecord {
@@ -370,6 +374,8 @@ extension TurnRecord {
         tokenSpends = container.value(.tokenSpends, default: nil)
         hydraMerged = container.value(.hydraMerged, default: false)
         compactReplyReminder = container.value(.compactReplyReminder, default: nil)
+        compactReplyPreviousOverride = container.value(.compactReplyPreviousOverride, default: nil)
+        compactReplyReminderSessionID = container.value(.compactReplyReminderSessionID, default: nil)
     }
 }
 

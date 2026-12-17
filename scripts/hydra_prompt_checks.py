@@ -1052,7 +1052,101 @@ func testMultiBlockAndDirtyFenceDelegationHardening() throws {
         "withoutDelegationBlock must strip unclosed unreadable block and following valid block cleanly: got \(strippedAfterUnclosed.debugDescription)"
     )
 
-    print("PASS multi-block, dirty-closing-fence, inline-mention, and unreadable-before-valid delegation hardening checks")
+    // 5. Valid earlier delegation block followed by a malformed final delegation block:
+    //    must return nil (error) instead of falling back to the obsolete earlier block.
+    HydraPrompts.acceptsChimeraFence = true
+    let validThenMalformedChimera =
+        "Draft plan.\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Scout\",\"task\":\"Obsolete task\",\"prompt\":\"Old work.\",\"files\":[]}]\n"
+        + "\(fence)\n\n"
+        + "Wait, let me redo that with different tasks:\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Builder\",\"task\":\"Broken corrected block\", invalid json\n"
+        + "\(fence)\n"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: validThenMalformedChimera),
+        "hasDelegationBlock must be true when final delegation block is malformed"
+    )
+    try require(
+        HydraPrompts.delegations(in: validThenMalformedChimera) == nil,
+        "delegations(in:) must NOT fall back to an earlier valid block when the final block is malformed"
+    )
+    let strippedValidThenMalformed = HydraPrompts.withoutDelegationBlock(validThenMalformedChimera)
+    try require(
+        !strippedValidThenMalformed.contains("Obsolete task")
+            && !strippedValidThenMalformed.contains("Broken corrected block")
+            && strippedValidThenMalformed.contains("Draft plan."),
+        "withoutDelegationBlock must still strip both blocks when final block is malformed: got \(strippedValidThenMalformed.debugDescription)"
+    )
+
+    // 6. A hydra/chimera example nested inside an ordinary fenced code block (4-backtick,
+    //    tilde, or 3-backtick markdown fence) must be ignored as a delegation opener and
+    //    must not replace a real earlier delegation or get stripped.
+    let fourTicks = String(repeating: "`", count: 4)
+    let tildes = String(repeating: "~", count: 3)
+    for (label, openOuter, closeOuter) in [
+        ("four-backtick markdown fence", "\(fourTicks)markdown", fourTicks),
+        ("tilde markdown fence", "\(tildes)markdown", tildes),
+    ] {
+        HydraPrompts.acceptsChimeraFence = true
+        let realFollowedByExample =
+            "Sending a real scout.\n\n"
+            + "\(fence)chimera\n"
+            + "[{\"role\":\"Scout\",\"task\":\"Real task\",\"prompt\":\"Inspect repo.\",\"files\":[]}]\n"
+            + "\(fence)\n\n"
+            + "Syntax example:\n\n"
+            + "\(openOuter)\n"
+            + "\(fence)chimera\n"
+            + "[{\"role\":\"Builder\",\"task\":\"Example task\",\"prompt\":\"Never dispatch.\",\"files\":[]}]\n"
+            + "\(fence)\n"
+            + "\(closeOuter)\n"
+
+        let chosen = HydraPrompts.delegations(in: realFollowedByExample)
+        try require(
+            chosen?.count == 1 && chosen?[0].task == "Real task",
+            "\(label): nested example must not replace real delegation; got \(String(describing: chosen))"
+        )
+        let strippedExampleReply = HydraPrompts.withoutDelegationBlock(realFollowedByExample)
+        try require(
+            !strippedExampleReply.contains("Real task")
+                && strippedExampleReply.contains("Example task")
+                && strippedExampleReply.contains(openOuter),
+            "\(label): withoutDelegationBlock must remove only the real delegation and keep fenced example: got \(strippedExampleReply.debugDescription)"
+        )
+
+        let exampleOnly =
+            "Here is the format:\n\n"
+            + "\(openOuter)\n"
+            + "\(fence)hydra\n"
+            + "[{\"task\":\"Doc example\",\"prompt\":\"Never run.\",\"files\":[]}]\n"
+            + "\(fence)\n"
+            + "\(closeOuter)\n"
+        try require(
+            !HydraPrompts.hasDelegationBlock(in: exampleOnly)
+                && !HydraPrompts.hasDelegationOpener(in: exampleOnly[...])
+                && HydraPrompts.delegations(in: exampleOnly) == nil
+                && HydraPrompts.withoutDelegationBlock(exampleOnly) == exampleOnly.trimmed,
+            "\(label): nested example alone must not trigger delegation detection or stripping"
+        )
+    }
+
+    HydraPrompts.acceptsChimeraFence = false
+    let threeTickNested =
+        "Doc snippet:\n\n"
+        + "\(fence)markdown\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Nested in 3-tick\",\"prompt\":\"Ignore.\",\"files\":[]}]\n"
+        + "\(fence)\n"
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: threeTickNested)
+            && !HydraPrompts.hasDelegationOpener(in: threeTickNested[...])
+            && HydraPrompts.delegations(in: threeTickNested) == nil,
+        "3-backtick markdown fence containing a hydra line must not count as a delegation opener"
+    )
+
+    print("PASS multi-block, dirty-closing-fence, inline-mention, malformed-final, and fenced-example delegation hardening checks")
 }
 
 @MainActor
