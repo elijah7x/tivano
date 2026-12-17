@@ -10,6 +10,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Bug fixes
+
+- Claude Code sub-agents thinking silently past 10 minutes now keep running while the model is still reasoning—up to 30 minutes without edits or tool calls—instead of being stopped as stalled. Stopped or failed sub-agents no longer show a misleading "Report format not followed." warning.
+
+### 简体中文
+
+### 问题修复
+
+- Claude Code 子代理静默思考超过 10 分钟时，只要模型仍在推理就不会被误判为卡住而中止，连续无文件修改或工具调用最多持续 30 分钟。已停止或失败的子代理也不再误报「报告未遵循规定格式」警告。
+
 ## [3.4.0] - 2026-12-16
 
 ### English

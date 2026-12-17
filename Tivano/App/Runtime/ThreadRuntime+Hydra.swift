@@ -14,6 +14,37 @@ extension ThreadRuntime {
     /// How long the head has been quiet, in seconds; zero before it has done anything.
     var hydraIdleSeconds: TimeInterval { hydraLastEventAt.map { Date.now.timeIntervalSince($0) } ?? 0 }
 
+    /// How long the head has gone without visible progress (text, reasoning, tools, or edits).
+    var hydraVisibleIdleSeconds: TimeInterval { hydraLastVisibleEventAt.map { Date.now.timeIntervalSince($0) } ?? hydraIdleSeconds }
+
+    /// Resets both watchdog clocks when a head starts a turn or produces visible output.
+    func resetHydraWatchdogClocks() {
+        let now = Date.now
+        hydraLastEventAt = now
+        hydraLastVisibleEventAt = now
+        hydraStreamThinkingTokens = nil
+    }
+
+    /// Something happened on this runtime's own timeline, and it is a head's: its
+    /// watchdog clocks restart and the edits that landed count (see
+    /// `AppModel.startHydraWatchdog`). A head counts its tools here, where its own
+    /// session reports them.
+    func noteHydraHeadEvent(edits: Int = 0, tool: Bool = false) {
+        guard let info = thread?.hydra else { return }
+        resetHydraWatchdogClocks()
+        hydraEditCount += edits
+        if tool, info.kind == .tivano { hydraToolCalls += 1 }
+    }
+
+    /// Records stream-level liveness without clearing visible-idle time.
+    func noteHydraStreamActivity(thinkingTokens: Int?) {
+        guard thread?.hydra != nil else { return }
+        hydraLastEventAt = .now
+        if let thinkingTokens {
+            hydraStreamThinkingTokens = hydraStreamThinkingTokens.map { max($0, thinkingTokens) } ?? thinkingTokens
+        }
+    }
+
     func v2ConvertingEarlierHeads(_ delegations: [HydraDelegation], app: AppModel, thread: ChatThread, jobID: UUID) -> [HydraDelegation] {
         let team = app.hydraTeam(of: threadID)
         return delegations.map { delegation in

@@ -285,6 +285,9 @@ import Foundation
                     finish(with: .error(.`internal`, sanitize(error ?? "\(entry.provider.displayName) stopped unexpectedly.", EphemeralAgentRunner.maxErrorLength, "Provider error.")))
                 }
 
+            case .streamActivity:
+                break
+
             case .sessionReady, .turnStarted, .backgroundTasks,
                  .planDelta, .planCompleted, .todos, .requestResolved,
                  .usage, .contextUsageCleared, .tokenSpend, .notice,

@@ -76604,6 +76604,41 @@
         }
       }
     },
+    "Stopped by Tivano: 30 minutes of thinking without any edits or tool calls.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêté par Tivano : 30 minutes de réflexion sans aucune modification ni appel d’outil."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano により停止：編集やツール呼び出しがないまま 30 分間思考が続きました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano에 의해 중지됨: 편집이나 도구 호출 없이 30분 동안 생각만 계속했습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由 Tivano 停止：连续思考 30 分钟且没有编辑或工具调用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由 Tivano 停止：連續思考 30 分鐘且沒有編輯或工具呼叫。"
+          }
+        }
+      }
+    },
     "Stopped or interrupted": {
       "extractionState": "manual",
       "localizations": {

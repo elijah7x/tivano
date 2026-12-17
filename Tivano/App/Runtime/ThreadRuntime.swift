@@ -627,6 +627,8 @@ final class ThreadRuntime {
     /// Not observed: it moves with every flush of every head, and the one view that
     /// reads it (the lead's working pill) is redrawn by the watchdog's label instead.
     @ObservationIgnored var hydraLastEventAt: Date?
+    @ObservationIgnored var hydraLastVisibleEventAt: Date?
+    @ObservationIgnored var hydraStreamThinkingTokens: Int?
     var hydraEditCount = 0
     var providerLastOutputAt: Date? { session?.lastOutputAt }
     /// The latest warning or error the provider itself reported this turn (a failed model
@@ -1465,7 +1467,7 @@ final class ThreadRuntime {
               phase == .idle else { return }
         draft = ComposerDraft()
         // The head's clock starts with its brief, so one that never answers counts as quiet.
-        hydraLastEventAt = .now
+        resetHydraWatchdogClocks()
         Task { await ensureLoaded(); await startTurn(text: text, attachments: attachments, hydraBrief: true) }
     }
 
@@ -2082,7 +2084,7 @@ final class ThreadRuntime {
         }
         if let info = initialThread.hydra, info.kind == .tivano {
             hydraEditCount = 0
-            hydraLastEventAt = .now
+            resetHydraWatchdogClocks()
             app.updateHydraHead(threadID) {
                 if turns.count > 1, !isFinalReport, !preservesHeadTiming {
                     $0.startedAt = .now
@@ -3798,7 +3800,7 @@ final class ThreadRuntime {
         app?.autoContinue.turnOpened(threadID)
         if thread?.hydra != nil {
             hydraEditCount = 0
-            hydraLastEventAt = .now
+            resetHydraWatchdogClocks()
         }
         if isVoiceOrchestrator, let app, let thread, thread.hydra == nil, let turnID = currentTurnID {
             let continuesJob = hydraJobID != nil
@@ -3895,6 +3897,8 @@ final class ThreadRuntime {
         case .reasoningCompleted(let id, let text):
             flushDeltas()
             completeReasoning(id, text: text)
+        case .streamActivity(let thinkingTokens):
+            noteHydraStreamActivity(thinkingTokens: thinkingTokens)
         case .toolStarted(let id, let call):
             flushDeltas()
             upsertTool(id, call)
@@ -5295,17 +5299,6 @@ final class ThreadRuntime {
         entry.item.content = .tool(existing)
         saveRevision += 1
         noteHydraHeadEvent(edits: landed)
-    }
-
-    /// Something happened on this runtime's own timeline, and it is a head's: its
-    /// watchdog clock restarts and the edits that landed count (see
-    /// `AppModel.startHydraWatchdog`). A head counts its tools here, where its own
-    /// session reports them.
-    private func noteHydraHeadEvent(edits: Int = 0, tool: Bool = false) {
-        guard let info = thread?.hydra else { return }
-        hydraLastEventAt = .now
-        hydraEditCount += edits
-        if tool, info.kind == .tivano { hydraToolCalls += 1 }
     }
 
     /// A tool that is not plainly a read can have written a file, which makes the tree a

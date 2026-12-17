@@ -123,6 +123,9 @@ enum ProviderEvent: Sendable {
     case messageCompleted(id: String, text: String)
     case reasoningDelta(id: String, text: String)
     case reasoningCompleted(id: String, text: String)
+    /// Signals non-text provider streaming progress (such as redacted thinking token estimates,
+    /// thinking signatures, or streamed tool input JSON) without creating a visible timeline row.
+    case streamActivity(thinkingTokens: Int?)
     case toolStarted(id: String, call: ToolCall)
     case toolOutput(id: String, text: String)
     case toolUpdated(id: String, update: ToolUpdate)

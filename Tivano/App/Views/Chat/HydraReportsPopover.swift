@@ -792,7 +792,7 @@ struct HydraReportFlagsRows: View {
 
     init(head: HydraHeadInfo) {
         notes = head.reportNotes
-        formatMissing = head.jobID != nil && head.isFinished && head.reportNotes == nil
+        formatMissing = head.jobID != nil && head.status == .completed && head.reportNotes == nil
     }
 
     var body: some View {

@@ -65,6 +65,7 @@ final class ClaudeSession: ProviderSession {
     }
 
     var isRunning: Bool { !isStopping && (process?.isRunning ?? false) }
+    var lastOutputAt: Date? { process?.lastOutputAt }
 
     var canReleaseForSignIn: Bool {
         isStarted && !isStopping && !turnActive && preparationID == nil
@@ -484,7 +485,7 @@ final class ClaudeSession: ProviderSession {
                 onEvent?(.requestResolved(id: requestID))
             }
         case "system":
-            handleSystem(message)
+            handleSystem(message, sink: parent.map(agentSink) ?? leadSink)
         case "stream_event":
             if let parent {
                 // The sink hands the event on at once, and what it reaches can come back
@@ -518,11 +519,11 @@ final class ClaudeSession: ProviderSession {
                 onEvent?(.usageLimit(resetsAt: resetsAt))
             }
         default:
-            break
+            emitStreamActivityIfEstimatedTokens(message, sink: parent.map(agentSink) ?? leadSink)
         }
     }
 
-    private func handleSystem(_ message: JSONValue) {
+    private func handleSystem(_ message: JSONValue, sink: (ProviderEvent) -> Void) {
         switch message["subtype"]?.string {
         case "init":
             if let id = message["session_id"]?.string, id != sessionID {
@@ -565,8 +566,45 @@ final class ClaudeSession: ProviderSession {
             agentStreams[agentID] = nil
             onEvent?(.agentFinished(agentID: agentID, status: status, summary: message["summary"]?.string))
         default:
-            break
+            emitStreamActivityIfEstimatedTokens(message, sink: sink)
         }
+    }
+
+    private static func isErrorOrWarningFrame(_ message: JSONValue) -> Bool {
+        if message["is_error"]?.bool == true || message["isApiErrorMessage"]?.bool == true {
+            return true
+        }
+        if let type = message["type"]?.string?.lowercased(),
+           type == "error" || type == "warning" || type == "api_retry"
+               || type.hasSuffix("_error") || type.hasSuffix("_warning")
+               || type.hasPrefix("error_") || type.hasPrefix("warning_") {
+            return true
+        }
+        if let subtype = message["subtype"]?.string?.lowercased(),
+           subtype == "api_retry" || subtype == "error" || subtype == "warning"
+               || subtype.hasSuffix("_error") || subtype.hasSuffix("_warning")
+               || subtype.hasPrefix("error_") || subtype.hasPrefix("warning_") {
+            return true
+        }
+        if let level = message["level"]?.string?.lowercased(),
+           level == "error" || level == "warning" || level == "warn" {
+            return true
+        }
+        if let severity = message["severity"]?.string?.lowercased(),
+           severity == "error" || severity == "warning" || severity == "warn" {
+            return true
+        }
+        if let error = message["error"], !error.isNull, error.bool != false, error.string?.isEmpty != true {
+            return true
+        }
+        return false
+    }
+
+    private func emitStreamActivityIfEstimatedTokens(_ message: JSONValue, sink: (ProviderEvent) -> Void) {
+        guard !Self.isErrorOrWarningFrame(message) else { return }
+        let estimated = message["estimated_tokens"]?.int
+        guard estimated != nil || message["estimated_tokens_delta"]?.int != nil else { return }
+        sink(.streamActivity(thinkingTokens: estimated))
     }
 
     /// A subagent task: the head it stands for is keyed by the spawning tool call, which
@@ -607,6 +645,7 @@ final class ClaudeSession: ProviderSession {
         case "message_start":
             stream.currentMessageID = event["message"]?["id"]?.string ?? UUID().uuidString
             stream.blockIDs.removeAll()
+            sink(.streamActivity(thinkingTokens: nil))
         case "content_block_start":
             guard let index = event["index"]?.int, let block = event["content_block"] else { return }
             let messageID = stream.currentMessageID ?? "message"
@@ -615,30 +654,56 @@ final class ClaudeSession: ProviderSession {
             case "text":
                 stream.blockIDs[index] = id
                 stream.openText[messageID, default: []].append(id)
-                sink(.messageDelta(id: id, text: block["text"]?.string ?? ""))
+                let text = block["text"]?.string ?? ""
+                sink(.messageDelta(id: id, text: text))
+                if text.isEmpty {
+                    sink(.streamActivity(thinkingTokens: nil))
+                }
             case "thinking":
                 stream.blockIDs[index] = id
                 stream.openThinking[messageID, default: []].append(id)
-                sink(.reasoningDelta(id: id, text: block["thinking"]?.string ?? ""))
+                let thinking = block["thinking"]?.string ?? ""
+                sink(.reasoningDelta(id: id, text: thinking))
+                if thinking.isEmpty {
+                    sink(.streamActivity(thinkingTokens: nil))
+                }
+            case "redacted_thinking":
+                sink(.streamActivity(thinkingTokens: nil))
             case "tool_use":
                 guard let toolID = block["id"]?.string, let name = block["name"]?.string else { return }
                 toolNames[toolID] = name
                 if let call = toolCall(name: name, input: [:]) {
                     sink(.toolStarted(id: toolID, call: call))
+                } else {
+                    sink(.streamActivity(thinkingTokens: nil))
                 }
             default:
                 break
             }
         case "content_block_delta":
-            guard let index = event["index"]?.int, let id = stream.blockIDs[index], let delta = event["delta"] else { return }
+            guard let index = event["index"]?.int, let delta = event["delta"] else { return }
+            let id = stream.blockIDs[index]
             switch delta["type"]?.string {
             case "text_delta":
-                if let text = delta["text"]?.string { sink(.messageDelta(id: id, text: text)) }
+                if let id, let text = delta["text"]?.string, !text.isEmpty {
+                    sink(.messageDelta(id: id, text: text))
+                } else {
+                    sink(.streamActivity(thinkingTokens: nil))
+                }
             case "thinking_delta":
-                if let text = delta["thinking"]?.string { sink(.reasoningDelta(id: id, text: text)) }
+                let estimated = delta["estimated_tokens"]?.int
+                if let id, let text = delta["thinking"]?.string, !text.isEmpty {
+                    sink(.reasoningDelta(id: id, text: text))
+                } else {
+                    sink(.streamActivity(thinkingTokens: estimated))
+                }
+            case "signature_delta", "input_json_delta":
+                sink(.streamActivity(thinkingTokens: nil))
             default:
-                break
+                sink(.streamActivity(thinkingTokens: delta["estimated_tokens"]?.int))
             }
+        case "content_block_stop", "message_delta":
+            sink(.streamActivity(thinkingTokens: nil))
         default:
             break
         }
