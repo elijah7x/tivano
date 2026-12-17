@@ -35,6 +35,8 @@ PROVIDER_SESSION = "Tivano/Services/Providers/ProviderSession.swift"
 SWIFT_TREE = "Tivano"
 
 POLICY = "Tivano/Core/Models/CompactReplyPolicy.swift"
+HYDRA = "Tivano/Core/Models/Hydra.swift"
+HYDRA_PROMPTS_V2 = "Tivano/Core/Models/HydraPrompts+V2.swift"
 SETTINGS_VIEW = "Tivano/App/Views/Settings/SettingsView.swift"
 CODE_RUNTIME = "Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift"
 CODE_SESSION = "Tivano/Services/Providers/TivanoCode/TivanoCodeSession.swift"
@@ -68,6 +70,8 @@ GUARDED_SOURCES = (
     THREAD_RUNTIME,
     THREAD_RUNTIME_COMPACT,
     PROVIDER_SESSION,
+    HYDRA,
+    HYDRA_PROMPTS_V2,
     *COMPILE_SOURCES,
 )
 
@@ -83,7 +87,10 @@ ZH_HANS = {
 START_TURN = r"\bfunc\s+startTurn\s*\("
 ENSURE = r"\bfunc\s+ensureSession\s*\("
 RELEASE = r"\bfunc\s+releaseSession\s*\("
+REVERT = r"\bfunc\s+revert\s*\(\s*to\s+turnID\s*:\s*UUID\s*,\s*restoreFiles\s*:\s*Bool\s*\)"
+START_HYDRA_REPORT = r"\bfunc\s+startHydraReportTurn\s*\("
 BASELINE = "installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)"
+API_RESUMED_BASELINE = "installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: apiResumedID)"
 RESUMED_BASELINE = "installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: resumedID)"
 REQUIRED_LOCALIZATION_KEYS = (SETTINGS_TITLE, SETTINGS_DETAIL)
 
@@ -144,14 +151,22 @@ NEGATIVE_CONTROLS = (
         "compactReplies leaking into SessionSignature",
     ),
     *((path, None, "import Foundation\n", "import Foundation\nlet compactReplies = false\n",
-       "direct setting reference in " + path) for path in (PROVIDER_SESSION, CODE_SESSION, PI_SESSION)),
+       "direct setting reference in " + path)
+      for path in (PROVIDER_SESSION, CODE_SESSION, PI_SESSION, HYDRA, HYDRA_PROMPTS_V2)),
+    (THREAD_RUNTIME_COMPACT, r"\bfunc\s+usesCompactReportStyle\s*\(",
+     "!$0.isHelper && app.settings.compactReplies", "app.settings.compactReplies",
+     "helper compact report style"),
+    (THREAD_RUNTIME_COMPACT, r"\bfunc\s+usesCompactReportStyle\s*\(",
+     "!$0.isHelper && app.settings.compactReplies", "!$0.isHelper",
+     "compact report style ignoring setting"),
     (THREAD_RUNTIME_COMPACT, None, "let baseline = !thread.isHelper",
      "let baseline = true", "helper launch"),
     (THREAD_RUNTIME_COMPACT, None, "(resumedID != nil && !thread.isHelper)",
      "(resumedID != nil)", "helper resumed override"),
     (THREAD_RUNTIME_COMPACT, None, "CompactReplyPolicy.supportsNativeSystemPrompt(thread.provider)",
      "true", "non-native launch"),
-    (THREAD_RUNTIME_COMPACT, None, "&& app.settings.compactReplies", "&& true", "ignoring launch preference"),
+    (THREAD_RUNTIME_COMPACT, r"\bfunc\s+compactReplyLaunchPrompt\s*\(",
+     "&& app.settings.compactReplies", "&& true", "ignoring launch preference"),
     (THREAD_RUNTIME_COMPACT, None, "compactReplies: baseline", "compactReplies: false",
      "ignoring launch snapshot"),
     *((THREAD_RUNTIME, rf"\bfunc\s+{factory}\(", "appendSystemPrompt: compactLaunch.appendSystemPrompt",
@@ -160,9 +175,20 @@ NEGATIVE_CONTROLS = (
      "Tivano Code dropping prompt"),
     (THREAD_RUNTIME, RELEASE, "compactReplyState = CompactReplySessionState(systemBaseline: false)",
      "", "stale release state"),
-    (THREAD_RUNTIME, ENSURE, "makeAPISession(resumeID: thread.providerSessionID)",
+    (THREAD_RUNTIME, ENSURE, "let apiResumedID = thread.providerSessionID",
+     "let apiResumedID: String? = nil", "API resumedID not captured from thread.providerSessionID"),
+    (THREAD_RUNTIME, ENSURE, "makeAPISession(resumeID: apiResumedID)",
      "makeAPISession(resumeID: nil)", "API initial candidate"),
+    (THREAD_RUNTIME, ENSURE, "resumedID: apiResumedID)", "resumedID: nil)", "dropping apiResumedID on API install"),
+    (THREAD_RUNTIME, ENSURE,
+     "clearCompactReplyTranscriptOverride(app: app)\n                candidate = makeAPISession(resumeID: nil)",
+     "candidate = makeAPISession(resumeID: nil)", "missing API resume-fallback override clear"),
+    (THREAD_RUNTIME, ENSURE, "if apiResumedID == nil { clearCompactReplyTranscriptOverride(app: app) }",
+     "", "missing fresh API session override clear"),
     (THREAD_RUNTIME, ENSURE, "makeSession(resumeID: resumedID)", "makeSession(resumeID: nil)", "CLI initial candidate"),
+    (THREAD_RUNTIME, ENSURE,
+     "app.updateThread(threadID) { $0.providerResumeAt = nil }\n            clearCompactReplyTranscriptOverride(app: app)",
+     "app.updateThread(threadID) { $0.providerResumeAt = nil }", "missing CLI resume-fallback override clear"),
     (THREAD_RUNTIME_COMPACT, None, "!thread.isHelper && !isFinalReport", "!isFinalReport", "helper reminder"),
     (THREAD_RUNTIME_COMPACT, None, "!thread.isHelper && !isFinalReport", "!thread.isHelper", "final report reminder"),
     (THREAD_RUNTIME_COMPACT, None, "hydraHeads?.isEmpty != true", "true", "Hydra review reminder"),
@@ -173,19 +199,69 @@ NEGATIVE_CONTROLS = (
     (THREAD_RUNTIME_COMPACT, None, "promptBody.isEmpty ? reminderText", "promptBody.isEmpty ? promptBody",
      "reminder absent from prompt"),
     (THREAD_RUNTIME, START_TURN, "try await session.send(",
-     "if let sentCompactReminder { commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app) }\ntry await session.send(",
+     "if let sentCompactReminder { commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app) }\ntry await session.send(",
      "recording before send"),
     (THREAD_RUNTIME, START_TURN, "try await session.send(",
      "compactReplyState = CompactReplySessionState()\ntry await session.send(", "reset before send"),
     (THREAD_RUNTIME, START_TURN, "sessionEpoch == compactEpoch", "true", "wrong session epoch"),
     (THREAD_RUNTIME, START_TURN, "runtimeGeneration: sending.runtimeGeneration) else { return }",
      "runtimeGeneration: sending.runtimeGeneration) || true else { return }", "unowned send result"),
-    (THREAD_RUNTIME, START_TURN, "commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app)", "", "missing send commit"),
+    (THREAD_RUNTIME, START_TURN,
+     "commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app)",
+     "", "missing send commit"),
+    (THREAD_RUNTIME, START_TURN,
+     "commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app)",
+     "commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app)",
+     "commitCompactReplyReminder dropping turnID"),
     (THREAD_RUNTIME_COMPACT, None, "compactReplyState.recordSent(reminder)", "", "missing state recordSent"),
     (THREAD_RUNTIME_COMPACT, None, "$0.compactReplyTranscriptOverride = reminder.rawValue", "", "missing persisted transcript override"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue }",
+     "if !thread.provider.isAPIKeyBased { app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue } }",
+     "API-key provider skipping persisted transcript override"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "updateTurn(targetTurnID) { $0.compactReplyReminder = reminder.rawValue }",
+     "", "missing per-turn compactReplyReminder record"),
     (THREAD_RUNTIME_COMPACT, None, "resumedTranscriptOverride: resumedOverride", "resumedTranscriptOverride: nil", "missing resumed transcript override"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty",
+     "if app.thread(threadID)?.providerSessionID == nil",
+     "revert reconcile not clearing on empty turns"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty",
+     "if turns.isEmpty",
+     "revert reconcile not clearing on nil providerSessionID"),
+    (THREAD_RUNTIME_COMPACT, None,
+     "let surviving = turns.last(where: { $0.compactReplyReminder != nil })?.compactReplyReminder",
+     "let surviving: String? = nil",
+     "revert reconcile not restoring last surviving turn reminder"),
+    (THREAD_RUNTIME_COMPACT, None, "$0.compactReplyTranscriptOverride = surviving", "",
+     "revert reconcile not writing surviving override"),
     (THREAD_RUNTIME, ENSURE, "if resumedID == nil { clearCompactReplyTranscriptOverride(app: app) }", "", "missing fresh-session override clear"),
     (THREAD_RUNTIME, ENSURE, "resumedID: resumedID)", "resumedID: nil)", "dropping resumedID on CLI install"),
+    (THREAD_RUNTIME, REVERT, "reconcileCompactReplyOverrideAfterRevert(removed: removed, app: app)", "",
+     "revert missing compact reply override reconcile"),
+    (THREAD_RUNTIME, START_HYDRA_REPORT,
+     "compact: usesCompactReportStyle(for: app.thread(threadID), app: app)",
+     "compact: false", "startHydraReportTurn hardcoding non-compact report style"),
+    (THREAD_RUNTIME, START_HYDRA_REPORT,
+     ", compact: usesCompactReportStyle(for: app.thread(threadID), app: app)",
+     "", "startHydraReportTurn omitting compact report style"),
+    (TIMELINE, r"\bstruct\s+TurnRecord\b[^{]*\{",
+     "var compactReplyReminder: String? = nil", "",
+     "TurnRecord dropping compactReplyReminder property"),
+    (TIMELINE, r"\bextension\s+TurnRecord\b[^{]*\{",
+     "compactReplyReminder = container.value(.compactReplyReminder, default: nil)", "",
+     "TurnRecord decoder dropping compactReplyReminder"),
+    (HYDRA, r"\benum\s+HydraPrompts\b[^{]*\{",
+     "static let compactReportStyleRule =", "static let compactReportStyleRuleRemoved =",
+     "HydraPrompts missing compactReportStyleRule"),
+    (HYDRA_PROMPTS_V2, r"\bstatic\s+func\s+v2ReportMessage\s*\(",
+     "compact: Bool = false", "compact: Bool = true",
+     "v2ReportMessage defaulting compact to true"),
+    (HYDRA_PROMPTS_V2, r"\bstatic\s+func\s+v2ReportMessage\s*\(",
+     "compact ? compactReportStyleRule : reportStyleRule", "reportStyleRule",
+     "v2ReportMessage ignoring compactReportStyleRule"),
 )
 
 
@@ -493,6 +569,30 @@ def check_structure(sources: dict, catalog) -> list:
           r"\.\s*messageMenu\s*\(\s*text\s*:\s*message\s*\.\s*text\s*,\s*runtime\s*:\s*runtime\s*,\s*turnID\s*:\s*turnID\s*\)",
           "`.messageMenu(text: message.text, runtime: runtime, turnID: turnID)` passing `turnID` through")
 
+    # --- Timeline.swift: TurnRecord persists and decodes compactReplyReminder ---
+    timeline_code = strip_comments(sources[TIMELINE])
+    turn_record = block(timeline_code, TIMELINE, r"\bstruct\s+TurnRecord\b[^{]*\{", "struct TurnRecord")
+    guard(turn_record, TIMELINE, r"\bvar\s+compactReplyReminder\s*:\s*String\?\s*=\s*nil\b",
+          "`var compactReplyReminder: String? = nil` on `TurnRecord`")
+    turn_record_ext = block(timeline_code, TIMELINE, r"\bextension\s+TurnRecord\b[^{]*\{", "extension TurnRecord")
+    guard(turn_record_ext, TIMELINE,
+          r"\bcompactReplyReminder\s*=\s*container\s*\.\s*value\s*\(\s*\.compactReplyReminder\s*,\s*default\s*:\s*nil\s*\)",
+          "`compactReplyReminder = container.value(.compactReplyReminder, default: nil)` in `TurnRecord.init(from:)`")
+
+    # --- Hydra.swift & HydraPrompts+V2.swift: compact report style rule ---
+    hydra_code = strip_comments(sources[HYDRA])
+    hydra_prompts = block(hydra_code, HYDRA, r"\benum\s+HydraPrompts\b[^{]*\{", "enum HydraPrompts")
+    guard(hydra_prompts, HYDRA, r'\bstatic\s+let\s+compactReportStyleRule\s*=\s*"(?:[^"\\]|\\.)+"',
+          "`static let compactReportStyleRule` on `HydraPrompts`")
+    hydra_v2_code = strip_comments(sources[HYDRA_PROMPTS_V2])
+    v2_report = block(hydra_v2_code, HYDRA_PROMPTS_V2, r"\bstatic\s+func\s+v2ReportMessage\s*\(", "v2ReportMessage")
+    guard(v2_report, HYDRA_PROMPTS_V2,
+          r"\bstatic\s+func\s+v2ReportMessage\s*\([^{]*\bcompact\s*:\s*Bool\s*=\s*false\s*\)",
+          "`compact: Bool = false` parameter on `v2ReportMessage`")
+    guard(v2_report, HYDRA_PROMPTS_V2,
+          r"\bclosing\s*\.\s*append\s*\(\s*compact\s*\?\s*compactReportStyleRule\s*:\s*reportStyleRule\s*\)",
+          "`closing.append(compact ? compactReportStyleRule : reportStyleRule)` in `v2ReportMessage`")
+
     # Layer B snapshots the native prompt only at session creation.
     runtime = strip_comments(sources[THREAD_RUNTIME])
     signature = block(runtime, THREAD_RUNTIME, r"\bstruct\s+SessionSignature\b", "session signature")
@@ -506,6 +606,8 @@ def check_structure(sources: dict, catalog) -> list:
     launch = function(runtime, THREAD_RUNTIME, ENSURE)
     release = function(runtime, THREAD_RUNTIME, RELEASE)
     turn = function(runtime, THREAD_RUNTIME, START_TURN)
+    revert_body = function(runtime, THREAD_RUNTIME, REVERT)
+    hydra_report = function(runtime, THREAD_RUNTIME, START_HYDRA_REPORT)
     compact_ext = re.sub(r"\s+", " ", strip_comments(sources[THREAD_RUNTIME_COMPACT]))
     code_config = function(strip_comments(sources[CODE_RUNTIME]), CODE_RUNTIME, r"\bfunc\s+makeTivanoCodeConfiguration\(")
 
@@ -514,6 +616,10 @@ def check_structure(sources: dict, catalog) -> list:
             failures.append(f"{path}: missing {marker!r}")
 
     require_text(launch, "let compactLaunch = compactReplyLaunchPrompt(for: thread, app: app)")
+    require_text(compact_ext,
+                 "func usesCompactReportStyle(for thread: ChatThread?, app: AppModel) -> Bool { "
+                 "thread.map { !$0.isHelper && app.settings.compactReplies } ?? false }",
+                 THREAD_RUNTIME_COMPACT)
     require_text(compact_ext, "let baseline = !thread.isHelper && "
                  "CompactReplyPolicy.supportsNativeSystemPrompt(thread.provider) && app.settings.compactReplies "
                  "let appendSystemPrompt = CompactReplyPolicy.combineAppendSystemPrompt( "
@@ -528,11 +634,21 @@ def check_structure(sources: dict, catalog) -> list:
                  "let reminderText = CompactReplyPolicy.reminderText(for: reminder) "
                  r'promptBody = promptBody.isEmpty ? reminderText : reminderText + "\n\n" + promptBody '
                  "addedContextOrPrefix = true return reminder", THREAD_RUNTIME_COMPACT)
-    require_text(compact_ext, "compactReplyState.recordSent(reminder) "
-                 "if !thread.provider.isAPIKeyBased { "
-                 "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue } }",
+    require_text(compact_ext,
+                 "compactReplyState.recordSent(reminder) "
+                 "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue } "
+                 "if let targetTurnID = turnID ?? currentTurnID { "
+                 "updateTurn(targetTurnID) { $0.compactReplyReminder = reminder.rawValue } }",
                  THREAD_RUNTIME_COMPACT)
     require_text(compact_ext, "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = nil }",
+                 THREAD_RUNTIME_COMPACT)
+    require_text(compact_ext,
+                 "func reconcileCompactReplyOverrideAfterRevert(removed: [TurnRecord], app: AppModel) { "
+                 "if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty { "
+                 "clearCompactReplyTranscriptOverride(app: app) return } "
+                 "if removed.contains(where: { $0.compactReplyReminder != nil }) { "
+                 "let surviving = turns.last(where: { $0.compactReplyReminder != nil })?.compactReplyReminder "
+                 "app.updateThread(threadID) { $0.compactReplyTranscriptOverride = surviving } } }",
                  THREAD_RUNTIME_COMPACT)
     require_text(release, "compactReplyState = CompactReplySessionState(systemBaseline: false)")
     for body, path, name, value in (
@@ -543,14 +659,16 @@ def check_structure(sources: dict, catalog) -> list:
         config = call(body, path, rf"\b{name}\(", name)
         guard(config, path, rf"\bappendSystemPrompt: {value}\s*[,)]", f"{name} forwarding {value}")
     for candidate, assignment in (
-        ("var candidate = makeAPISession(resumeID: thread.providerSessionID)", BASELINE),
-        ("candidate = makeAPISession(resumeID: nil)", BASELINE),
+        ("let apiResumedID = thread.providerSessionID var candidate = makeAPISession(resumeID: apiResumedID)", API_RESUMED_BASELINE),
+        ("clearCompactReplyTranscriptOverride(app: app) candidate = makeAPISession(resumeID: nil)", BASELINE),
         ("var candidate = makeSession(resumeID: resumedID)", RESUMED_BASELINE),
         ("candidate = makeSession(resumeID: nil)", BASELINE),
     ):
         require_text(launch, f"{candidate} session = candidate sessionSignature = signature {assignment}")
-    if launch.count("clearCompactReplyTranscriptOverride(app: app)") != 2:
-        failures.append(f"{THREAD_RUNTIME}: expected fresh-session and resume-fallback clears of compactReplyTranscriptOverride")
+    require_text(launch, "started = true if apiResumedID == nil { clearCompactReplyTranscriptOverride(app: app) }")
+    require_text(launch, "started = true if resumedID == nil { clearCompactReplyTranscriptOverride(app: app) }")
+    if launch.count("clearCompactReplyTranscriptOverride(app: app)") != 4:
+        failures.append(f"{THREAD_RUNTIME}: expected fresh-session and resume-fallback clears of compactReplyTranscriptOverride in both API and CLI branches")
     if launch.count("installCompactReplyState(") != 4:
         failures.append(f"{THREAD_RUNTIME}: expected exactly four launch and retry state assignments")
 
@@ -564,7 +682,7 @@ def check_structure(sources: dict, catalog) -> list:
                  "ownsSendResult(turnID: turn.id, provider: sending.session, epoch: sending.epoch, "
                  "runtimeGeneration: sending.runtimeGeneration) else { return }")
         commit = ("if let sentCompactReminder, sessionEpoch == compactEpoch { "
-                  "commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app) }")
+                  "commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app) }")
         require_text(send, "TurnInput( text: prompt,")
         require_text(turn, owned)
         require_text(turn.partition(owned)[2].split("} catch", 1)[0], commit)
@@ -574,6 +692,20 @@ def check_structure(sources: dict, catalog) -> list:
                 or turn.find("prependCompactReplyReminder(") > turn.index(send)
                 or turn.find("commitCompactReplyReminder(") < turn.index(send)):
             failures.append(f"{THREAD_RUNTIME}: only prepend reminder before send and commit once after success")
+
+    # Reverts reconcile persisted compact-reply override state against remaining turns.
+    reconcile_call = "reconcileCompactReplyOverrideAfterRevert(removed: removed, app: app)"
+    require_text(revert_body, reconcile_call)
+    if ("turns.removeSubrange(index...)" in revert_body
+            and reconcile_call in revert_body
+            and revert_body.index(reconcile_call) < revert_body.index("turns.removeSubrange(index...)")):
+        failures.append(f"{THREAD_RUNTIME}: revert must reconcile compactReplyTranscriptOverride after removing reverted turns")
+
+    # Hydra report turns thread compact style from the lead's compact-replies setting.
+    require_text(
+        hydra_report,
+        "HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking, compact: usesCompactReportStyle(for: app.thread(threadID), app: app))",
+    )
 
     # The setting must never leak into either renderer or any provider session.
     for rel in sorted(sources):
@@ -965,19 +1097,336 @@ func testLiveSupersededNarration() throws {
     try expectLive([say(0, "Looking."), work(1), say(2, " \n", streaming: true)], [0], "(11) blank streaming stub after the tool is not superseded")
     try expectLive([say(0, "Looking."), work(1), say(2, "Answer.", streaming: true), inlineImage(3)], [0], "(11) picture after the streaming answer")
 
-    // The live partition never reads text: the same shape yields the same set whatever has streamed.
+    // The live partition never reads streaming text at or after lastWorkIndex.
+    let hydraSent = "Dispatching heads.\n```hydra-sent\n[{\"task\":\"fix\"}]\n```"
+    let chimeraSent = "Dispatching roles.\n```chimera-sent\n[{\"role\":\"dev\"}]\n```"
+    let hydraLeaving = "Handing off.\n```hydra-leaving\n[{\"task\":\"fix\"}]\n```"
+    let chimeraLeaving = "Handing off.\n```chimera-leaving\n[{\"role\":\"dev\"}]\n```"
+    let rawHydra = "Drafting.\n```hydra\n[{\"task\":\"fix\"}]\n```"
+    let rawChimera = "Drafting.\n```chimera\n[{\"role\":\"dev\"}]\n```"
+    let substantiveSummary = [
+        "## Summary of changes",
+        "- Checked the timeline folding path and verified that pre-tool summaries stay visible when the trailing reply is brief.",
+        "- Updated session resume override clearing so fresh and fallback sessions reset persisted state cleanly.",
+        "- Added per-turn reminder tracking for revert reconciliation.",
+    ].joined(separator: "\n")
+
+    try expectLive([say(0, "Checking."), say(1, hydraSent), work(2), say(3, "Working.", streaming: true)], [0], "(11) protects hydra-sent before work")
+    try expectLive([say(0, chimeraSent), work(1)], [], "(11) protects chimera-sent before work")
+    try expectLive([say(0, hydraLeaving), work(1)], [], "(11) protects hydra-leaving before work")
+    try expectLive([say(0, chimeraLeaving), work(1), say(2, "Next.", streaming: true)], [], "(11) protects chimera-leaving before work")
+    try expectLive([say(0, rawHydra), work(1)], [0], "(11) supersedes unsent hydra draft before work")
+    try expectLive([say(0, rawChimera), work(1), say(2, "Working.", streaming: true)], [0], "(11) supersedes unsent chimera draft before work")
+    try expectLive([say(0, substantiveSummary), work(1), say(2, "K", streaming: true)], [0], "(11) supersedes substantive pre-tool summary while live")
+
     var shapes: [Set<Int>] = []
-    for text in ["", "P", "Partial ans", "\n", "The whole answer."] {
-        shapes.append(TurnReplyPartition.liveSupersededNarrationIndices(in: [say(0, "Looking."), work(1), say(2, text, streaming: true)]))
+    for text in ["", "P", "Partial ans", "\n", "The whole answer.", hydraSent, substantiveSummary] {
+        shapes.append(TurnReplyPartition.liveSupersededNarrationIndices(
+            in: [say(0, "Looking."), say(1, hydraSent), work(2), say(3, text, streaming: true)]
+        ))
     }
     let stable = shapes.allSatisfy { $0 == [0] }
     let described = shapes.map { $0.sorted() }
-    try require(stable, "live partition must ignore streaming text; got \(described)")
-    // A finished turn's fold cares about blank-or-not only, never about length.
+    try require(stable, "live partition must ignore streaming text at or after lastWorkIndex; got \(described)")
+    // For short single-line narration, a finished turn's fold is stable across trailing reply lengths.
     for text in ["P", "Partial ans", "The whole answer."] {
         try expectFolded([say(0, "Looking."), work(1), say(2, text, streaming: true)], [0], "(11) fold stable across streaming lengths")
     }
-    print("PASS (11) live superseded narration tracks work boundaries only, never streaming text")
+    print("PASS (11) live superseded narration protects sent delegation cards and ignores streaming text")
+}
+
+// MARK: - (12) Delegation block detection, visible length, structure, and substantive folding
+
+func testDelegationBlockDetection() throws {
+    let unsentBlocks = [
+        "```hydra\n[]\n```",
+        "```chimera\n[]\n```",
+        "Intro\n```HYDRA\n[]\n```",
+        "Intro\n```Chimera\n[]\n```",
+        "   ```hydra  \n[]\n```",
+        "\t  ```chimera\t\n[]\n```",
+        "Intro\r\n```hydra\r\n[]\r\n```",
+        "Intro\r\n```CHIMERA\r\n[]\r\n```",
+    ]
+    for block in unsentBlocks {
+        try require(TurnReplyPartition.containsDelegationBlock(block), "expected containsDelegationBlock=true for \(block.debugDescription)")
+        try require(!TurnReplyPartition.containsSentDelegationBlock(block), "expected containsSentDelegationBlock=false for unsent \(block.debugDescription)")
+    }
+
+    let sentBlocks = [
+        "```hydra-sent\n[]\n```",
+        "```chimera-sent\n[]\n```",
+        "```hydra-leaving\n[]\n```",
+        "```chimera-leaving\n[]\n```",
+        "Intro\n```Hydra-Sent\n[]\n```",
+        "Intro\n```CHIMERA-SENT\n[]\n```",
+        "   ```Hydra-Leaving  \n[]\n```",
+        "\t```CHIMERA-LEAVING\t\n[]\n```",
+        "Intro\r\n```hydra-sent\r\n[]\r\n```",
+        "Intro\r\n```chimera-leaving\r\n[]\r\n```",
+    ]
+    for block in sentBlocks {
+        try require(TurnReplyPartition.containsDelegationBlock(block), "expected containsDelegationBlock=true for sent \(block.debugDescription)")
+        try require(TurnReplyPartition.containsSentDelegationBlock(block), "expected containsSentDelegationBlock=true for sent \(block.debugDescription)")
+    }
+
+    let nonDelegations = [
+        "",
+        "Plain prose mentioning hydra-sent and chimera-leaving without fences.",
+        "```swift\nlet x = 1\n```",
+        "```json\n{}\n```",
+        "```hydra-other\n[]\n```",
+        "```chimera-draft\n[]\n```",
+        "```\nplain fenced block\n```",
+        "inline ```hydra``` fence",
+        "```hydra```",
+    ]
+    for text in nonDelegations {
+        try require(!TurnReplyPartition.containsDelegationBlock(text), "expected containsDelegationBlock=false for \(text.debugDescription)")
+        try require(!TurnReplyPartition.containsSentDelegationBlock(text), "expected containsSentDelegationBlock=false for \(text.debugDescription)")
+    }
+    print("PASS (12a) delegation block detection distinguishes sent/leaving, unsent, and non-delegation fences")
+}
+
+func testVisibleCharacterCount() throws {
+    try require(TurnReplyPartition.visibleCharacterCount("  \n\t hello world \t\n ") == 11, "trims surrounding whitespace")
+    try require(TurnReplyPartition.visibleCharacterCount("   \n\t  ") == 0, "whitespace-only text has 0 visible chars")
+
+    let withUnsent = "Summary\n\n```hydra\n[{\"task\":\"a\"}]\n```\n"
+    try require(TurnReplyPartition.visibleCharacterCount(withUnsent) == "Summary".count, "strips unsent hydra block")
+
+    let withSent = "Before\n```hydra-sent\n[{\"task\":\"a\"}]\n```\nAfter"
+    try require(TurnReplyPartition.visibleCharacterCount(withSent) == "Before\nAfter".count, "strips hydra-sent block")
+
+    let withLeaving = "Before\n  ```chimera-leaving\n[{\"role\":\"dev\"}]\n  ```\n"
+    try require(TurnReplyPartition.visibleCharacterCount(withLeaving) == "Before".count, "strips indented chimera-leaving block")
+
+    let onlySent = "```chimera-sent\n[{\"role\":\"dev\"}]\n```"
+    try require(TurnReplyPartition.visibleCharacterCount(onlySent) == 0, "delegation-only message has 0 visible chars")
+
+    let swiftCode = "```swift\nlet a = 1\n```"
+    try require(TurnReplyPartition.visibleCharacterCount(swiftCode) == swiftCode.count, "keeps non-delegation code fences")
+
+    let simpleLink = "See [App.swift](file:///Users/dev/project/App.swift) now"
+    try require(TurnReplyPartition.visibleCharacterCount(simpleLink) == "See App.swift now".count, "collapses simple Markdown link")
+
+    let multiLinks = "[A](https://example.com/1) and [B](https://example.com/2)"
+    try require(TurnReplyPartition.visibleCharacterCount(multiLinks) == "A and B".count, "collapses multiple Markdown links")
+
+    let balancedParens = "Read [Widget](https://en.wikipedia.org/wiki/Widget_(computing))!"
+    try require(TurnReplyPartition.visibleCharacterCount(balancedParens) == "Read Widget!".count, "collapses Markdown link with balanced nested parentheses")
+
+    let unclosedLink = "See [Docs](https://example.com/unclosed"
+    try require(TurnReplyPartition.visibleCharacterCount(unclosedLink) == unclosedLink.count, "preserves link with unclosed parenthesis")
+
+    let unbalancedNested = "See [Docs](https://example.com/foo(bar)"
+    try require(TurnReplyPartition.visibleCharacterCount(unbalancedNested) == unbalancedNested.count, "preserves link with unbalanced nested parentheses")
+
+    let unclosedThenValid = "See [Broken](https://example.com/a\n[Good](https://example.com/b)"
+    try require(
+        TurnReplyPartition.visibleCharacterCount(unclosedThenValid) == "See [Broken](https://example.com/a\nGood".count,
+        "unclosed link on one line does not prevent collapsing a valid link on the next line"
+    )
+
+    let combined = "  See [notes](https://example.com/long/path)\n```hydra-sent\n[{\"task\":\"x\"}]\n```\n  "
+    try require(TurnReplyPartition.visibleCharacterCount(combined) == "See notes".count, "strips delegation block, collapses link, and trims")
+    print("PASS (12b) visibleCharacterCount strips delegation blocks, collapses Markdown links, and trims")
+}
+
+func testStructuredOrMultiline() throws {
+    let unstructured = [
+        "",
+        "Single line of prose.",
+        "Line one.\nLine two.",
+        "Line one.\n\n   \nLine two.",
+        "####### Too many hashes",
+        "#NoSpace",
+        "-NoSpace",
+        "1.NoSpace",
+        "1) Not dot-space",
+    ]
+    for text in unstructured {
+        try require(!TurnReplyPartition.isStructuredOrMultiline(text), "expected isStructuredOrMultiline=false for \(text.debugDescription)")
+    }
+
+    var structured = [
+        "Line one.\nLine two.\nLine three.",
+        "Line one.\n\nLine two.\n\nLine three.",
+        "- bullet",
+        "  - indented bullet",
+        "* star bullet",
+        "\t+ plus bullet",
+        "1. ordered item",
+        "  23. indented ordered item",
+        "```swift\nlet x = 1\n```",
+        "```",
+    ]
+    for level in 1...6 {
+        structured.append(String(repeating: "#", count: level) + " Heading \(level)")
+    }
+    structured.append("  ## Indented heading")
+
+    for text in structured {
+        try require(TurnReplyPartition.isStructuredOrMultiline(text), "expected isStructuredOrMultiline=true for \(text.debugDescription)")
+    }
+    print("PASS (12c) isStructuredOrMultiline detects 3+ non-empty lines, lists, headings #..######, and code fences")
+}
+
+func testDelegationAndSubstantiveFolding() throws {
+    let hydraSent = "Dispatching.\n```hydra-sent\n[{\"task\":\"fix\"}]\n```"
+    let chimeraSent = "Dispatching.\n```chimera-sent\n[{\"role\":\"dev\"}]\n```"
+    let hydraLeaving = "Handing off.\n```hydra-leaving\n[{\"task\":\"fix\"}]\n```"
+    let chimeraLeaving = "Handing off.\n```chimera-leaving\n[{\"role\":\"dev\"}]\n```"
+    let rawHydra = "Drafting.\n```hydra\n[{\"task\":\"fix\"}]\n```"
+    let rawChimera = "Drafting.\n```chimera\n[{\"role\":\"dev\"}]\n```"
+    let rawBigHydra = "Drafting.\n```hydra\n" + String(repeating: "{\"task\":\"fix\"},\n", count: 30) + "```"
+
+    // Sent/leaving delegation blocks stay unfolded in both trailing-response and fallback branches.
+    for (name, sentBlock) in [
+        ("hydra-sent", hydraSent),
+        ("chimera-sent", chimeraSent),
+        ("hydra-leaving", hydraLeaving),
+        ("chimera-leaving", chimeraLeaving),
+    ] {
+        try expectFolded(
+            [say(0, "Checking."), work(1), say(2, sentBlock), work(3), say(4, "All done.")],
+            [0], "(12d) trailing response preserves \(name)"
+        )
+        try expectFolded(
+            [say(0, "Checking."), work(1), say(2, sentBlock), work(3), plan(4)],
+            [0], "(12d) trailing plan still preserves \(name)"
+        )
+        try expectFolded(
+            [say(0, "Looking."), say(1, sentBlock), work(2), say(3, "Waiting for checks."), work(4)],
+            [0], "(12d) fallback branch preserves \(name)"
+        )
+    }
+
+    // Unsent raw hydra/chimera drafts still fold when superseded by later tools.
+    try expectFolded(
+        [say(0, rawHydra), work(1), say(2, "Finished the change directly without delegating.")],
+        [0], "(12d) unsent hydra draft folds"
+    )
+    try expectFolded(
+        [say(0, rawChimera), work(1), say(2, "Finished the change directly without delegating.")],
+        [0], "(12d) unsent chimera draft folds"
+    )
+    try expectFolded(
+        [say(0, rawBigHydra), work(1), say(2, "Done.")],
+        [0], "(12d) large unsent hydra draft strips block and folds on brief reply"
+    )
+    try expectFolded(
+        [say(0, rawHydra), work(1), say(2, "Retrying directly."), work(3)],
+        [0], "(12d) unsent hydra draft folds in fallback branch"
+    )
+
+    // Substantive pre-tool summaries (>=280 visible chars, structured/multiline) stay visible on brief trailing replies.
+    let substantiveSummary = [
+        "## Summary of changes",
+        "- Checked the timeline folding path and verified that pre-tool summaries stay visible when the trailing reply is brief.",
+        "- Updated session resume override clearing so fresh and fallback sessions reset persisted state cleanly.",
+        "- Added per-turn reminder tracking for revert reconciliation.",
+    ].joined(separator: "\n")
+    let summaryVisible = TurnReplyPartition.visibleCharacterCount(substantiveSummary)
+    try require(summaryVisible >= TurnReplyPartition.substantiveNarrationMinVisibleChars, "fixture summary must be >= 280 visible chars")
+    try require(TurnReplyPartition.isStructuredOrMultiline(substantiveSummary), "fixture summary must be structured")
+
+    try expectFolded(
+        [say(0, "Checking."), work(1), say(2, substantiveSummary), work(3), say(4, "Done.")],
+        [0], "(12d) preserves substantive pre-tool summary when trailing reply is brief"
+    )
+    try expectFolded(
+        [say(0, substantiveSummary), work(1), say(2, "Checks passed."), work(3)],
+        [], "(12d) fallback branch preserves substantive summary before brief kept reply"
+    )
+
+    // Exact threshold checks: 280 vs 279 visible chars, structured vs single-line, and half-length boundary.
+    let exact280 = "- " + String(repeating: "a", count: 278)
+    let below280 = "- " + String(repeating: "a", count: 277)
+    let unstructured300 = String(repeating: "a", count: 300)
+    try require(TurnReplyPartition.visibleCharacterCount(exact280) == 280, "exact280 fixture count")
+    try require(TurnReplyPartition.visibleCharacterCount(below280) == 279, "below280 fixture count")
+    try expectFolded([say(0, exact280), work(1), say(2, String(repeating: "b", count: 139))], [], "(12d) preserves exact 280-char structured summary when trailing is 139 (< half)")
+    try expectFolded([say(0, exact280), work(1), say(2, String(repeating: "b", count: 140))], [0], "(12d) folds exact 280-char structured summary when trailing is 140 (== half)")
+    try expectFolded([say(0, below280), work(1), say(2, "x")], [0], "(12d) folds 279-char structured summary even with 1-char trailing reply")
+    try expectFolded([say(0, unstructured300), work(1), say(2, "Done.")], [0], "(12d) folds unstructured single-line >=280 chars")
+
+    // Substantive pre-tool summaries fold when trailing reply is full (>=280 visible chars or >= half) or a trailing plan follows.
+    let hugeSummary = "- " + String(repeating: "s", count: 698)
+    try expectFolded([say(0, hugeSummary), work(1), say(2, String(repeating: "r", count: 280))], [0], "(12d) folds huge summary when trailing reply reaches 280 visible chars")
+    try expectFolded(
+        [say(0, hugeSummary), work(1), say(2, String(repeating: "a", count: 140)), say(3, String(repeating: "b", count: 140))],
+        [0], "(12d) folds huge summary when combined trailing replies reach 280 visible chars"
+    )
+    try expectFolded([say(0, substantiveSummary), work(1), say(2, String(repeating: "r", count: 160))], [0], "(12d) folds substantive summary when trailing reply >= half")
+    try expectFolded([say(0, substantiveSummary), work(1), plan(2)], [0], "(12d) folds substantive summary when trailing plan follows")
+    try expectFolded([say(0, substantiveSummary), work(1), say(2, "See plan."), plan(3)], [0], "(12d) folds substantive summary when brief reply and trailing plan follow")
+
+    // Short narration with >300 raw chars due to long file:// links still folds even with a 1-char trailing reply.
+    let longPath1 = "file:///Users/developer/workspace/project/Sources/FeatureModule/Submodule/VeryLongFileNameOne.swift"
+    let longPath2 = "file:///Users/developer/workspace/project/Sources/FeatureModule/Submodule/VeryLongFileNameTwo.swift"
+    let longPath3 = "file:///Users/developer/workspace/project/Sources/FeatureModule/Submodule/VeryLongFileNameThree.swift"
+    let linkHeavySingleLine = "Checking [One.swift](\(longPath1)), [Two.swift](\(longPath2)), and [Three.swift](\(longPath3))."
+    let linkHeavyStructured = "- [One.swift](\(longPath1))\n- [Two.swift](\(longPath2))\n- [Three.swift](\(longPath3))"
+    try require(
+        linkHeavySingleLine.count > 300 && TurnReplyPartition.visibleCharacterCount(linkHeavySingleLine) < 280,
+        "link-heavy single-line fixture must exceed 300 raw chars with <280 visible chars"
+    )
+    try require(
+        linkHeavyStructured.count > 300 && TurnReplyPartition.visibleCharacterCount(linkHeavyStructured) < 280,
+        "link-heavy structured fixture must exceed 300 raw chars with <280 visible chars"
+    )
+    try expectFolded([say(0, linkHeavySingleLine), work(1), say(2, "K")], [0], "(12d) folds link-heavy single-line narration even on 1-char reply")
+    try expectFolded([say(0, linkHeavyStructured), work(1), say(2, "K")], [0], "(12d) folds link-heavy structured narration with <280 visible chars on 1-char reply")
+    print("PASS (12d) delegation preservation, unsent draft folding, substantive summaries, and link-collapsed folding")
+}
+
+func testTurnRecordCompactReplyReminderCodable() throws {
+    let encoder = JSONEncoder.storage
+    let decoder = JSONDecoder.storage
+    for value: String? in ["on", "off", nil] {
+        let id = UUID()
+        let record = TurnRecord(
+            id: id,
+            index: 2,
+            providerTurnID: "prov-turn-2",
+            startedAt: baseDate,
+            completedAt: baseDate.addingTimeInterval(5),
+            status: .completed,
+            baseCheckpoint: nil,
+            endCheckpoint: nil,
+            userItemID: "item-0",
+            providerDiff: nil,
+            providerAnchor: nil,
+            touchedPaths: nil,
+            tokenSpends: nil,
+            hydraMerged: false,
+            compactReplyReminder: value
+        )
+        let data = try encoder.encode(record)
+        let decoded = try decoder.decode(TurnRecord.self, from: data)
+        try require(decoded == record, "TurnRecord round-trip mismatch for compactReplyReminder=\(String(describing: value))")
+        if let value {
+            let json = String(decoding: data, as: UTF8.self)
+            try require(
+                json.contains("\"compactReplyReminder\":\"\(value)\""),
+                "encoded TurnRecord JSON should contain compactReplyReminder=\(value)"
+            )
+        }
+    }
+
+    let legacyID = UUID(uuidString: "22222222-3333-4444-5555-666666666666")!
+    let legacyJSON = #"{"hydraMerged":false,"id":"22222222-3333-4444-5555-666666666666","index":1,"startedAt":"2023-11-14T22:13:20Z","status":"completed"}"#
+    let legacyDecoded = try decoder.decode(TurnRecord.self, from: Data(legacyJSON.utf8))
+    try require(
+        legacyDecoded.id == legacyID && legacyDecoded.index == 1 && legacyDecoded.status == .completed,
+        "legacy TurnRecord fields should decode intact"
+    )
+    try require(
+        legacyDecoded.compactReplyReminder == nil,
+        "legacy TurnRecord without compactReplyReminder must default to nil"
+    )
+    print("PASS TurnRecord Codable round-trip (on/off/nil) and legacy JSON default nil")
 }
 
 // MARK: - Prompt policy and per-session delivery
@@ -1064,6 +1513,7 @@ func testCompactDelivery() throws {
 do {
     try testCompactPrompts()
     try testCompactDelivery()
+    try testTurnRecordCompactReplyReminderCodable()
     try testPredicates()
     try testPlainReplies()
     try testMultiStepTurn()
@@ -1076,6 +1526,10 @@ do {
     try testRealToolsWithImages()
     try testSubAgentTools()
     try testLiveSupersededNarration()
+    try testDelegationBlockDetection()
+    try testVisibleCharacterCount()
+    try testStructuredOrMultiline()
+    try testDelegationAndSubstantiveFolding()
     print("OK: compact replies partition checks passed")
 } catch {
     fputs("FAIL: \(error)\n", stderr)

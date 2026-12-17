@@ -346,6 +346,8 @@ struct TurnRecord: Codable, Identifiable, Hashable, Sendable {
     /// This turn's work has landed on the branch: the auto-merge took it, and the next one
     /// starts from what came after it.
     var hydraMerged = false
+    /// Compact-reply reminder (`on` / `off`) committed when this turn was sent, if any.
+    var compactReplyReminder: String? = nil
 }
 
 extension TurnRecord {
@@ -367,6 +369,7 @@ extension TurnRecord {
         touchedPaths = container.value(.touchedPaths, default: nil)
         tokenSpends = container.value(.tokenSpends, default: nil)
         hydraMerged = container.value(.hydraMerged, default: false)
+        compactReplyReminder = container.value(.compactReplyReminder, default: nil)
     }
 }
 

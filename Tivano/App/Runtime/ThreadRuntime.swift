@@ -2335,7 +2335,7 @@ final class ThreadRuntime {
                 }
             }
             if let sentCompactReminder, sessionEpoch == compactEpoch {
-                commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app)
+                commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app)
             }
             // A session started outside a send (voice) skipped the commit; the first
             // delivered message makes it.
@@ -2580,20 +2580,17 @@ final class ThreadRuntime {
                 observe(created)
                 return created
             }
-            var candidate = makeAPISession(resumeID: thread.providerSessionID)
+            let apiResumedID = thread.providerSessionID
+            var candidate = makeAPISession(resumeID: apiResumedID)
             session = candidate
             sessionSignature = signature
-            installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
+            installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: apiResumedID)
             let sessionID: String
             var started = false
             defer {
                 if !started {
                     candidate.onEvent = nil
-                    if session === candidate {
-                        releaseSession(stop: true)
-                    } else {
-                        candidate.stop()
-                    }
+                    if session === candidate { releaseSession(stop: true) } else { candidate.stop() }
                 }
             }
             do {
@@ -2603,6 +2600,7 @@ final class ThreadRuntime {
                 // all, before the one that starts over takes its place.
                 releaseSession(stop: true)
                 try await waitForReplacedSessions()
+                clearCompactReplyTranscriptOverride(app: app)
                 candidate = makeAPISession(resumeID: nil)
                 session = candidate
                 sessionSignature = signature
@@ -2611,6 +2609,7 @@ final class ThreadRuntime {
             }
             guard session === candidate, !Task.isCancelled else { throw CancellationError() }
             started = true
+            if apiResumedID == nil { clearCompactReplyTranscriptOverride(app: app) }
             app.updateThread(threadID) { $0.providerSessionID = sessionID }
             completePendingProviderSwitch()
             return candidate
@@ -3368,6 +3367,7 @@ final class ThreadRuntime {
             $0.hasUnread = false
             $0.unreadRevision = UUID()
         }
+        reconcileCompactReplyOverrideAfterRevert(removed: removed, app: app)
         invalidateThreadCueAfterRevert()
         app.updateDockBadge()
         if continuation?.isProviderHandoff == true, !continuationSent {
@@ -4496,7 +4496,7 @@ final class ThreadRuntime {
         chimeraSkippedReports.removeAll()
         let refused = deferredRefusals.map { $0 + "\n\n" }.joined()
         deferredRefusals.removeAll()
-        let text = refused + skipped + HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking)
+        let text = refused + skipped + HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking, compact: usesCompactReportStyle(for: app.thread(threadID), app: app))
         let provenance = Self.hydraReportProvenance(from: reports)
         await ensureLoaded()
         await startTurn(text: text, attachments: [], hydraHeads: reports.map(\.headIndex), hydraHeadModels: provenance.models, hydraHeadIDs: provenance.threadIDs)
@@ -5727,7 +5727,7 @@ final class ThreadRuntime {
         scheduleSave()
     }
 
-    private func updateTurn(_ id: UUID, _ change: (inout TurnRecord) -> Void) {
+    func updateTurn(_ id: UUID, _ change: (inout TurnRecord) -> Void) {
         guard let index = turns.firstIndex(where: { $0.id == id }) else { return }
         change(&turns[index])
         markTurnDirty(id)

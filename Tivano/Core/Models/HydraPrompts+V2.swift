@@ -186,7 +186,7 @@ extension HydraPrompts {
     }
 
     /// The report message to the lead: head results, flags and integration guidance.
-    static func v2ReportMessage(_ reports: [HydraReport], stillWorking: [String] = []) -> String {
+    static func v2ReportMessage(_ reports: [HydraReport], stillWorking: [String] = [], compact: Bool = false) -> String {
         let names = reports.map { HydraRoster.persona(at: $0.headIndex).name }
         var opening = "Hydra reports: \(list(names)) finished."
         if !stillWorking.isEmpty {
@@ -297,7 +297,7 @@ extension HydraPrompts {
             closing.append("A head that ran out of its time budget leaves its unfinished part for you or a new head to take over; any unlanded changes remain in its copy or recovery patch.")
         }
         closing.append("Read the flagged files first, then spot-check the rest; fix integration yourself and run the narrowest required check. Do not use git status or git diff to review this, and revert nothing: others may be editing the checkout.")
-        closing.append(reportStyleRule)
+        closing.append(compact ? compactReportStyleRule : reportStyleRule)
         if !stillWorking.isEmpty {
             closing.append("Do not wait for \(list(stillWorking)) and do not take over \(stillWorking.count == 1 ? "its" : "their") tasks; tell the user \(stillWorking.count == 1 ? "it is" : "they are") still at work and that you will hear from \(stillWorking.count == 1 ? "it" : "them").")
         }

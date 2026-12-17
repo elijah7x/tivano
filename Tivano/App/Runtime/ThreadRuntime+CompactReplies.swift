@@ -1,6 +1,10 @@
 import Foundation
 
 extension ThreadRuntime {
+    func usesCompactReportStyle(for thread: ChatThread?, app: AppModel) -> Bool {
+        thread.map { !$0.isHelper && app.settings.compactReplies } ?? false
+    }
+
     func compactReplyLaunchPrompt(
         for thread: ChatThread,
         app: AppModel
@@ -51,16 +55,29 @@ extension ThreadRuntime {
 
     func commitCompactReplyReminder(
         _ reminder: CompactReplyPolicy.PendingReminder,
+        turnID: UUID? = nil,
         thread: ChatThread,
         app: AppModel
     ) {
         compactReplyState.recordSent(reminder)
-        if !thread.provider.isAPIKeyBased {
-            app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue }
+        app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue }
+        if let targetTurnID = turnID ?? currentTurnID {
+            updateTurn(targetTurnID) { $0.compactReplyReminder = reminder.rawValue }
         }
     }
 
     func clearCompactReplyTranscriptOverride(app: AppModel) {
         app.updateThread(threadID) { $0.compactReplyTranscriptOverride = nil }
+    }
+
+    func reconcileCompactReplyOverrideAfterRevert(removed: [TurnRecord], app: AppModel) {
+        if app.thread(threadID)?.providerSessionID == nil || turns.isEmpty {
+            clearCompactReplyTranscriptOverride(app: app)
+            return
+        }
+        if removed.contains(where: { $0.compactReplyReminder != nil }) {
+            let surviving = turns.last(where: { $0.compactReplyReminder != nil })?.compactReplyReminder
+            app.updateThread(threadID) { $0.compactReplyTranscriptOverride = surviving }
+        }
     }
 }

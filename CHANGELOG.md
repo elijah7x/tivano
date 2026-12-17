@@ -15,12 +15,24 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Bug fixes
 
 - Claude Code sub-agents thinking silently past 10 minutes now keep running while the model is still reasoning—up to 30 minutes without edits or tool calls—instead of being stopped as stalled. Stopped or failed sub-agents no longer show a misleading "Report format not followed." warning.
+- Compact replies keeps the right state when resuming Tivano Code chats or reverting earlier turns. Dispatched sub-agent cards stay visible outside collapsed steps, and duplicate or malformed dispatch blocks no longer leave raw JSON in the reply.
+
+### Refinements
+
+- Compact replies now asks lead models to synthesize sub-agent results directly instead of listing every sub-agent one by one, and to finish local checks before summarizing.
+- Default step folding now keeps substantial summaries before tool calls visible when a turn ends with only a brief status note, while still tucking routine progress updates into steps.
 
 ### 简体中文
 
 ### 问题修复
 
 - Claude Code 子代理静默思考超过 10 分钟时，只要模型仍在推理就不会被误判为卡住而中止，连续无文件修改或工具调用最多持续 30 分钟。已停止或失败的子代理也不再误报「报告未遵循规定格式」警告。
+- 「极简回复」在恢复 Tivano Code 对话或还原早先轮次后仍保持准确状态。已派出的子代理卡片会显示在折叠步骤之外，重复或格式有误的派发块也不再在回复中残留原始 JSON。
+
+### 优化改进
+
+- 「极简回复」现会让主模型直接汇总子代理结果，不再逐条复述每个子代理，并在完成本地检查后再给出结论。
+- 当一轮回复仅以简短状态收尾时，工具调用前的主要总结会直接保留在正文中，常规过程说明则继续默认收进当轮步骤。
 
 ## [3.4.0] - 2026-12-16
 
