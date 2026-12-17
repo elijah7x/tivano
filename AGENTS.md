@@ -109,9 +109,10 @@
   Keychain, library locks, control sockets, and the updater. Never auto-import production data or share
   stores with Droppy Code (`docs/shared-library.md`).
 - **Merging, committing & remote boundaries:** Daily changes land on local `main` by default; NEVER run
-  `git commit` or `git push` without explicit authorization. When landing user-facing changes, update
-  `## [Unreleased]` in `CHANGELOG.md` and optionally advance the local Dev version (`python3 scripts/set_version.py
-  dev patch` or `x.y.z`) to distinguish incremental builds. "Merge" and "package" authorize local work only —
+  `git commit` or `git push` without explicit authorization. When landing code changes on `main`, advance
+  the local Dev version by default (`python3 scripts/set_version.py dev patch` or `x.y.z`) so each merge
+  has a distinct visible version, and update `## [Unreleased]` in `CHANGELOG.md` for user-facing changes.
+  "Merge" and "package" authorize local work only —
   pushing, PRs, creating/pushing/deleting `preview` or `beta`, or publishing require separate explicit authorization.
   Never rewrite history, force-push unprompted, or bypass the pre-push guard.
 - **Releasing:** Explicit "发版" authorizes `scripts/ship.sh [x.y.z]` (uses the current `config/dev.xcconfig`
