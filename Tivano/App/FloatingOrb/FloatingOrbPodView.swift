@@ -263,7 +263,10 @@ private struct FloatingOrbPodBackdrop: View {
             }
         }
         .clipShape(shape)
-        .allowsHitTesting(false)
+        // Keep the backdrop hit-testable (matching `WindowBackdrop`): on a borderless non-opaque
+        // panel (`isOpaque = false`, `backgroundColor = .clear`), `.allowsHitTesting(false)` removes
+        // Liquid Glass / translucent pixels from WindowServer's event shape and lets wheel/trackpad
+        // scroll events over assistant prose fall straight through to windows behind the pod.
         .onReceive(NotificationCenter.default.publisher(for: ThemeManager.didChange)) { _ in
             themeRevision &+= 1
         }

@@ -16,6 +16,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Claude Code sub-agents thinking silently past 10 minutes now keep running while the model is still reasoning—up to 30 minutes without edits or tool calls—instead of being stopped as stalled. Stopped or failed sub-agents no longer show a misleading "Report format not followed." warning.
 - Compact replies keeps the right state when resuming Tivano Code chats or reverting earlier turns. Dispatched sub-agent cards stay visible outside collapsed steps, and duplicate or malformed dispatch blocks no longer leave raw JSON in the reply.
+- Mouse wheel and trackpad scrolling in the floating chat orb window now work reliably over assistant and streaming replies, instead of passing scroll events through the glass background to windows behind it.
 
 ### Refinements
 
@@ -28,6 +29,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Claude Code 子代理静默思考超过 10 分钟时，只要模型仍在推理就不会被误判为卡住而中止，连续无文件修改或工具调用最多持续 30 分钟。已停止或失败的子代理也不再误报「报告未遵循规定格式」警告。
 - 「极简回复」在恢复 Tivano Code 对话或还原早先轮次后仍保持准确状态。已派出的子代理卡片会显示在折叠步骤之外，重复或格式有误的派发块也不再在回复中残留原始 JSON。
+- 悬浮对话球展开窗现可在助手回复与流式消息区域正常使用鼠标滚轮与触控板上下滚动，不再穿透玻璃背景落到后方窗口。
 
 ### 优化改进
 
