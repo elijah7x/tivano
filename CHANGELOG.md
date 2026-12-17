@@ -22,6 +22,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Compact replies now asks lead models to synthesize sub-agent results directly instead of listing every sub-agent one by one, and to finish local checks before summarizing.
 - Default step folding now keeps substantial summaries before tool calls visible when a turn ends with only a brief status note, while still tucking routine progress updates into steps.
+- Floating sub-agent panels now combine the count, active sub-agent, and model name into a single header pill that stays within the top bar, so long names or narrow panels never crowd out the pop-out and close buttons. The sub-agent list also adds a direct button to open any sub-agent's chat.
 
 ### 简体中文
 
@@ -35,6 +36,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 「极简回复」现会让主模型直接汇总子代理结果，不再逐条复述每个子代理，并在完成本地检查后再给出结论。
 - 当一轮回复仅以简短状态收尾时，工具调用前的主要总结会直接保留在正文中，常规过程说明则继续默认收进当轮步骤。
+- 子代理悬浮面板顶栏现将数量、当前子代理与模型名合为单个胶囊，名称较长或面板收窄时也不会超出栏外或挤占弹出与关闭按钮。子代理列表还新增按钮，可直接打开任意子代理的对话。
 
 ## [3.4.0] - 2026-12-16
 

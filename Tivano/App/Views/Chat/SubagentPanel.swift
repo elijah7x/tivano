@@ -311,23 +311,29 @@ struct SubagentPanel: View {
                 }
         }
         .overlay(alignment: .top) {
+            let minDragGap: CGFloat = 16
+            let boxMaxWidth = min(260, max(120, size.width - Chrome.chromeHorizontalPadding - Chrome.capsuleHeight - minDragGap - 16))
             HStack(alignment: .top, spacing: 8) {
                 // The handle. Invisible, like a window's title bar with no title; the
                 // cursor says what it does.
                 PanelDragHandle(onDrag: onDrag, onDragEnd: onDragEnd)
-                    .frame(maxWidth: .infinity)
+                    .frame(minWidth: minDragGap, maxWidth: .infinity)
                     .frame(height: Self.handleHeight)
                     .help(Text(verbatim: Chrome.localized("Drag to move")))
                     .accessibilityLabel(Text("Drag to move"))
+                    .layoutPriority(-1)
                 // The working status box at the strip's right end: the sending pulse
                 // first, then who is working, in the one capsule.
-                SubagentWorkingBox(title: thread.displayTitle, isRunning: runtime.isRunning)
+                SubagentWorkingBox(title: thread.displayTitle, isRunning: runtime.isRunning, maxWidth: boxMaxWidth)
                     .padding(.top, Chrome.chromeTopPadding)
+                    .layoutPriority(0)
                 // The same mark as the team panel's, which closes nothing that is working:
                 // a helper still at it keeps working behind the pill in the stream.
                 ChromeCircleButton(symbol: "xmark", help: "Close this chat") { close() }
-                .padding(.top, Chrome.chromeTopPadding)
-                .padding(.trailing, Chrome.chromeHorizontalPadding)
+                    .padding(.top, Chrome.chromeTopPadding)
+                    .padding(.trailing, Chrome.chromeHorizontalPadding)
+                    .fixedSize()
+                    .layoutPriority(2)
             }
             .pointerStyle(.default)
         }
@@ -399,6 +405,7 @@ private struct SubagentWorkingBox: View {
     @Environment(WindowLiveResize.self) private var liveResize
     let title: String
     let isRunning: Bool
+    var maxWidth: CGFloat = 260
 
     /// Briefly true after work starts, so the box shows the sending pulse inside its
     /// own capsule before settling into the working words.
@@ -412,19 +419,23 @@ private struct SubagentWorkingBox: View {
     var body: some View {
         Group {
             if isRunning || isSending {
-                HStack(spacing: 6) {
-                    MiniSpinner()
-                    Text(verbatim: isSending && !isRunning ? Chrome.localized("Sending…") : String(format: Chrome.localized("%@ working"), name))
-                        .font(.ui(.callout))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
+                CappedWidthLayout(maxWidth: maxWidth) {
+                    HStack(spacing: 6) {
+                        MiniSpinner()
+                            .fixedSize()
+                        Text(verbatim: isSending && !isRunning ? Chrome.localized("Sending…") : String(format: Chrome.localized("%@ working"), name))
+                            .font(.ui(.callout))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .contentTransition(.opacity)
+                    }
+                    .padding(.horizontal, Chrome.capsuleHorizontalPadding)
+                    .frame(height: Chrome.capsuleContentHeight)
+                    .padding(.vertical, Chrome.capsuleVerticalPadding)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .chromeGlassCapsule()
                 }
-                .padding(.horizontal, Chrome.capsuleHorizontalPadding)
-                .frame(height: Chrome.capsuleContentHeight)
-                .padding(.vertical, Chrome.capsuleVerticalPadding)
-                .fixedSize()
-                .chromeGlassCapsule()
                 .pointerStyle(.default)
                 .transition(.softAppear)
                 .accessibilityElement(children: .combine)
@@ -665,6 +676,23 @@ private struct PanelResizeGrips: View {
         case .bottomLeading: .topRight
         case .bottomTrailing: .topLeft
         }
+    }
+}
+
+/// Caps a single child's proposed width to `maxWidth` while letting shorter content hug tightly.
+struct CappedWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let limit = max(0, maxWidth)
+        let capped = proposal.width.map { min($0, limit) } ?? limit
+        return subview.sizeThatFits(ProposedViewSize(width: capped, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 

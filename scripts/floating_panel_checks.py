@@ -588,6 +588,49 @@ def check_pane_horizontal_containment(sources):
     require(composer_area_norm, '.frame(minWidth: 0, maxWidth: .infinity)', composer_label)
 
 
+def check_unified_panel_header_overflow_guard(sources):
+    label = 'Unified HydraPanel stage capsule and SubagentPanel header overflow guard'
+    hydra = sources[HYDRA_PANEL]
+    subagent = sources[SUBAGENT_PANEL]
+
+    require_absent(hydra, 'HydraSpokesMark', label)
+
+    strip = block(hydra, '    private func strip(selected: ChatThread?) -> some View {', label)
+    require(strip, 'let minDragGap: CGFloat = 16', label)
+    require(strip, 'let rightButtonsWidth: CGFloat =', label)
+    require(strip, 'CappedWidthLayout(maxWidth: capsuleMaxWidth)', label)
+    require(strip, '.frame(minWidth: minDragGap, maxWidth: .infinity)', label)
+    require(strip, '.fixedSize()', label)
+    require(strip, '.layoutPriority(2)', label)
+
+    button = block(hydra, 'private struct HydraHeadsButton: View {', label)
+    require(button, 'HydraPopoverModelBadge.resolve(', label)
+    require(button, 'CappedWidthLayout(maxWidth: nameMaxWidth)', label)
+    require(button, 'let showsCount = !isPoppedOut && (heads.count > 1 || waiting > 0)', label)
+    require(button, 'let showsDetails = model.settings.hydraShowsHeadDetails && panelWidth >= 380', label)
+    require(button, '.anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom, sizing: .tracksContent)', label)
+    require(button, 'isOnStage: head.id == selected?.id', label)
+    require_absent(button, '.popover(isPresented:', label)
+    require_absent(button, 'MiniSpinner(', label)
+
+    head_row = block(hydra, 'private struct HydraHeadRow: View {', label)
+    require(head_row, 'let openChat: () -> Void', label)
+    require(head_row, 'arrow.up.forward.square', label)
+    require(head_row, 'Chrome.localized("Open %@\'s chat")', label)
+
+    require(subagent, 'struct CappedWidthLayout: Layout {', label)
+    sub_panel = block(subagent, 'struct SubagentPanel: View {', label)
+    require(sub_panel, 'let minDragGap: CGFloat = 16', label)
+    require(sub_panel, 'SubagentWorkingBox(title: thread.displayTitle, isRunning: runtime.isRunning, maxWidth: boxMaxWidth)', label)
+    require(sub_panel, '.frame(minWidth: minDragGap, maxWidth: .infinity)', label)
+    require(sub_panel, '.layoutPriority(2)', label)
+
+    working_box = block(subagent, 'private struct SubagentWorkingBox: View {', label)
+    require(working_box, 'CappedWidthLayout(maxWidth: maxWidth)', label)
+    require(working_box, '.fixedSize(horizontal: false, vertical: true)', label)
+    require(working_box, '.truncationMode(.tail)', label)
+
+
 CHECKS = (
     ('working_indicator_max_width', check_working_indicator_max_width),
     ('working_indicator_toggle_unanimated', check_working_indicator_toggle_unanimated),
@@ -607,6 +650,7 @@ CHECKS = (
     ('helpers_working_self_test', check_helpers_working_self_test),
     ('timeline_width_releases_at_rest', check_timeline_width_releases_at_rest),
     ('pane_horizontal_containment', check_pane_horizontal_containment),
+    ('unified_panel_header_overflow_guard', check_unified_panel_header_overflow_guard),
 )
 
 

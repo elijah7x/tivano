@@ -44,8 +44,6 @@ struct HydraPanel: View {
 
     /// A head that finished while on stage holds it for `finishHold`.
     @State private var hold: StageHold?
-    /// The pointer is over the name on the strip, which opens the head's chat.
-    @State private var isNameHovering = false
 
     private var wantedHead: ChatThread? {
         if isPoppedOut {
@@ -179,88 +177,34 @@ struct HydraPanel: View {
         withAnimation(Chrome.panelSlide) { hold = nil }
     }
 
-    /// The handle across the top: the count and the head on stage at the left, the pop-out
+    /// The handle across the top: the unified stage capsule at the left, the pop-out
     /// and close buttons at the right, and the room between them drags the panel.
     private func strip(selected: ChatThread?) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            HStack(spacing: 8) {
-                if !isPoppedOut {
-                    HydraHeadsButton(runtime: runtime, heads: heads, dismiss: dismiss)
-                        .layoutPriority(1)
-                }
-                // Observe pending decisions without subscribing to streaming progress.
-                if let selected, let info = selected.hydra {
-                    let waiting = hydraWaitingStatus(info.status, runtime: model.existingRuntime(for: selected.id))
-                    HStack(spacing: 6) {
-                        if let waiting {
-                            ThreadStatusMark(status: waiting)
-                        } else {
-                            HydraGlyph(persona: info.persona, size: 16, isRunning: info.status == .running, status: info.status)
-                        }
-                        HydraNameText(persona: info.persona, size: 12.5, weight: .medium, color: Chrome.primaryText.opacity(0.92))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        // The provider's mark: the strip says whose model is at work on
-                        // stage, whether or not it is the lead's own.
-                        ProviderIcon(provider: selected.provider, size: 12)
-                            .foregroundStyle(Chrome.secondaryText)
-                            .help(model.providers.model(selected.model, for: selected.provider)?.shortName ?? selected.provider.displayName)
-                        if model.settings.hydraShowsHeadDetails {
-                            if let waiting {
-                                Text(verbatim: Chrome.localized(waiting.title))
-                                    .font(.ui(.callout))
-                                    .foregroundStyle(Chrome.threadStatusColor(waiting, isDark: colorScheme == .dark))
-                                    .lineLimit(1)
-                                    .layoutPriority(1)
-                            } else {
-                                HydraElapsedTime(startedAt: info.startedAt, finishedAt: info.finishedAt, isRunning: info.status == .running)
-                                    .lineLimit(1)
-                                    .layoutPriority(1)
-                            }
-                        }
-                        // Under the pointer the name reads as a way in: the chevron says the
-                        // chat opens. Its room is kept, so the capsule never changes width.
-                        Image(systemName: "chevron.right")
-                            .font(Chrome.chevronFont)
-                            .foregroundStyle(Chrome.secondaryText)
-                            .opacity(isNameHovering ? 1 : 0)
-                    }
-                    .padding(.horizontal, Chrome.capsuleHorizontalPadding)
-                    .frame(height: Chrome.capsuleContentHeight)
-                    .padding(.vertical, Chrome.capsuleVerticalPadding)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .background {
-                        Capsule(style: .continuous)
-                            .fill(Chrome.overlay(isNameHovering ? 0.08 : 0))
-                    }
-                    .chromeGlassCapsule()
-                    .animation(Chrome.hover, value: isNameHovering)
-                    // A click on the name opens the head's chat; a press that moves drags
-                    // the panel, since it is where the hand goes when there is little room
-                    // beside it.
-                    .overlay {
-                        // The pointing hand says the name opens the chat; the stage below
-                        // and the strip's empty room are where the panel is moved from.
-                        PanelDragHandle(onDrag: onDrag, onDragEnd: onDragEnd, cursor: .pointingHand, onClick: {
-                            model.openThread(selected.id)
-                        })
-                        .onHover { isNameHovering = $0 }
-                        .help(Text(verbatim: String(format: Chrome.localized("Open %@'s chat"), info.displayName)))
-                        .accessibilityLabel(Text(verbatim: waiting.map { "\(info.displayName), \(Chrome.localized($0.title))" } ?? String(format: Chrome.localized("Open %@'s chat"), info.displayName)))
-                        .accessibilityAddTraits(.isButton)
-                    }
-                    .transition(.softAppear)
-                    .layoutPriority(0)
-                }
+        let minDragGap: CGFloat = 16
+        let showsPopOut = !isPoppedOut && selected != nil && popOut != nil && heads.count > 1
+        let rightButtonsWidth: CGFloat = showsPopOut ? (Chrome.capsuleHeight * 2 + 8) : Chrome.capsuleHeight
+        let capsuleMaxWidth = min(260, max(120, size.width - 2 * Chrome.chromeHorizontalPadding - rightButtonsWidth - minDragGap))
+        return HStack(alignment: .top, spacing: 0) {
+            CappedWidthLayout(maxWidth: capsuleMaxWidth) {
+                HydraHeadsButton(
+                    runtime: runtime,
+                    heads: heads,
+                    selected: selected,
+                    isPoppedOut: isPoppedOut,
+                    panelWidth: size.width,
+                    onDrag: onDrag,
+                    onDragEnd: onDragEnd,
+                    dismiss: dismiss
+                )
             }
-            .frame(minWidth: 0)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, Chrome.chromeTopPadding)
             .padding(.leading, Chrome.chromeHorizontalPadding)
-            .layoutPriority(1)
+            .layoutPriority(0)
             // The handle. Invisible, like a window's title bar with no title; the cursor
             // says what it does.
             PanelDragHandle(onDrag: onDrag, onDragEnd: onDragEnd)
-                .frame(minWidth: 0, maxWidth: .infinity)
+                .frame(minWidth: minDragGap, maxWidth: .infinity)
                 .frame(height: Self.stripHeight)
                 .help(Text(verbatim: Chrome.localized("Drag to move")))
                 .accessibilityLabel(Text("Drag to move"))
@@ -349,70 +293,187 @@ private struct StageMark: Equatable {
     let status: HydraHeadInfo.Status?
 }
 
-/// The count at the strip's left end: it opens the team in a popover. Not a Button: a
-/// plain-style Button keeps the click to itself and the glass never sees it, so the capsule
-/// sat still under the pointer while the name capsule beside it, bare interactive glass,
-/// pressed like a native control. The tap rides along with the glass's own tracking instead,
-/// so the whole capsule presses the native way.
+/// The unified stage capsule at the strip's left end: shows the head on stage, its model,
+/// and the team count. Clicking opens the team popover (or the head's own chat when popped
+/// out); pressing and dragging moves the panel.
 private struct HydraHeadsButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     let runtime: ThreadRuntime
     let heads: [ChatThread]
+    let selected: ChatThread?
+    let isPoppedOut: Bool
+    let panelWidth: CGFloat
+    let onDrag: (CGSize) -> Void
+    let onDragEnd: () -> Void
     let dismiss: () -> Void
 
     @State private var isPresented = false
     @State private var isHovering = false
 
+    private func primaryAction() {
+        if isPoppedOut {
+            if let selected {
+                model.openThread(selected.id)
+            }
+        } else {
+            isPresented.toggle()
+        }
+    }
+
+    private func capsuleLabels(
+        info: HydraHeadInfo?,
+        badge: HydraPopoverModelBadge?,
+        waitingStatus: ThreadActivityStatus?,
+        teamLabel: String
+    ) -> (tooltip: String, accessibility: String) {
+        guard let info, let badge else { return (teamLabel, teamLabel) }
+        if isPoppedOut {
+            let openTitle = String(format: Chrome.localized("Open %@'s chat"), info.displayName)
+            let tooltip = "\(openTitle) · \(badge.name)"
+            let accessibility = waitingStatus.map {
+                "\(info.displayName), \(badge.name), \(Chrome.localized($0.title)), \(openTitle)"
+            } ?? "\(openTitle), \(badge.name)"
+            return (tooltip, accessibility)
+        }
+        let tooltip = "\(info.displayName) · \(badge.name) · \(teamLabel)"
+        let accessibility = waitingStatus.map {
+            "\(info.displayName), \(badge.name), \(Chrome.localized($0.title)), \(teamLabel)"
+        } ?? "\(info.displayName), \(badge.name), \(teamLabel)"
+        return (tooltip, accessibility)
+    }
+
     var body: some View {
         let waiting = runtime.chimeraCasting == nil ? runtime.hydraWaitingCount : 0
         let running = heads.count { $0.hydra?.status == .running }
+        let showsCount = !isPoppedOut && (heads.count > 1 || waiting > 0)
+        let showsDetails = model.settings.hydraShowsHeadDetails && panelWidth >= 380
+        let nameMaxWidth: CGFloat = panelWidth >= 340 ? (showsDetails ? 76 : 88) : 64
         let activeLabel = heads.count == 1 ? Chrome.localized("1 sub-agent") : String(format: Chrome.localized("%d sub-agents"), heads.count)
-        let capsuleLabel = waiting > 0
+        let teamLabel = waiting > 0
             ? (waiting == 1 ? String(format: Chrome.localized("%@, 1 waiting"), activeLabel) : String(format: Chrome.localized("%@, %d waiting"), activeLabel, waiting))
             : activeLabel
-        let isChimera = model.thread(runtime.threadID).map(model.chimeraIsOn) ?? false
-        HStack(spacing: 6) {
-            HydraSpokesMark(isChimera: isChimera)
-            Text(verbatim: "\(heads.count)")
-                .font(.ui(size: 12.5, weight: .semibold).monospacedDigit())
-            if waiting > 0 {
-                Text(verbatim: "+\(waiting)")
-                    .font(.ui(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Chrome.secondaryText)
-            }
-            if running > 0 {
-                MiniSpinner()
-            }
-            Image(systemName: "chevron.down")
-                .font(Chrome.chevronFont)
-                .foregroundStyle(Chrome.secondaryText)
+        let selectedInfo = selected?.hydra
+        let selectedWaitingStatus = selected.flatMap { head in
+            selectedInfo.flatMap { hydraWaitingStatus($0.status, runtime: model.existingRuntime(for: head.id)) }
         }
-        .foregroundStyle(Chrome.primaryText.opacity(isHovering || isPresented ? 1 : 0.92))
+        let selectedBadge = selected.map { HydraPopoverModelBadge.resolve(for: $0, registry: model.providers) }
+        let labels = capsuleLabels(info: selectedInfo, badge: selectedBadge, waitingStatus: selectedWaitingStatus, teamLabel: teamLabel)
+
+        HStack(spacing: 6) {
+            if let selected, let info = selected.hydra {
+                let waitingStatus = selectedWaitingStatus
+                let badge = selectedBadge ?? HydraPopoverModelBadge.resolve(for: selected, registry: model.providers)
+                Group {
+                    if let waitingStatus {
+                        ThreadStatusMark(status: waitingStatus)
+                    } else {
+                        HydraGlyph(persona: info.persona, size: 16, isRunning: info.status == .running, status: info.status)
+                    }
+                }
+                .fixedSize()
+                .layoutPriority(2)
+
+                CappedWidthLayout(maxWidth: nameMaxWidth) {
+                    HydraNameText(
+                        persona: info.persona,
+                        size: 12.5,
+                        weight: .medium,
+                        color: Chrome.primaryText.opacity(isHovering || isPresented ? 1 : 0.92)
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                }
+                .layoutPriority(1)
+
+                HStack(spacing: 4) {
+                    ProviderIcon(provider: badge.provider, size: 12)
+                        .foregroundStyle(Chrome.secondaryText)
+                        .fixedSize()
+                    Text(verbatim: badge.name)
+                        .font(.ui(size: 11.5, weight: .regular))
+                        .foregroundStyle(Chrome.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .layoutPriority(0)
+
+                if showsDetails {
+                    if let waitingStatus {
+                        Text(verbatim: Chrome.localized(waitingStatus.title))
+                            .font(.ui(.callout))
+                            .foregroundStyle(Chrome.threadStatusColor(waitingStatus, isDark: colorScheme == .dark))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    } else {
+                        HydraElapsedTime(startedAt: info.startedAt, finishedAt: info.finishedAt, isRunning: info.status == .running)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    }
+                }
+            }
+
+            if showsCount || selected == nil {
+                HStack(spacing: 1) {
+                    Text(verbatim: "\(heads.count)")
+                        .font(.ui(size: 12, weight: .medium).monospacedDigit())
+                    if waiting > 0 {
+                        Text(verbatim: "+\(waiting)")
+                            .font(.ui(size: 11.5, weight: .medium).monospacedDigit())
+                    }
+                }
+                .foregroundStyle(Chrome.secondaryText)
+                .fixedSize()
+                .layoutPriority(2)
+            }
+
+            if !isPoppedOut {
+                Image(systemName: "chevron.down")
+                    .font(Chrome.chevronFont)
+                    .foregroundStyle(Chrome.secondaryText)
+                    .fixedSize()
+                    .layoutPriority(2)
+            }
+        }
         .padding(.horizontal, Chrome.capsuleHorizontalPadding)
         .frame(height: Chrome.capsuleContentHeight)
         .padding(.vertical, Chrome.capsuleVerticalPadding)
-        .contentShape(Capsule(style: .continuous))
-        .fixedSize()
-        .chromeGlassCapsule()
-        .pointerStyle(.default)
-        .simultaneousGesture(TapGesture().onEnded { isPresented.toggle() })
-        .onHover { hovering in
-            withAnimation(Chrome.hover) { isHovering = hovering }
+        .background {
+            Capsule(style: .continuous)
+                .fill(Chrome.overlay(isHovering || isPresented ? 0.08 : 0))
         }
-        .help(Text(verbatim: capsuleLabel))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: capsuleLabel))
-        .accessibilityAction { isPresented.toggle() }
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .contentShape(Capsule(style: .continuous))
+        .chromeGlassCapsule()
+        .animation(Chrome.hover, value: isHovering)
+        .pointerStyle(.default)
+        .overlay {
+            PanelDragHandle(onDrag: onDrag, onDragEnd: onDragEnd, cursor: .pointingHand, onClick: primaryAction)
+                .onHover { isHovering = $0 }
+                .help(Text(verbatim: labels.tooltip))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(Text(verbatim: labels.accessibility))
+                .accessibilityAction { primaryAction() }
+        }
+        .anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom, sizing: .tracksContent) {
             PopoverMenu {
                 let header = running == 0 ? Chrome.localized("Sub-agents") : (running == 1 ? Chrome.localized("1 sub-agent working") : String(format: Chrome.localized("%d sub-agents working"), running))
                 PopoverSectionHeader(waiting > 0 ? (waiting == 1 ? String(format: Chrome.localized("%@, 1 waiting"), header) : String(format: Chrome.localized("%@, %d waiting"), header, waiting)) : header)
                 ForEach(heads) { head in
-                    HydraHeadRow(head: head, isOnStage: head.id == runtime.hydraSelectedHeadID) {
-                        model.markRead(head.id, revision: head.unreadRevision)
-                        runtime.hydraSelectedHeadID = head.id
-                        isPresented = false
-                    }
+                    HydraHeadRow(
+                        head: head,
+                        isOnStage: head.id == selected?.id,
+                        select: {
+                            model.markRead(head.id, revision: head.unreadRevision)
+                            runtime.hydraSelectedHeadID = head.id
+                            isPresented = false
+                        },
+                        openChat: {
+                            model.openThread(head.id)
+                            isPresented = false
+                        }
+                    )
                 }
                 if running > 1 || heads.contains(where: { $0.hydra?.isFinished == true }) {
                     PopoverDivider()
@@ -435,34 +496,19 @@ private struct HydraHeadsButton: View {
     }
 }
 
-/// The Hydra or Chimera mark at capsule size.
-private struct HydraSpokesMark: View {
-    var isChimera = false
-
-    var body: some View {
-        if isChimera {
-            ChimeraMarkImage()
-                .foregroundStyle(Chrome.primaryText.opacity(0.9))
-                .frame(width: 18, height: 15)
-        } else {
-            HydraMarkImage()
-                .foregroundStyle(Chrome.primaryText.opacity(0.9))
-                .frame(width: 15, height: 15)
-        }
-    }
-}
-
 /// One head in the popover: its glyph (wearing its outcome once it is done), its name and
-/// task, what it is doing, and a stop button while it works. The head on stage sits on a
-/// tinted row.
+/// task, what it is doing, an open-chat action, and a stop button while it works. The head
+/// on stage sits on a tinted row.
 private struct HydraHeadRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     let head: ChatThread
     let isOnStage: Bool
     let select: () -> Void
+    let openChat: () -> Void
 
     @State private var isHovering = false
+    @State private var isOpenChatHovering = false
 
     var body: some View {
         if let stored = head.hydra {
@@ -473,7 +519,8 @@ private struct HydraHeadRow: View {
             let badge = HydraPopoverModelBadge.resolve(for: head, registry: model.providers)
             let statusLabel = waiting.map { Chrome.localized($0.title) } ?? HydraStatusText.short(info)
             let taskLabel = info.task.isEmpty ? Chrome.localized("Waiting for a task") : info.task
-            HStack(spacing: 10) {
+            let openChatLabel = String(format: Chrome.localized("Open %@'s chat"), info.displayName)
+            HStack(spacing: 6) {
                 Button(action: select) {
                     HStack(spacing: 10) {
                         if let waiting {
@@ -512,6 +559,27 @@ private struct HydraHeadRow: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: String(format: Chrome.localized(isOnStage ? "%@, %@, %@, on stage" : "%@, %@, %@"), "\(info.displayName), \(badge.name)", statusLabel, taskLabel)))
+
+                Button(action: openChat) {
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(Chrome.iconFont)
+                        .foregroundStyle(isOpenChatHovering ? Chrome.primaryText : Chrome.secondaryText)
+                        .frame(width: 26, height: 26)
+                        .background {
+                            Circle()
+                                .fill(Chrome.overlay(isOpenChatHovering ? 0.12 : 0))
+                        }
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .opacity(isHovering || isOpenChatHovering || isOnStage ? 1 : 0.45)
+                .onHover { hovering in
+                    withAnimation(Chrome.hover) { isOpenChatHovering = hovering }
+                }
+                .help(Text(verbatim: openChatLabel))
+                .accessibilityLabel(Text(verbatim: openChatLabel))
+
                 if info.status == .running, info.canStop {
                     HydraStopButton(name: info.displayName) {
                         model.stopHydraHead(head.id)
@@ -528,8 +596,6 @@ private struct HydraHeadRow: View {
             .onHover { hovering in
                 withAnimation(Chrome.hover) { isHovering = hovering }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: String(format: Chrome.localized(isOnStage ? "%@, %@, %@, on stage" : "%@, %@, %@"), "\(info.displayName), \(badge.name)", statusLabel, taskLabel)))
         }
     }
 }
