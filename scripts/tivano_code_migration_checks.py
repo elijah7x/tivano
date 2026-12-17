@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Offline checks for Tivano Code BYOK provider/model migration, chip naming,
-and endpoint-grouped model family preservation.
+endpoint-grouped model family preservation, and stale fallback maxOutputTokens migration.
 
-Compiles real production Core Swift sources directly with
+Compiles real production Core and BYOKCatalog Swift sources directly with
 `xcrun swiftc -swift-version 6 -parse-as-library` inside a temporary directory;
-no App launch, network, Keychain, or user data is touched.
+`PlanLimits`, `ResetCreditError`, `PlanLimitsReader.windowTitle/planName`, and
+`ProviderCredits` are lifted verbatim from their production files so their heavy
+usage-reader closures stay out of the build. No App launch, network, Keychain,
+or user data is touched.
 """
 from __future__ import annotations
 
 import os
 from pathlib import Path
+import platform
+import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,13 +44,41 @@ PRODUCTION_SOURCES = (
     "Tivano/Core/Support/JSONValue.swift",
     "Tivano/Core/Support/CaptureRun.swift",
     "Tivano/Core/Support/PermissionLowering.swift",
+    "Tivano/Core/Support/SSEByteFramer.swift",
+    "Tivano/Services/Providers/OpenAICompatibleAPI.swift",
+    "Tivano/Services/Providers/DeepSeekAPI.swift",
+    "Tivano/Services/Providers/MetaAPI.swift",
+    "Tivano/Services/Providers/ZaiAPI.swift",
+    "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
+    "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
+    "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/BYOKCatalog.swift",
 )
+
+PLAN_LIMITS_PATH = "Tivano/Services/Providers/PlanLimits.swift"
+PROVIDER_CREDITS_PATH = "Tivano/Services/Providers/ProviderCredits.swift"
 
 SHIMS_SWIFT = r'''import Foundation
 
 extension HydraPrompts {
     static func v2Policy(_ launch: HydraLaunch) -> String { "" }
     static func delegation(fromEntry entry: JSONValue) -> HydraDelegation? { nil }
+}
+
+enum ProviderError: LocalizedError, Sendable {
+    case notRunning
+    case failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notRunning: "The agent session is not running."
+        case .failed(let message): message
+        }
+    }
 }
 '''
 
@@ -699,6 +733,74 @@ func testBuiltInPresetCompatMigration() throws {
     print("PASS BYOKEndpoint.migrateBuiltInPresetCompat upgrades legacy OpenRouter/OpenAI presets while preserving custom configs")
 }
 
+func testStaleFallbackMaxOutputTokensMigration() throws {
+    var opencodeGo = BYOKCatalog.opencodeGoTemplate()
+    opencodeGo.isEnabled = true
+    opencodeGo.models = [
+        ModelSpec(id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", maxOutputTokens: 16_384, isCustom: false),
+        ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16_384, isCustom: false),
+        ModelSpec(id: "deepseek-v4.1-flash-custom", name: "Custom DeepSeek", maxOutputTokens: 16_384, isCustom: true),
+        ModelSpec(id: "deepseek-v4-pro", name: "Explicit Limit DeepSeek", maxOutputTokens: 8_192, isCustom: false),
+    ]
+
+    var deepseek = BYOKCatalog.deepSeekEndpoint()
+    deepseek.models = [
+        ModelSpec(id: "deepseek-flash", name: "V4.1 Flash", maxOutputTokens: 16_384, isCustom: false),
+    ]
+
+    var gemini = BYOKCatalog.geminiTemplate()
+    gemini.isEnabled = true
+    gemini.models = [
+        ModelSpec(id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", maxOutputTokens: 16_384, isCustom: false),
+        ModelSpec(
+            id: "gemini-2.5-pro",
+            name: "Advertised 16K",
+            maxOutputTokens: 16_384,
+            maxOutputTokensSource: BYOKCatalog.advertisedMaxOutputSource,
+            isCustom: false
+        ),
+    ]
+
+    var endpoints = [opencodeGo, deepseek, gemini]
+    let changedFirst = BYOKCatalog.migrateStaleFallbackMaxOutputTokens(&endpoints)
+    try require(changedFirst, "migrateStaleFallbackMaxOutputTokens must report change on first run")
+
+    try require(
+        endpoints[0].models[0].maxOutputTokens == 131_072,
+        "opencode-go/deepseek-v4.1-flash must upgrade 16_384 -> 131_072, got \(endpoints[0].models[0].maxOutputTokens)"
+    )
+    try require(
+        endpoints[0].models[1].maxOutputTokens == 128_000,
+        "opencode-go/gpt-5.4 must upgrade 16_384 -> 128_000, got \(endpoints[0].models[1].maxOutputTokens)"
+    )
+    try require(
+        endpoints[0].models[2].maxOutputTokens == 16_384 && endpoints[0].models[2].isCustom,
+        "custom model with maxOutputTokens 16_384 must stay untouched, got \(endpoints[0].models[2].maxOutputTokens)"
+    )
+    try require(
+        endpoints[0].models[3].maxOutputTokens == 8_192,
+        "explicit non-fallback maxOutputTokens 8_192 must stay untouched, got \(endpoints[0].models[3].maxOutputTokens)"
+    )
+    try require(
+        endpoints[1].models[0].maxOutputTokens == 131_072,
+        "deepseek/deepseek-flash must upgrade 16_384 -> 131_072, got \(endpoints[1].models[0].maxOutputTokens)"
+    )
+    try require(
+        endpoints[2].models[0].maxOutputTokens == 65_536,
+        "gemini/gemini-2.0-flash must upgrade 16_384 -> 65_536, got \(endpoints[2].models[0].maxOutputTokens)"
+    )
+    try require(
+        endpoints[2].models[1].maxOutputTokens == 16_384
+            && endpoints[2].models[1].maxOutputTokensSource == BYOKCatalog.advertisedMaxOutputSource,
+        "advertised 16_384 maxOutputTokens must stay untouched during stale fallback migration, got \(endpoints[2].models[1].maxOutputTokens)"
+    )
+
+    let changedSecond = BYOKCatalog.migrateStaleFallbackMaxOutputTokens(&endpoints)
+    try require(!changedSecond, "migrateStaleFallbackMaxOutputTokens must be idempotent on second run")
+
+    print("PASS BYOKCatalog.migrateStaleFallbackMaxOutputTokens upgrades stale 16_384 models while preserving custom and explicit limits")
+}
+
 @main
 enum TivanoCodeMigrationChecks {
     static func main() {
@@ -710,6 +812,7 @@ enum TivanoCodeMigrationChecks {
             try testChimeraPickAndTokenSpendMigration()
             try testChipNameAndModelFamilies()
             try testBuiltInPresetCompatMigration()
+            try testStaleFallbackMaxOutputTokensMigration()
             print("OK: tivano code migration checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -725,53 +828,214 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def read_required(rel: str) -> str:
+    path = ROOT / rel
+    if not path.is_file():
+        fail(f"missing required source file: {rel}")
+    return path.read_text(encoding="utf-8")
+
+
+def mask_swift(source: str) -> str:
+    """Blank out comments and string-literal bodies at equal length, so brace matching sees code only."""
+    out = list(source)
+    length = len(source)
+    i = 0
+    stack: list[tuple[str, int]] = []
+
+    def blank(start: int, end: int) -> None:
+        for position in range(start, min(end, length)):
+            if out[position] != "\n":
+                out[position] = " "
+
+    while i < length:
+        top = stack[-1][0] if stack else "code"
+        if top in ("code", "interp"):
+            if source.startswith("//", i):
+                end = source.find("\n", i)
+                end = length if end < 0 else end
+                blank(i, end)
+                i = end
+                continue
+            if source.startswith("/*", i):
+                end = source.find("*/", i + 2)
+                end = length if end < 0 else end + 2
+                blank(i, end)
+                i = end
+                continue
+            if source[i] == "#":
+                hashes = i
+                while hashes < length and source[hashes] == "#":
+                    hashes += 1
+                if source.startswith('"""', hashes):
+                    stack.append(("multiline", hashes - i))
+                    blank(i, hashes + 3)
+                    i = hashes + 3
+                    continue
+                if hashes < length and source[hashes] == '"':
+                    stack.append(("string", hashes - i))
+                    blank(i, hashes + 1)
+                    i = hashes + 1
+                    continue
+                if hashes < length and source[hashes] == "/":
+                    close = "/" + "#" * (hashes - i)
+                    end = source.find(close, hashes + 1)
+                    end = length if end < 0 else end + len(close)
+                    blank(i, end)
+                    i = end
+                    continue
+            if source.startswith('"""', i):
+                stack.append(("multiline", 0))
+                blank(i, i + 3)
+                i += 3
+                continue
+            if source[i] == '"':
+                stack.append(("string", 0))
+                blank(i, i + 1)
+                i += 1
+                continue
+            if top == "interp":
+                if source[i] == "(":
+                    stack[-1] = ("interp", stack[-1][1] + 1)
+                elif source[i] == ")":
+                    if stack[-1][1] == 0:
+                        stack.pop()
+                        blank(i, i + 1)
+                    else:
+                        stack[-1] = ("interp", stack[-1][1] - 1)
+            i += 1
+            continue
+
+        escape = "\\" + "#" * stack[-1][1]
+        if source.startswith(escape + "(", i):
+            stack.append(("interp", 0))
+            blank(i, i + len(escape) + 1)
+            i += len(escape) + 1
+            continue
+        if source.startswith(escape, i):
+            blank(i, i + len(escape) + 1)
+            i += len(escape) + 1
+            continue
+        close = ('"""' if top == "multiline" else '"') + "#" * stack[-1][1]
+        if source.startswith(close, i):
+            stack.pop()
+            blank(i, i + len(close))
+            i += len(close)
+            continue
+        i += 1
+    return "".join(out)
+
+
+def extract_declaration(source: str, masked: str, pattern: str, label: str) -> str:
+    """The verbatim text of the single declaration starting at `pattern`, brace-matched on the masked copy."""
+    matches = list(re.finditer(pattern, masked, re.MULTILINE))
+    if len(matches) != 1:
+        fail(f"{label}: expected exactly one declaration matching {pattern!r}, found {len(matches)}")
+    start = matches[0].start()
+    opened = masked.find("{", matches[0].end())
+    if opened < 0:
+        fail(f"{label}: declaration has no body")
+    depth = 0
+    for index in range(opened, len(masked)):
+        if masked[index] == "{":
+            depth += 1
+        elif masked[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:index + 1]
+    fail(f"{label}: unterminated declaration")
+
+
+def build_extracted_support() -> str:
+    plan_limits = read_required(PLAN_LIMITS_PATH)
+    plan_limits_masked = mask_swift(plan_limits)
+    credits = read_required(PROVIDER_CREDITS_PATH)
+
+    plan_struct = extract_declaration(plan_limits, plan_limits_masked, r"^struct PlanLimits\b", "PlanLimits.swift struct PlanLimits")
+    reset_error = extract_declaration(plan_limits, plan_limits_masked, r"^enum ResetCreditError\b", "PlanLimits.swift enum ResetCreditError")
+    window_title = extract_declaration(plan_limits, plan_limits_masked, r"^[ \t]*nonisolated static func windowTitle\(", "PlanLimitsReader.windowTitle")
+    plan_name = extract_declaration(plan_limits, plan_limits_masked, r"^[ \t]*nonisolated static func planName\(", "PlanLimitsReader.planName")
+    credits_struct = extract_declaration(credits, mask_swift(credits), r"^struct ProviderCredits\b", "ProviderCredits.swift struct ProviderCredits")
+
+    extracted = "\n\n".join((plan_struct, reset_error, window_title, plan_name, credits_struct))
+    for forbidden in ("URLSession", "ProviderAccountStore", "CodexSession", "ClaudeSession", "CommandCodeAPI", "CreditsReader"):
+        if forbidden in mask_swift(extracted):
+            fail(f"extracted PlanLimits/ProviderCredits declarations must not reference {forbidden!r}")
+
+    return (
+        "import Foundation\n"
+        "import Synchronization\n\n"
+        f"{plan_struct}\n\n"
+        f"{reset_error}\n\n"
+        "@MainActor\n"
+        "enum PlanLimitsReader {\n"
+        f"{textwrap.indent(textwrap.dedent(window_title), '    ')}\n\n"
+        f"{textwrap.indent(textwrap.dedent(plan_name), '    ')}\n"
+        "}\n\n"
+        f"{credits_struct}\n"
+    )
+
+
 def main() -> int:
     if sys.flags.optimize:
         fail("run without -O or PYTHONOPTIMIZE; assertions must remain enabled")
+    if sys.platform != "darwin":
+        fail("requires macOS and xcrun")
 
     for rel in PRODUCTION_SOURCES:
         if not (ROOT / rel).is_file():
             fail(f"missing required source file: {rel}")
 
-    app_settings_text = (ROOT / "Tivano/App/AppSettings.swift").read_text(encoding="utf-8")
+    app_settings_text = read_required("Tivano/App/AppSettings.swift")
     for marker in (
         'static let byokPresetCompatMigratedV1 = "byokPresetCompatMigratedV1"',
         "BYOKEndpoint.migrateBuiltInPresetCompat(&loadedEndpoints)",
+        'static let byokMaxOutputTokensMigratedV1 = "byokMaxOutputTokensMigratedV1"',
+        "BYOKCatalog.migrateStaleFallbackMaxOutputTokens(&loadedEndpoints)",
     ):
         if marker not in app_settings_text:
-            fail(f"missing expected preset compat migration wiring in AppSettings.swift: {marker}")
+            fail(f"missing expected BYOK migration wiring in AppSettings.swift: {marker}")
+
+    extracted_support = build_extracted_support()
 
     try:
+        swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True, timeout=30).strip()
         sdk = subprocess.check_output(
             ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
             text=True,
             timeout=30,
         ).strip()
     except (OSError, subprocess.SubprocessError) as error:
-        fail(f"could not locate macOS SDK via xcrun: {error}")
+        fail(f"could not locate swiftc / macOS SDK via xcrun: {error}")
 
+    arch = platform.machine().strip() or "arm64"
     with tempfile.TemporaryDirectory(prefix="tivano-code-migration-checks-") as temp:
         directory = Path(temp)
         home_dir = directory / "home"
         tmp_dir = directory / "tmp"
-        home_dir.mkdir(mode=0o700)
-        tmp_dir.mkdir(mode=0o700)
+        module_cache = directory / "ModuleCache"
+        for folder in (home_dir, tmp_dir, module_cache):
+            folder.mkdir(mode=0o700)
 
+        support_path = directory / "ExtractedSupport.swift"
         shims_path = directory / "Shims.swift"
         main_path = directory / "ChecksMain.swift"
         binary = directory / "tivano-code-migration-checks"
+        support_path.write_text(extracted_support, encoding="utf-8")
         shims_path.write_text(SHIMS_SWIFT, encoding="utf-8")
         main_path.write_text(CHECKS_MAIN_SWIFT, encoding="utf-8")
 
         compile_cmd = [
-            "xcrun",
-            "swiftc",
+            swiftc,
             "-swift-version", "6",
             "-parse-as-library",
+            "-enable-upcoming-feature", "InferIsolatedConformances",
+            "-enable-upcoming-feature", "NonisolatedNonsendingByDefault",
             "-sdk", sdk,
+            "-target", f"{arch}-apple-macosx15.0",
             "-j", "4",
-            "-module-cache-path", str(directory / "ModuleCache"),
+            "-module-cache-path", str(module_cache),
             *[str(ROOT / rel) for rel in PRODUCTION_SOURCES],
+            str(support_path),
             str(shims_path),
             str(main_path),
             "-o", str(binary),

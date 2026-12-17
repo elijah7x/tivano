@@ -105,6 +105,9 @@ enum DeepSeekAPI {
 
     /// Both current models have a 1M-token context (api-docs.deepseek.com, Models & Pricing).
     static let contextWindow = 1_048_576
+    /// api-docs.deepseek.com allows up to 384K output tokens and defaults to 64K / 128K at max
+    /// reasoning effort on V4 / V4.1 Flash.
+    static let maxOutputTokens = 131_072
 
     /// Per api-docs.deepseek.com (2026-09-10): `deepseek-flash` is DeepSeek-V4.1-Flash and
     /// `deepseek-v4-pro` is V4-Pro-0813. `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp`

@@ -103,10 +103,12 @@ struct GeminiNativeTransport: WireTransport {
             guard !id.isEmpty, seen.insert(id).inserted else { continue }
             let displayName = item["displayName"]?.string?.trimmed.nilIfEmpty
             let contextWindow = WireHelpers.optionalPositiveInt(item["inputTokenLimit"]?.int)
+            let maxOutputTokens = WireHelpers.optionalPositiveInt(item["outputTokenLimit"]?.int)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
-                contextWindow: contextWindow
+                contextWindow: contextWindow,
+                maxOutputTokens: maxOutputTokens
             ))
         }
         return discovered

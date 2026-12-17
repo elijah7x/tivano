@@ -90,6 +90,7 @@ enum ModelFamilies {
             group: lead.option.group,
             contextWindow: lead.option.contextWindow,
             maxOutputTokens: lead.option.maxOutputTokens,
+            maxOutputTokensSource: lead.option.maxOutputTokensSource,
             supportsVision: lead.option.supportsVision,
             isCustom: members.contains { $0.option.isCustom },
             reasoningEffortSource: reasoningEffortSource

@@ -95,11 +95,16 @@ struct OpenAIResponsesTransport: WireTransport {
                 ?? item["context_window"]?.int
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
+            let maxOutputTokens = WireHelpers.optionalPositiveInt(item["max_output_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["max_completion_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["top_provider"]?["max_completion_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["limit"]?["output"]?.int)
             let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
                 contextWindow: contextWindow,
+                maxOutputTokens: maxOutputTokens,
                 supportsReasoning: reasoning.supportsReasoning,
                 reasoningEfforts: reasoning.reasoningEfforts
             ))
@@ -209,7 +214,14 @@ struct OpenAIResponsesTransport: WireTransport {
                 let reason = (incompleteDetails?["reason"]?.string).flatMap { $0.isEmpty ? nil : $0 } ?? "incomplete"
                 // An incomplete response never runs tools: a filtered or truncated turn
                 // must not act on calls the model did not finish deciding.
-                if !bufferedTools.isEmpty || trackedCalls.contains(where: { !$0.isFinished || !$0.isValid }) {
+                let unfinishedCall = trackedCalls.first(where: { !$0.isFinished || !$0.isValid })
+                if !bufferedTools.isEmpty || unfinishedCall != nil {
+                    if reason == "max_output_tokens" {
+                        let toolName = unfinishedCall?.name.trimmed.nilIfEmpty
+                            ?? bufferedTools.first?.name.trimmed.nilIfEmpty
+                            ?? "tool"
+                        throw WireError.truncatedToolCall(toolName: toolName, stopReason: "length")
+                    }
                     throw WireError.httpError(
                         statusCode: 200,
                         rawBody: "The response stopped early (\(reason)) while making a tool call."
@@ -217,11 +229,9 @@ struct OpenAIResponsesTransport: WireTransport {
                 }
                 stopReason = reason == "max_output_tokens" ? "length" : reason
             } else {
-                if trackedCalls.contains(where: { !$0.isFinished || !$0.isValid }) {
-                    throw WireError.httpError(
-                        statusCode: 200,
-                        rawBody: "The response stream ended with an unfinished tool call."
-                    )
+                if let unfinishedCall = trackedCalls.first(where: { !$0.isFinished || !$0.isValid }) {
+                    let toolName = unfinishedCall.name.trimmed.nilIfEmpty ?? "tool"
+                    throw WireError.truncatedToolCall(toolName: toolName, stopReason: nil)
                 }
                 stopReason = bufferedTools.isEmpty ? "stop" : "tool_calls"
             }
@@ -398,10 +408,7 @@ struct OpenAIResponsesTransport: WireTransport {
                             trackedCalls[idx].isFinished = true
                             trackedCalls[idx].isValid = false
                         }
-                        throw WireError.httpError(
-                            statusCode: 200,
-                            rawBody: "The response stream ended with truncated or invalid tool call arguments for \(resolvedName)."
-                        )
+                        throw WireError.truncatedToolCall(toolName: resolvedName, stopReason: nil)
                     }
 
                     if let idx {

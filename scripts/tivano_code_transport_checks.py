@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Offline checks for Tivano Code wire transports, WireCompat payloads, SSE streaming, and RetryPolicy.
 
-Compiles the real Swift transport sources with `xcrun swiftc -swift-version 6 -parse-as-library`
+Compiles the real Swift transport and AgentLoop sources with `xcrun swiftc -swift-version 6 -parse-as-library`
 in a temporary directory and exercises `OpenAIChatTransport`, `OpenAIResponsesTransport`,
 `AnthropicMessagesTransport`, `GeminiNativeTransport` (Files API resumable video upload, polling,
 remote cleanup, and `streamGenerateContent?alt=sse`), `MessageTransformer` `.video` handling,
-`WireErrorClassifier`, and `RetryPolicy` against an in-process `127.0.0.1:0` loopback HTTP server.
+`WireErrorClassifier`, `RetryPolicy`, and `AgentLoop` truncated-tool-call recovery against an in-process
+`127.0.0.1:0` loopback HTTP server.
 Also pins the reasoning-effort wire shapes per thinking format (OpenRouter `reasoning.effort`, OpenAI
 `reasoning_effort`/`reasoning.effort` "none" gating, Z.ai GLM-5 `thinking` omission, Anthropic adaptive vs
-`budget_tokens` thinking, Gemini `thinkingConfig`), Anthropic bearer vs `x-api-key` auth, and the
-`listModels` `limit.context` fallback.
+`budget_tokens` thinking, Gemini `thinkingConfig`), Anthropic bearer vs `x-api-key` auth, `listModels`
+`limit.context` and `maxOutputTokens` discovery across all four transports, SSE tool-call hardening,
+`OpenAIChatTransport.buildPayload` max-token clamping, and `WireError.truncatedToolCall`.
 Never touches external networks, Keychain, or user data.
 """
 from __future__ import annotations
@@ -33,12 +35,15 @@ SOURCES = [
     ROOT / "Tivano/Core/Support/SSEByteFramer.swift",
     ROOT / "Tivano/Core/Models/BYOKConfig.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
+    ROOT / "Tivano/Services/Providers/TivanoCode/ThreadTranscriptStore.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
+    ROOT / "Tivano/Services/Providers/TivanoCode/ContextCompactor.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
     ROOT / "Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift",
+    ROOT / "Tivano/Services/Providers/TivanoCode/AgentLoop.swift",
 ]
 
 REQUIRED_MARKERS = (
@@ -54,6 +59,9 @@ REQUIRED_MARKERS = (
     "streamGenerateContent",
     "X-Goog-Upload-Protocol",
     "fileData",
+    "truncatedToolCall",
+    "isLengthStopReason",
+    "maxTruncatedToolCallRecoveries",
 )
 
 # Gemini loopback fixtures shared by the handler, the Swift harness, and the server observations.
@@ -76,6 +84,17 @@ GEMINI_DELETABLE_FILE_PATHS = (
 # OpenCode-style /models listing fixture for OpenAIChatTransport.listModels (GET, server-observed below).
 MODELS_LIMIT_CONTEXT_PATH = "/models-limit-context/v1/models"
 MODELS_LIMIT_CONTEXT_API_KEY = "sk-models-test"
+MODELS_MAX_OUTPUT_PATH = "/models-max-output/v1/models"
+ANTHROPIC_MODELS_PATH = "/anthropic-models/v1/models"
+RESPONSES_MODELS_PATH = "/responses-models/v1/models"
+GEMINI_MODELS_PATH = "/gemini-models/v1beta/models"
+EXPECTED_MODELS_PATHS = (
+    MODELS_LIMIT_CONTEXT_PATH,
+    MODELS_MAX_OUTPUT_PATH,
+    ANTHROPIC_MODELS_PATH,
+    RESPONSES_MODELS_PATH,
+    GEMINI_MODELS_PATH,
+)
 
 
 class ServerState:
@@ -280,6 +299,139 @@ def models_limit_context_body() -> dict:
             # Empty and duplicate ids are dropped.
             {"id": "", "display_name": "Empty id", "limit": {"context": 1_000_000}},
             {"id": "opencode/glm-5.4", "display_name": "Duplicate GLM", "limit": {"context": 1}},
+        ]
+    }
+
+
+def models_max_output_body() -> dict:
+    """`/models` listing for OpenAIChatTransport.listModels exercising maxOutputTokens fallback precedence
+    (max_output_tokens -> max_completion_tokens -> top_provider.max_completion_tokens -> limit.output)
+    and ignoring <= 0 values."""
+    return {
+        "data": [
+            {
+                "id": "chat/max-output",
+                "display_name": "Max Output",
+                "max_output_tokens": 131_072,
+                "max_completion_tokens": 32_768,
+                "top_provider": {"max_completion_tokens": 16_384},
+                "limit": {"output": 8_192},
+            },
+            {
+                "id": "chat/max-completion",
+                "display_name": "Max Completion",
+                "max_output_tokens": 0,
+                "max_completion_tokens": 64_000,
+                "top_provider": {"max_completion_tokens": 16_384},
+                "limit": {"output": 8_192},
+            },
+            {
+                "id": "chat/top-provider",
+                "display_name": "Top Provider",
+                "max_output_tokens": -1,
+                "max_completion_tokens": 0,
+                "top_provider": {"max_completion_tokens": 32_768},
+                "limit": {"output": 8_192},
+            },
+            {
+                "id": "chat/limit-output",
+                "display_name": "Limit Output",
+                "top_provider": {"max_completion_tokens": -100},
+                "limit": {"output": 16_384},
+            },
+            {
+                "id": "chat/non-positive",
+                "display_name": "Non Positive",
+                "max_output_tokens": 0,
+                "max_completion_tokens": -4_096,
+                "top_provider": {"max_completion_tokens": 0},
+                "limit": {"output": -1},
+            },
+        ]
+    }
+
+
+def anthropic_models_body() -> dict:
+    """`/v1/models` listing for AnthropicMessagesTransport.listModels (max_tokens -> max_output_tokens -> limit.output)."""
+    return {
+        "data": [
+            {
+                "id": "claude-opus-4-7",
+                "display_name": "Claude Opus 4.7",
+                "max_input_tokens": 1_000_000,
+                "max_tokens": 128_000,
+                "max_output_tokens": 64_000,
+                "limit": {"output": 32_000},
+            },
+            {
+                "id": "claude-sonnet-4-6",
+                "display_name": "Claude Sonnet 4.6",
+                "context_window": 200_000,
+                "max_tokens": 0,
+                "max_output_tokens": 64_000,
+                "limit": {"output": 16_384},
+            },
+            {
+                "id": "claude-haiku-4-5",
+                "display_name": "Claude Haiku 4.5",
+                "max_tokens": -1,
+                "limit": {"output": 8_192},
+            },
+            {
+                "id": "claude-zero",
+                "display_name": "Claude Zero",
+                "max_tokens": 0,
+                "max_output_tokens": -5,
+                "limit": {"output": 0},
+            },
+        ]
+    }
+
+
+def responses_models_body() -> dict:
+    """`/v1/models` listing for OpenAIResponsesTransport.listModels (max_output_tokens / limit.output)."""
+    return {
+        "data": [
+            {
+                "id": "gpt-5.4",
+                "display_name": "GPT-5.4",
+                "context_length": 400_000,
+                "max_output_tokens": 128_000,
+                "limit": {"output": 32_768},
+            },
+            {
+                "id": "muse-spark-1.3",
+                "display_name": "Spark 1.3",
+                "context_window": 1_048_576,
+                "max_output_tokens": 0,
+                "limit": {"output": 65_536},
+            },
+            {
+                "id": "responses-zero",
+                "display_name": "Responses Zero",
+                "max_output_tokens": -1,
+                "limit": {"output": 0},
+            },
+        ]
+    }
+
+
+def gemini_models_body() -> dict:
+    """`/v1beta/models` listing for GeminiNativeTransport.listModels (outputTokenLimit)."""
+    return {
+        "models": [
+            {
+                "name": "models/gemini-2.5-pro",
+                "displayName": "Gemini 2.5 Pro",
+                "inputTokenLimit": 1_048_576,
+                "outputTokenLimit": 65_536,
+            },
+            {
+                "name": "models/gemini-zero",
+                "displayName": "Gemini Zero",
+                "inputTokenLimit": 0,
+                "outputTokenLimit": -1,
+            },
         ]
     }
 
@@ -1660,6 +1812,619 @@ def make_handler(state: ServerState):
                 self._send_sse(split_chunks(body, (53, 223, 431)))
                 return
 
+            if self.path == "/openai-truncated-length/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": "call_trunc_len",
+                                                    "type": "function",
+                                                    "function": {
+                                                        "name": "edit_file",
+                                                        "arguments": '{"path":"App.swift","old_string":"let a = 1","new_string":"cut off',
+                                                    },
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 3)))
+                return
+
+            if self.path == "/openai-truncated-tool-calls/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": "call_trunc_tc",
+                                                    "type": "function",
+                                                    "function": {
+                                                        "name": "write_file",
+                                                        "arguments": '{"path":"foo.txt","content":"unterminated',
+                                                    },
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 2)))
+                return
+
+            if self.path == "/openai-length-empty-args/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": "call_empty_args",
+                                                    "type": "function",
+                                                    "function": {"name": "edit_file", "arguments": ""},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 2)))
+                return
+
+            if self.path == "/openai-length-unnamed-tool/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": "call_unnamed",
+                                                    "type": "function",
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 2)))
+                return
+
+            if self.path == "/openai-late-index/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "id": "call_late_1",
+                                                    "type": "function",
+                                                    "function": {"name": "edit_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "function": {"arguments": '"App.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "id": "call_late_2",
+                                                    "type": "function",
+                                                    "function": {"name": "read_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 1,
+                                                    "id": "call_late_2",
+                                                    "function": {"arguments": '"B.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 4)))
+                return
+
+            if self.path == "/openai-no-index-distinct-ids/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "id": "call_no_idx_1",
+                                                    "type": "function",
+                                                    "function": {"name": "read_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "id": "call_no_idx_2",
+                                                    "type": "function",
+                                                    "function": {"name": "read_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "id": "call_no_idx_1",
+                                                    "function": {"arguments": '"a.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "id": "call_no_idx_2",
+                                                    "function": {"arguments": '"b.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 4)))
+                return
+
+            if self.path == "/openai-no-index-distinct-names/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "type": "function",
+                                                    "function": {"name": "read_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "function": {"arguments": '"a.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "type": "function",
+                                                    "function": {"name": "list_files", "arguments": '{"recursive":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "function": {"arguments": "true}"},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 4)))
+                return
+
+            if self.path == "/openai-no-index-repeated-name/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "type": "function",
+                                                    "function": {"name": "edit_file", "arguments": '{"path":"a.swift",'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "type": "function",
+                                                    "function": {"name": "edit_file", "arguments": '"old_string":"x",'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "type": "function",
+                                                    "function": {"name": "edit_file", "arguments": '"new_string":"y"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 3)))
+                return
+
+            if self.path == "/openai-reused-index/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": "call_reuse_1",
+                                                    "type": "function",
+                                                    "function": {"name": "read_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "function": {"arguments": '"first.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": "call_reuse_2",
+                                                    "type": "function",
+                                                    "function": {"name": "read_file", "arguments": '{"path":'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "function": {"arguments": '"second.swift"}'},
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 4)))
+                return
+
+            if self.path == "/anthropic-truncated-tool/v1/messages":
+                body = b"".join(
+                    [
+                        anthropic_sse_event(
+                            "message_start",
+                            {
+                                "type": "message_start",
+                                "message": {
+                                    "id": "msg_trunc_1",
+                                    "usage": {"input_tokens": 120, "output_tokens": 1},
+                                },
+                            },
+                        ),
+                        anthropic_sse_event(
+                            "content_block_start",
+                            {
+                                "type": "content_block_start",
+                                "index": 0,
+                                "content_block": {
+                                    "type": "tool_use",
+                                    "id": "toolu_trunc_1",
+                                    "name": "edit_file",
+                                    "input": {},
+                                },
+                            },
+                        ),
+                        anthropic_sse_event(
+                            "content_block_delta",
+                            {
+                                "type": "content_block_delta",
+                                "index": 0,
+                                "delta": {
+                                    "type": "input_json_delta",
+                                    "partial_json": '{"path":"App.swift","old_string":"a","new_string":"cut off',
+                                },
+                            },
+                        ),
+                        anthropic_sse_event(
+                            "content_block_stop",
+                            {"type": "content_block_stop", "index": 0},
+                        ),
+                        anthropic_sse_event(
+                            "message_delta",
+                            {
+                                "type": "message_delta",
+                                "delta": {"stop_reason": "max_tokens"},
+                                "usage": {"output_tokens": 128},
+                            },
+                        ),
+                        anthropic_sse_event("message_stop", {"type": "message_stop"}),
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 4)))
+                return
+
+            if self.path == "/agentloop-recover/chat/completions":
+                if attempt == 1:
+                    body = b"".join(
+                        [
+                            sse_data_line({"choices": [{"delta": {"reasoning_content": "Planning edit "}}]}),
+                            sse_data_line({"choices": [{"delta": {"reasoning_content": "for App.swift..."}}]}),
+                            sse_data_line(
+                                {
+                                    "choices": [
+                                        {
+                                            "delta": {
+                                                "tool_calls": [
+                                                    {
+                                                        "index": 0,
+                                                        "id": "call_loop_trunc_1",
+                                                        "type": "function",
+                                                        "function": {
+                                                            "name": "edit_file",
+                                                            "arguments": '{"path":"App.swift","old_string":"old","new_string":"cut off',
+                                                        },
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            ),
+                            sse_data_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                            b"data: [DONE]\n\n",
+                        ]
+                    )
+                    self._send_sse(split_chunks(body, even_cuts(body, 3)))
+                    return
+                body = b"".join(
+                    [
+                        sse_data_line({"choices": [{"delta": {"content": "Recovered with smaller edits."}}]}),
+                        sse_data_line(
+                            {
+                                "choices": [{"delta": {}, "finish_reason": "stop"}],
+                                "usage": {"prompt_tokens": 320, "completion_tokens": 24},
+                            }
+                        ),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 2)))
+                return
+
+            if self.path == "/agentloop-exhaust/chat/completions":
+                body = b"".join(
+                    [
+                        sse_data_line({"choices": [{"delta": {"reasoning_content": f"Attempt {attempt} reasoning."}}]}),
+                        sse_data_line(
+                            {
+                                "choices": [
+                                    {
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    "id": f"call_exhaust_{attempt}",
+                                                    "type": "function",
+                                                    "function": {
+                                                        "name": "edit_file",
+                                                        "arguments": '{"path":"Big.swift","new_string":"cut off',
+                                                    },
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        ),
+                        sse_data_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                        b"data: [DONE]\n\n",
+                    ]
+                )
+                self._send_sse(split_chunks(body, even_cuts(body, 3)))
+                return
+
             self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
 
         def do_GET(self) -> None:
@@ -1668,6 +2433,18 @@ def make_handler(state: ServerState):
                 return
             if self.path == MODELS_LIMIT_CONTEXT_PATH:
                 self._send_json(200, models_limit_context_body())
+                return
+            if self.path == MODELS_MAX_OUTPUT_PATH:
+                self._send_json(200, models_max_output_body())
+                return
+            if self.path == ANTHROPIC_MODELS_PATH:
+                self._send_json(200, anthropic_models_body())
+                return
+            if self.path == RESPONSES_MODELS_PATH:
+                self._send_json(200, responses_models_body())
+                return
+            if self.path == GEMINI_MODELS_PATH:
+                self._send_json(200, gemini_models_body())
                 return
             self._send_json(404, {"error": {"message": f"Unknown route: {self.path}"}})
 
@@ -1695,12 +2472,251 @@ enum ProviderError: LocalizedError, Sendable {
 }
 
 extension String {
-    var nilIfEmpty: String? {
+    nonisolated var nilIfEmpty: String? {
         isEmpty ? nil : self
     }
 
-    var trimmed: String {
+    nonisolated var trimmed: String {
         trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - Isolated shims for AgentLoop / ContextCompactor / ThreadTranscriptStore
+
+enum AppText {
+    nonisolated static func localized(_ key: String) -> String { key }
+}
+
+enum StoragePaths {
+    nonisolated static let root: URL = {
+        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("tivano-code-transport-isolated-storage", isDirectory: true)
+    }()
+}
+
+struct TranscriptMessage: Sendable {
+    enum Role: Sendable {
+        case user
+        case assistant
+    }
+
+    var role: Role
+    var text: String
+}
+
+enum RuntimeMode: String, Codable, CaseIterable, Sendable {
+    case supervised
+    case autoAcceptEdits
+    case auto
+    case fullAccess
+}
+
+enum InteractionMode: String, Codable, Sendable {
+    case build
+    case plan
+}
+
+enum ProviderKind: String, Codable, Hashable, Sendable {
+    case tivanoCode
+}
+
+struct HydraLaunch: Sendable {}
+
+enum HydraPrompts {
+    nonisolated static func fallbackPolicy(_ launch: HydraLaunch) -> String { "[Hydra policy]" }
+}
+
+enum HydraBudget {
+    static let pacingTools = 10
+    static let wrapUpTools = 20
+    static let maxTools = 30
+    static let wrapUpSeconds: TimeInterval = 300
+    static let maxSeconds: TimeInterval = 600
+    static let pacingNote = "[Hydra pacing]"
+    static let wrapUpNote = "[Hydra wrap up]"
+    static let finalNote = "[Hydra final]"
+    static let v2ReportTrailer = "[Hydra report trailer]"
+}
+
+enum AntiSlopPolicy {
+    nonisolated static let instructions = ""
+}
+
+struct SessionConfiguration: Sendable {
+    var workingDirectory: URL = URL(fileURLWithPath: "/tmp/tivano-transport-check")
+    var deniesShell: Bool = false
+    var additionalDirectories: [String] = []
+    var readOnlyFiles: [String] = []
+    var appendSystemPrompt: String? = nil
+    var hydra: HydraLaunch? = nil
+    var isHydraHead: Bool = false
+}
+
+struct TurnInput: Sendable {
+    var text: String
+    var effort: String? = nil
+    var isFinalReport: Bool = false
+}
+
+struct Notice: Hashable, Sendable {
+    enum Level: String, Hashable, Sendable {
+        case info
+        case warning
+        case error
+    }
+
+    var level: Level
+    var message: String
+}
+
+struct ContextUsage: Hashable, Sendable {
+    var usedTokens: Int
+    var windowTokens: Int?
+}
+
+struct TokenSpend: Hashable, Sendable {
+    var provider: ProviderKind
+    var totalTokens: Int
+    var inputTokens: Int? = nil
+    var outputTokens: Int? = nil
+    var cachedInputTokens: Int? = nil
+    var model: String? = nil
+}
+
+enum ProviderEvent: Sendable {
+    case messageDelta(id: String, text: String)
+    case messageCompleted(id: String, text: String)
+    case reasoningDelta(id: String, text: String)
+    case reasoningCompleted(id: String, text: String)
+    case usage(ContextUsage)
+    case tokenSpend(TokenSpend)
+    case notice(Notice)
+}
+
+struct DecisionModelConfig: Sendable {
+    var supportsImageInput: Bool = false
+}
+
+struct DecisionResolvedRuntimeConfig: Sendable {
+    var config: DecisionModelConfig = DecisionModelConfig()
+}
+
+enum DecisionAssist {
+    struct ToolMaskCandidate: Equatable, Sendable {
+        let index: Int
+        let callID: String
+        let toolName: String
+        let argumentsPreview: String
+        let outputPreview: String
+        let isError: Bool
+    }
+
+    struct VisualArtifact: Equatable, Sendable {
+        let label: String
+        let mimeType: String
+        let base64: String
+        let isVideo: Bool
+    }
+
+    struct VisualCheckOutcome: Equatable, Sendable {
+        var formattedNote: String? = nil
+    }
+
+    nonisolated static func inspectVisualArtifacts(
+        runtime: DecisionResolvedRuntimeConfig,
+        taskContext: String,
+        artifacts: [VisualArtifact]
+    ) async -> VisualCheckOutcome? {
+        nil
+    }
+
+    nonisolated static func selectSoftMaskPreservedIndices(
+        runtime: DecisionResolvedRuntimeConfig,
+        goalContext: String,
+        candidates: [ToolMaskCandidate],
+        keepCount: Int
+    ) async -> Set<Int>? {
+        nil
+    }
+}
+
+struct MCPImagePayload: Equatable, Sendable {
+    let mimeType: String
+    let base64: String
+}
+
+struct TivanoToolExecutionResult: Sendable {
+    var callID: String
+    var name: String
+    var output: String
+    var isError: Bool
+    var images: [MCPImagePayload] = []
+}
+
+@MainActor
+final class TivanoCodeTools {
+    var definitions: [WireToolDefinition]
+    var onExecute: ((WirePendingToolCall) -> TivanoToolExecutionResult)?
+
+    init(
+        definitions: [WireToolDefinition] = [],
+        onExecute: ((WirePendingToolCall) -> TivanoToolExecutionResult)? = nil
+    ) {
+        self.definitions = definitions
+        self.onExecute = onExecute
+    }
+
+    func ensureMCPToolsDiscovered(isCancelled: @escaping @MainActor @Sendable () -> Bool) async throws {}
+
+    func wireToolDefinitions() -> [WireToolDefinition] {
+        definitions
+    }
+
+    func executeBatch(
+        _ calls: [WirePendingToolCall],
+        isCancelled: @escaping @MainActor @Sendable () -> Bool,
+        onToolAccounted: (WirePendingToolCall) -> Void,
+        onResultCompleted: (@MainActor (TivanoToolExecutionResult) async throws -> Void)? = nil
+    ) async throws -> [TivanoToolExecutionResult] {
+        var results: [TivanoToolExecutionResult] = []
+        for call in calls {
+            if isCancelled() || Task.isCancelled { break }
+            onToolAccounted(call)
+            let result = onExecute?(call) ?? TivanoToolExecutionResult(
+                callID: call.id,
+                name: call.name,
+                output: "ok",
+                isError: false
+            )
+            try await onResultCompleted?(result)
+            results.append(result)
+        }
+        return results
+    }
+}
+
+final class AgentLoopRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedEvents: [ProviderEvent] = []
+    private var counter = 0
+
+    func record(_ event: ProviderEvent) {
+        lock.lock()
+        storedEvents.append(event)
+        lock.unlock()
+    }
+
+    func nextID(_ prefix: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        counter += 1
+        return "\(prefix)-\(counter)"
+    }
+
+    var events: [ProviderEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedEvents
     }
 }
 
@@ -2074,7 +3090,8 @@ func runOpenAIChecks(baseURL: String) async throws {
     }
 
     // 6. listModels: `limit.context` is the last-resort context-window fallback (OpenCode-style /models), tried only
-    //    after context_length / context_window / max_context_length / max_model_len; entries without a usable hint stay nil.
+    //    after context_length / context_window / max_context_length / max_model_len; `maxOutputTokens` walks
+    //    max_output_tokens -> max_completion_tokens -> top_provider.max_completion_tokens -> limit.output (ignoring <= 0).
     let discoveredModels = try await transport.listModels(
         baseURL: "\(baseURL)/models-limit-context/v1",
         apiKey: "  sk-models-test  ",
@@ -2082,17 +3099,202 @@ func runOpenAIChecks(baseURL: String) async throws {
     )
     try expect(
         discoveredModels == [
-            DiscoveredWireModel(id: "opencode/glm-5.4", displayName: "GLM 5.4", contextWindow: 200_000),
-            DiscoveredWireModel(id: "opencode/kimi-k2.5", displayName: "Kimi K2.5", contextWindow: 262_144),
-            DiscoveredWireModel(id: "opencode/gpt-5.4", displayName: "GPT-5.4", contextWindow: 400_000),
-            DiscoveredWireModel(id: "opencode/no-limit", displayName: "No Limit", contextWindow: nil),
-            DiscoveredWireModel(id: "opencode/bad-limit", displayName: "Bad Limit", contextWindow: nil),
-            DiscoveredWireModel(id: "opencode/minimax-m2.5", displayName: "MiniMax M2.5", contextWindow: 204_800),
+            DiscoveredWireModel(id: "opencode/glm-5.4", displayName: "GLM 5.4", contextWindow: 200_000, maxOutputTokens: 65_536),
+            DiscoveredWireModel(id: "opencode/kimi-k2.5", displayName: "Kimi K2.5", contextWindow: 262_144, maxOutputTokens: nil),
+            DiscoveredWireModel(id: "opencode/gpt-5.4", displayName: "GPT-5.4", contextWindow: 400_000, maxOutputTokens: nil),
+            DiscoveredWireModel(id: "opencode/no-limit", displayName: "No Limit", contextWindow: nil, maxOutputTokens: 8_192),
+            DiscoveredWireModel(id: "opencode/bad-limit", displayName: "Bad Limit", contextWindow: nil, maxOutputTokens: nil),
+            DiscoveredWireModel(id: "opencode/minimax-m2.5", displayName: "MiniMax M2.5", contextWindow: 204_800, maxOutputTokens: nil),
         ],
         "listModels limit.context fallback mismatch: \(discoveredModels)"
     )
 
-    print("PASS: OpenAIChatTransport reasoning/openRouter/zai thinking payloads for high/off/none and listModels limit.context fallback")
+    let maxOutputModels = try await transport.listModels(
+        baseURL: "\(baseURL)/models-max-output/v1",
+        apiKey: "sk-models-test",
+        compat: WireCompat()
+    )
+    try expect(
+        maxOutputModels == [
+            DiscoveredWireModel(id: "chat/max-output", displayName: "Max Output", contextWindow: nil, maxOutputTokens: 131_072),
+            DiscoveredWireModel(id: "chat/max-completion", displayName: "Max Completion", contextWindow: nil, maxOutputTokens: 64_000),
+            DiscoveredWireModel(id: "chat/top-provider", displayName: "Top Provider", contextWindow: nil, maxOutputTokens: 32_768),
+            DiscoveredWireModel(id: "chat/limit-output", displayName: "Limit Output", contextWindow: nil, maxOutputTokens: 16_384),
+            DiscoveredWireModel(id: "chat/non-positive", displayName: "Non Positive", contextWindow: nil, maxOutputTokens: nil),
+        ],
+        "OpenAIChatTransport.listModels maxOutputTokens fallback mismatch: \(maxOutputModels)"
+    )
+
+    // 7. Truncated tool-call JSON detection and WireError.truncatedToolCall classification
+    func makeOpenAIRouteRequest(_ route: String) -> WireRequest {
+        WireRequest(
+            baseURL: "\(baseURL)\(route)",
+            apiKey: "sk-oai-test",
+            model: ModelSpec(id: "glm-5.4", name: "GLM 5.4", maxOutputTokens: 8_192),
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("ping")])],
+            tools: sampleTools,
+            effort: nil,
+            compat: WireCompat()
+        )
+    }
+
+    let truncLengthErr = try await collectExpectingWireError(
+        transport.stream(makeOpenAIRouteRequest("/openai-truncated-length")),
+        label: "OpenAI truncated edit_file with finish_reason=length"
+    )
+    guard case .truncatedToolCall(let truncLenTool, let truncLenStop) = truncLengthErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall for finish_reason=length, got \(truncLengthErr)")
+    }
+    try expect(
+        truncLenTool == "edit_file" && truncLenStop == "length",
+        "Unexpected truncatedToolCall(length) payload: tool=\(truncLenTool) stop=\(String(describing: truncLenStop))"
+    )
+    try expect(WireError.isLengthStopReason("length"), "WireError.isLengthStopReason(\"length\") must be true")
+    try expect(WireError.isLengthStopReason(truncLenStop), "stopReason length must classify as length stop reason")
+    try expect(!RetryPolicy.default.isRetryable(truncLengthErr), "WireError.truncatedToolCall must not be retryable")
+
+    let truncToolCallsErr = try await collectExpectingWireError(
+        transport.stream(makeOpenAIRouteRequest("/openai-truncated-tool-calls")),
+        label: "OpenAI truncated tool call with finish_reason=tool_calls"
+    )
+    guard case .truncatedToolCall(let truncTCTool, let truncTCStop) = truncToolCallsErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall for finish_reason=tool_calls, got \(truncToolCallsErr)")
+    }
+    try expect(
+        truncTCTool == "write_file" && truncTCStop == "tool_calls",
+        "Unexpected truncatedToolCall(tool_calls) payload: tool=\(truncTCTool) stop=\(String(describing: truncTCStop))"
+    )
+    try expect(!WireError.isLengthStopReason(truncTCStop), "stopReason tool_calls must not classify as length stop reason")
+    try expect(!RetryPolicy.default.isRetryable(truncToolCallsErr), "WireError.truncatedToolCall(tool_calls) must not be retryable")
+
+    let emptyArgsLengthErr = try await collectExpectingWireError(
+        transport.stream(makeOpenAIRouteRequest("/openai-length-empty-args")),
+        label: "OpenAI length-truncated tool call with empty arguments"
+    )
+    guard case .truncatedToolCall(let emptyTool, let emptyStop) = emptyArgsLengthErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall for length + empty args, got \(emptyArgsLengthErr)")
+    }
+    try expect(emptyTool == "edit_file" && emptyStop == "length", "Unexpected empty-args length error: \(emptyArgsLengthErr)")
+
+    let unnamedLengthErr = try await collectExpectingWireError(
+        transport.stream(makeOpenAIRouteRequest("/openai-length-unnamed-tool")),
+        label: "OpenAI length-truncated unnamed tool call"
+    )
+    guard case .truncatedToolCall(let unnamedTool, let unnamedStop) = unnamedLengthErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall for length + unnamed call, got \(unnamedLengthErr)")
+    }
+    try expect(unnamedTool == "tool" && unnamedStop == "length", "Unexpected unnamed length error: \(unnamedLengthErr)")
+
+    // 8. SSE tool-call hardening: omitted index (distinct ids, distinct names without id,
+    //    repeated name continuation with incomplete JSON) and reused index with a new id.
+    let noIndexDistinctIDs = try await collectStream(transport.stream(makeOpenAIRouteRequest("/openai-no-index-distinct-ids")))
+    try expect(
+        noIndexDistinctIDs.toolCalls == [
+            WirePendingToolCall(id: "call_no_idx_1", name: "read_file", argumentsJSON: "{\"path\":\"a.swift\"}"),
+            WirePendingToolCall(id: "call_no_idx_2", name: "read_file", argumentsJSON: "{\"path\":\"b.swift\"}"),
+        ],
+        "Omitted index with distinct ids mismatch: \(noIndexDistinctIDs.toolCalls)"
+    )
+    for call in noIndexDistinctIDs.toolCalls {
+        try expect(JSONValue.parse(call.argumentsJSON)?.object != nil, "Expected valid JSON for \(call)")
+    }
+
+    let noIndexDistinctNames = try await collectStream(transport.stream(makeOpenAIRouteRequest("/openai-no-index-distinct-names")))
+    try expect(noIndexDistinctNames.toolCalls.count == 2, "Expected 2 tool calls for distinct names without id, got \(noIndexDistinctNames.toolCalls.count)")
+    try expect(
+        !noIndexDistinctNames.toolCalls[0].id.isEmpty
+            && !noIndexDistinctNames.toolCalls[1].id.isEmpty
+            && noIndexDistinctNames.toolCalls[0].id != noIndexDistinctNames.toolCalls[1].id,
+        "Omitted index+id distinct-name calls must get distinct non-empty IDs: \(noIndexDistinctNames.toolCalls)"
+    )
+    try expect(
+        noIndexDistinctNames.toolCalls[0].name == "read_file"
+            && noIndexDistinctNames.toolCalls[0].argumentsJSON == "{\"path\":\"a.swift\"}"
+            && noIndexDistinctNames.toolCalls[1].name == "list_files"
+            && noIndexDistinctNames.toolCalls[1].argumentsJSON == "{\"recursive\":true}",
+        "Omitted index+id distinct-name payloads mismatch: \(noIndexDistinctNames.toolCalls)"
+    )
+    for call in noIndexDistinctNames.toolCalls {
+        try expect(JSONValue.parse(call.argumentsJSON)?.object != nil, "Expected valid JSON for \(call)")
+    }
+
+    let noIndexRepeatedName = try await collectStream(transport.stream(makeOpenAIRouteRequest("/openai-no-index-repeated-name")))
+    try expect(noIndexRepeatedName.toolCalls.count == 1, "Repeated name while JSON incomplete must stay 1 tool call, got \(noIndexRepeatedName.toolCalls)")
+    try expect(
+        !noIndexRepeatedName.toolCalls[0].id.isEmpty
+            && noIndexRepeatedName.toolCalls[0].name == "edit_file"
+            && noIndexRepeatedName.toolCalls[0].argumentsJSON == "{\"path\":\"a.swift\",\"old_string\":\"x\",\"new_string\":\"y\"}",
+        "Repeated name continuation mismatch: \(noIndexRepeatedName.toolCalls)"
+    )
+    try expect(JSONValue.parse(noIndexRepeatedName.toolCalls[0].argumentsJSON)?.object != nil, "Repeated name continuation JSON must parse cleanly")
+
+    let reusedIndex = try await collectStream(transport.stream(makeOpenAIRouteRequest("/openai-reused-index")))
+    try expect(
+        reusedIndex.toolCalls == [
+            WirePendingToolCall(id: "call_reuse_1", name: "read_file", argumentsJSON: "{\"path\":\"first.swift\"}"),
+            WirePendingToolCall(id: "call_reuse_2", name: "read_file", argumentsJSON: "{\"path\":\"second.swift\"}"),
+        ],
+        "Reused index with new id mismatch: \(reusedIndex.toolCalls)"
+    )
+    for call in reusedIndex.toolCalls {
+        try expect(JSONValue.parse(call.argumentsJSON)?.object != nil, "Expected valid JSON for \(call)")
+    }
+
+    let lateIndex = try await collectStream(transport.stream(makeOpenAIRouteRequest("/openai-late-index")))
+    try expect(
+        lateIndex.toolCalls == [
+            WirePendingToolCall(id: "call_late_1", name: "edit_file", argumentsJSON: "{\"path\":\"App.swift\"}"),
+            WirePendingToolCall(id: "call_late_2", name: "read_file", argumentsJSON: "{\"path\":\"B.swift\"}"),
+        ],
+        "Late-index tool call adoption mismatch: \(lateIndex.toolCalls)"
+    )
+
+    // 9. OpenAIChatTransport.buildPayload: preserve large maxOutputTokens (131_072) when it fits
+    //    contextWindow, and clamp safely below contextWindow - estimatedInputTokens - 256 when it would overflow.
+    let fitsMaxPayload = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "\(baseURL)/unused",
+        apiKey: "",
+        model: ModelSpec(id: "glm-5.4", name: "GLM 5.4", contextWindow: 200_000, maxOutputTokens: 131_072),
+        systemPrompt: "System",
+        messages: [AgentMessage(role: .user, blocks: [.text("hi")])],
+        tools: [],
+        effort: nil,
+        compat: WireCompat()
+    ))
+    try expect(
+        fitsMaxPayload["max_tokens"]?.int == 131_072,
+        "Expected large maxOutputTokens (131_072) to be preserved when fitting contextWindow, got \(String(describing: fitsMaxPayload["max_tokens"]))"
+    )
+
+    let largePrompt = String(repeating: "a", count: 200_000)
+    let clampedPayload = OpenAIChatTransport.buildPayload(WireRequest(
+        baseURL: "\(baseURL)/unused",
+        apiKey: "",
+        model: ModelSpec(id: "glm-5.4", name: "GLM 5.4", contextWindow: 150_000, maxOutputTokens: 131_072),
+        systemPrompt: "System",
+        messages: [AgentMessage(role: .user, blocks: [.text(largePrompt)])],
+        tools: [],
+        effort: nil,
+        compat: WireCompat()
+    ))
+    var strippedForEstimate = clampedPayload
+    strippedForEstimate.removeValue(forKey: "max_tokens")
+    let estimatedInputTokens = WireHelpers.estimateTokens(utf8ByteCount: JSONValue.object(strippedForEstimate).data().count)
+    let maxAllowedOutput = 150_000 - estimatedInputTokens - 256
+    guard let clampedMaxTokens = clampedPayload["max_tokens"]?.int else {
+        throw CheckFailure("Expected clamped max_tokens in buildPayload, got \(String(describing: clampedPayload["max_tokens"]))")
+    }
+    try expect(
+        estimatedInputTokens + 131_072 > 150_000
+            && clampedMaxTokens == maxAllowedOutput
+            && clampedMaxTokens < 131_072
+            && clampedMaxTokens <= maxAllowedOutput
+            && clampedMaxTokens >= 16,
+        "Expected max_tokens to clamp safely to contextWindow - estimatedInputTokens - 256 (\(maxAllowedOutput)), got \(clampedMaxTokens) (estimatedInput=\(estimatedInputTokens))"
+    )
+
+    print("PASS: OpenAIChatTransport reasoning/openRouter/zai thinking payloads, listModels maxOutputTokens, SSE tool-call hardening, truncatedToolCall, and buildPayload clamping")
 
     print("PASS: OpenAIChatTransport WireCompat payloads, SSE deltas, multi-chunk tool_calls, usage, and stopReason")
 }
@@ -2333,7 +3535,48 @@ func runAnthropicChecks(baseURL: String) async throws {
         )
     }
 
-    print("PASS: AnthropicMessagesTransport bearer vs x-api-key auth headers and adaptive vs budget_tokens thinking payloads")
+    // listModels: max_tokens -> max_output_tokens -> limit.output (ignoring <= 0).
+    let anthropicModels = try await transport.listModels(
+        baseURL: "\(baseURL)/anthropic-models",
+        apiKey: "sk-ant-test-key",
+        compat: compat
+    )
+    try expect(
+        anthropicModels == [
+            DiscoveredWireModel(id: "claude-opus-4-7", displayName: "Claude Opus 4.7", contextWindow: 1_000_000, maxOutputTokens: 128_000),
+            DiscoveredWireModel(id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6", contextWindow: 200_000, maxOutputTokens: 64_000),
+            DiscoveredWireModel(id: "claude-haiku-4-5", displayName: "Claude Haiku 4.5", contextWindow: nil, maxOutputTokens: 8_192),
+            DiscoveredWireModel(id: "claude-zero", displayName: "Claude Zero", contextWindow: nil, maxOutputTokens: nil),
+        ],
+        "AnthropicMessagesTransport.listModels maxOutputTokens mismatch: \(anthropicModels)"
+    )
+
+    // Truncated tool_use closed by content_block_stop followed by message_delta(stop_reason=max_tokens) + message_stop:
+    // deferred validation must preserve stopReason == "max_tokens" on WireError.truncatedToolCall.
+    let truncatedAnthropicErr = try await collectExpectingWireError(
+        transport.stream(WireRequest(
+            baseURL: "\(baseURL)/anthropic-truncated-tool",
+            apiKey: "sk-ant-test-key",
+            model: ModelSpec(id: "claude-sonnet-4-6", name: "Claude Sonnet", maxOutputTokens: 16_384),
+            systemPrompt: "System",
+            messages: [AgentMessage(role: .user, blocks: [.text("Edit App.swift")])],
+            tools: tools,
+            effort: "low",
+            compat: compat
+        )),
+        label: "Anthropic truncated tool_use with max_tokens"
+    )
+    guard case .truncatedToolCall(let antTruncTool, let antTruncStop) = truncatedAnthropicErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall for Anthropic max_tokens truncated tool_use, got \(truncatedAnthropicErr)")
+    }
+    try expect(
+        antTruncTool == "edit_file" && antTruncStop == "max_tokens",
+        "Anthropic truncatedToolCall mismatch: tool=\(antTruncTool) stop=\(String(describing: antTruncStop))"
+    )
+    try expect(WireError.isLengthStopReason(antTruncStop), "Anthropic max_tokens stopReason must classify as length stop reason")
+    try expect(!RetryPolicy.default.isRetryable(truncatedAnthropicErr), "Anthropic truncatedToolCall must not be retryable")
+
+    print("PASS: AnthropicMessagesTransport bearer vs x-api-key auth headers, adaptive vs budget_tokens thinking, listModels maxOutputTokens, and deferred truncatedToolCall(max_tokens)")
 
     print("PASS: AnthropicMessagesTransport headers, cache breakpoints, SSE thinking/signature/redacted/tool_use, and normalized usage")
 }
@@ -2675,16 +3918,32 @@ func runOpenAIResponsesChecks(baseURL: String) async throws {
     )
     try expect(!RetryPolicy.default.isRetryable(creditErr), "429 credit_balance_exhausted must not be retryable")
 
-    // (e) response.incomplete with reason max_output_tokens while a function call is unfinished throws.
-    _ = try await collectExpectingWireError(
+    // (e) response.incomplete with reason max_output_tokens while a function call is unfinished throws truncatedToolCall.
+    let incompleteToolErr = try await collectExpectingWireError(
         transport.stream(makeRouteRequest("/responses-incomplete-tool")),
         label: "response.incomplete max_output_tokens with unfinished function_call"
     )
+    guard case .truncatedToolCall(let incompleteToolName, let incompleteStopReason) = incompleteToolErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall for response.incomplete max_output_tokens, got \(incompleteToolErr)")
+    }
+    try expect(
+        incompleteToolName == "write_file" && incompleteStopReason == "length",
+        "Unexpected Responses truncatedToolCall payload: tool=\(incompleteToolName) stop=\(String(describing: incompleteStopReason))"
+    )
+    try expect(WireError.isLengthStopReason(incompleteStopReason), "Responses max_output_tokens must map to a length stopReason")
+    try expect(!RetryPolicy.default.isRetryable(incompleteToolErr), "Responses truncatedToolCall must not be retryable")
 
-    // (f) response.incomplete (content_filter) after a finished function_call never runs the tool.
-    _ = try await collectExpectingWireError(
+    // (f) response.incomplete (content_filter) after a finished function_call throws httpError (not truncatedToolCall) and never runs the tool.
+    let filteredToolErr = try await collectExpectingWireError(
         transport.stream(makeRouteRequest("/responses-filtered-tool")),
         label: "response.incomplete content_filter with a finished function_call"
+    )
+    guard case .httpError(let filteredStatus, let filteredBody) = filteredToolErr else {
+        throw CheckFailure("Expected WireError.httpError (and not .truncatedToolCall) for response.incomplete content_filter, got \(filteredToolErr)")
+    }
+    try expect(
+        filteredStatus == 200 && filteredBody.contains("content_filter"),
+        "Unexpected Responses content_filter httpError payload: status=\(filteredStatus) body=\(filteredBody)"
     )
 
     // (g) reasoning.effort "none" is sent only when the model advertises "none" in reasoningEfforts; "off" never sends one.
@@ -2726,7 +3985,22 @@ func runOpenAIResponsesChecks(baseURL: String) async throws {
     )
     print("PASS: OpenAIResponsesTransport reasoning.effort=none is model-gated and off/none-without-support omits the effort")
 
-    print("PASS: OpenAIResponsesTransport encrypted reasoning replay, commentary phase, terminal-gated tools, SSE errors/EOF/incomplete, and 429 retry rules")
+    // (h) listModels: max_output_tokens / limit.output discovery (ignoring <= 0).
+    let responsesModels = try await transport.listModels(
+        baseURL: "\(baseURL)/responses-models/v1",
+        apiKey: "sk-meta-test",
+        compat: compat
+    )
+    try expect(
+        responsesModels == [
+            DiscoveredWireModel(id: "gpt-5.4", displayName: "GPT-5.4", contextWindow: 400_000, maxOutputTokens: 128_000),
+            DiscoveredWireModel(id: "muse-spark-1.3", displayName: "Spark 1.3", contextWindow: 1_048_576, maxOutputTokens: 65_536),
+            DiscoveredWireModel(id: "responses-zero", displayName: "Responses Zero", contextWindow: nil, maxOutputTokens: nil),
+        ],
+        "OpenAIResponsesTransport.listModels maxOutputTokens mismatch: \(responsesModels)"
+    )
+
+    print("PASS: OpenAIResponsesTransport encrypted reasoning replay, commentary phase, terminal-gated tools, SSE errors/EOF/incomplete, listModels maxOutputTokens, and 429 retry rules")
 }
 
 func runGeminiChecks(baseURL: String) async throws {
@@ -3349,7 +4623,21 @@ func runGeminiChecks(baseURL: String) async throws {
         throw CheckFailure("Expected .httpError(400) with the API message for INVALID_ARGUMENT, got \(badRequestError)")
     }
 
-    print("PASS: GeminiNativeTransport capability helpers, URL builders, schema sanitization, .video preservation, Files API upload/poll/cleanup, and native SSE streaming")
+    // (h) listModels: outputTokenLimit discovery (ignoring <= 0).
+    let geminiModels = try await transport.listModels(
+        baseURL: "\(baseURL)/gemini-models/v1beta",
+        apiKey: geminiAPIKey,
+        compat: geminiCompat
+    )
+    try expect(
+        geminiModels == [
+            DiscoveredWireModel(id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", contextWindow: 1_048_576, maxOutputTokens: 65_536),
+            DiscoveredWireModel(id: "gemini-zero", displayName: "Gemini Zero", contextWindow: nil, maxOutputTokens: nil),
+        ],
+        "GeminiNativeTransport.listModels outputTokenLimit mismatch: \(geminiModels)"
+    )
+
+    print("PASS: GeminiNativeTransport capability helpers, URL builders, schema sanitization, .video preservation, Files API upload/poll/cleanup, listModels outputTokenLimit, and native SSE streaming")
 }
 
 func runTruncatedStreamChecks() async throws {
@@ -3677,6 +4965,206 @@ func runUpstreamCompatibilityChecks() throws {
     print("PASS: Upstream P0 compatibility checks (OpenCode Go headers, Anthropic 4.5-5.5 adaptive/between_tools, OpenAI max_completion_tokens/reasoning, OpenRouter, Z.ai GLM-5.4, Gemini 4 thoughtSignature/thinkingLevel, WireErrorClassifier)")
 }
 
+@MainActor
+func runAgentLoopChecks(baseURL: String) async throws {
+    let editTool = WireToolDefinition(
+        name: "edit_file",
+        description: "Edit a file",
+        inputSchema: [
+            "type": "object",
+            "properties": [
+                "path": ["type": "string"],
+                "old_string": ["type": "string"],
+                "new_string": ["type": "string"],
+            ],
+            "required": ["path", "old_string", "new_string"],
+        ]
+    )
+    let model = ModelSpec(
+        id: "glm-5.4",
+        name: "GLM 5.4",
+        contextWindow: 200_000,
+        maxOutputTokens: 16_384
+    )
+
+    // 1. Round 1 streams partial thinking + truncated edit_file JSON with finish_reason="length",
+    //    then round 2 succeeds: AgentLoop closes the partial reasoning block, emits a warning
+    //    Notice, appends a .steering recovery message, and completes the turn cleanly.
+    let recoverEndpoint = BYOKEndpoint(
+        id: "loop-recover",
+        name: "Loopback",
+        baseURL: "\(baseURL)/agentloop-recover",
+        wireProtocol: .openAIChat,
+        auth: .none
+    )
+    let recoverStore = ThreadTranscriptStore(sessionID: "agentloop-recover", isEphemeral: true)
+    let recoverTranscript = TivanoTranscriptState(store: recoverStore)
+    try await recoverTranscript.appendMessage(AgentMessage(role: .user, blocks: [.text("Update App.swift")]))
+    let recoverTools = TivanoCodeTools(definitions: [editTool])
+    let recoverRecorder = AgentLoopRecorder()
+
+    let recoverLoop = AgentLoop(
+        transcript: recoverTranscript,
+        tools: recoverTools,
+        endpoint: recoverEndpoint,
+        model: model,
+        apiKey: "sk-loop-test",
+        fullModelID: "loop-recover/glm-5.4",
+        configuration: SessionConfiguration(),
+        input: TurnInput(text: "Update App.swift"),
+        sessionID: "agentloop-recover",
+        systemPromptProvider: { "You are a concise coding assistant." },
+        emitEvent: { recoverRecorder.record($0) },
+        isCancelled: { false },
+        nextID: { recoverRecorder.nextID($0) }
+    )
+
+    let recoverOutcome = try await recoverLoop.run()
+    try expect(
+        recoverOutcome.finalText == "Recovered with smaller edits."
+            && !recoverOutcome.hitRoundCeiling
+            && recoverOutcome.rounds == 1
+            && recoverOutcome.toolsUsed == 0,
+        "AgentLoop recovery outcome mismatch: \(recoverOutcome)"
+    )
+
+    let recoverEvents = recoverRecorder.events
+    var startedThoughtID: String?
+    var completedReasoning: (index: Int, id: String, text: String)?
+    var warningNotices: [(index: Int, notice: Notice)] = []
+    var completedMessageText: String?
+    for (index, event) in recoverEvents.enumerated() {
+        switch event {
+        case .reasoningDelta(let id, _):
+            if startedThoughtID == nil { startedThoughtID = id }
+        case .reasoningCompleted(let id, let text):
+            if completedReasoning == nil { completedReasoning = (index, id, text) }
+        case .notice(let notice) where notice.level == .warning:
+            warningNotices.append((index, notice))
+        case .messageCompleted(_, let text):
+            completedMessageText = text
+        default:
+            break
+        }
+    }
+    try expect(
+        startedThoughtID != nil && completedReasoning?.id == startedThoughtID,
+        "AgentLoop must close partial reasoning with the matching thought ID: started=\(String(describing: startedThoughtID)) completed=\(String(describing: completedReasoning))"
+    )
+    try expect(
+        completedReasoning?.text == "Planning edit for App.swift...",
+        "AgentLoop reasoningCompleted text mismatch: \(String(describing: completedReasoning?.text))"
+    )
+    try expect(
+        warningNotices.count == 1
+            && warningNotices[0].notice.message.contains("edit_file")
+            && warningNotices[0].notice.message.contains("output token limit"),
+        "AgentLoop must emit 1 warning Notice mentioning edit_file and output token limit, got \(warningNotices)"
+    )
+    if let completedReasoning, let firstWarning = warningNotices.first {
+        try expect(
+            completedReasoning.index < firstWarning.index,
+            "AgentLoop must emit reasoningCompleted before the recovery warning Notice"
+        )
+    }
+    try expect(
+        completedMessageText == "Recovered with smaller edits.",
+        "AgentLoop must complete the recovered round message cleanly, got \(String(describing: completedMessageText))"
+    )
+
+    let steeringMessages = recoverTranscript.messages.filter { $0.role == .steering }
+    try expect(
+        steeringMessages.count == 1
+            && steeringMessages[0].textContent.contains("edit_file")
+            && steeringMessages[0].textContent.contains("output token limit"),
+        "AgentLoop must append 1 .steering recovery message mentioning edit_file and output token limit, got \(steeringMessages)"
+    )
+    let assistantMessages = recoverTranscript.messages.filter { $0.role == .assistant }
+    try expect(
+        assistantMessages.count == 1 && assistantMessages[0].textContent == "Recovered with smaller edits.",
+        "AgentLoop must discard the truncated attempt and persist only the recovered assistant reply, got \(assistantMessages)"
+    )
+
+    // 2. 3 consecutive truncated tool calls exhaust maxTruncatedToolCallRecoveries (2)
+    //    and fail with WireError.truncatedToolCall.
+    let exhaustEndpoint = BYOKEndpoint(
+        id: "loop-exhaust",
+        name: "Loopback",
+        baseURL: "\(baseURL)/agentloop-exhaust",
+        wireProtocol: .openAIChat,
+        auth: .none
+    )
+    let exhaustStore = ThreadTranscriptStore(sessionID: "agentloop-exhaust", isEphemeral: true)
+    let exhaustTranscript = TivanoTranscriptState(store: exhaustStore)
+    try await exhaustTranscript.appendMessage(AgentMessage(role: .user, blocks: [.text("Rewrite Big.swift")]))
+    let exhaustTools = TivanoCodeTools(definitions: [editTool])
+    let exhaustRecorder = AgentLoopRecorder()
+
+    let exhaustLoop = AgentLoop(
+        transcript: exhaustTranscript,
+        tools: exhaustTools,
+        endpoint: exhaustEndpoint,
+        model: model,
+        apiKey: "sk-loop-test",
+        fullModelID: "loop-exhaust/glm-5.4",
+        configuration: SessionConfiguration(),
+        input: TurnInput(text: "Rewrite Big.swift"),
+        sessionID: "agentloop-exhaust",
+        systemPromptProvider: { "You are a concise coding assistant." },
+        emitEvent: { exhaustRecorder.record($0) },
+        isCancelled: { false },
+        nextID: { exhaustRecorder.nextID($0) }
+    )
+
+    let exhaustErr: WireError
+    do {
+        _ = try await exhaustLoop.run()
+        throw CheckFailure("AgentLoop 3 consecutive truncated tool calls: expected WireError.truncatedToolCall, but run() succeeded")
+    } catch let failure as CheckFailure {
+        throw failure
+    } catch let error as WireError {
+        exhaustErr = error
+    } catch {
+        throw CheckFailure("AgentLoop 3 consecutive truncated tool calls: expected WireError.truncatedToolCall, got \(error)")
+    }
+    guard case .truncatedToolCall(let exhaustTool, let exhaustStop) = exhaustErr else {
+        throw CheckFailure("Expected WireError.truncatedToolCall after exhausting recoveries, got \(exhaustErr)")
+    }
+    try expect(
+        exhaustTool == "edit_file" && exhaustStop == "length",
+        "Unexpected exhausted truncatedToolCall payload: tool=\(exhaustTool) stop=\(String(describing: exhaustStop))"
+    )
+
+    let exhaustEvents = exhaustRecorder.events
+    let exhaustWarnings = exhaustEvents.compactMap { event -> Notice? in
+        guard case .notice(let notice) = event, notice.level == .warning else { return nil }
+        return notice
+    }
+    try expect(
+        exhaustWarnings.count == 2,
+        "Expected 2 warning notices before exhausting maxTruncatedToolCallRecoveries (2), got \(exhaustWarnings.count)"
+    )
+    let exhaustCompletedReasonings = exhaustEvents.compactMap { event -> String? in
+        guard case .reasoningCompleted(_, let text) = event else { return nil }
+        return text
+    }
+    try expect(
+        exhaustCompletedReasonings == [
+            "Attempt 1 reasoning.",
+            "Attempt 2 reasoning.",
+            "Attempt 3 reasoning.",
+        ],
+        "Expected all 3 partial reasoning blocks to close cleanly, got \(exhaustCompletedReasonings)"
+    )
+    let exhaustSteering = exhaustTranscript.messages.filter { $0.role == .steering }
+    try expect(
+        exhaustSteering.count == 2,
+        "Expected 2 .steering recovery messages before failing on attempt 3, got \(exhaustSteering.count)"
+    )
+
+    print("PASS: AgentLoop truncated tool-call recovery closes reasoning, emits warning Notice, appends .steering, and exhausts maxTruncatedToolCallRecoveries (2)")
+}
+
 @main
 struct Checks {
     static func main() async throws {
@@ -3691,6 +5179,7 @@ struct Checks {
         try await runTruncatedStreamChecks()
         try await runGeminiChecks(baseURL: baseURL)
         try runUpstreamCompatibilityChecks()
+        try await runAgentLoopChecks(baseURL: baseURL)
     }
 }
 '''
@@ -3964,6 +5453,37 @@ def verify_server_observations(state: ServerState) -> None:
     assert_eq(state.attempts.get("/responses-retry-429/v1/responses"), 2, "responses 429 rate_limit_exceeded retry count")
     assert_eq(state.attempts.get("/responses-credit-429/v1/responses"), 1, "responses 429 credit_balance_exhausted must not retry")
     assert_eq(state.attempts.get("/responses-incomplete-tool/v1/responses"), 1, "responses.incomplete unfinished tool must not retry")
+    assert_eq(state.attempts.get("/responses-filtered-tool/v1/responses"), 1, "responses.incomplete content_filter tool must not retry")
+
+    # OpenAI Chat & Anthropic truncated tool calls and SSE tool-call hardening routes (no retries)
+    assert_eq(state.attempts.get("/openai-truncated-length/chat/completions"), 1, "openai truncated length tool call must hit server exactly once")
+    assert_eq(state.attempts.get("/openai-truncated-tool-calls/chat/completions"), 1, "openai truncated tool_calls must hit server exactly once")
+    assert_eq(state.attempts.get("/openai-no-index-distinct-ids/chat/completions"), 1, "openai no-index distinct-ids attempt count")
+    assert_eq(state.attempts.get("/openai-no-index-distinct-names/chat/completions"), 1, "openai no-index distinct-names attempt count")
+    assert_eq(state.attempts.get("/openai-no-index-repeated-name/chat/completions"), 1, "openai no-index repeated-name attempt count")
+    assert_eq(state.attempts.get("/openai-reused-index/chat/completions"), 1, "openai reused-index attempt count")
+    assert_eq(state.attempts.get("/anthropic-truncated-tool/v1/messages"), 1, "anthropic truncated tool_use must not retry")
+
+    # AgentLoop truncated tool-call recovery and exhaustion
+    loop_recover_reqs = state.requests.get("/agentloop-recover/chat/completions", [])
+    assert_eq(len(loop_recover_reqs), 2, "agentloop-recover must make exactly 2 requests (truncated + recovered)")
+    recover_r2_messages = loop_recover_reqs[1]["body"].get("messages", [])
+    assert_eq(len(recover_r2_messages), 3, "agentloop-recover round 2 must include system + user + steering message")
+    assert_eq(recover_r2_messages[2].get("role"), "user", "agentloop-recover steering message must serialize as user role")
+    recover_steering_text = recover_r2_messages[2].get("content", "")
+    assert_eq(
+        "edit_file" in recover_steering_text and "output token limit" in recover_steering_text,
+        True,
+        "agentloop-recover round 2 steering content must reference edit_file and output token limit",
+    )
+
+    loop_exhaust_reqs = state.requests.get("/agentloop-exhaust/chat/completions", [])
+    assert_eq(len(loop_exhaust_reqs), 3, "agentloop-exhaust must stop after 1 initial + 2 recovery attempts")
+    assert_eq(
+        len(loop_exhaust_reqs[2]["body"].get("messages", [])),
+        4,
+        "agentloop-exhaust attempt 3 must carry system + user + 2 steering messages",
+    )
 
     print("PASS: loopback server verified all wire headers, WireCompat/Responses JSON fields, cache_control breakpoints, and retry counts")
 
@@ -4124,7 +5644,7 @@ def verify_server_observations(state: ServerState) -> None:
 
     print("PASS: loopback server verified Gemini Files API upload headers/bytes, poll + DELETE cleanup ordering, and native streamGenerateContent payload")
 
-    # 10. OpenAIChatTransport.listModels loopback GET: trimmed bearer key, compat extra headers, exactly one request
+    # 10. listModels loopback GETs across all four transports: expected headers and no stray /models requests
     models_reqs = state.requests.get(MODELS_LIMIT_CONTEXT_PATH, [])
     assert_eq(len(models_reqs), 1, "models-limit-context GET attempt count")
     assert_eq(models_reqs[0]["method"], "GET", "models-limit-context method")
@@ -4132,13 +5652,35 @@ def verify_server_observations(state: ServerState) -> None:
     assert_eq(models_headers.get("authorization"), f"Bearer {MODELS_LIMIT_CONTEXT_API_KEY}", "models-limit-context trimmed bearer key")
     assert_eq(models_headers.get("accept"), "application/json", "models-limit-context accept header")
     assert_eq(models_headers.get("x-check-profile"), "models-limit-context", "models-limit-context compat extra header")
+
+    max_output_reqs = state.requests.get(MODELS_MAX_OUTPUT_PATH, [])
+    assert_eq(len(max_output_reqs), 1, "models-max-output GET attempt count")
+    assert_eq(max_output_reqs[0]["method"], "GET", "models-max-output method")
+    assert_eq(max_output_reqs[0]["headers"].get("authorization"), f"Bearer {MODELS_LIMIT_CONTEXT_API_KEY}", "models-max-output bearer key")
+
+    anthropic_models_reqs = state.requests.get(ANTHROPIC_MODELS_PATH, [])
+    assert_eq(len(anthropic_models_reqs), 1, "anthropic-models GET attempt count")
+    assert_eq(anthropic_models_reqs[0]["method"], "GET", "anthropic-models method")
+    assert_eq(anthropic_models_reqs[0]["headers"].get("x-api-key"), "sk-ant-test-key", "anthropic-models x-api-key")
+    assert_eq(anthropic_models_reqs[0]["headers"].get("anthropic-version"), "2023-06-01", "anthropic-models anthropic-version")
+
+    responses_models_reqs = state.requests.get(RESPONSES_MODELS_PATH, [])
+    assert_eq(len(responses_models_reqs), 1, "responses-models GET attempt count")
+    assert_eq(responses_models_reqs[0]["method"], "GET", "responses-models method")
+    assert_eq(responses_models_reqs[0]["headers"].get("authorization"), "Bearer sk-meta-test", "responses-models bearer key")
+
+    gemini_models_reqs = state.requests.get(GEMINI_MODELS_PATH, [])
+    assert_eq(len(gemini_models_reqs), 1, "gemini-models GET attempt count")
+    assert_eq(gemini_models_reqs[0]["method"], "GET", "gemini-models method")
+    assert_eq(gemini_models_reqs[0]["headers"].get("x-goog-api-key"), GEMINI_API_KEY, "gemini-models x-goog-api-key")
+
     assert_eq(
-        [path for path in state.requests if path.endswith("/models")],
-        [MODELS_LIMIT_CONTEXT_PATH],
-        "only the limit.context fixture may be reached through /models (no stray model discovery)",
+        sorted(path for path in state.requests if path.endswith("/models")),
+        sorted(EXPECTED_MODELS_PATHS),
+        "only the configured /models fixtures may be reached (no stray model discovery)",
     )
 
-    print("PASS: loopback server verified the /models listing request carried the trimmed bearer key and compat extra headers")
+    print("PASS: loopback server verified /models listings across all transports, truncated tool calls, SSE hardening, and AgentLoop recovery/exhaustion")
 
 
 def main() -> int:

@@ -633,8 +633,13 @@ CHECKS = (
            'Tivano/Resources/Localizable.xcstrings')),
     check('tivano_code_migration_checks', 'fast', (), 180, SWIFT,
           (*paths(MODELS, 'BYOKConfig.swift Provider.swift ProviderSettings.swift ModelFamilies.swift '
-                  'Hydra.swift Chimera.swift Library.swift TokenSpend.swift'),
+                  'Hydra.swift Chimera.swift Library.swift TokenSpend.swift ZaiRegion.swift'),
+           *paths(SUPPORT, 'JSONValue.swift SSEByteFramer.swift'),
            *paths(PROVIDERS, 'APIKeychain.swift ProviderSettings+PresetKey.swift ProviderCredits.swift PlanLimits.swift ProviderRegistry.swift '
+                  'OpenAICompatibleAPI.swift DeepSeekAPI.swift MetaAPI.swift ZaiAPI.swift '
+                  'TivanoCode/AgentMessage.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
+                  'TivanoCode/OpenAIChatTransport.swift TivanoCode/OpenAIResponsesTransport.swift '
+                  'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/GeminiNativeTransport.swift '
                   'TivanoCode/BYOKCatalog.swift TivanoCode/TivanoCodeSession.swift'),
            'Tivano/App/AppSettings.swift',
            'Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift',
@@ -644,7 +649,7 @@ CHECKS = (
           (*paths(MODELS, 'BYOKConfig.swift Provider.swift ZaiRegion.swift'),
            *paths(SUPPORT, 'CaptureRun.swift Coding.swift JSONValue.swift SSEByteFramer.swift'),
            *paths(PROVIDERS, 'OpenAICompatibleAPI.swift DeepSeekAPI.swift MetaAPI.swift ZaiAPI.swift PlanLimits.swift ProviderCredits.swift '
-                  'TivanoCode/AgentMessage.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
+                  'TivanoCode/AgentMessage.swift TivanoCode/AgentLoop.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
                   'TivanoCode/OpenAIChatTransport.swift TivanoCode/OpenAIResponsesTransport.swift '
                   'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/GeminiNativeTransport.swift TivanoCode/BYOKCatalog.swift'),
            'Tivano/Services/Providers/ProviderRegistry.swift',
@@ -667,6 +672,7 @@ CHECKS = (
            *paths(PROVIDERS, 'TivanoCode/WireTransport.swift TivanoCode/OpenAIChatTransport.swift '
                   'TivanoCode/OpenAIResponsesTransport.swift TivanoCode/AnthropicMessagesTransport.swift '
                   'TivanoCode/AgentMessage.swift TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift '
+                  'TivanoCode/ContextCompactor.swift TivanoCode/ThreadTranscriptStore.swift '
                   'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift TivanoCode/GeminiNativeTransport.swift'))),
     check('tivano_code_tools_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/BYOKConfig.swift',

@@ -87,11 +87,15 @@ struct AnthropicMessagesTransport: WireTransport {
             guard seen.insert(id).inserted else { continue }
             let displayName = item["display_name"]?.string
             let contextWindow = item["context_window"]?.int ?? item["max_input_tokens"]?.int
+            let maxOutputTokens = WireHelpers.optionalPositiveInt(item["max_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["max_output_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["limit"]?["output"]?.int)
             let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
                 contextWindow: contextWindow,
+                maxOutputTokens: maxOutputTokens,
                 supportsReasoning: reasoning.supportsReasoning,
                 reasoningEfforts: reasoning.reasoningEfforts
             ))
@@ -109,8 +113,13 @@ struct AnthropicMessagesTransport: WireTransport {
             var initialNonEmptyInput: JSONValue?
         }
 
+        struct FinishedToolBlock {
+            var index: Int
+            var tool: ActiveToolBlock
+        }
+
         var toolBlocks: [Int: ActiveToolBlock] = [:]
-        var completedTools: [WirePendingToolCall] = []
+        var finishedToolBlocks: [FinishedToolBlock] = []
         var rawInputTokens = 0
         var cacheCreationInputTokens = 0
         var cacheReadInputTokens = 0
@@ -122,7 +131,8 @@ struct AnthropicMessagesTransport: WireTransport {
         func resolvedArguments(_ tool: ActiveToolBlock) throws -> String {
             if !tool.argumentsJSON.trimmed.isEmpty {
                 guard JSONValue.parse(tool.argumentsJSON)?.object != nil else {
-                    throw WireError.httpError(statusCode: 200, rawBody: "The Anthropic stream sent truncated or invalid tool arguments for \(tool.name).")
+                    let toolName = tool.name.trimmed.nilIfEmpty ?? "tool"
+                    throw WireError.truncatedToolCall(toolName: toolName, stopReason: stopReason)
                 }
                 return tool.argumentsJSON
             }
@@ -134,9 +144,27 @@ struct AnthropicMessagesTransport: WireTransport {
 
         func emitFinalUsageAndCompletion() async throws {
             guard !didComplete else { return }
-            guard toolBlocks.isEmpty else {
-                throw WireError.httpError(statusCode: 200, rawBody: "The Anthropic stream ended with an unclosed tool_use block.")
+
+            var completedTools: [WirePendingToolCall] = []
+            completedTools.reserveCapacity(finishedToolBlocks.count)
+            for finished in finishedToolBlocks {
+                let resolvedID = finished.tool.id.isEmpty
+                    ? "toolu_\(finished.index)_\(UUID().uuidString.prefix(8))"
+                    : finished.tool.id
+                let args = try resolvedArguments(finished.tool)
+                completedTools.append(WirePendingToolCall(
+                    id: resolvedID,
+                    name: finished.tool.name,
+                    argumentsJSON: args
+                ))
             }
+
+            if !toolBlocks.isEmpty {
+                let firstUnclosed = toolBlocks.keys.sorted().first.flatMap { toolBlocks[$0] }
+                let toolName = firstUnclosed?.name.trimmed.nilIfEmpty ?? "tool"
+                throw WireError.truncatedToolCall(toolName: toolName, stopReason: stopReason)
+            }
+
             didComplete = true
 
             for call in completedTools {
@@ -229,13 +257,7 @@ struct AnthropicMessagesTransport: WireTransport {
             case "content_block_stop":
                 let index = json["index"]?.int ?? 0
                 if let tool = toolBlocks.removeValue(forKey: index), !tool.name.isEmpty {
-                    let resolvedID = tool.id.isEmpty ? "toolu_\(index)_\(UUID().uuidString.prefix(8))" : tool.id
-                    let args = try resolvedArguments(tool)
-                    completedTools.append(WirePendingToolCall(
-                        id: resolvedID,
-                        name: tool.name,
-                        argumentsJSON: args
-                    ))
+                    finishedToolBlocks.append(FinishedToolBlock(index: index, tool: tool))
                 }
                 return true
 

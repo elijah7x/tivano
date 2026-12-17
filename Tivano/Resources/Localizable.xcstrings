@@ -1178,6 +1178,17 @@
         }
       }
     },
+    "%@ ended with truncated tool call arguments for %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 结束响应时，%@ 的工具调用参数被截断。"
+          }
+        }
+      }
+    },
     "%@ exited while background tasks were still running: %@. They were stopped.": {
       "extractionState": "manual",
       "localizations": {
@@ -1279,6 +1290,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 已完成工作"
+          }
+        }
+      }
+    },
+    "%@ hit its output token limit while generating arguments for %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 在为 %@ 生成参数时达到了输出 token 上限。"
+          }
+        }
+      }
+    },
+    "%@ hit its output token limit while generating arguments for %@. Retrying with smaller edits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 在为 %@ 生成参数时达到了输出 token 上限。正在改用更小幅度的编辑重试。"
           }
         }
       }
@@ -2417,6 +2450,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 回報了待處理事項"
+          }
+        }
+      }
+    },
+    "%@ returned incomplete arguments for %@. Retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 返回的 %@ 参数不完整。正在重试。"
           }
         }
       }

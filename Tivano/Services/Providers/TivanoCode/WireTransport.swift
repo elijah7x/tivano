@@ -66,8 +66,18 @@ enum WireError: Error, Sendable, LocalizedError {
     case rateLimited(retryAfter: TimeInterval?, statusCode: Int, rawBody: String)
     case overloaded(retryAfter: TimeInterval?, statusCode: Int, rawBody: String)
     case contextLengthExceeded(message: String)
+    case truncatedToolCall(toolName: String, stopReason: String?)
     case httpError(statusCode: Int, rawBody: String)
     case transport(Error)
+
+    nonisolated static func isLengthStopReason(_ reason: String?) -> Bool {
+        guard let normalized = reason?.trimmed.lowercased(), !normalized.isEmpty else {
+            return false
+        }
+        return normalized == "length"
+            || normalized == "max_tokens"
+            || normalized == "max_output_tokens"
+    }
 
     var errorDescription: String? {
         switch self {
@@ -81,6 +91,11 @@ enum WireError: Error, Sendable, LocalizedError {
             return summary.isEmpty ? "Service overloaded (HTTP \(statusCode))." : summary
         case .contextLengthExceeded(let message):
             return message.isEmpty ? "The conversation exceeded the model's context window." : message
+        case .truncatedToolCall(let toolName, let stopReason):
+            if Self.isLengthStopReason(stopReason) {
+                return "The model hit its output token limit while generating arguments for \(toolName)."
+            }
+            return "The response stream ended with truncated tool call arguments for \(toolName)."
         case .httpError(let statusCode, let rawBody):
             let summary = WireErrorClassifier.extractMessage(from: rawBody)
             return summary.isEmpty ? "Request failed with HTTP \(statusCode)." : summary
@@ -95,6 +110,7 @@ struct DiscoveredWireModel: Sendable, Hashable {
     var id: String
     var displayName: String?
     var contextWindow: Int?
+    var maxOutputTokens: Int? = nil
     var supportsReasoning: Bool? = nil
     var reasoningEfforts: [String]? = nil
 }
@@ -168,7 +184,7 @@ struct RetryPolicy: Sendable {
         if error is CancellationError { return false }
         if let wireError = error as? WireError {
             switch wireError {
-            case .authFailed, .contextLengthExceeded:
+            case .authFailed, .contextLengthExceeded, .truncatedToolCall:
                 return false
             case .rateLimited(_, _, let rawBody):
                 return !Self.isNonRetryableQuotaBody(rawBody)

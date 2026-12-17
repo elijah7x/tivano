@@ -73,6 +73,7 @@ final class AgentLoop {
     static let maxRoundsPerTurn = 200
 
     private static let maxTransportRetries = 2
+    private static let maxTruncatedToolCallRecoveries = 2
     private static let transportRetryDelays: [Duration] = [.seconds(1), .seconds(2)]
     private static let softMaskKeepCount = 4
     private static let softMaskRecomputeGrowthThreshold = 4
@@ -288,6 +289,7 @@ final class AgentLoop {
         )
 
         var didAttemptContextRecovery = false
+        var truncatedToolCallRecoveries = 0
         while true {
             try Task.checkCancellation()
             if isCancelled() { throw CancellationError() }
@@ -426,6 +428,28 @@ final class AgentLoop {
                     continue
                 }
                 throw error
+            } catch WireError.truncatedToolCall(let toolName, let stopReason)
+                where truncatedToolCallRecoveries < Self.maxTruncatedToolCallRecoveries
+            {
+                truncatedToolCallRecoveries += 1
+                let isLengthLimit = WireError.isLengthStopReason(stopReason)
+                let noticeMessage = isLengthLimit
+                    ? String(
+                        format: AppText.localized("%@ hit its output token limit while generating arguments for %@. Retrying with smaller edits."),
+                        endpoint.name,
+                        toolName
+                    )
+                    : String(
+                        format: AppText.localized("%@ returned incomplete arguments for %@. Retrying."),
+                        endpoint.name,
+                        toolName
+                    )
+                emitEvent(.notice(Notice(level: .warning, message: noticeMessage)))
+                let steeringNote = isLengthLimit
+                    ? "Your previous call to `\(toolName)` was truncated because the response hit the output token limit before its JSON arguments finished, so that incomplete tool call was discarded. Keep your reasoning brief and retry with smaller, targeted edits (for example, split large file writes or edits into smaller steps)."
+                    : "Your previous call to `\(toolName)` ended with incomplete or malformed JSON arguments, so that incomplete tool call was discarded. Retry with a smaller, valid tool call."
+                try await appendSteering(steeringNote)
+                continue
             }
         }
     }
@@ -513,6 +537,14 @@ final class AgentLoop {
             throw CancellationError()
         } catch {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
+            if let wireError = error as? WireError, case .truncatedToolCall = wireError {
+                if sawText || !round.text.isEmpty {
+                    emitEvent(.messageCompleted(id: messageID, text: round.text))
+                }
+                if sawThinking || !round.thinking.isEmpty {
+                    emitEvent(.reasoningCompleted(id: thoughtID, text: round.thinking))
+                }
+            }
             throw StreamAttemptFailure(underlying: error, emittedOutput: sawText || sawThinking)
         }
 

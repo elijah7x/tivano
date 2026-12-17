@@ -96,11 +96,16 @@ struct OpenAIChatTransport: WireTransport {
                 ?? item["max_context_length"]?.int
                 ?? item["max_model_len"]?.int
                 ?? item["limit"]?["context"]?.int
+            let maxOutputTokens = WireHelpers.optionalPositiveInt(item["max_output_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["max_completion_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["top_provider"]?["max_completion_tokens"]?.int)
+                ?? WireHelpers.optionalPositiveInt(item["limit"]?["output"]?.int)
             let reasoning = WireHelpers.parseDiscoveredReasoning(from: item)
             discovered.append(DiscoveredWireModel(
                 id: id,
                 displayName: displayName,
                 contextWindow: contextWindow,
+                maxOutputTokens: maxOutputTokens,
                 supportsReasoning: reasoning.supportsReasoning,
                 reasoningEfforts: reasoning.reasoningEfforts
             ))
@@ -114,12 +119,14 @@ struct OpenAIChatTransport: WireTransport {
     /// coalesced `WireStreamEvent`s into `coalescer`.
     static func drainSSE(chunks: AsyncThrowingStream<Data, Error>, into coalescer: StreamCoalescer) async throws {
         struct ToolCallAccumulator {
+            var wireIndex: Int?
+            var order: Int
             var id = ""
             var name = ""
             var arguments = ""
         }
 
-        var accumulators: [Int: ToolCallAccumulator] = [:]
+        var accumulators: [ToolCallAccumulator] = []
         var stopReason: String?
         var sawDone = false
 
@@ -154,28 +161,109 @@ struct OpenAIChatTransport: WireTransport {
                 await coalescer.appendThinking(think)
             }
             for call in delta["tool_calls"]?.array ?? [] {
-                let index = call["index"]?.int ?? 0
-                var acc = accumulators.removeValue(forKey: index) ?? ToolCallAccumulator()
-                if let id = call["id"]?.string, !id.isEmpty { acc.id = id }
-                if let name = call["function"]?["name"]?.string, !name.isEmpty { acc.name = name }
-                if let args = call["function"]?["arguments"]?.string, !args.isEmpty { acc.arguments += args }
-                accumulators[index] = acc
+                let wireIndex = call["index"]?.int
+                let callID = call["id"]?.string ?? ""
+                let callName = call["function"]?["name"]?.string ?? ""
+                let callArgs = call["function"]?["arguments"]?.string ?? ""
+
+                let slotIndex: Int
+                if let wireIndex {
+                    if let existing = accumulators.lastIndex(where: { $0.wireIndex == wireIndex }) {
+                        let existingID = accumulators[existing].id
+                        if !callID.isEmpty, !existingID.isEmpty, callID != existingID {
+                            accumulators.append(ToolCallAccumulator(wireIndex: wireIndex, order: accumulators.count))
+                            slotIndex = accumulators.count - 1
+                        } else {
+                            slotIndex = existing
+                        }
+                    } else if !callID.isEmpty,
+                              let matchedByID = accumulators.lastIndex(where: { $0.id == callID })
+                    {
+                        if accumulators[matchedByID].wireIndex == nil {
+                            accumulators[matchedByID].wireIndex = wireIndex
+                        }
+                        slotIndex = matchedByID
+                    } else if callID.isEmpty,
+                              let lastIndex = accumulators.indices.last,
+                              accumulators[lastIndex].wireIndex == nil,
+                              (callName.isEmpty
+                                  || (accumulators[lastIndex].name == callName
+                                      && (accumulators[lastIndex].arguments.trimmed.isEmpty
+                                          || JSONValue.parse(accumulators[lastIndex].arguments)?.object == nil)))
+                    {
+                        accumulators[lastIndex].wireIndex = wireIndex
+                        slotIndex = lastIndex
+                    } else {
+                        accumulators.append(ToolCallAccumulator(wireIndex: wireIndex, order: accumulators.count))
+                        slotIndex = accumulators.count - 1
+                    }
+                } else {
+                    if !callID.isEmpty, let existing = accumulators.lastIndex(where: { $0.id == callID }) {
+                        slotIndex = existing
+                    } else if !callID.isEmpty,
+                              let last = accumulators.last,
+                              !last.id.isEmpty,
+                              last.id != callID
+                    {
+                        accumulators.append(ToolCallAccumulator(wireIndex: nil, order: accumulators.count))
+                        slotIndex = accumulators.count - 1
+                    } else if !callName.isEmpty,
+                              let last = accumulators.last,
+                              !last.name.isEmpty,
+                              (callName != last.name
+                                  || (!last.arguments.trimmed.isEmpty && JSONValue.parse(last.arguments)?.object != nil))
+                    {
+                        accumulators.append(ToolCallAccumulator(wireIndex: nil, order: accumulators.count))
+                        slotIndex = accumulators.count - 1
+                    } else if let lastIndex = accumulators.indices.last {
+                        slotIndex = lastIndex
+                    } else {
+                        accumulators.append(ToolCallAccumulator(wireIndex: nil, order: accumulators.count))
+                        slotIndex = accumulators.count - 1
+                    }
+                }
+
+                if !callID.isEmpty { accumulators[slotIndex].id = callID }
+                if !callName.isEmpty { accumulators[slotIndex].name = callName }
+                if !callArgs.isEmpty { accumulators[slotIndex].arguments += callArgs }
             }
         }
 
         func emitCompletedState() async throws {
-            for index in accumulators.keys.sorted() {
-                guard let acc = accumulators[index], !acc.name.isEmpty else { continue }
-                let argsJSON = acc.arguments.trimmed.isEmpty ? "{}" : acc.arguments
-                guard JSONValue.parse(argsJSON)?.object != nil else {
-                    throw WireError.httpError(statusCode: 200, rawBody: "The response stream ended with truncated tool call arguments for \(acc.name).")
+            let ordered = accumulators.sorted { lhs, rhs in
+                let lhsKey = lhs.wireIndex ?? Int.max
+                let rhsKey = rhs.wireIndex ?? Int.max
+                if lhsKey != rhsKey { return lhsKey < rhsKey }
+                return lhs.order < rhs.order
+            }
+            let hitLengthLimit = WireError.isLengthStopReason(stopReason)
+            var completedCalls: [WirePendingToolCall] = []
+            completedCalls.reserveCapacity(ordered.count)
+            for acc in ordered {
+                if acc.name.trimmed.isEmpty {
+                    if hitLengthLimit {
+                        throw WireError.truncatedToolCall(toolName: "tool", stopReason: stopReason)
+                    }
+                    continue
                 }
-                let resolvedID = acc.id.isEmpty ? "call_\(index)_\(UUID().uuidString.prefix(8))" : acc.id
-                await coalescer.emit(.toolCallCompleted(WirePendingToolCall(
+                let trimmedArgs = acc.arguments.trimmed
+                if hitLengthLimit && trimmedArgs.isEmpty {
+                    throw WireError.truncatedToolCall(toolName: acc.name, stopReason: stopReason)
+                }
+                let argsJSON = trimmedArgs.isEmpty ? "{}" : acc.arguments
+                guard JSONValue.parse(argsJSON)?.object != nil else {
+                    throw WireError.truncatedToolCall(toolName: acc.name, stopReason: stopReason)
+                }
+                let fallbackIndex = acc.wireIndex ?? acc.order
+                let resolvedID = acc.id.isEmpty ? "call_\(fallbackIndex)_\(UUID().uuidString.prefix(8))" : acc.id
+                completedCalls.append(WirePendingToolCall(
                     id: resolvedID,
                     name: acc.name,
                     argumentsJSON: argsJSON
-                )))
+                ))
+            }
+            for call in completedCalls {
+                await coalescer.emit(.toolCallCompleted(call))
             }
             await coalescer.emit(.completed(stopReason: stopReason))
         }
@@ -300,13 +388,20 @@ struct OpenAIChatTransport: WireTransport {
 
     static func buildPayload(_ request: WireRequest) -> [String: JSONValue] {
         var wireMessages: [JSONValue] = []
+        var imageCount = 0
+        var imageBase64Bytes = 0
         if !request.systemPrompt.trimmed.isEmpty {
             let roleName = request.compat.systemRole == .developer ? "developer" : "system"
             wireMessages.append(["role": .string(roleName), "content": .string(request.systemPrompt)])
         }
 
         for message in request.messages {
-            wireMessages.append(contentsOf: serializeMessage(message, compat: request.compat))
+            wireMessages.append(contentsOf: serializeMessage(
+                message,
+                compat: request.compat,
+                imageCount: &imageCount,
+                imageBase64Bytes: &imageBase64Bytes
+            ))
         }
 
         var payload: [String: JSONValue] = [
@@ -314,22 +409,6 @@ struct OpenAIChatTransport: WireTransport {
             "messages": .array(wireMessages),
             "stream": true,
         ]
-
-        switch request.compat.maxTokensField {
-        case .maxTokens:
-            if let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
-                let fieldName = Self.requiresMaxCompletionTokens(request.model.id)
-                    ? "max_completion_tokens"
-                    : "max_tokens"
-                payload[fieldName] = .int(maxTokens)
-            }
-        case .maxCompletionTokens:
-            if let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens) {
-                payload["max_completion_tokens"] = .int(maxTokens)
-            }
-        case .omit:
-            break
-        }
 
         if request.compat.supportsStreamUsage {
             payload["stream_options"] = ["include_usage": true]
@@ -357,10 +436,44 @@ struct OpenAIChatTransport: WireTransport {
             }
         }
 
+        if request.compat.maxTokensField != .omit,
+           let maxTokens = WireHelpers.optionalPositiveInt(request.model.maxOutputTokens)
+        {
+            var resolvedMaxTokens = maxTokens
+            let contextWindow = request.model.contextWindow
+            if contextWindow > 0 {
+                let payloadBytes = JSONValue.object(payload).data().count
+                let nonImageBytes = max(0, payloadBytes - imageBase64Bytes)
+                let estimatedInputTokens = WireHelpers.estimateTokens(utf8ByteCount: nonImageBytes)
+                    + (imageCount * WireHelpers.tokensPerImage)
+                if estimatedInputTokens + maxTokens > contextWindow,
+                   contextWindow > estimatedInputTokens + 256
+                {
+                    resolvedMaxTokens = min(maxTokens, max(16, contextWindow - estimatedInputTokens - 256))
+                }
+            }
+            switch request.compat.maxTokensField {
+            case .maxTokens:
+                let fieldName = Self.requiresMaxCompletionTokens(request.model.id)
+                    ? "max_completion_tokens"
+                    : "max_tokens"
+                payload[fieldName] = .int(resolvedMaxTokens)
+            case .maxCompletionTokens:
+                payload["max_completion_tokens"] = .int(resolvedMaxTokens)
+            case .omit:
+                break
+            }
+        }
+
         return payload
     }
 
-    private static func serializeMessage(_ message: AgentMessage, compat: WireCompat) -> [JSONValue] {
+    private static func serializeMessage(
+        _ message: AgentMessage,
+        compat: WireCompat,
+        imageCount: inout Int,
+        imageBase64Bytes: inout Int
+    ) -> [JSONValue] {
         switch message.role {
         case .user, .compactionSummary, .steering:
             let hasImage = message.blocks.contains { block in
@@ -374,6 +487,8 @@ struct OpenAIChatTransport: WireTransport {
                     case .text(let text):
                         parts.append(["type": "text", "text": .string(text)])
                     case .image(let mimeType, let base64, _):
+                        imageCount += 1
+                        imageBase64Bytes += base64.utf8.count
                         let dataURL = "data:\(mimeType);base64,\(base64)"
                         parts.append(["type": "image_url", "image_url": ["url": .string(dataURL)]])
                     default:

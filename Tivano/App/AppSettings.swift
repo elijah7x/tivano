@@ -297,6 +297,7 @@ final class AppSettings {
         static let byokMetaResponsesMigrated = "byokMetaResponsesMigrated"
         static let byokReasoningCompatMigrated = "byokReasoningCompatMigrated"
         static let byokPresetCompatMigratedV1 = "byokPresetCompatMigratedV1"
+        static let byokMaxOutputTokensMigratedV1 = "byokMaxOutputTokensMigratedV1"
         static let backdropOpacity = "backdropOpacity"
         static let collapseTopControls = "collapseTopControls"
         static let binaryPaths = "providerBinaryPaths"
@@ -1819,6 +1820,16 @@ final class AppSettings {
         if !defaults.bool(forKey: Key.byokPresetCompatMigratedV1) {
             defaults.set(true, forKey: Key.byokPresetCompatMigratedV1)
             if BYOKEndpoint.migrateBuiltInPresetCompat(&loadedEndpoints),
+               defaults.object(forKey: Key.byokEndpoints) != nil,
+               let data = try? JSONEncoder().encode(loadedEndpoints) {
+                defaults.set(data, forKey: Key.byokEndpoints)
+            }
+        }
+        // One-time migration raising persisted non-custom models stuck on the legacy 16,384
+        // fallback maxOutputTokens to the current preset and model-family defaults.
+        if !defaults.bool(forKey: Key.byokMaxOutputTokensMigratedV1) {
+            defaults.set(true, forKey: Key.byokMaxOutputTokensMigratedV1)
+            if BYOKCatalog.migrateStaleFallbackMaxOutputTokens(&loadedEndpoints),
                defaults.object(forKey: Key.byokEndpoints) != nil,
                let data = try? JSONEncoder().encode(loadedEndpoints) {
                 defaults.set(data, forKey: Key.byokEndpoints)
