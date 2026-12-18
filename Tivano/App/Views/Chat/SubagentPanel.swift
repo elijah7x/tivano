@@ -132,7 +132,7 @@ struct SubagentPanelLayout: Equatable {
     /// `HydraHeadProgress`), which needs far less height: `compactHeight`, whatever
     /// height was dragged, though the dragged width still counts.
     var compact = false
-    /// Room for the strip, a two-line task over the bar, and the chat box under them.
+    /// Room for the strip, a single-line task over the bar, and the chat box under them.
     static let compactHeight: CGFloat = 280
 
     var panelWidth: CGFloat {

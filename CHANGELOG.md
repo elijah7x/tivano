@@ -10,6 +10,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Refinements
+
+- Compact sub-agent progress panels now keep long task titles on a single ellipsized line with a hover tooltip for the full text, leaving clear breathing room between the live status line and the message box.
+
+### 简体中文
+
+### 优化改进
+
+- 子代理紧凑进度面板中的长任务标题现收敛为单行末尾省略，悬停可查看完整标题，为底部状态与输入框之间留出清晰间距。
+
 ## [3.4.2] - 2026-12-18
 
 ### English

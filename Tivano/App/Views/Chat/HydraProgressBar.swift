@@ -939,21 +939,31 @@ private final class HydraStavesLayerView: NSView {
 
 /// A head's panel with "Show what heads are doing" off: what it was sent to do, centred on
 /// one row, and the progress bar under it, centred where the transcript would be. How long
-/// the head has been at it sits in the strip's pill beside its name.
+/// the head has been at it sits in the status row under the counts.
 struct HydraHeadProgress: View {
     let head: ChatThread
     let runtime: ThreadRuntime
 
+    static func title(for head: ChatThread) -> String {
+        let task = head.hydra?.task.trimmed ?? ""
+        return task.isEmpty ? head.displayTitle : task
+    }
+
     var body: some View {
         let info = head.hydra
-        let task = info?.task.trimmed ?? ""
+        let title = Self.title(for: head)
         let status = info?.status ?? .running
         let waiting = hydraWaitingStatus(status, runtime: runtime)
         let startedAt = info?.startedAt ?? head.createdAt
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            HydraWorkingTitle(text: task.isEmpty ? head.displayTitle : task, isRunning: status == .running && waiting == nil)
-                .frame(maxWidth: .infinity)
+            HydraWorkingTitle(
+                text: title,
+                isRunning: status == .running && waiting == nil,
+                lineLimit: 1,
+                fillsWidth: true
+            )
+            .help(Text(verbatim: title))
             HydraProgressBar(
                 runtime: runtime,
                 startedAt: startedAt,
@@ -967,8 +977,10 @@ struct HydraHeadProgress: View {
         }
         .padding(.horizontal, 20)
         // The strip overlays the top of the panel and the chat box is an inset at the
-        // bottom: the room under the strip is what the task and the bar centre in.
+        // bottom: the room under the strip is what the task and the bar centre in, with a
+        // small floor so the status row never sits flush against the composer pill.
         .padding(.top, HydraPanel.stripHeight)
+        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -979,6 +991,10 @@ struct HydraWorkingTitle: View {
     let text: String
     let isRunning: Bool
     var alignment: TextAlignment = .center
+    var lineLimit: Int = 2
+    /// Expands the hidden layout frame to the container width so `BreathingTitle`
+    /// truncates once against the true available width instead of a tight glyph box.
+    var fillsWidth: Bool = false
     @Environment(\.chatColumnVisibility) private var columnVisibility
 
     /// One breath, in and out.
@@ -986,40 +1002,45 @@ struct HydraWorkingTitle: View {
 
     var body: some View {
         let animates = columnVisibility.isShown && isRunning && columnVisibility.isHostWindowVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let frameAlignment: Alignment = alignment == .center ? .center : (alignment == .leading ? .leading : .trailing)
         let title = Text(verbatim: text)
             .font(.ui(.body, weight: .medium))
             .foregroundStyle(Chrome.primaryText)
+            .lineLimit(lineLimit)
+            .truncationMode(.tail)
+            .multilineTextAlignment(alignment)
 #if DEBUG
         if ProbeKnobs.isOff("title") {
             title
                 .opacity(1.0)
-                .lineLimit(2)
-                .multilineTextAlignment(alignment)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: frameAlignment)
         } else {
-            title.lineLimit(2).multilineTextAlignment(alignment)
+            title
+                .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: frameAlignment)
                 // Layout stays the plain Text's; the host only draws inside that frame.
                 .hidden()
                 .overlay {
                     BreathingTitle(
-                        title: title.lineLimit(2).multilineTextAlignment(alignment)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment == .center ? .center : (alignment == .leading ? .leading : .trailing)),
+                        title: title
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment),
                         breathes: animates,
                         period: Self.breath
                     )
                 }
         }
 #else
-        title.lineLimit(2).multilineTextAlignment(alignment)
-                // Layout stays the plain Text's; the host only draws inside that frame.
-                .hidden()
-                .overlay {
-                    BreathingTitle(
-                        title: title.lineLimit(2).multilineTextAlignment(alignment)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment == .center ? .center : (alignment == .leading ? .leading : .trailing)),
-                        breathes: animates,
-                        period: Self.breath
-                    )
-                }
+        title
+            .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: frameAlignment)
+            // Layout stays the plain Text's; the host only draws inside that frame.
+            .hidden()
+            .overlay {
+                BreathingTitle(
+                    title: title
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment),
+                    breathes: animates,
+                    period: Self.breath
+                )
+            }
 #endif
     }
 }

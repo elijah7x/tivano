@@ -634,6 +634,24 @@ def check_unified_panel_header_overflow_guard(sources):
     require(working_box, '.truncationMode(.tail)', label)
 
 
+def check_compact_progress_title_single_line(sources):
+    label = 'compact progress title single-line tail truncation and hover tooltip'
+    working_title = block(sources[PROGRESS_BAR], 'struct HydraWorkingTitle: View {', label)
+    require(working_title, 'var lineLimit: Int = 2', label)
+    require(working_title, 'var fillsWidth: Bool = false', label)
+    require(working_title, '.lineLimit(lineLimit)', label)
+    require(working_title, '.truncationMode(.tail)', label)
+
+    head_progress = block(sources[PROGRESS_BAR], 'struct HydraHeadProgress: View {', label)
+    require(head_progress, 'lineLimit: 1', label)
+    require(head_progress, 'fillsWidth: true', label)
+    require(head_progress, '.help(Text(verbatim: title))', label)
+    require(head_progress, '.padding(.bottom, 6)', label)
+
+    transcript = block(sources[HYDRA_PANEL], 'private struct HydraHeadTranscript: View {', label)
+    require(transcript, '.help(Text(verbatim: HydraHeadProgress.title(for: head)))', label)
+
+
 CHECKS = (
     ('working_indicator_max_width', check_working_indicator_max_width),
     ('working_indicator_toggle_unanimated', check_working_indicator_toggle_unanimated),
@@ -654,6 +672,7 @@ CHECKS = (
     ('timeline_width_releases_at_rest', check_timeline_width_releases_at_rest),
     ('pane_horizontal_containment', check_pane_horizontal_containment),
     ('unified_panel_header_overflow_guard', check_unified_panel_header_overflow_guard),
+    ('compact_progress_title_single_line', check_compact_progress_title_single_line),
 )
 
 

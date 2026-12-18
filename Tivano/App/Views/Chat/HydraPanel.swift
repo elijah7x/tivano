@@ -718,6 +718,7 @@ private struct HydraHeadTranscript: View {
                 .id(head.id)
                 .overlay {
                     PanelDragHandle(onDrag: onDrag, onDragEnd: onDragEnd)
+                        .help(Text(verbatim: HydraHeadProgress.title(for: head)))
                         .padding(.top, HydraPanel.stripHeight)
                 }
         }
