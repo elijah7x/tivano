@@ -22,6 +22,7 @@ struct LinkParagraphView: NSViewRepresentable {
     var mentions: [HydraPersona] = []
     var targets: [String: HydraMentionTarget] = [:]
     var linkBase: String? = nil
+    var contextDirectories: [String] = []
     var hugsContent: Bool = false
     var onOpenHead: ((URL) -> Void)?
     var onInvalidateLayout: (() -> Void)? = nil
@@ -33,13 +34,18 @@ struct LinkParagraphView: NSViewRepresentable {
 
     private func syncContent(_ view: LinkTextView, context: Context) {
         let coordinator = context.coordinator
+        let base = linkBase ?? context.environment.markdownLinkBase
         let mentionNames = mentions.map(\.name)
         let effectiveLineSpacing = lineSpacingOverride ?? TypeScale.proseLineSpacing(pointSize)
+        let probesValid = MarkdownLinkTarget.areProbesValid(coordinator.lastCodePathProbes)
         guard coordinator.lastSource != source || coordinator.lastPointSize != pointSize
             || coordinator.lastCodePointSize != codePointSize || coordinator.lastSerif != serif
             || coordinator.lastLineSpacing != effectiveLineSpacing
             || coordinator.lastDimmed != dimmed || coordinator.lastStreaming != streaming
             || coordinator.lastRevision != revision
+            || coordinator.lastLinkBase != base
+            || coordinator.lastContextDirectories != contextDirectories
+            || !probesValid
             || coordinator.lastMentions != mentionNames || coordinator.lastTargets != targets else {
             return
         }
@@ -51,9 +57,13 @@ struct LinkParagraphView: NSViewRepresentable {
         coordinator.lastDimmed = dimmed
         coordinator.lastStreaming = streaming
         coordinator.lastRevision = revision
+        coordinator.lastLinkBase = base
+        coordinator.lastContextDirectories = contextDirectories
         coordinator.lastMentions = mentionNames
         coordinator.lastTargets = targets
-        view.render(Self.attributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: streaming, mentions: mentions, targets: targets, lineSpacingOverride: lineSpacingOverride))
+        let (rendered, probes) = Self.attributedWithProbes(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: streaming, mentions: mentions, targets: targets, lineSpacingOverride: lineSpacingOverride, linkBase: base, contextDirectories: contextDirectories)
+        coordinator.lastCodePathProbes = probes
+        view.render(rendered)
         coordinator.needsVeilSync = true
     }
 
@@ -146,14 +156,19 @@ struct LinkParagraphView: NSViewRepresentable {
         var lastMentions: [String] = []
         var lastTargets: [String: HydraMentionTarget] = [:]
         var lastHeads: [String: URL] = [:]
+        var lastLinkBase: String?
+        var lastContextDirectories: [String] = []
+        var lastCodePathProbes: [MarkdownLinkTarget.CodePathProbe] = []
+        weak var lastPreparedAttributed: NSAttributedString?
         var linkBase: String?
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            let rect = (textView as? LinkTextView)?.linkRect(at: charIndex)
             if let url = link as? URL {
-                MarkdownLinkOpener.open(url, base: linkBase)
+                MarkdownLinkOpener.open(url, base: linkBase, anchorView: textView, anchorRect: rect)
                 return true
             }
             if let string = link as? String, let url = URL(string: string) {
-                MarkdownLinkOpener.open(url, base: linkBase)
+                MarkdownLinkOpener.open(url, base: linkBase, anchorView: textView, anchorRect: rect)
                 return true
             }
             return false
@@ -206,17 +221,41 @@ struct LinkParagraphView: NSViewRepresentable {
         let mentions: [HydraPersona]
         let targetURLs: [String: URL]
         let assetGeneration: Int
+        let linkBase: String?
+        let contextDirectories: [String]
     }
 
-    @MainActor private static var attributedCache = RecentCache<AttributedCacheKey, NSAttributedString>(
+    private struct CachedAttributed {
+        let attributed: NSAttributedString
+        let probes: [MarkdownLinkTarget.CodePathProbe]
+    }
+
+    @MainActor private static var attributedCache = RecentCache<AttributedCacheKey, CachedAttributed>(
         limit: 512,
         costLimit: 12 * 1024 * 1024,
         entryCostLimit: 1 * 1024 * 1024
     )
 
+    @MainActor private static var activeProbeCollector: (([MarkdownLinkTarget.CodePathProbe]) -> Void)?
+
+    /// Collects all `CodePathProbe` verdicts evaluated synchronously inside `body`
+    /// (used by `ProseRunRepresentable.prepare` without changing `append`'s signature).
+    @MainActor
+    static func collectingCodePathProbes<T>(_ body: () -> T) -> (T, [MarkdownLinkTarget.CodePathProbe]) {
+        var collected: [MarkdownLinkTarget.CodePathProbe] = []
+        let previous = activeProbeCollector
+        activeProbeCollector = { batch in
+            collected.append(contentsOf: batch)
+            previous?(batch)
+        }
+        defer { activeProbeCollector = previous }
+        let value = body()
+        return (value, collected)
+    }
+
     @MainActor
     static func clearCache() {
-        attributedCache = RecentCache<AttributedCacheKey, NSAttributedString>(
+        attributedCache = RecentCache<AttributedCacheKey, CachedAttributed>(
             limit: 512,
             costLimit: 12 * 1024 * 1024,
             entryCostLimit: 1 * 1024 * 1024
@@ -230,7 +269,12 @@ struct LinkParagraphView: NSViewRepresentable {
     }
 
     @MainActor
-    static func attributed(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], lineSpacingOverride: CGFloat? = nil) -> NSAttributedString {
+    static func attributed(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], lineSpacingOverride: CGFloat? = nil, linkBase: String? = nil, contextDirectories: [String] = []) -> NSAttributedString {
+        attributedWithProbes(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: streaming, mentions: mentions, targets: targets, lineSpacingOverride: lineSpacingOverride, linkBase: linkBase, contextDirectories: contextDirectories).attributed
+    }
+
+    @MainActor
+    static func attributedWithProbes(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], lineSpacingOverride: CGFloat? = nil, linkBase: String? = nil, contextDirectories: [String] = []) -> (attributed: NSAttributedString, probes: [MarkdownLinkTarget.CodePathProbe]) {
         let resolvedLineSpacing = lineSpacingOverride ?? TypeScale.proseLineSpacing(pointSize)
         if !streaming {
             let key = AttributedCacheKey(
@@ -242,23 +286,49 @@ struct LinkParagraphView: NSViewRepresentable {
                 dimmed: dimmed,
                 mentions: mentions,
                 targetURLs: targets.mapValues(\.url),
-                assetGeneration: RichLink.assetGeneration
+                assetGeneration: RichLink.assetGeneration,
+                linkBase: linkBase,
+                contextDirectories: contextDirectories
             )
-            if let hit = attributedCache.value(for: key) { return hit }
+            if let hit = attributedCache.value(for: key), MarkdownLinkTarget.areProbesValid(hit.probes) {
+                return (hit.attributed, hit.probes)
+            }
             let style = sharedParagraphStyle(lineSpacing: resolvedLineSpacing)
-            let built = mutableAttributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, paragraphStyle: style)
+            let (built, probes) = collectingCodePathProbes {
+                var dirs = contextDirectories
+                return mutableAttributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &dirs)
+            }
             let frozen = NSAttributedString(attributedString: built)
-            attributedCache.insert(frozen, for: key, cost: max(64, frozen.length * 4))
-            return frozen
+            attributedCache.insert(CachedAttributed(attributed: frozen, probes: probes), for: key, cost: max(64, frozen.length * 4))
+            return (frozen, probes)
         }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = resolvedLineSpacing
-        return mutableAttributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: true, mentions: mentions, targets: targets, paragraphStyle: style)
+        let (built, probes) = collectingCodePathProbes {
+            var dirs = contextDirectories
+            return mutableAttributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: true, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &dirs)
+        }
+        return (built, probes)
     }
 
     @MainActor
-    static func mutableAttributed(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], paragraphStyle: NSParagraphStyle? = nil) -> NSMutableAttributedString {
-        let pretty = RichLink.prettyAttributed(source, streaming: streaming)
+    static func mutableAttributed(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], paragraphStyle: NSParagraphStyle? = nil, linkBase: String? = nil) -> NSMutableAttributedString {
+        let (pretty, probes) = RichLink.prettyAttributedWithProbes(source, streaming: streaming, linkBase: linkBase)
+        if !probes.isEmpty { activeProbeCollector?(probes) }
+        return buildMutableAttributed(from: pretty, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: paragraphStyle)
+    }
+
+    @MainActor
+    static func mutableAttributed(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], paragraphStyle: NSParagraphStyle? = nil, linkBase: String? = nil, contextDirectories: inout [String]) -> NSMutableAttributedString {
+        let input = streaming ? StreamMend.mended(source) : source
+        var probes: [MarkdownLinkTarget.CodePathProbe] = []
+        let pretty = RichLink.build(input, linkBase: linkBase, contextDirectories: &contextDirectories, probes: &probes)
+        if !probes.isEmpty { activeProbeCollector?(probes) }
+        return buildMutableAttributed(from: pretty, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: paragraphStyle)
+    }
+
+    @MainActor
+    private static func buildMutableAttributed(from pretty: AttributedString, pointSize: CGFloat, codePointSize: CGFloat, dimmed: Bool, mentions: [HydraPersona], targets: [String: HydraMentionTarget], paragraphStyle: NSParagraphStyle?) -> NSMutableAttributedString {
         let key = FontKey(prose: pointSize, code: codePointSize, serif: TypeScale.shared.serif)
         let (base, bold, italic, mono) = fonts[key] ?? {
             let base = ThemeTypeface.nsFont(size: pointSize)
@@ -394,15 +464,38 @@ struct LinkParagraphView: NSViewRepresentable {
 }
 
 enum MarkdownLinkOpener {
-    static func open(_ url: URL, base: String?) {
+    @MainActor
+    static func open(_ url: URL, base: String?, anchorView: NSView? = nil, anchorRect: NSRect? = nil) {
         switch MarkdownLinkTarget.resolve(url, base: base) {
         case .web(let u):
             NSWorkspace.shared.open(u)
         case .file(let u):
             NSWorkspace.shared.open(u)
-        case .missing:
-            NSSound.beep()
+        case .missing(let path):
+            if let anchorView, let anchorRect {
+                LinkPopover.shared.showMissing(path: path, relativeTo: anchorRect, of: anchorView)
+            } else if let fallback = fallbackAnchor() {
+                LinkPopover.shared.showMissing(path: path, relativeTo: fallback.rect, of: fallback.view)
+            } else {
+                NSSound.beep()
+            }
         }
+    }
+
+    /// Anchors missing-file notices triggered through anchorless `OpenURLAction` (e.g. table cells)
+    /// to the click location inside the active window's content view.
+    @MainActor
+    private static func fallbackAnchor() -> (view: NSView, rect: NSRect)? {
+        let currentEvent = NSApp?.currentEvent
+        let window = currentEvent?.window ?? NSApp?.keyWindow ?? NSApp?.mainWindow
+        guard let window, let contentView = window.contentView else { return nil }
+        let windowPoint = (currentEvent?.window === window)
+            ? currentEvent!.locationInWindow
+            : window.mouseLocationOutsideOfEventStream
+        let point = contentView.convert(windowPoint, from: nil)
+        let clampedX = min(max(point.x, contentView.bounds.minX), max(contentView.bounds.minX, contentView.bounds.maxX - 1))
+        let clampedY = min(max(point.y, contentView.bounds.minY), max(contentView.bounds.minY, contentView.bounds.maxY - 1))
+        return (contentView, NSRect(x: clampedX, y: clampedY, width: 1, height: 1))
     }
 }
 
@@ -713,6 +806,33 @@ final class LinkTextView: NSTextView {
         if let value = link as? URL { url = value } else if let string = link as? String { url = URL(string: string) } else { url = nil }
         guard let url else { return nil }
         return (url, range)
+    }
+
+    /// The bounding rect of the link run covering `charIndex`, in this view's coordinates.
+    func linkRect(at charIndex: Int) -> NSRect {
+        guard let layoutManager, let textContainer, let textStorage, textStorage.length > 0 else {
+            return NSRect(origin: bounds.origin, size: NSSize(width: 1, height: 1))
+        }
+        let clampedIndex = max(0, min(charIndex, textStorage.length - 1))
+        var effectiveRange = NSRange(location: clampedIndex, length: 1)
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        var linkRange = NSRange(location: 0, length: 0)
+        if textStorage.attribute(.link, at: clampedIndex, longestEffectiveRange: &linkRange, in: fullRange) != nil,
+           linkRange.length > 0 {
+            effectiveRange = linkRange
+        }
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: effectiveRange, actualCharacterRange: nil)
+        if glyphRange.length > 0 {
+            let rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            if !rect.isEmpty { return rect }
+            let fallback = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphRange.location, length: 1), in: textContainer)
+            if !fallback.isEmpty {
+                return NSRect(origin: fallback.origin, size: NSSize(width: max(1, fallback.width), height: max(1, fallback.height)))
+            }
+            let location = layoutManager.location(forGlyphAt: glyphRange.location)
+            return NSRect(x: location.x, y: location.y, width: 1, height: 1)
+        }
+        return NSRect(origin: bounds.origin, size: NSSize(width: 1, height: 1))
     }
 
     // MARK: - Link popover

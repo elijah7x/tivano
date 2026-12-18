@@ -15,6 +15,9 @@ final class LinkPopover: NSObject, NSPopoverDelegate {
     /// One box for the popover's life, so the rows in it never see a new one.
     private lazy var closeBox = PopoverCloseBox { [weak self] in self?.close() }
 
+    private static let menuWidth: CGFloat = 220
+    private static let missingWidth: CGFloat = 260
+
     private override init() {
         super.init()
         popover.behavior = .transient
@@ -25,12 +28,56 @@ final class LinkPopover: NSObject, NSPopoverDelegate {
     /// Opens under `rect` (in `view`'s coordinates), the link's own bounds, so the arrow
     /// points at the words that were clicked.
     func show(url: URL, linkBase: String? = nil, relativeTo rect: NSRect, of view: NSView) {
+        let target = MarkdownLinkTarget.resolve(url, base: linkBase)
+        switch target {
+        case .file(let fileURL):
+            present(
+                LinkPopoverContent(mode: .file(fileURL), width: Self.menuWidth),
+                width: Self.menuWidth,
+                fallbackHeight: 110,
+                relativeTo: rect,
+                of: view
+            )
+        case .web(let webURL):
+            present(
+                LinkPopoverContent(mode: .web(webURL, linkBase: linkBase), width: Self.menuWidth),
+                width: Self.menuWidth,
+                fallbackHeight: 82,
+                relativeTo: rect,
+                of: view
+            )
+        case .missing(let path):
+            showMissing(path: path, relativeTo: rect, of: view)
+        }
+    }
+
+    /// Shows a missing-file notice anchored to `rect` in `view`, with Copy Path and
+    /// an optional Open Parent Folder action when the parent directory exists.
+    func showMissing(path: String, relativeTo rect: NSRect, of view: NSView) {
+        present(
+            LinkPopoverContent(mode: .missing(path), width: Self.missingWidth),
+            width: Self.missingWidth,
+            fallbackHeight: 132,
+            relativeTo: rect,
+            of: view
+        )
+    }
+
+    private func present<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        fallbackHeight: CGFloat,
+        relativeTo rect: NSRect,
+        of view: NSView
+    ) {
+        guard view.window != nil else { return }
         if popover.isShown { popover.close() }
-        let content = LinkPopoverContent(url: url, linkBase: linkBase)
-            .environment(\.closePopoverBox, closeBox)
-        var size = NSHostingView(rootView: content).intrinsicContentSize
-        if size.width <= 0 || size.height <= 0 { size = NSSize(width: 220, height: 110) }
-        popover.setFixedContent(content, size: size)
+        let rooted = content.environment(\.closePopoverBox, closeBox)
+        let probe = NSHostingView(rootView: rooted)
+        probe.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+        let measuredHeight = ceil(probe.fittingSize.height)
+        let height = measuredHeight > 0 ? measuredHeight : fallbackHeight
+        popover.setFixedContent(rooted, size: NSSize(width: width, height: height))
         // `.minY` is below the words in the flipped text view.
         popover.show(relativeTo: rect, of: view, preferredEdge: .minY)
         startEscapeMonitor()
@@ -62,13 +109,19 @@ final class LinkPopover: NSObject, NSPopoverDelegate {
 }
 
 private struct LinkPopoverContent: View {
-    let url: URL
-    let linkBase: String?
+    enum Mode {
+        case file(URL)
+        case web(URL, linkBase: String?)
+        case missing(String)
+    }
+
+    let mode: Mode
+    let width: CGFloat
 
     var body: some View {
-        let target = MarkdownLinkTarget.resolve(url, base: linkBase)
         VStack(alignment: .leading, spacing: 0) {
-            if case .file(let fileURL) = target {
+            switch mode {
+            case .file(let fileURL):
                 PopoverItem("Open", symbol: "arrow.up.forward.app") {
                     NSWorkspace.shared.open(fileURL)
                 }
@@ -79,7 +132,7 @@ private struct LinkPopoverContent: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(fileURL.path, forType: .string)
                 }
-            } else {
+            case .web(let url, let linkBase):
                 PopoverItem("Open Link", symbol: "safari") {
                     MarkdownLinkOpener.open(url, base: linkBase)
                 }
@@ -87,9 +140,64 @@ private struct LinkPopoverContent: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(url.absoluteString, forType: .string)
                 }
+            case .missing(let missingPath):
+                missingSection(missingPath)
             }
         }
         .padding(6)
-        .frame(width: 220, alignment: .leading)
+        .frame(width: width, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func missingSection(_ missingPath: String) -> some View {
+        let displayPath = missingPath.hasPrefix("/")
+            ? (missingPath as NSString).abbreviatingWithTildeInPath
+            : missingPath
+        let parentDir = Self.existingParentDirectory(for: missingPath)
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.ui(.subheadline, weight: .medium))
+                    .foregroundStyle(Chrome.secondaryText)
+                Text(verbatim: Chrome.localized("File not found"))
+                    .font(.ui(.subheadline, weight: .medium))
+                    .foregroundStyle(Chrome.primaryText)
+            }
+            if !displayPath.isEmpty {
+                Text(verbatim: displayPath)
+                    .font(.ui(.caption).monospaced())
+                    .foregroundStyle(Chrome.secondaryText)
+                    .lineLimit(3)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+
+        PopoverDivider()
+
+        PopoverItem("Copy Path", symbol: "doc.on.doc", isEnabled: !missingPath.isEmpty) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(missingPath, forType: .string)
+        }
+        if let parentDir {
+            PopoverItem("Open Parent Folder", symbol: "folder") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: parentDir))
+            }
+        }
+    }
+
+    private static func existingParentDirectory(for missingPath: String) -> String? {
+        guard !missingPath.isEmpty else { return nil }
+        let parentDir = (missingPath as NSString).deletingLastPathComponent
+        guard !parentDir.isEmpty, parentDir != missingPath else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: parentDir, isDirectory: &isDir),
+              isDir.boolValue else {
+            return nil
+        }
+        return parentDir
     }
 }

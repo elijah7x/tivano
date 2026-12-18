@@ -15,12 +15,14 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Refinements
 
 - Compact sub-agent progress panels now keep long task titles on a single ellipsized line with a hover tooltip for the full text, leaving clear breathing room between the live status line and the message box.
+- Inline code paths in replies now resolve sibling artifact paths and highlight as links only when the target file exists. Clicking a missing local link opens a compact popover with the path and quick actions instead of failing silently.
 
 ### 简体中文
 
 ### 优化改进
 
 - 子代理紧凑进度面板中的长任务标题现收敛为单行末尾省略，悬停可查看完整标题，为底部状态与输入框之间留出清晰间距。
+- 回复中的行内代码路径现可定位同级产物路径，且仅在目标文件存在时高亮为链接。点击找不到的本地链接会弹出紧凑浮层，显示路径并提供快捷操作，不再毫无反应。
 
 ## [3.4.2] - 2026-12-18
 

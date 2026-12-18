@@ -37207,6 +37207,17 @@
         }
       }
     },
+    "File not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到文件"
+          }
+        }
+      }
+    },
     "Files": {
       "extractionState": "manual",
       "localizations": {
@@ -56289,6 +56300,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟連結"
+          }
+        }
+      }
+    },
+    "Open Parent Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开所在文件夹"
           }
         }
       }
