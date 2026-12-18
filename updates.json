@@ -2,18 +2,18 @@
   "schema_version": 1,
   "releases": [
     {
-      "tag_name": "v3.4.1",
-      "name": "Tivano 3.4.1",
-      "body": "[Download Tivano (.dmg, Apple silicon)](https://github.com/elijah7x/tivano/releases/download/v3.4.1/Tivano-3.4.1.dmg)\n\nOpen the DMG and drag Tivano to Applications. The Source code archives below are for developers, not app installers.\n\n## English\n\n## Bug fixes\n\n- Claude Code sub-agents thinking silently past 10 minutes now keep running while the model is still reasoning—up to 30 minutes without edits or tool calls—instead of being stopped as stalled. Stopped or failed sub-agents no longer show a misleading \"Report format not followed.\" warning.\n- Compact replies keeps the right state when resuming Tivano Code chats or reverting earlier turns. Dispatched sub-agent cards stay visible outside collapsed steps, and duplicate or malformed dispatch blocks no longer leave raw JSON in the reply.\n- Mouse wheel and trackpad scrolling in the floating chat orb window now work reliably over assistant and streaming replies, instead of passing scroll events through the glass background to windows behind it.\n- Tivano Code reasoning models on DeepSeek and third-party gateways now use their full output limits instead of cutting off long edits mid-tool-call. When a tool call is still truncated, Tivano Code automatically retries with smaller steps.\n\n## Refinements\n\n- Compact replies now asks lead models to synthesize sub-agent results directly instead of listing every sub-agent one by one, and to finish local checks before summarizing.\n- Default step folding now keeps substantial summaries before tool calls visible when a turn ends with only a brief status note, while still tucking routine progress updates into steps.\n- Floating sub-agent panels now combine the count, active sub-agent, and model name into a single header pill that stays within the top bar, so long names or narrow panels never crowd out the pop-out and close buttons. The sub-agent list also adds a direct button to open any sub-agent's chat.\n\n## 简体中文\n\n## 问题修复\n\n- Claude Code 子代理静默思考超过 10 分钟时，只要模型仍在推理就不会被误判为卡住而中止，连续无文件修改或工具调用最多持续 30 分钟。已停止或失败的子代理也不再误报「报告未遵循规定格式」警告。\n- 「极简回复」在恢复 Tivano Code 对话或还原早先轮次后仍保持准确状态。已派出的子代理卡片会显示在折叠步骤之外，重复或格式有误的派发块也不再在回复中残留原始 JSON。\n- 悬浮对话球展开窗现可在助手回复与流式消息区域正常使用鼠标滚轮与触控板上下滚动，不再穿透玻璃背景落到后方窗口。\n- DeepSeek 与第三方网关上的 Tivano Code 推理模型现使用完整输出上限，较长编辑不再在工具调用中途被截断。若工具调用仍被截断，Tivano Code 会自动以更小步骤重试。\n\n## 优化改进\n\n- 「极简回复」现会让主模型直接汇总子代理结果，不再逐条复述每个子代理，并在完成本地检查后再给出结论。\n- 当一轮回复仅以简短状态收尾时，工具调用前的主要总结会直接保留在正文中，常规过程说明则继续默认收进当轮步骤。\n- 子代理悬浮面板顶栏现将数量、当前子代理与模型名合为单个胶囊，名称较长或面板收窄时也不会超出栏外或挤占弹出与关闭按钮。子代理列表还新增按钮，可直接打开任意子代理的对话。\n\n## Thanks\n\n- No outside contributors.\n",
-      "published_at": "2026-12-17T10:59:36Z",
+      "tag_name": "v3.4.2",
+      "name": "Tivano 3.4.2",
+      "body": "[Download Tivano (.dmg, Apple silicon)](https://github.com/elijah7x/tivano/releases/download/v3.4.2/Tivano-3.4.2.dmg)\n\nOpen the DMG and drag Tivano to Applications. The Source code archives below are for developers, not app installers.\n\n## English\n\n## Bug fixes\n\n- Long chats no longer lose replies or append them onto earlier turns when an agent restarts its session and reuses a previous message or tool ID. Recycled tool calls also clear prior tool metadata so approvals never inherit an earlier read-only step.\n\n## Refinements\n\n- The floating sub-agent panel header now groups the team count and menu arrow inside a soft trailing pill, keeping the count visually distinct from the active model's name.\n\n## 简体中文\n\n## 问题修复\n\n- 长对话中智能体切换或重启会话并复用早先的消息或工具编号时，本轮回复与工具记录不再消失或误拼到历史轮次末尾。复用的工具调用也会同步清空旧缓存，避免审批沿用前一次只读步骤的属性。\n\n## 优化改进\n\n- 子代理悬浮面板顶栏将团队数量与下拉箭头收进右侧柔雾微签，不再与当前模型名连成一体引起误读。\n\n## Thanks\n\n- No outside contributors.\n",
+      "published_at": "2026-12-18T04:13:04Z",
       "draft": false,
       "prerelease": false,
       "assets": [
         {
-          "name": "Tivano-3.4.1.dmg",
-          "browser_download_url": "https://github.com/elijah7x/tivano/releases/download/v3.4.1/Tivano-3.4.1.dmg",
-          "size": 14592864,
-          "sha256": "6fafdd58cacb8e7441628af47dd7b9a4726aae89d69d0856cd53d7ef94a50b7d"
+          "name": "Tivano-3.4.2.dmg",
+          "browser_download_url": "https://github.com/elijah7x/tivano/releases/download/v3.4.2/Tivano-3.4.2.dmg",
+          "size": 14599508,
+          "sha256": "71c412fbeeabedc421c273a035a9173fb01b7dff11111ecce0a7475e81f2f5a3"
         }
       ]
     }
