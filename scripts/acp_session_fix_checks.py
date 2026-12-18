@@ -18,6 +18,8 @@ and drives a scripted fake ACP peer (`scripts/fixtures/acp_config_peer.py`) over
   Kimi multi-question forms, and `enum`+`enumNames`, and maps choice/free-form answers back to wire values.
 - `.antigravity` sessions advertise `clientCapabilities.elicitation.form`, present human-readable
   elicitation questions, and reply with `accept` wire content or `cancel` on skip.
+- Recycled `messageId`/`toolCallId` values across prompts and ACPSession instances emit distinct
+  scoped IDs while keeping prompt-local delta/tool/approval correlation intact.
 - `ACPSession.dshAPIKeyRequired` points to `Settings › Provider management › Tivano Code`.
 """
 from __future__ import annotations
@@ -174,6 +176,11 @@ struct Failure: Error, CustomStringConvertible {
     var turns: [TurnStatus] = []
     var errors: [String] = []
     var questions: [QuestionRequest] = []
+    var messageDeltaIDs: [String] = []
+    var messageCompletedIDs: [String] = []
+    var toolStartedIDs: [String] = []
+    var toolUpdatedIDs: [String] = []
+    var approvals: [ApprovalRequest] = []
 
     func receive(_ event: ProviderEvent) {
         switch event {
@@ -181,6 +188,16 @@ struct Failure: Error, CustomStringConvertible {
             notices.append(notice.message)
         case .question(let request):
             questions.append(request)
+        case .messageDelta(let id, _):
+            messageDeltaIDs.append(id)
+        case .messageCompleted(let id, _):
+            messageCompletedIDs.append(id)
+        case .toolStarted(let id, _):
+            toolStartedIDs.append(id)
+        case .toolUpdated(let id, _):
+            toolUpdatedIDs.append(id)
+        case .approval(let request):
+            approvals.append(request)
         case .turnCompleted(let status, let error):
             turns.append(status)
             if let error { errors.append(error) }
@@ -207,14 +224,15 @@ struct Failure: Error, CustomStringConvertible {
             provider: ProviderKind = .opencode,
             resumeID: String? = nil,
             attachesMCPServers: Bool = true,
-            fastMode: Bool = false
+            fastMode: Bool = false,
+            runtimeMode: RuntimeMode = .supervised
         ) -> (ACPSession, Recorder) {
             var configuration = SessionConfiguration(
                 provider: provider,
                 executable: peer,
                 workingDirectory: root,
                 environment: environment,
-                runtimeMode: .supervised,
+                runtimeMode: runtimeMode,
                 interactionMode: .build
             )
             configuration.resumeID = resumeID
@@ -261,6 +279,36 @@ struct Failure: Error, CustomStringConvertible {
                 "Expected \(expectedCount) question request(s), got \(recorder.questions.count) (turns=\(recorder.turns), notices=\(recorder.notices), errors=\(recorder.errors))"
             )
             return recorder.questions[expectedCount - 1]
+        }
+
+        func waitForApproval(
+            _ recorder: Recorder,
+            expectedCount: Int = 1
+        ) async throws -> ApprovalRequest {
+            let deadline = Date.now.addingTimeInterval(8)
+            while recorder.approvals.count < expectedCount, Date.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try require(
+                recorder.approvals.count >= expectedCount,
+                "Expected \(expectedCount) approval request(s), got \(recorder.approvals.count) (turns=\(recorder.turns), notices=\(recorder.notices), errors=\(recorder.errors))"
+            )
+            return recorder.approvals[expectedCount - 1]
+        }
+
+        func approve(
+            _ session: ACPSession,
+            _ approval: ApprovalRequest
+        ) async throws {
+            guard let option = approval.options.first(where: { $0.role == .approve }) else {
+                throw Failure(message: "Approval \(approval.id) had no approve option: \(approval.options)")
+            }
+            let delivered: Bool = await withCheckedContinuation { continuation in
+                session.resolveApproval(approval.id, optionID: option.id) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+            try require(delivered, "resolveApproval was not delivered for \(approval.id)")
         }
 
         func waitForCompletedTurn(
@@ -680,6 +728,147 @@ struct Failure: Error, CustomStringConvertible {
                     "Expected shared single-line message with key headers on untitled fields, got \(untitledMulti.questions)"
                 )
 
+            case "recycled-item-ids":
+                func sendPrompt(_ session: ACPSession) async throws {
+                    try await session.send(TurnInput(
+                        text: "fixture",
+                        images: [],
+                        model: nil,
+                        effort: nil,
+                        fastMode: false,
+                        runtimeMode: .supervised,
+                        interactionMode: .build
+                    ))
+                }
+
+                let (session1, recorder1) = makeSession(provider: .opencode)
+                _ = try await session1.start()
+
+                // Prompt 1 on session instance #1.
+                try await sendPrompt(session1)
+                let approval1 = try await waitForApproval(recorder1, expectedCount: 1)
+                try await approve(session1, approval1)
+                try await waitForCompletedTurn(recorder1, expectedCount: 1)
+                try require(
+                    recorder1.messageDeltaIDs.count == 2,
+                    "Prompt 1: expected 2 messageDelta events, got \(recorder1.messageDeltaIDs)"
+                )
+                try require(
+                    recorder1.messageDeltaIDs[0] == recorder1.messageDeltaIDs[1],
+                    "Prompt 1: both step-257 chunks must share one identical messageDelta id, got \(recorder1.messageDeltaIDs)"
+                )
+                try require(
+                    recorder1.toolStartedIDs.count == 1,
+                    "Prompt 1: expected 1 toolStarted event, got \(recorder1.toolStartedIDs)"
+                )
+                let toolID1 = recorder1.toolStartedIDs[0]
+                try require(
+                    !recorder1.toolUpdatedIDs.isEmpty && recorder1.toolUpdatedIDs.allSatisfy { $0 == toolID1 },
+                    "Prompt 1: toolUpdated ids must all equal toolStarted id \(toolID1), got \(recorder1.toolUpdatedIDs)"
+                )
+                try require(
+                    approval1.toolItemID == toolID1,
+                    "Prompt 1: ApprovalRequest.toolItemID \(approval1.toolItemID ?? "nil") must equal toolStarted id \(toolID1)"
+                )
+                let messageID1 = recorder1.messageDeltaIDs[0]
+
+                // Prompt 2 on the same session instance recycles both raw IDs.
+                let updatesBeforePrompt2 = recorder1.toolUpdatedIDs.count
+                try await sendPrompt(session1)
+                let approval2 = try await waitForApproval(recorder1, expectedCount: 2)
+                try await approve(session1, approval2)
+                try await waitForCompletedTurn(recorder1, expectedCount: 2)
+                let prompt2Messages = Array(recorder1.messageDeltaIDs.dropFirst(2))
+                try require(
+                    prompt2Messages.count == 2 && prompt2Messages[0] == prompt2Messages[1],
+                    "Prompt 2: both recycled step-257 chunks must share one messageDelta id, got \(prompt2Messages)"
+                )
+                let prompt2Tools = Array(recorder1.toolStartedIDs.dropFirst(1))
+                try require(
+                    prompt2Tools.count == 1,
+                    "Prompt 2: expected 1 toolStarted event, got \(prompt2Tools)"
+                )
+                let toolID2 = prompt2Tools[0]
+                try require(
+                    approval2.toolItemID == toolID2,
+                    "Prompt 2: ApprovalRequest.toolItemID \(approval2.toolItemID ?? "nil") must equal toolStarted id \(toolID2)"
+                )
+                let prompt2Updates = Array(recorder1.toolUpdatedIDs.dropFirst(updatesBeforePrompt2))
+                try require(
+                    !prompt2Updates.isEmpty && prompt2Updates.allSatisfy { $0 == toolID2 },
+                    "Prompt 2: toolUpdated ids must all equal toolStarted id \(toolID2), got \(prompt2Updates)"
+                )
+                let messageID2 = prompt2Messages[0]
+
+                // A fresh ACPSession instance (#2) recycles the same raw IDs again.
+                await session1.stopAndWait(timeout: 5)
+                activeSession = nil
+                let (session2, recorder2) = makeSession(provider: .opencode)
+                _ = try await session2.start()
+                try await sendPrompt(session2)
+                let approval3 = try await waitForApproval(recorder2, expectedCount: 1)
+                try await approve(session2, approval3)
+                try await waitForCompletedTurn(recorder2, expectedCount: 1)
+                try require(
+                    recorder2.messageDeltaIDs.count == 2
+                        && recorder2.messageDeltaIDs[0] == recorder2.messageDeltaIDs[1],
+                    "Instance #2: both recycled step-257 chunks must share one messageDelta id, got \(recorder2.messageDeltaIDs)"
+                )
+                try require(
+                    recorder2.toolStartedIDs.count == 1,
+                    "Instance #2: expected 1 toolStarted event, got \(recorder2.toolStartedIDs)"
+                )
+                let toolID3 = recorder2.toolStartedIDs[0]
+                try require(
+                    approval3.toolItemID == toolID3,
+                    "Instance #2: ApprovalRequest.toolItemID \(approval3.toolItemID ?? "nil") must equal toolStarted id \(toolID3)"
+                )
+                try require(
+                    !recorder2.toolUpdatedIDs.isEmpty && recorder2.toolUpdatedIDs.allSatisfy { $0 == toolID3 },
+                    "Instance #2: toolUpdated ids must all equal toolStarted id \(toolID3), got \(recorder2.toolUpdatedIDs)"
+                )
+                let messageID3 = recorder2.messageDeltaIDs[0]
+
+                let messageIDs = [messageID1, messageID2, messageID3]
+                try require(
+                    Set(messageIDs).count == 3,
+                    "Message ids across prompt 1, prompt 2, and instance #2 must be mutually distinct, got \(messageIDs)"
+                )
+                try require(
+                    !messageIDs.contains("message-step-257") && !messageIDs.contains("step-257"),
+                    "Message ids must not reuse the bare raw step-257 id, got \(messageIDs)"
+                )
+                try require(
+                    toolID1 == "call-1" && toolID2 == "call-1" && toolID3 == "call-1",
+                    "Tool ids stay wire-matched at the ACP session boundary (ThreadRuntime isolates across turns), got \([toolID1, toolID2, toolID3])"
+                )
+
+            case "recycled-tool-cache-isolation":
+                let (session, recorder) = makeSession(provider: .opencode, runtimeMode: .autoAcceptEdits)
+                _ = try await session.start()
+                try await session.send(TurnInput(
+                    text: "fixture",
+                    images: [],
+                    model: nil,
+                    effort: nil,
+                    fastMode: false,
+                    runtimeMode: .autoAcceptEdits,
+                    interactionMode: .build
+                ))
+                // Tool 2 recycles call-1 omitting kind/rawInput after a completed .read call-1.
+                // Under .autoAcceptEdits, stale .read + safe.txt MUST NOT auto-approve Tool 2.
+                let approval = try await waitForApproval(recorder, expectedCount: 1)
+                try require(
+                    approval.kind == .tool && approval.title == "External action",
+                    "Recycled toolCallId inherited stale kind/title: kind=\(approval.kind) title=\(approval.title)"
+                )
+                try require(
+                    !(approval.detail ?? "").contains("safe.txt"),
+                    "Recycled toolCallId inherited stale input path: \(approval.detail ?? "nil")"
+                )
+                try await approve(session, approval)
+                try await waitForCompletedTurn(recorder, expectedCount: 1)
+
             case "antigravity-elicitation-answer":
                 let (session, recorder) = makeSession(provider: .antigravity)
                 _ = try await session.start()
@@ -800,6 +989,20 @@ CASES: Tuple[Tuple[str, Dict[str, str]], ...] = (
         },
     ),
     ("form-unit", {}),
+    (
+        "recycled-item-ids",
+        {
+            "ACP_FIX_FAST_TYPE": "none",
+            "ACP_FIX_RECYCLED_IDS": "1",
+        },
+    ),
+    (
+        "recycled-tool-cache-isolation",
+        {
+            "ACP_FIX_FAST_TYPE": "none",
+            "ACP_FIX_RECYCLED_TOOL_CACHE": "1",
+        },
+    ),
     (
         "antigravity-elicitation-answer",
         {
@@ -954,6 +1157,24 @@ def verify_wire(case_name: str, wire: List[Dict[str, Any]]) -> None:
         expect_select_calls(["true", "false"])
     elif case_name == "fast-select-bool-current":
         expect_select_calls(["false"])
+    elif case_name == "recycled-item-ids":
+        prompts = [m for m in wire if m.get("method") == "session/prompt"]
+        if len(prompts) != 3:
+            fail(f"[{case_name}] expected 3 session/prompt calls, got {len(prompts)}")
+        if len(news) != 2:
+            fail(f"[{case_name}] expected 2 session/new calls (two instances), got {len(news)}")
+        replies = [m for m in wire if m.get("method") is None and m.get("id") == "perm-recycled-1"]
+        if len(replies) != 3:
+            fail(f"[{case_name}] expected 3 replies to perm-recycled-1, got {len(replies)}: {replies!r}")
+        for reply in replies:
+            if reply.get("result", {}).get("outcome", {}).get("optionId") != "allow-once":
+                fail(f"[{case_name}] expected approval outcome allow-once, got {reply.get('result')!r}")
+    elif case_name == "recycled-tool-cache-isolation":
+        replies = [m for m in wire if m.get("method") is None and m.get("id") == "perm-recycled-cache"]
+        if len(replies) != 1:
+            fail(f"[{case_name}] expected 1 reply to perm-recycled-cache, got {len(replies)}: {replies!r}")
+        if replies[0].get("result", {}).get("outcome", {}).get("optionId") != "allow-once":
+            fail(f"[{case_name}] expected explicit approval allow-once, got {replies[0].get('result')!r}")
     elif case_name in ("antigravity-elicitation-answer", "antigravity-elicitation-skip"):
         inits = [m for m in wire if m.get("method") == "initialize"]
         if len(inits) != 1:
@@ -1088,7 +1309,7 @@ def check_behaviour() -> None:
 
     print(
         f"PASS: all {len(CASES)} ACP session fix checks passed "
-        "(probe MCP suppression, boolean/select fast config option, Antigravity/ACP form elicitation, and DSH settings copy)."
+        "(probe MCP suppression, boolean/select fast config option, Antigravity/ACP form elicitation, recycled item ID scoping, and DSH settings copy)."
     )
 
 

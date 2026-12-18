@@ -746,7 +746,8 @@ final class ThreadRuntime {
     @ObservationIgnored private var finishingGeneration: UUID?
     @ObservationIgnored private var runtimeTurnGeneration: UInt64 = 0
     @ObservationIgnored private var runtimeOwnerTurnID: UUID?
-    @ObservationIgnored private var entryIndex: [String: TimelineEntry] = [:]
+    @ObservationIgnored var entryIndex: [String: TimelineEntry] = [:]
+    @ObservationIgnored var turnItemIDResolver = TurnItemIDResolver()
     @ObservationIgnored private var pendingDeltas: [String: PendingDelta] = [:]
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     /// How many timelines show this runtime's rows right now (see `noteTimeline`).
@@ -821,7 +822,7 @@ final class ThreadRuntime {
     /// The batches whose cap-queued tasks the user has been told about, so a batch is noted once.
     @ObservationIgnored private var hydraQueueNoted: Set<UUID> = []
     /// The turn a new row is filed under.
-    private var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
+    var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
     /// The provider's latest diff and resume anchor for the running turn. Codex re-sends its
     /// whole turn diff on every file change and Claude names an anchor per message; both land
     /// on the turn record once, as the turn finishes, since every write to `turns` re-runs
@@ -965,7 +966,7 @@ final class ThreadRuntime {
 
     private func install(_ document: ThreadDocument, prepared: Bool = false) {
         installingHistory = true
-        itemPositions.merge(document.itemPositions ?? [:]) { _, new in new }
+        itemPositions.merge(document.itemPositions ?? [:]) { current, _ in current }
         for reference in document.turnIndex ?? [] {
             savedTurnRevisions[reference.id] = reference.revision
             turnRevisions[reference.id] = turnRevisions[reference.id] ?? reference.revision
@@ -1000,7 +1001,7 @@ final class ThreadRuntime {
         } ?? [])
         for entry in loaded {
             bindEntry(entry)
-            entryIndex[entry.id] = entry
+            if entryIndex[entry.id] == nil { entryIndex[entry.id] = entry }
             switch entry.item.content {
             case .assistant(let message): recovered = recovered || message.isStreaming
             case .reasoning(let block): recovered = recovered || block.isStreaming
@@ -1069,6 +1070,7 @@ final class ThreadRuntime {
         if !recovered && !wasDirty { lastSavedRevision = saveRevision }
         if document.turnIndex == nil { saveRevision += 1 }
         if currentTurnID == nil {
+            turnItemIDResolver.reset()
             clearPromptPrediction()
             hydraCurrentTurnTouchedPaths = []
         } else {
@@ -1172,6 +1174,7 @@ final class ThreadRuntime {
         savedTurnRevisions = [:]
         turnRevisions = [:]
         itemPositions = [:]
+        turnItemIDResolver.reset()
         resetCueForBranch(&document)
         install(document, prepared: true)
         syncThreadCueSnapshot()
@@ -2009,6 +2012,7 @@ final class ThreadRuntime {
         markTurnDirty(turn.id)
         saveRevision += 1
         currentTurnID = turn.id
+        turnItemIDResolver.reset()
         app.autoContinue.turnOpened(threadID)
         currentProviderDiff = nil
         currentProviderAnchor = nil
@@ -2029,6 +2033,7 @@ final class ThreadRuntime {
             // A stop during the save may have let a newer turn take over; leave its state alone.
             if currentTurnID == turn.id {
                 currentTurnID = nil
+                turnItemIDResolver.reset()
                 phase = .idle
                 turnStartedAt = previousTurnStartedAt
             }
@@ -3082,7 +3087,7 @@ final class ThreadRuntime {
     func resolve(_ request: ApprovalRequest, option: ApprovalRequest.Option) {
         approvals.removeAll { $0.id == request.id }
         if request.kind == .plan, let itemID = request.toolItemID,
-           let entry = entryIndex[itemID], case .plan(var plan) = entry.item.content {
+           let entry = entryIndex[turnItemIDResolver.mappedID(for: itemID)], case .plan(var plan) = entry.item.content {
             plan.state = option.role == .approve ? .accepted : .dismissed
             entry.item.content = .plan(plan)
             saveRevision += 1
@@ -3352,6 +3357,7 @@ final class ThreadRuntime {
             return removedIDs.contains(turn)
         }
         entryIndex = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        turnItemIDResolver.reset()
         turns.removeSubrange(index...)
         cleanupRemovedTurns(removedIDs)
         interruptPendingHydraSettleIfReverted(removedIDs, app: app)
@@ -3888,35 +3894,37 @@ final class ThreadRuntime {
                 cancelHydraBackgroundSettle()
             }
         case .messageDelta(let id, let text):
-            queueDelta(id, .message, text)
+            queueDelta(resolveProviderItemID(id), .message, text)
         case .messageCompleted(let id, let text):
             flushDeltas()
-            completeMessage(id, text: text)
+            completeMessage(resolveProviderItemID(id), text: text)
         case .reasoningDelta(let id, let text):
-            queueDelta(id, .reasoning, text)
+            queueDelta(resolveProviderItemID(id), .reasoning, text)
         case .reasoningCompleted(let id, let text):
             flushDeltas()
-            completeReasoning(id, text: text)
+            completeReasoning(resolveProviderItemID(id), text: text)
         case .streamActivity(let thinkingTokens):
             noteHydraStreamActivity(thinkingTokens: thinkingTokens)
         case .toolStarted(let id, let call):
             flushDeltas()
-            upsertTool(id, call)
-            if call.kind == .command { watchCommand(id, call) }
+            let resolvedID = resolveProviderItemID(id, isFreshToolStart: true)
+            upsertTool(resolvedID, call)
+            if call.kind == .command { watchCommand(resolvedID, call) }
         case .toolOutput(let id, let text):
-            queueDelta(id, .toolOutput, text)
+            queueDelta(resolveProviderItemID(id), .toolOutput, text)
         case .toolUpdated(let id, let update):
             flushDeltas()
-            applyToolUpdate(id, update)
-            if let entry = entryIndex[id], case .tool(let call) = entry.item.content,
+            let resolvedID = resolveProviderItemID(id)
+            applyToolUpdate(resolvedID, update)
+            if let entry = entryIndex[resolvedID], case .tool(let call) = entry.item.content,
                call.kind == .command, call.status != .running {
-                settleCommand(id)
+                settleCommand(resolvedID)
             }
         case .planDelta(let id, let text):
-            queueDelta(id, .plan, text)
+            queueDelta(resolveProviderItemID(id), .plan, text)
         case .planCompleted(let id, let markdown):
             flushDeltas()
-            completePlan(id, markdown: markdown)
+            completePlan(resolveProviderItemID(id), markdown: markdown)
         case .todos(let steps):
             upsertTodos(steps)
         case .approval(let request):
@@ -4125,7 +4133,10 @@ final class ThreadRuntime {
             if ownsTurnFinalization(turnID, generation: generation, runtimeGeneration: runtimeGeneration) {
                 finishingTurnID = nil
                 finishingGeneration = nil
-                if closingTurnID == turnID { closingTurnID = nil }
+                if closingTurnID == turnID {
+                    closingTurnID = nil
+                    turnItemIDResolver.reset()
+                }
             }
         }
         interruptWatchdog?.cancel()
@@ -4271,6 +4282,7 @@ final class ThreadRuntime {
         finishingTurnID = nil
         finishingGeneration = nil
         closingTurnID = nil
+        turnItemIDResolver.reset()
         guard thread?.isArchived != true else {
             if let pending = pendingSend {
                 followUps.insert(FollowUpPrompt(text: pending.text, attachments: pending.attachments), at: 0)
@@ -5943,50 +5955,6 @@ final class ThreadRuntime {
     }
 }
 
-private extension TimelineItem.Content {
-    func acceptsStreamed(_ kind: ThreadRuntime.DeltaKind) -> Bool {
-        switch (kind, self) {
-        case (.message, .assistant),
-             (.reasoning, .reasoning),
-             (.toolOutput, .tool),
-             (.plan, .plan):
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Appends streamed text to the payload in place, and says whether the payload took it.
-    /// Binding the payload out of the enum while the enum still holds it left two
-    /// references, so every flush copied the whole message before appending; releasing
-    /// the enum's reference first keeps the string unique and the append amortized
-    /// O(delta). Written through `TimelineEntry.appendStreamed`, this is still one
-    /// observed mutation.
-    mutating func appendStreamed(_ text: String, kind: ThreadRuntime.DeltaKind) -> Bool {
-        switch (kind, self) {
-        case (.message, .assistant(var message)):
-            self = .todos([])
-            message.text += text
-            self = .assistant(message)
-        case (.reasoning, .reasoning(var block)):
-            self = .todos([])
-            block.text += text
-            self = .reasoning(block)
-        case (.toolOutput, .tool(var call)):
-            self = .todos([])
-            call.appendOutput(text)
-            self = .tool(call)
-        case (.plan, .plan(var plan)):
-            self = .todos([])
-            plan.markdown += text
-            self = .plan(plan)
-        default:
-            return false
-        }
-        return true
-    }
-}
-
 // MARK: - Voice
 
 extension ThreadRuntime {
@@ -6034,11 +6002,12 @@ extension ThreadRuntime {
         case .user: .user(UserMessage(text: text))
         case .assistant: .assistant(AssistantMessage(text: text))
         }
-        if let entry = entryIndex[id] {
+        let entryID = resolveVoiceItemID(id)
+        if let entry = entryIndex[entryID] {
             entry.item.content = content
             saveRevision += 1
         } else {
-            append(TimelineItem(id: id, turnID: turnIDForNewRows, content: content))
+            append(TimelineItem(id: entryID, turnID: turnIDForNewRows, content: content))
         }
         app?.updateThread(threadID) { $0.updatedAt = .now }
         scheduleSave()
@@ -6069,6 +6038,7 @@ extension ThreadRuntime {
             saveRevision += 1
         }
         currentTurnID = turn.id
+        turnItemIDResolver.reset()
         hydraCurrentTurnTouchedPaths = Set(touchedPaths)
         phase = .running
         turnStartedAt = .now

@@ -49,6 +49,8 @@ final class CopilotSession: ProviderSession {
     private var model: String?
     private var effort: String?
     private var pendingRequests: [String: PendingRequest] = [:]
+    private let launchID = String(UUID().uuidString.prefix(8))
+    private var planSequence = 0
     private var turnActive = false
     private var sendID: UUID?
     private var preparing = false
@@ -850,7 +852,8 @@ final class CopilotSession: ProviderSession {
                 ),
             ])))
         case "exitPlanMode.request":
-            let key = "plan-\(id.key)"
+            planSequence += 1
+            let key = "plan-\(launchID)-\(planSequence)-\(id.key)"
             pendingRequests[key] = .planExit(id)
             let plan = params["planContent"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? params["summary"]?.string ?? ""
             onEvent?(.planCompleted(id: key, markdown: plan))

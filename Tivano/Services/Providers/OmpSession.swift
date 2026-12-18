@@ -37,6 +37,7 @@ final class OmpSession: PiRPCSession {
     /// A title asked for with `/rename` is on its way; omp's one line about how it went (it
     /// follows the title, or stands in for it) is not shown.
     private var isRenaming = false
+    private var commandOutputCounter = 0
 
     private struct Failure {
         var errorID: Int?
@@ -361,7 +362,8 @@ final class OmpSession: PiRPCSession {
                 isRenaming = false
                 return
             }
-            let id = "\(launchID)-c-\(turnCounter)"
+            commandOutputCounter += 1
+            let id = "\(launchID)-c-\(turnCounter)-\(commandOutputCounter)"
             onEvent?(.messageDelta(id: id, text: text))
             onEvent?(.messageCompleted(id: id, text: text))
         case "session_info_update":

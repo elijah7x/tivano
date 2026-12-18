@@ -648,7 +648,14 @@ final class ClaudeSession: ProviderSession {
             sink(.streamActivity(thinkingTokens: nil))
         case "content_block_start":
             guard let index = event["index"]?.int, let block = event["content_block"] else { return }
-            let messageID = stream.currentMessageID ?? "message"
+            let messageID: String
+            if let current = stream.currentMessageID {
+                messageID = current
+            } else {
+                let generated = UUID().uuidString
+                stream.currentMessageID = generated
+                messageID = generated
+            }
             let id = "\(messageID)-\(index)"
             switch block["type"]?.string {
             case "text":

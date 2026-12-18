@@ -57,6 +57,8 @@ final class ACPSession: ProviderSession {
     // with a bare end_turn and no content, so an empty turn is the only failure signal.
     var promptProducedOutput = false
     private var counter = 0
+    private let instanceID = String(UUID().uuidString.prefix(8))
+    private var promptSequence = 0
     private var pendingPermissions: [String: RPCID] = [:]
     private struct PendingPermissionOptions {
         var validIDs: Set<String>
@@ -402,6 +404,7 @@ final class ACPSession: ProviderSession {
         for (image, base64) in images {
             prompt.append(["type": "image", "mimeType": .string(image.mimeType), "data": .string(base64)])
         }
+        promptSequence += 1
         messageID = nil
         thoughtID = nil
         promptProducedOutput = false
@@ -1215,7 +1218,7 @@ final class ACPSession: ProviderSession {
             guard let text = update["content"]?["text"]?.string else { return }
             if !text.isEmpty { promptProducedOutput = true }
             thoughtID = nil
-            let id = update["messageId"]?.string.map { "message-\($0)" } ?? messageID ?? nextID("message")
+            let id = update["messageId"]?.string.map { scopedMessageID(from: $0) } ?? messageID ?? nextID("message")
             messageID = id
             onEvent?(.messageDelta(id: id, text: text))
         case "agent_thought_chunk":
@@ -1229,6 +1232,7 @@ final class ACPSession: ProviderSession {
             promptProducedOutput = true
             messageID = nil
             thoughtID = nil
+            clearToolCache(for: id)
             let update = mergeToolDetails(update)
             if Self.isTodoCall(update) {
                 todoToolCallIDs.insert(id)
@@ -1242,6 +1246,7 @@ final class ACPSession: ProviderSession {
             let initial = await makeToolUpdate(update)
             guard !isStopping else { return }
             if initial.output != nil || initial.status != nil || initial.images != nil { onEvent?(.toolUpdated(id: id, update: initial)) }
+            if initial.status == .completed || initial.status == .failed { clearToolCache(for: id) }
         case "tool_call_update":
             guard let id = update["toolCallId"]?.string else { return }
             promptProducedOutput = true
@@ -1255,6 +1260,7 @@ final class ACPSession: ProviderSession {
             let result = await makeToolUpdate(update)
             guard !isStopping else { return }
             onEvent?(.toolUpdated(id: id, update: result))
+            if result.status == .completed || result.status == .failed { clearToolCache(for: id) }
         case "plan":
             let steps = Self.parseTodoItems(update["entries"])
             onEvent?(.todos(steps))
@@ -1668,6 +1674,10 @@ final class ACPSession: ProviderSession {
         return "\(prefix)-\(counter)-\(UUID().uuidString.prefix(8))"
     }
 
+    private func scopedMessageID(from rawMessageID: String) -> String {
+        "message-\(instanceID)-\(promptSequence)-\(rawMessageID)"
+    }
+
     /// Same row shapes as Claude's: the subject is the command, the path, the
     /// pattern or the URL, and the detail only qualifies it. ACP agents title
     /// calls freely ("Fetched https://…", "Search for 'x'", a bare "read"), so
@@ -1837,6 +1847,12 @@ final class ACPSession: ProviderSession {
                 new: block["newText"]?.string ?? ""
             )
         }
+    }
+
+    private func clearToolCache(for id: String) {
+        todoToolCallIDs.remove(id)
+        toolKinds.removeValue(forKey: id)
+        toolInputs.removeValue(forKey: id)
     }
 
     private func mergeToolDetails(_ update: JSONValue) -> JSONValue {

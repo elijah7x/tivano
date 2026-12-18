@@ -312,6 +312,7 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     var miniMaxRestoreTask: Task<Void, Never>?
     var messageID: String?
     var thoughtID: String?
+    var promptSequence = 0
     var promptProducedOutput = false
     var eventTask: Task<Void, Never>?
     let eventQueue = FixtureEventQueue()

@@ -12,15 +12,27 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### English
 
+### Bug fixes
+
+- Long chats no longer lose replies or append them onto earlier turns when an agent restarts its session and reuses a previous message or tool ID. Recycled tool calls also clear prior tool metadata so approvals never inherit an earlier read-only step.
+
 ### Refinements
 
-- The sub-agent count and menu arrow in the floating sub-agent panel header now sit together inside a soft trailing pill, keeping the count visually distinct from the active model's name.
+- The floating sub-agent panel header now groups the team count and menu arrow inside a soft trailing pill, keeping the count visually distinct from the active model's name.
 
 ### 简体中文
 
+### 问题修复
+
+- 长对话中智能体切换或重启会话并复用早先的消息或工具编号时，本轮回复与工具记录不再消失或误拼到历史轮次末尾。复用的工具调用也会同步清空旧缓存，避免审批沿用前一次只读步骤的属性。
+
 ### 优化改进
 
-- 子代理悬浮面板顶栏中的团队数量与下拉箭头现收进右侧柔雾微签内，不再与当前模型名连成一体引起误读。
+- 子代理悬浮面板顶栏将团队数量与下拉箭头收进右侧柔雾微签，不再与当前模型名连成一体引起误读。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.4.1] - 2026-12-17
 

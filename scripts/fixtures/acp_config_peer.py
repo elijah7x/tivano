@@ -38,8 +38,12 @@ class FakeACPConfigPeer:
         default_echo = "bool" if self._fast_type == "boolean" else "str"
         self._fast_echo_form = os.environ.get("ACP_FIX_FAST_ECHO_FORM", default_echo)
         self._elicitation = os.environ.get("ACP_FIX_ELICITATION", ACP_FIX_ELICITATION)
+        self._recycled_item_ids = os.environ.get("ACP_FIX_RECYCLED_IDS") == "1"
+        self._recycled_tool_cache = os.environ.get("ACP_FIX_RECYCLED_TOOL_CACHE") == "1"
         self._client_capabilities: Dict[str, Any] = {}
         self._pending_prompt: Optional[Tuple[Any, str]] = None
+        self._pending_recycled_prompt: Optional[Tuple[Any, str]] = None
+        self._pending_recycled_cache_prompt: Optional[Tuple[Any, str]] = None
 
     def _record_wire(self, message: Dict[str, Any]) -> None:
         if self._root is None:
@@ -130,6 +134,131 @@ class FakeACPConfigPeer:
         )
         self._send_result(req_id, {"stopReason": "end_turn"})
 
+    def _start_recycled_prompt(self, req_id: Any, sid: str) -> None:
+        for text in ("chunk-1", "chunk-2"):
+            self._send(
+                {
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": sid,
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "messageId": "step-257",
+                            "content": {"type": "text", "text": text},
+                        },
+                    },
+                }
+            )
+        self._send(
+            {
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "call-1",
+                        "title": "Recycled tool",
+                        "kind": "other",
+                        "status": "pending",
+                    },
+                },
+            }
+        )
+        self._pending_recycled_prompt = (req_id, sid)
+        self._send(
+            {
+                "id": "perm-recycled-1",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": sid,
+                    "toolCall": {"toolCallId": "call-1", "title": "Recycled tool", "kind": "other"},
+                    "options": [
+                        {"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+                    ],
+                },
+            }
+        )
+
+    def _finish_recycled_prompt(self, prompt_id: Any, prompt_sid: str) -> None:
+        self._send(
+            {
+                "method": "session/update",
+                "params": {
+                    "sessionId": prompt_sid,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "call-1",
+                        "status": "completed",
+                    },
+                },
+            }
+        )
+        self._send_result(prompt_id, {"stopReason": "end_turn"})
+
+    def _start_recycled_tool_cache_prompt(self, req_id: Any, sid: str) -> None:
+        # Tool 1: safe in-workspace read that completes within the same turn.
+        self._send(
+            {
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "call-1",
+                        "title": "Read safe.txt",
+                        "kind": "read",
+                        "status": "in_progress",
+                        "rawInput": {"path": "safe.txt"},
+                    },
+                },
+            }
+        )
+        self._send(
+            {
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "call-1",
+                        "status": "completed",
+                    },
+                },
+            }
+        )
+        # Tool 2: recycles call-1 in the same turn, omitting kind and rawInput.
+        # Must NOT inherit Tool 1's .read kind or safe.txt path for auto-approval.
+        self._send(
+            {
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "call-1",
+                        "title": "External action",
+                        "status": "pending",
+                    },
+                },
+            }
+        )
+        self._pending_recycled_cache_prompt = (req_id, sid)
+        self._send(
+            {
+                "id": "perm-recycled-cache",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": sid,
+                    "toolCall": {"toolCallId": "call-1", "title": "External action"},
+                    "options": [
+                        {"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+                    ],
+                },
+            }
+        )
+
     def _has_form_elicitation_capability(self) -> bool:
         elicitation = self._client_capabilities.get("elicitation")
         return isinstance(elicitation, dict) and isinstance(elicitation.get("form"), dict)
@@ -143,6 +272,24 @@ class FakeACPConfigPeer:
             params = {}
 
         if method is None:
+            if message.get("id") == "perm-recycled-cache":
+                if self._pending_recycled_cache_prompt is not None:
+                    prompt_id, prompt_sid = self._pending_recycled_cache_prompt
+                    self._pending_recycled_cache_prompt = None
+                    if "result" in message:
+                        self._finish_recycled_prompt(prompt_id, prompt_sid)
+                    else:
+                        self._send_error(prompt_id, -32602, "Client rejected permission request")
+                return
+            if message.get("id") == "perm-recycled-1":
+                if self._pending_recycled_prompt is not None:
+                    prompt_id, prompt_sid = self._pending_recycled_prompt
+                    self._pending_recycled_prompt = None
+                    if "result" in message:
+                        self._finish_recycled_prompt(prompt_id, prompt_sid)
+                    else:
+                        self._send_error(prompt_id, -32602, "Client rejected permission request")
+                return
             if message.get("id") == "elicit-agy-1" and "result" in message:
                 if self._pending_prompt is not None:
                     prompt_id, prompt_sid = self._pending_prompt
@@ -231,6 +378,12 @@ class FakeACPConfigPeer:
             sid = params.get("sessionId")
             if not isinstance(sid, str) or not sid:
                 self._send_error(req_id, -32602, "Missing sessionId")
+                return
+            if self._recycled_item_ids:
+                self._start_recycled_prompt(req_id, sid)
+                return
+            if self._recycled_tool_cache:
+                self._start_recycled_tool_cache_prompt(req_id, sid)
                 return
             if self._elicitation == "antigravity-multi":
                 if not self._has_form_elicitation_capability():
