@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 160 160">
+  <!-- Back-right recessed underfold beneath the lifted S-curl wing -->
+  <path d="M 84.5 52.5 C 96.5 65.0 118.0 80.5 135.5 93.0 C 139.0 95.5 139.5 100.5 136.5 104.5 C 128.0 116.0 115.5 124.5 103.0 130.5 C 96.5 108.0 89.5 79.0 82.0 52.8 Z" fill="#000000" fill-opacity="0.58" stroke="#000000" stroke-opacity="0.74" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M 85.0 54.5 C 96.5 67.5 113.0 82.5 137.0 96.5 C 134.5 100.5 125.5 102.5 110.5 96.5 C 96.0 90.5 89.5 76.5 84.0 55.0 Z" fill="#000000" fill-opacity="0.24"/>
+
+  <!-- Wide left flaring wing -->
+  <path d="M 77.5 52.5 C 63.0 66.5 43.0 86.5 17.5 97.5 C 16.0 98.2 15.8 99.6 17.0 101.0 C 27.5 114.5 41.0 128.5 55.8 134.8 C 67.5 116.5 75.5 87.5 80.0 53.0 Z" fill="#000000" fill-opacity="0.22" stroke="#000000" stroke-opacity="0.68" stroke-width="1.3" stroke-linejoin="round"/>
+  <path d="M 77.5 54.5 C 74.0 85.0 66.5 114.0 55.8 134.2 C 51.0 132.0 46.8 129.0 43.5 126.2 C 57.5 109.0 69.5 82.5 77.5 54.5 Z" fill="#000000" fill-opacity="0.16"/>
+
+  <!-- Central bell fold with gathered neck creases -->
+  <path d="M 77.8 52.5 L 85.2 52.5 C 89.0 78.5 96.0 108.5 107.8 132.5 C 108.5 133.8 108.0 135.0 106.5 135.8 C 91.5 144.8 70.5 144.8 55.5 134.8 C 67.5 115.5 75.0 85.0 77.8 52.5 Z" fill="#000000" fill-opacity="0.34" stroke="#000000" stroke-opacity="0.72" stroke-width="1.3" stroke-linejoin="round"/>
+  <path d="M 78.6 53.5 C 77.4 64.5 75.4 76.0 72.8 86.5" fill="none" stroke="#000000" stroke-opacity="0.50" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M 81.5 53.5 C 81.8 63.0 82.4 73.0 83.4 82.5" fill="none" stroke="#000000" stroke-opacity="0.44" stroke-width="1.1" stroke-linecap="round"/>
+  <path d="M 84.2 53.5 C 85.8 64.5 88.2 76.5 91.5 87.5" fill="none" stroke="#000000" stroke-opacity="0.50" stroke-width="1.3" stroke-linecap="round"/>
+  <ellipse cx="81.5" cy="53.6" rx="6.8" ry="2.2" fill="#000000" fill-opacity="0.46"/>
+
+  <!-- Lifted S-curl right wing -->
+  <path d="M 84.5 52.5 C 96.0 63.0 112.5 76.5 129.5 86.5 C 136.5 90.6 139.2 94.0 138.2 97.6 C 137.4 99.6 135.2 99.8 132.8 98.2 C 126.5 93.8 117.5 92.2 108.5 90.0 C 97.5 87.2 90.8 81.5 87.8 72.5 C 85.8 66.2 84.8 59.0 84.5 52.5 Z" fill="#000000" fill-opacity="0.26" stroke="#000000" stroke-opacity="0.72" stroke-width="1.3" stroke-linejoin="round"/>
+  <path d="M 87.8 72.5 C 90.8 81.5 97.5 87.2 108.5 90.0 C 117.5 92.2 126.5 93.8 132.8 98.2 C 135.2 99.8 137.4 99.6 138.2 97.6" fill="none" stroke="#000000" stroke-opacity="0.88" stroke-width="2.0" stroke-linecap="round"/>
+
+  <!-- Smooth round eyeless porcelain head (no ribbon tie) -->
+  <circle cx="81.5" cy="35.0" r="18.2" fill="#000000" fill-opacity="0.24" stroke="#000000" stroke-opacity="0.82" stroke-width="1.5"/>
+  <path d="M 96.5 24.8 A 17.6 17.6 0 0 1 69.0 48.2 A 18.8 18.8 0 0 0 96.5 24.8 Z" fill="#000000" fill-opacity="0.38"/>
+</svg>

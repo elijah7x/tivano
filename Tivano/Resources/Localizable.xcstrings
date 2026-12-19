@@ -9084,6 +9084,17 @@
         }
       }
     },
+    "A styled token dashboard to see where it went, reflect, and share": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风格化的 Token 看板，看清消耗去向，回顾并分享每次投入"
+          }
+        }
+      }
+    },
     "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.": {
       "extractionState": "manual",
       "localizations": {
@@ -12461,6 +12472,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "外部控制請求處理中"
+          }
+        }
+      }
+    },
+    "An open-source studio crafting small, thoughtful tools to make everyday creation simpler and calmer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一间专注打磨小而美工具的开源工作室，愿让日常创作更简单、更惬意。"
+          }
+        }
+      }
+    },
+    "An unhurried, zen-minded macOS cleaner and uninstaller": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
           }
         }
       }
@@ -15865,6 +15898,17 @@
         }
       }
     },
+    "Automatic updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新"
+          }
+        }
+      }
+    },
     "Automatically archive head sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.": {
       "extractionState": "manual",
       "localizations": {
@@ -16253,34 +16297,10 @@
     "Back to %@": {
       "extractionState": "manual",
       "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retour à %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ に戻る"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@(으)로 돌아가기"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "回到 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "返回 %@"
+            "value": "返回 %@ 更新内容"
           }
         }
       }
@@ -18226,6 +18246,17 @@
         }
       }
     },
+    "Calm reader for the AI era, built to focus and revise with AI": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 时代的专注阅读器，静心读与思，就文与 AI 直接改稿"
+          }
+        }
+      }
+    },
     "Cancel": {
       "extractionState": "manual",
       "localizations": {
@@ -19529,6 +19560,17 @@
         }
       }
     },
+    "Checked %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次检查：%@"
+          }
+        }
+      }
+    },
     "Checked %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -19560,6 +19602,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "上次檢查：%@。"
+          }
+        }
+      }
+    },
+    "Checked just now": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刚刚检查"
           }
         }
       }
@@ -25623,6 +25676,17 @@
         }
       }
     },
+    "Contact": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "联系作者"
+          }
+        }
+      }
+    },
     "Content font size": {
       "extractionState": "manual",
       "localizations": {
@@ -26597,6 +26661,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制路径"
+          }
+        }
+      }
+    },
+    "Copy address": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制地址"
           }
         }
       }
@@ -28806,6 +28881,17 @@
         }
       }
     },
+    "Credits & licenses": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "致谢与许可"
+          }
+        }
+      }
+    },
     "Cue": {
       "extractionState": "manual",
       "localizations": {
@@ -28813,6 +28899,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "脉络"
+          }
+        }
+      }
+    },
+    "Curate your taste as a lasting asset, and co-create with AI in it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沉淀与管理你的审美资产，让 AI 与你带着同样品味共创"
           }
         }
       }
@@ -33513,6 +33610,17 @@
         }
       }
     },
+    "Downloading update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载更新…"
+          }
+        }
+      }
+    },
     "Downloading version %@…": {
       "extractionState": "manual",
       "localizations": {
@@ -33544,6 +33652,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在下載版本 %@…"
+          }
+        }
+      }
+    },
+    "Downloading…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载…"
           }
         }
       }
@@ -33894,6 +34013,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Droppy Code by Jordy Spruit (Droppy)"
+          }
+        }
+      }
+    },
+    "Droppy Code · Open-source notices": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Droppy Code · 开源声明"
           }
         }
       }
@@ -43238,6 +43368,17 @@
         }
       }
     },
+    "Installing update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在安装更新…"
+          }
+        }
+      }
+    },
     "Installs Tivano %@ and relaunches": {
       "extractionState": "manual",
       "localizations": {
@@ -47516,6 +47657,17 @@
         }
       }
     },
+    "Manual install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动安装"
+          }
+        }
+      }
+    },
     "Manuscript edition. Keepsakes are no longer given from 3.0.": {
       "extractionState": "manual",
       "localizations": {
@@ -48002,6 +48154,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "認識子代理"
+          }
+        }
+      }
+    },
+    "Menu bar account switcher focused purely on core AI providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻菜单栏，只专注核心 AI 服务商的轻巧切号助手"
           }
         }
       }
@@ -50619,6 +50782,17 @@
         }
       }
     },
+    "Native macOS multi-agent workbench: let agents work, keep judgement yours": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生 macOS 多 Agent 协同工作台，让 Agent 去忙，判断留给你"
+          }
+        }
+      }
+    },
     "Nature & Animals": {
       "extractionState": "manual",
       "localizations": {
@@ -51197,6 +51371,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "新增群組"
+          }
+        }
+      }
+    },
+    "New in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 新增内容"
           }
         }
       }
@@ -57234,6 +57419,17 @@
         }
       }
     },
+    "Open-source tools": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源作品"
+          }
+        }
+      }
+    },
     "OpenAI": {
       "extractionState": "manual",
       "localizations": {
@@ -58283,6 +58479,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他模型 · 交接切換"
+          }
+        }
+      }
+    },
+    "Other open-source tools": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他开源作品"
           }
         }
       }
@@ -60221,6 +60428,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在準備分工…"
+          }
+        }
+      }
+    },
+    "Preparing update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备更新…"
           }
         }
       }
@@ -65733,6 +65951,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "若要變更權限或互動模式，請重新啟動 omp 工作階段。"
+          }
+        }
+      }
+    },
+    "Restarting Tivano…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启 Tivano…"
           }
         }
       }
@@ -74335,6 +74564,28 @@
         }
       }
     },
+    "Signature & SHA-256 verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成签名与 SHA-256 校验"
+          }
+        }
+      }
+    },
+    "Signature verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成签名校验"
+          }
+        }
+      }
+    },
     "Signed and notarized disk image": {
       "extractionState": "manual",
       "localizations": {
@@ -74366,6 +74617,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "已簽署並公證的磁碟映像檔"
+          }
+        }
+      }
+    },
+    "Signed disk image · Signature & SHA-256 checked on install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名磁盘映像 · 安装时校验签名与 SHA-256"
+          }
+        }
+      }
+    },
+    "Signed disk image · Signature checked on install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名磁盘映像 · 安装时校验签名"
           }
         }
       }
@@ -75298,6 +75571,17 @@
         }
       }
     },
+    "Stage edit ideas on the fly and pass them cleanly to any agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时暂存修改灵感，一键顺畅传递给你的编码 Agent"
+          }
+        }
+      }
+    },
     "Stalled": {
       "extractionState": "manual",
       "localizations": {
@@ -76204,6 +76488,17 @@
         }
       }
     },
+    "Still checks for updates in the background; you choose when to download and install.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台仍会检查新版本，由你决定何时下载并安装。"
+          }
+        }
+      }
+    },
     "Still off on the server's side. %@": {
       "extractionState": "manual",
       "localizations": {
@@ -77097,6 +77392,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "強烈"
+          }
+        }
+      }
+    },
+    "Studio inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作室邮箱"
           }
         }
       }
@@ -93452,6 +93758,17 @@
         }
       }
     },
+    "Update preferences": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新偏好"
+          }
+        }
+      }
+    },
     "Updated %@": {
       "extractionState": "manual",
       "localizations": {
@@ -94903,6 +95220,17 @@
         }
       }
     },
+    "Verifying update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在校验更新…"
+          }
+        }
+      }
+    },
     "Version": {
       "extractionState": "manual",
       "localizations": {
@@ -95008,6 +95336,17 @@
         }
       }
     },
+    "Version %@ available": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发现新版本 %@"
+          }
+        }
+      }
+    },
     "Version %@ is ready and will install automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -95039,6 +95378,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "版本 %@ 已就緒，將會自動安裝。"
+          }
+        }
+      }
+    },
+    "Version %@ is ready to install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本 %@ 已就绪，可安装"
           }
         }
       }
@@ -95194,6 +95544,17 @@
         }
       }
     },
+    "View %@ notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@ 更新内容"
+          }
+        }
+      }
+    },
     "View all %@": {
       "extractionState": "manual",
       "localizations": {
@@ -95264,6 +95625,17 @@
         }
       }
     },
+    "View new in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@ 本次更新"
+          }
+        }
+      }
+    },
     "View token usage": {
       "extractionState": "manual",
       "localizations": {
@@ -95306,6 +95678,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "视觉"
+          }
+        }
+      }
+    },
+    "Visit website": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Website"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访问官网"
           }
         }
       }
@@ -98437,6 +98826,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "根據這些變更撰寫提交訊息"
+          }
+        }
+      }
+    },
+    "Write email": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写信"
           }
         }
       }

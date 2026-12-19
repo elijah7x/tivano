@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="tr-exposed-azure" x1="76" y1="28" x2="132" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3485EB"/>
+      <stop offset="56%" stop-color="#2876DF"/>
+      <stop offset="100%" stop-color="#1E63CC"/>
+    </linearGradient>
+    <linearGradient id="tr-card-porcelain" x1="34" y1="34" x2="124" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEFFFF"/>
+      <stop offset="62%" stop-color="#F6FAFF"/>
+      <stop offset="100%" stop-color="#E7F2FD"/>
+    </linearGradient>
+    <linearGradient id="tr-flap-curl" x1="72" y1="84" x2="108" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CFE2FA"/>
+      <stop offset="48%" stop-color="#DCEBFC"/>
+      <stop offset="86%" stop-color="#EBF4FD"/>
+      <stop offset="100%" stop-color="#F5FAFF"/>
+    </linearGradient>
+    <linearGradient id="tr-flap-shadow" x1="88" y1="86" x2="104" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A85D6" stop-opacity="0.24"/>
+      <stop offset="58%" stop-color="#6DA3E8" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#9BC5F5" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="rotate(-6.5 80 80)">
+    <!-- 1. Vivid sky-azure exposed upper-right corner -->
+    <path d="M 68 28 L 111 28 A 21 21 0 0 1 132 49 L 132 92 L 68 28 Z" fill="url(#tr-exposed-azure)" stroke="#1B5BC2" stroke-opacity="0.42" stroke-width="0.9" stroke-linejoin="round"/>
+
+    <!-- 2. White satin porcelain tilted rounded card body -->
+    <path d="M 68 28 L 49 28 A 21 21 0 0 0 28 49 L 28 111 A 21 21 0 0 0 49 132 L 111 132 A 21 21 0 0 0 132 111 L 132 92 L 68 28 Z" fill="url(#tr-card-porcelain)" stroke="#B8D2F0" stroke-opacity="0.68" stroke-width="1.1" stroke-linejoin="round"/>
+
+    <!-- 3. Soft layered sky-blue cast shadow beneath curled flap -->
+    <path d="M 69.5 64 C 69.8 86.0 79.5 98.5 98.5 99.6 C 111.5 100.3 122.5 96.8 132 92 L 91.5 90.6 C 78.2 89.8 70.3 83.2 69.5 70 Z" fill="url(#tr-flap-shadow)"/>
+    <path d="M 69.5 69 C 70.2 84.8 79.0 94.2 94.5 95.0 C 107.0 95.6 120.5 94.6 132 92 L 91.5 90.6 C 78.2 89.8 70.3 83.2 69.5 70 Z" fill="#4C86D4" fill-opacity="0.14"/>
+
+    <!-- 4. Sky-tinted curled porcelain flap -->
+    <path d="M 68 28 C 68.4 43 68.8 57 69.5 70 C 70.3 83.2 78.2 89.8 91.5 90.6 C 105.0 91.4 118.5 91.7 132 92 Z" fill="url(#tr-flap-curl)" stroke="#8BB9EC" stroke-opacity="0.62" stroke-width="1.0" stroke-linejoin="round"/>
+    <!-- Crisp luminous porcelain crease highlight along diagonal fold -->
+    <path d="M 68.4 28.6 L 131.2 91.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.90" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+</svg>

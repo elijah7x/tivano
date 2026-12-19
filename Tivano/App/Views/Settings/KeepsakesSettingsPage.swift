@@ -177,7 +177,17 @@ struct KeepsakesSettingsPage: View {
             }
         }
         .onChange(of: dismissRequest) { _, _ in close() }
-        .onAppear { visible = true; previousTick = nil; model.markKeepsakesSeen() }
+        .onAppear { visible = true; previousTick = nil }
+        .onScrollVisibilityChange(threshold: 0.25) { isInViewport in
+            if isInViewport {
+                model.markKeepsakesSeen()
+            }
+        }
+        .onChange(of: expandedID) { _, newValue in
+            if newValue != nil {
+                model.markKeepsakesSeen()
+            }
+        }
         .onDisappear { visible = false; previousTick = nil }
         .onChange(of: windowVisible) { _, _ in previousTick = nil }
         .onChange(of: animating) { _, _ in previousTick = nil }

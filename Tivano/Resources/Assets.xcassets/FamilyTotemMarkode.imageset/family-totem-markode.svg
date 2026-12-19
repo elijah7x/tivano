@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 160 160">
+  <!-- Exposed back folded sheet wedge peeking above paper slip -->
+  <path d="M 105.2 65.0 L 105.4 63.6 C 105.6 62.0 106.8 60.9 108.5 60.8 L 135.4 59.5 C 137.4 59.4 139.0 61.0 139.1 63.0 L 139.6 71.4 Z" fill="#000000" fill-opacity="0.54" stroke="#000000" stroke-opacity="0.80" stroke-width="1.2" stroke-linejoin="round"/>
+
+  <!-- Front paper slip held in beak with two tiny lines and bottom-right seal chop -->
+  <g transform="rotate(10.5 120 80)">
+    <rect x="102.5" y="68" width="35.5" height="23.5" rx="3.0" fill="#000000" fill-opacity="0.14" stroke="#000000" stroke-opacity="0.82" stroke-width="1.4"/>
+    <rect x="109.5" y="74.2" width="16.5" height="2.4" rx="1.2" fill="#000000" fill-opacity="0.76"/>
+    <rect x="109.5" y="79.2" width="11.0" height="2.2" rx="1.1" fill="#000000" fill-opacity="0.44"/>
+    <rect x="128.4" y="81.8" width="5.8" height="5.8" rx="0.9" fill="#000000" fill-opacity="0.20" stroke="#000000" stroke-opacity="0.86" stroke-width="1.1"/>
+    <path d="M 130.1 84.7 L 132.5 84.7 M 131.3 83.4 L 131.3 86.2" fill="none" stroke="#000000" stroke-opacity="0.86" stroke-width="0.9" stroke-linecap="round"/>
+  </g>
+
+  <!-- Forked swallow tail -->
+  <path d="M 56.5 92.5 C 46.5 99.0 34.0 104.5 21.0 109.5 C 18.8 110.4 18.6 112.8 20.6 113.6 C 27.8 116.2 37.5 113.2 46.5 110.2 C 42.0 117.8 36.2 125.6 31.0 132.2 C 29.6 134.0 31.4 136.4 33.4 135.2 C 43.2 128.8 52.5 116.5 62.5 103.5 Z" fill="#000000" fill-opacity="0.88" stroke="#000000" stroke-opacity="0.92" stroke-width="1.0" stroke-linejoin="round"/>
+
+  <!-- White porcelain belly & chest -->
+  <path d="M 54.0 95.8 C 58.2 103.8 68.5 107.6 80.5 105.6 C 93.8 103.4 101.2 91.5 102.6 74.2 C 102.8 71.8 103.0 69.8 102.4 68.8 C 94.5 70.0 86.5 72.4 79.5 76.2 C 74.0 85.2 66.5 95.5 54.0 95.8 Z" fill="#000000" fill-opacity="0.14" stroke="#000000" stroke-opacity="0.78" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M 57.5 98.2 C 63.5 104.4 72.5 106.5 82.0 104.6 C 92.0 102.5 98.8 93.5 101.2 81.5 C 96.5 93.2 88.2 99.8 77.2 101.2 C 68.8 102.2 62.2 100.8 57.5 98.2 Z" fill="#000000" fill-opacity="0.18"/>
+
+  <!-- Glossy dark head & pointed beak with carved eye socket -->
+  <path fill="#000000" fill-opacity="0.90" fill-rule="evenodd" stroke="#000000" stroke-opacity="0.94" stroke-width="1.0" stroke-linejoin="round" d="M 71.5 59.5 C 73.2 49.5 81.2 44.2 90.2 45.2 C 98.5 46.2 103.8 52.2 105.2 59.2 L 116.8 64.8 C 118.2 65.5 118.0 67.2 116.4 67.6 L 106.2 69.2 L 107.4 71.0 C 105.4 71.6 103.4 71.2 102.2 69.5 C 94.8 70.6 86.8 73.0 80.2 76.8 C 75.5 71.0 71.0 65.0 71.5 59.5 Z M 98.8 61.5 A 3.4 3.4 0 1 0 92.0 61.5 A 3.4 3.4 0 1 0 98.8 61.5 Z"/>
+  <circle cx="95.4" cy="61.5" r="1.7" fill="#000000" fill-opacity="0.92"/>
+
+  <!-- Sweeping raised dark wing with three soft feather scallops -->
+  <path d="M 25.5 28.8 C 27.6 26.2 31.0 27.0 35.8 30.2 C 47.0 37.8 57.5 43.4 67.8 52.0 C 76.2 59.0 84.2 68.6 86.2 76.0 C 87.8 82.2 81.2 91.6 71.8 97.8 C 66.8 101.2 61.5 100.8 57.2 97.2 C 50.8 91.8 44.5 85.4 40.8 79.6 C 38.8 76.4 39.8 73.4 41.8 71.8 C 37.4 67.6 33.4 62.6 31.6 58.6 C 30.2 55.4 31.8 52.4 34.0 50.8 C 29.8 44.0 26.0 37.2 24.6 32.8 C 24.0 31.0 24.4 29.8 25.5 28.8 Z" fill="#000000" fill-opacity="0.88" stroke="#000000" stroke-opacity="0.94" stroke-width="1.2" stroke-linejoin="round"/>
+</svg>
