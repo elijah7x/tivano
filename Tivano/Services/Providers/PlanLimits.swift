@@ -263,17 +263,6 @@ enum PlanLimitsReader {
     /// Reads existing credentials and usage only. Normal Claude sessions own token refresh.
     static func readClaude(executable: URL, environment: [String: String]) async -> PlanLimits? {
         guard !CaptureRun.isEnabled else { return nil }
-        let managed = environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "1"
-        let account = ProviderAccountStore.load().accounts.first {
-            $0.provider == .claude && (managed ? $0.home == environment["CLAUDE_CONFIG_DIR"] : $0.isDefault)
-        }
-        guard !managed || account != nil,
-              account?.requiresClaudeActivation != true,
-              account?.requiresClaudeCleanup != true else { return nil }
-        let accountID: UUID?
-        do { accountID = try ProviderAccounts.beginClaudeCredentialRead(environment: environment) }
-        catch { return failure(ProviderAccounts.safeClaudeError(error), kind: .unavailable) }
-        defer { if let accountID { ProviderAccounts.endRead(accountID) } }
         return await readClaudeUsageEndpoint(executable: executable, environment: environment)
     }
 
@@ -322,7 +311,7 @@ enum PlanLimitsReader {
             return parseClaudeUsage(json, limits: json["limits"]?.array ?? [], planName: login.planName)
                 ?? failure("The provider reported no usage windows for this account.", kind: .noWindows)
         } catch let error as ClaudeCredentialError {
-            return failure(ProviderAccounts.safeClaudeError(error), kind: .unavailable)
+            return failure(error.localizedDescription, kind: .unavailable)
         } catch {
             return failure(error.localizedDescription, kind: .unavailable)
         }
@@ -330,7 +319,7 @@ enum PlanLimitsReader {
 
     /// The stored Claude Code login: `.credentials.json`, or the macOS Keychain item the CLI writes.
     private static func claudeLogin(environment: [String: String]) async throws -> ClaudeLogin? {
-        guard let data = try await ProviderAccountStore.claudeCredentials(environment: environment) else { return nil }
+        guard let data = try await ClaudeAccountCredentials.readUnattended(environment: environment) else { return nil }
         return parseLogin(data)
     }
 

@@ -870,13 +870,9 @@ final class ThreadRuntime {
     @ObservationIgnored private var lostBackgroundWakeCount = 0
     @ObservationIgnored private var backgroundTaskFinishedSinceTurn = false
 
-    /// The Codex account the running session signed in with, which may differ from the one now selected.
-    var codexAccountInUse: UUID? { sessionSignature?.codexAccount }
-
     private struct SessionSignature: Equatable {
         var provider: ProviderKind
-        var codexAccount: UUID?
-        var claudeAccount: UUID?
+        var externalAccountFingerprint: String?
         var directory: String
         var launchRuntimeMode: RuntimeMode?
         var launchEffort: String?
@@ -1149,7 +1145,7 @@ final class ThreadRuntime {
             provider: .codex,
             executable: executable,
             workingDirectory: URL(fileURLWithPath: directory),
-            environment: app.providers.environment(for: .codex, account: app.providers.accounts.activeAccount(for: .codex)),
+            environment: app.providers.environment(for: .codex),
             model: thread.model,
             effort: thread.effort,
             runtimeMode: thread.runtimeMode,
@@ -1677,7 +1673,6 @@ final class ThreadRuntime {
                 app?.autoContinue.cancelTransientRetry(threadID)
                 return
             }
-            switchedCodexAccount = text == AutoContinue.switchContinueMessage
             await startTurn(text: text, attachments: [], preservesHeadTiming: preservesHeadTiming, userInitiated: userInitiated)
         }
         return true
@@ -2388,11 +2383,10 @@ final class ThreadRuntime {
     /// so sending does not wait for the CLI to boot: about half a second for `claude`.
     /// Only for CLI providers without a session; a send in the meantime waits for the
     /// warm-up instead of starting a second process.
-    @ObservationIgnored private var isPreparingClaudeSignIn = false
     @ObservationIgnored private var warmingSessionCount = 0
 
     func warmSession() {
-        guard !isPreparingClaudeSignIn, phase == .idle, session == nil, warmup == nil, !isReverting, !hydraStartupPending,
+        guard phase == .idle, session == nil, warmup == nil, !isReverting, !hydraStartupPending,
               let app, let thread = app.thread(threadID), !thread.isArchived, !thread.provider.isAPIKeyBased,
               // A staged provider switch keeps the old session until the send commits it.
               thread.pendingProviderSwitch == nil,
@@ -2443,7 +2437,7 @@ final class ThreadRuntime {
     }
 
     private func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
-        guard !isPreparingClaudeSignIn, !Task.isCancelled, let app, let thread = app.thread(threadID) else { throw ProviderError.notRunning }
+        guard !Task.isCancelled, let app, let thread = app.thread(threadID) else { throw ProviderError.notRunning }
         let directory = try app.ensureExecutionDirectory(for: thread)
         if !thread.provider.isAPIKeyBased {
             await app.providers.waitWhileCLIUpdating(thread.provider)
@@ -2460,73 +2454,12 @@ final class ThreadRuntime {
             await app.providers.loadCatalog(app.hydraHeadsProvider(of: pair))
         }
         let hydra = app.hydraLaunch(for: thread)
-        var claudeAccount: ProviderAccount?
-        var claudeIdentity: ClaudeAccountIdentity?
-        if thread.provider == .claude {
-            do {
-                await LoginEnvironment.load()
-                let parent = thread.parentThreadID.flatMap { app.thread($0) }
-                if thread.claudeAccountID == nil, thread.parentThreadID != nil, parent == nil {
-                    throw ClaudeAccountValidationError.identityUnavailable
-                }
-                let inherited = parent?.provider == .claude ? parent : nil
-                let boundID = thread.claudeAccountID ?? inherited?.claudeAccountID
-                let expected = thread.claudeIdentity ?? inherited?.claudeIdentity
-                if let id = boundID {
-                    claudeAccount = app.providers.accounts.account(id: id)
-                } else if thread.claudeUsesDefaultAccount == true || inherited?.claudeUsesDefaultAccount == true || thread.hasStartedTurn || thread.providerSessionID != nil {
-                    claudeAccount = app.providers.accounts.accounts(for: .claude).first { $0.isDefault }
-                } else {
-                    claudeAccount = app.providers.accounts.activeAccount(for: .claude)
-                }
-                guard let account = claudeAccount, account.provider == .claude else {
-                    throw ProviderError.failed(AppText.localized("This chat's Claude account is unavailable. Restore the account to continue."))
-                }
-                guard !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                    throw ProviderError.failed(AppText.localized("Sign in again to this Claude account before using it. Accounts awaiting cleanup must be removed."))
-                }
-                guard ProviderAccounts.canStartProcess(account.id), ProviderAccounts.beginRead(account.id) else {
-                    throw ProviderError.failed(AppText.localized("This account is busy. Wait for its sessions and account checks to finish."))
-                }
-                defer { ProviderAccounts.endRead(account.id) }
-                if thread.claudeAccountID == nil {
-                    app.updateThread(threadID) {
-                        $0.claudeAccountID = account.id
-                        $0.claudeUsesDefaultAccount = account.isDefault
-                        $0.claudeIdentity = expected
-                    }
-                }
-                if !account.isDefault {
-                    guard let executable = app.providers.executable(for: .claude) else { throw ProviderError.notInstalled(.claude) }
-                    let actual = try await ProviderRegistry.claudeIdentity(executable: executable,
-                        environment: app.providers.environment(for: .claude, account: account), directory: URL(fileURLWithPath: directory),
-                        reusingFor: account.id)
-                    guard !Task.isCancelled, let current = app.thread(threadID), current.provider == .claude else { throw CancellationError() }
-                    if let expected, !expected.matches(actual) { throw ClaudeAccountValidationError.identityChanged }
-                    if let identity = current.claudeIdentity, !identity.matches(actual) { throw ClaudeAccountValidationError.identityChanged }
-                    if let id = current.claudeAccountID, id != account.id { throw ClaudeAccountValidationError.identityChanged }
-                    try app.providers.accounts.bindClaudeIdentity(actual, to: account.id)
-                    claudeIdentity = expected ?? actual
-                    // Persist before launching, including warm-up. Retry, rewind and same-provider
-                    // helpers retain this binding even when the provider session ID is cleared.
-                    app.updateThread(threadID) {
-                        $0.claudeAccountID = account.id
-                        $0.claudeUsesDefaultAccount = account.isDefault
-                        $0.claudeIdentity = expected ?? actual
-                    }
-                }
-
-            } catch {
-                if sessionSignature?.provider == .claude, (error as? ClaudeAccountValidationError) != .verificationFailed { releaseSession(stop: true) }
-                throw error
-            }
-        }
         let snapshotFiles = referencedSnapshotFiles()
-        let launchAccount = thread.provider == .claude ? claudeAccount : app.providers.accounts.activeAccount(for: thread.provider)
+        let launchEnvironment = app.providers.environment(for: thread.provider)
+        let externalAccountFingerprint = await ExternalAccountFingerprint.current(for: thread.provider, environment: launchEnvironment)
         let signature = SessionSignature(
             provider: thread.provider,
-            codexAccount: thread.provider == .codex ? launchAccount?.id : nil,
-            claudeAccount: claudeAccount?.id,
+            externalAccountFingerprint: externalAccountFingerprint,
             directory: directory,
             launchRuntimeMode: thread.provider == .grok || thread.provider == .devin || thread.provider == .antigravity || thread.provider == .omp || thread.provider == .dsh ? thread.runtimeMode : copilotLaunchMode,
             launchEffort: thread.provider == .claude ? thread.effort : nil,
@@ -2557,9 +2490,9 @@ final class ThreadRuntime {
             }
             return session
         }
-        if thread.provider == .codex, let previous = sessionSignature?.codexAccount,
-           previous != signature.codexAccount {
-            switchedCodexAccount = true
+        if let previous = sessionSignature?.externalAccountFingerprint, previous != signature.externalAccountFingerprint {
+            if thread.provider == .codex { switchedCodexAccount = true }
+            await app.providers.syncExternalAccount(for: thread.provider, environment: launchEnvironment)
         }
         // A message sent right after launch waits for the login shell, where a CLI installed
         // off the fallback PATH is found; this must not read as "not installed".
@@ -2630,7 +2563,7 @@ final class ThreadRuntime {
                 provider: thread.provider,
                 executable: executable,
                 workingDirectory: URL(fileURLWithPath: directory),
-                environment: app.providers.environment(for: thread.provider, account: launchAccount),
+                environment: app.providers.environment(for: thread.provider),
                 resumeID: resumeID,
                 resumeAt: resumeID == nil ? nil : thread.providerResumeAt,
                 model: thread.model,
@@ -2650,8 +2583,6 @@ final class ThreadRuntime {
                     || thread.provider == .antigravity ? app.providers.models(for: thread.provider) : [],
                 dshMode: thread.dshMode ?? .standard,
                 dshFinalReport: signature.dshFinalReport,
-                claudeAccountID: claudeAccount?.id,
-                claudeIdentity: claudeIdentity,
                 appendSystemPrompt: compactLaunch.appendSystemPrompt,
                 additionalDirectories: thread.provider.isAPIKeyBased || snapshotFiles.isEmpty
                     ? []
@@ -2895,7 +2826,7 @@ final class ThreadRuntime {
     /// from nothing: only when the provider confirms the conversation is gone.
     private static func startsOver(after error: Error, resuming thread: ChatThread) -> Bool {
         guard thread.providerSessionID != nil, !(error is ACPSelectionError),
-              !(error is ClaudeAccountValidationError), !(error is ClaudeCredentialError) else { return false }
+              !(error is ClaudeCredentialError) else { return false }
         return error is ACPSessionLostError || lostConversation(error)
     }
 
@@ -3653,95 +3584,6 @@ final class ThreadRuntime {
         }
     }
 
-    /// Resolves saved ownership only. An unsent, unbound chat must not display the
-    /// globally selected account as if it already owned a session there.
-    static func claudeAccountForChat(_ thread: ChatThread, app: AppModel) -> ProviderAccount? {
-        guard thread.provider == .claude else { return nil }
-        let parent = thread.parentThreadID.flatMap { app.thread($0) }
-        let inherited = parent?.provider == .claude ? parent : nil
-        if let id = thread.claudeAccountID ?? inherited?.claudeAccountID {
-            return app.providers.accounts.account(id: id).flatMap { $0.provider == .claude ? $0 : nil }
-        }
-        if thread.claudeUsesDefaultAccount == true || inherited?.claudeUsesDefaultAccount == true
-            || thread.hasStartedTurn || thread.providerSessionID != nil {
-            return app.providers.accounts.accounts(for: .claude).first { $0.isDefault }
-        }
-        return nil
-    }
-
-    private var canReleaseIdleClaudeSession: Bool {
-        phase == .idle && currentTurnID == nil && finishingTurnID == nil
-            && pendingSend == nil && !isStartingSession && warmingSessionCount == 0 && !isReverting
-            && approvals.isEmpty && questions.isEmpty && backgroundTasks.isEmpty
-            && followUps.isEmpty && !followUpFlushScheduled && !hydraStartupPending
-            && !hasWorkingHelpers && hydraLanding == nil
-            && !hydraFlushScheduled && hydraPendingReports.isEmpty && !hasPendingHydraWorkForSignIn
-            && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil
-            && !isWaitingForLimit && !isVoiceOrchestrator
-            && (session == nil || (session as? ClaudeSession)?.canReleaseForSignIn == true)
-    }
-
-    private var hasPendingHydraWorkForSignIn: Bool { !hydraBatches.isEmpty || !hydraWaiting.isEmpty }
-
-    func releaseIdleClaudeSession(accountID: UUID) async -> Bool {
-        guard sessionSignature?.claudeAccount == accountID else { return session == nil }
-        guard canReleaseIdleClaudeSession, let claude = session as? ClaudeSession else { return false }
-        releaseSession(stop: true)
-        await claude.stopAndWait(timeout: 5)
-        await Task.yield()
-        guard claude.hasExitedForSignIn else { return false }
-        sessionsAwaitingReplacement.removeAll { $0 === claude }
-        return true
-    }
-
-    static func signInClaudeAccount(_ account: ProviderAccount, app: AppModel,
-                                    expectedIdentities: [ClaudeAccountIdentity]) async -> String? {
-        guard !(account.requiresClaudeActivation && account.requiresClaudeCleanup) else {
-            return AppText.localized("Sign in again to this Claude account before using it. Accounts awaiting cleanup must be removed.")
-        }
-        let busy = AppText.localized("This account is busy. Wait for its sessions and account checks to finish.")
-        let runtimes = app.threads.compactMap { app.existingRuntime(for: $0.id) }.filter {
-            $0.sessionSignature?.claudeAccount == account.id
-                || $0.thread.map { claudeAccountForChat($0, app: app)?.id == account.id } == true
-        }
-        guard runtimes.allSatisfy({ !$0.isPreparingClaudeSignIn && $0.canReleaseIdleClaudeSession }) else { return busy }
-        for runtime in runtimes { runtime.isPreparingClaudeSignIn = true }
-        defer { for runtime in runtimes { runtime.isPreparingClaudeSignIn = false } }
-        for runtime in runtimes {
-            guard await runtime.releaseIdleClaudeSession(accountID: account.id) else { return busy }
-        }
-        return await app.providers.accounts.signIn(account, expectedIdentities: expectedIdentities)
-    }
-
-    static func removeClaudeAccount(_ account: ProviderAccount, app: AppModel,
-                                    forceRemoveLocal: Bool = false) async -> String? {
-        let busy = AppText.localized("This account is busy. Wait for its sessions and account checks to finish.")
-        let runtimes = app.threads.compactMap { app.existingRuntime(for: $0.id) }.filter {
-            $0.sessionSignature?.claudeAccount == account.id
-                || $0.thread.map { claudeAccountForChat($0, app: app)?.id == account.id } == true
-        }
-        guard runtimes.allSatisfy({ !$0.isPreparingClaudeSignIn && $0.canReleaseIdleClaudeSession }) else { return busy }
-        for runtime in runtimes { runtime.isPreparingClaudeSignIn = true }
-        defer { for runtime in runtimes { runtime.isPreparingClaudeSignIn = false } }
-        for runtime in runtimes {
-            guard await runtime.releaseIdleClaudeSession(accountID: account.id) else { return busy }
-        }
-        let error = await app.providers.accounts.remove(account, forceRemoveLocal: forceRemoveLocal)
-        if error == nil {
-            // Unbind untouched chats that only warmed up on this account before sending a turn.
-            for thread in app.threads where thread.provider == .claude
-                && thread.claudeAccountID == account.id
-                && !thread.hasStartedTurn && thread.providerSessionID == nil {
-                app.updateThread(thread.id) {
-                    $0.claudeAccountID = nil
-                    $0.claudeUsesDefaultAccount = nil
-                    $0.claudeIdentity = nil
-                }
-            }
-        }
-        return error
-    }
-
     func stopSessionAndWait(timeout: TimeInterval = 5) async {
         stopSession()
         let stopped = sessionsAwaitingReplacement
@@ -3971,20 +3813,15 @@ final class ThreadRuntime {
             if notice.level != .info || sessionSignature?.provider == .antigravity { providerLastWarning = notice.message }
             appendNotice(notice.level, notice.message)
         case .usageLimit(let resetsAt):
-            if sessionSignature?.provider == .codex, let id = sessionSignature?.codexAccount {
-                app?.providers.accounts.noteLimit(id, until: resetsAt)
-            }
             if let currentTurnID { app?.autoContinue.noteLimit(threadID, turnID: currentTurnID, resetsAt: resetsAt) }
         case .modeChanged(let mode):
             app?.updateThread(threadID) { $0.interactionMode = mode }
         case .models(let list, _):
-            if let provider = thread?.provider,
-               provider != .claude || sessionSignature?.claudeAccount == app?.providers.accounts.activeAccount(for: .claude)?.id {
+            if let provider = thread?.provider {
                 app?.providers.updateCatalog(list, for: provider)
             }
         case .commands(let list):
             if let app, let thread,
-               thread.provider != .claude || sessionSignature?.claudeAccount == app.providers.accounts.activeAccount(for: .claude)?.id,
                let directory = try? app.executionDirectory(for: thread) {
                 app.providers.updateCommands(list, for: thread.provider, directory: directory)
             }

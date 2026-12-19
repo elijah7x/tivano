@@ -6,8 +6,7 @@ Two offline check groups (no real network, Keychain, or user data):
    - Tivano/Services/Providers/PlanLimits.swift (PlanLimits.Window remaining helpers)
    - Tivano/Services/Providers/AntigravitySession.swift (formatBucketTitle, parseUsage, parseUsageText, parseCredits)
    - Tivano/Services/Providers/ZaiAPI.swift (limits(from:) + countFormatter / formatCount)
-2. Source and localization invariants across UsageViews.swift, ProviderAccountsSection.swift,
-   ProviderAccounts.swift, and Localizable.xcstrings.
+2. Source and localization invariants across UsageViews.swift and Localizable.xcstrings.
 """
 from __future__ import annotations
 
@@ -28,9 +27,7 @@ ISO8601 = ROOT / 'Tivano/Core/Support/ISO8601.swift'
 PLAN_LIMITS = ROOT / 'Tivano/Services/Providers/PlanLimits.swift'
 ANTIGRAVITY_SESSION = ROOT / 'Tivano/Services/Providers/AntigravitySession.swift'
 ZAI_API = ROOT / 'Tivano/Services/Providers/ZaiAPI.swift'
-PROVIDER_ACCOUNTS = ROOT / 'Tivano/Services/Providers/ProviderAccounts.swift'
 USAGE_VIEWS = ROOT / 'Tivano/App/Views/Usage/UsageViews.swift'
-ACCOUNTS_SECTION = ROOT / 'Tivano/App/Views/Settings/ProviderAccountsSection.swift'
 CATALOG = ROOT / 'Tivano/Resources/Localizable.xcstrings'
 
 REQUIRED_ZH_HANS_KEYS = (
@@ -796,40 +793,6 @@ def check_usage_views(failures: list[str]) -> None:
         failures.append('UsageViews.swift: UsageBar must clamp fillWidth to 0 when clamped <= 0')
 
 
-def check_provider_accounts_section(failures: list[str]) -> None:
-    source = read_source(ACCOUNTS_SECTION)
-    full_code, _ = mask_swift(source)
-    if '"%@ · %lld%%"' in full_code:
-        failures.append('ProviderAccountsSection.swift: must not use bare `"%@ · %lld%%"` quota format')
-
-    support = extract_code_block(source, 'private enum AccountSupport', 'ProviderAccountsSection.swift')
-    windows_fn = extract_code_block(support, 'static func windows(', 'ProviderAccountsSection.swift (AccountSupport)')
-    if '$0.kind == .quota' not in windows_fn:
-        failures.append('ProviderAccountsSection.swift: AccountSupport.windows must filter `$0.kind == .quota`')
-
-    summary_fn = extract_code_block(support, 'static func windowSummary(', 'ProviderAccountsSection.swift (AccountSupport)')
-    if 'remainingPercentText' not in summary_fn:
-        failures.append('ProviderAccountsSection.swift: AccountSupport.windowSummary must use `remainingPercentText`')
-    if '"%@ remaining"' not in summary_fn:
-        failures.append('ProviderAccountsSection.swift: AccountSupport.windowSummary must format with `"%@ remaining"`')
-    if '"%@ · %lld%%"' in summary_fn:
-        failures.append('ProviderAccountsSection.swift: AccountSupport.windowSummary must not use bare `"%@ · %lld%%"`')
-
-    tint_fn = extract_code_block(support, 'static func summaryTint(', 'ProviderAccountsSection.swift (AccountSupport)')
-    check_thresholds(tint_fn, r'window\.remainingFraction', 'ProviderAccountsSection.swift (AccountSupport.summaryTint)', failures)
-
-
-def check_provider_accounts(failures: list[str]) -> None:
-    source = read_source(PROVIDER_ACCOUNTS)
-    receive_fn = extract_code_block(source, 'func receiveLimits(', 'ProviderAccounts.swift')
-    if '$0.kind == .quota' not in receive_fn:
-        failures.append('ProviderAccounts.swift: receiveLimits must filter `$0.kind == .quota`')
-
-    usable_peak_fn = extract_code_block(source, 'private func usablePeak(', 'ProviderAccounts.swift')
-    if '$0.kind == .quota' not in usable_peak_fn:
-        failures.append('ProviderAccounts.swift: usablePeak must filter `$0.kind == .quota`')
-
-
 def check_localization(failures: list[str]) -> None:
     raw = read_source(CATALOG)
     try:
@@ -858,8 +821,6 @@ def check_localization(failures: list[str]) -> None:
 def run_source_and_localization_invariants() -> None:
     failures: list[str] = []
     check_usage_views(failures)
-    check_provider_accounts_section(failures)
-    check_provider_accounts(failures)
     check_localization(failures)
     if failures:
         for message in failures:

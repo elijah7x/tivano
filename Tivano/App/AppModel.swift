@@ -1823,9 +1823,6 @@ final class AppModel {
                             thread.providerSessionID = sessionID
                             thread.providerResumeAt = anchor
                             thread.providerForkPending = true
-                            thread.claudeAccountID = resolved.claudeAccountID
-                            thread.claudeUsesDefaultAccount = resolved.claudeUsesDefaultAccount
-                            thread.claudeIdentity = resolved.claudeIdentity
                             forkedNatively = true
                         }
                     case .codex:

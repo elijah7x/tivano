@@ -178,7 +178,6 @@ enum Workspace {
         "CODEX_HOME",
         "CLAUDE_CONFIG_DIR",
         "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-        "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
         "DSH_HOME",
         "KIMI_CODE_HOME",
         "XDG_CONFIG_HOME",

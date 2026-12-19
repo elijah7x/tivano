@@ -58,8 +58,6 @@ struct SessionConfiguration: Sendable {
     var modelCatalog: [ModelOption] = []
     var dshMode: DshAgentMode = .standard
     var dshFinalReport = false
-    var claudeAccountID: UUID? = nil
-    var claudeIdentity: ClaudeAccountIdentity? = nil
     /// Denies shell execution tools at the provider launch/config layer where supported
     /// (used by ephemeral agent sessions whose policy forbids shell commands).
     var deniesShell: Bool = false

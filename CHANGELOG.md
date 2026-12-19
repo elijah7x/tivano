@@ -14,6 +14,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Refinements
 
+- Codex and Claude Code now use your default CLI sign-in directly instead of managing separate in-app account lists or automatic account switching, avoiding credential conflicts with external account switchers. Switching accounts outside Tivano refreshes limits and picks up the new account automatically on the next turn.
 - Settings › About (formerly Version) adopts a cleaner layout that brings live update status together with full-width, filterable release notes and collapsible trays for update preferences and credits.
 - A Hushwood studio page pinned to the bottom of the Settings sidebar collects studio details, contact actions, and direct links to all Hushwood tools.
 - Compact sub-agent progress panels now keep long task titles on a single ellipsized line with a hover tooltip for the full text, leaving clear breathing room between the live status line and the message box.
@@ -23,6 +24,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 优化改进
 
+- Codex 与 Claude Code 现直接使用默认 CLI 登录，移除内置多账号管理与自动切号，避免与外部切号工具发生登录态冲突。在外部切换账号后，下次发送消息或刷新用量会自动切换到新账号并更新额度。
 - 「设置 › 关于」（原「版本」）现采用更轻盈的无框版式，将实时更新状态、可按分类筛选的通栏更新说明，以及更新偏好与致谢许可托盘收拢在同一阅读流中。
 - 设置侧栏底部新增 Hushwood 工作室专页入口，集中展示工作室简介、联系方式与家族各款工具页面链接。
 - 子代理紧凑进度面板中的长任务标题现收敛为单行末尾省略，悬停可查看完整标题，为底部状态与输入框之间留出清晰间距。

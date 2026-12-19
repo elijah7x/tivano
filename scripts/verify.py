@@ -70,12 +70,12 @@ def check(name, layer, arguments, timeout, prerequisites, triggers, output='temp
 # Register every new check and all its covered inputs here; this is the coverage source of truth.
 CHECKS = (
     check('claude_usage_checks', 'fast', (), 300, SWIFT,
-          (*paths(PROVIDERS, 'PlanLimits.swift'), *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'), *DOMAIN)),
+          (*paths(PROVIDERS, 'PlanLimits.swift ClaudeAccountCredentials.swift'),
+           *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'), *DOMAIN)),
     check('plan_limits_remaining_checks', 'fast', (), 120, SWIFT,
-          (*paths(PROVIDERS, 'PlanLimits.swift AntigravitySession.swift ZaiAPI.swift ProviderAccounts.swift'),
+          (*paths(PROVIDERS, 'PlanLimits.swift AntigravitySession.swift ZaiAPI.swift'),
            *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'),
            'Tivano/App/Views/Usage/UsageViews.swift',
-           'Tivano/App/Views/Settings/ProviderAccountsSection.swift',
            'Tivano/Resources/Localizable.xcstrings')),
     check('claude_launch_args_checks', 'fast', (), 120, SWIFT,
           (*paths(PROVIDERS, 'ClaudeSession.swift'),), 'temporary directory'),
@@ -106,8 +106,8 @@ CHECKS = (
            'Tivano/Services/MCP/MCPWire.swift', 'Tivano/Services/MCP/MCPProxy.swift')),
     check('claude_accounts_checks', 'fast', (), 600, SWIFT,
           (*DOMAIN, *paths(PROVIDERS, 'ClaudeAccountCredentials.swift ProviderRegistry.swift '
-                           'ProviderRegistry+CLIUpdates.swift ProviderAccountStore.swift ProviderAccounts.swift'),
-           *paths(MODELS, 'ProviderAccount.swift Provider.swift'))),
+                           'ProviderRegistry+CLIUpdates.swift ExternalAccountFingerprint.swift'),
+           *paths(SUPPORT, 'JSONValue.swift'), *paths(MODELS, 'Provider.swift'))),
     check('timeline_performance_checks', 'fast', (), 300, SWIFT,
           ('Tivano/App/Views/Chat/ThreadTimeline.swift', 'Tivano/App/Views/Chat/FrontMonitor.swift'),
           'build.noindex/timeline-performance-checks'),
@@ -562,7 +562,7 @@ CHECKS = (
     check('provider_probe_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Services/MCP/MCPServerSnapshot.swift',
            'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
-           *paths(PROVIDERS, 'CopilotSession.swift ProviderRegistry.swift ZCodeSession.swift ACPSession.swift '
+           *paths(PROVIDERS, 'CopilotSession.swift ProviderRegistry.swift ExternalAccountFingerprint.swift ZCodeSession.swift ACPSession.swift '
                   'ProviderSession.swift SessionSupport.swift'),
            *paths('Tivano/Core/Support/', 'JSONRPC.swift StdioProcess.swift StreamCoalescing.swift StdioFramer.swift ISO8601.swift Text.swift Coding.swift'),
            *paths(MODELS, 'BYOKConfig.swift Provider.swift ProviderAccount.swift DshAgentMode.swift Voice.swift '
@@ -574,13 +574,12 @@ CHECKS = (
            'Tivano/Core/Support/Shell.swift',
            'Tivano/Core/Support/JSONValue.swift',
            'Tivano/UI/Common/Components.swift',
-           *paths(PROVIDERS, 'ProviderRegistry.swift ProviderAccounts.swift ProviderSession.swift '
+           *paths(PROVIDERS, 'ProviderRegistry.swift ExternalAccountFingerprint.swift ProviderSession.swift '
                   'OpenAICompatibleAPI.swift TivanoCode/BYOKCatalog.swift '
                   'CopilotSession.swift CodexSession.swift OmpCLI.swift ZCodeCLI.swift DshCLI.swift '
                   'DshLogin.swift AntigravitySession.swift PiCLI.swift PiCLISupport.swift'),
            'Tivano/App/ProviderTerminalActions.swift',
            'Tivano/App/Views/Settings/SettingsView.swift',
-           'Tivano/App/Views/Settings/ProviderAccountsSection.swift',
            'Tivano/App/Views/RootView.swift',
            'Tivano/App/Views/Usage/UsageViews.swift',
            'Tivano/App/Views/Composer/EffortSlider.swift',

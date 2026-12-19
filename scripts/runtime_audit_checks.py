@@ -240,8 +240,8 @@ final class AntigravityLogTailer { func setTurnActive(_ active: Bool) {}; func s
 struct Notice { enum Level { case warning }; var level: Level; var message: String }
 enum TextCleanup { static func stripANSI(_ value: String) -> String { value } }
 enum ProviderError: Error { case notRunning, failed(String) }
-enum ClaudeAccountValidationError: Error { case identityChanged, verificationFailed }
-struct ClaudeCredentialError: Error {}
+enum CaptureRun { static let isEnabled = false }
+enum ClaudeCredentialError: Error { case capture }
 struct RPCError: Error { var code = 0; var message = "fixture" }
 enum AppText { static func localized(_ text: String) -> String { text } }
 extension String { var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) } }
@@ -447,7 +447,6 @@ swift += r'''
         if let controlGate { return await controlGate.wait() }
         return [:]
     }
-    func validateAccountIdentity() async throws {}
     func clearBackgroundTasks() {}
     func invalidateContextUsage() {}
     func sendToolResponse(_ id: String, _ response: JSONValue) {}

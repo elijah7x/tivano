@@ -63,7 +63,7 @@ extension ThreadRuntime {
     /// briefs), Tivano's canned continuations and a lost background task's wake are no request
     /// of the user's.
     func lastUserRequest(before turnID: UUID) -> String? {
-        let canned: Set<String> = [AutoContinue.continueMessage, AutoContinue.switchContinueMessage, AutoContinue.failedTurnContinueMessage]
+        let canned: Set<String> = [AutoContinue.continueMessage, AutoContinue.failedTurnContinueMessage]
         let wake = Self.lostBackgroundWakeMessage.components(separatedBy: "%@").first ?? Self.lostBackgroundWakeMessage
         for entry in entries.reversed() where entry.item.turnID != turnID {
             guard case .user(let message) = entry.item.content, !message.isFromHydra, !message.isHydraBrief else { continue }

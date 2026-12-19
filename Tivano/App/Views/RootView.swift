@@ -1140,16 +1140,11 @@ private struct ProviderStatusRow: View {
                 if provider.isAPIKeyBased || provider == .zcode {
                     OpenProvidersSettingsButton()
                 } else if provider == .claude {
-                    let active = model.providers.accounts.activeAccount(for: .claude)
-                    if active?.requiresClaudeActivation == true || active?.requiresClaudeCleanup == true {
-                        OpenProvidersSettingsButton()
-                    } else {
-                        Button("Login") {
-                            Task { _ = await model.providers.signIn(.claude) }
-                        }
-                        .themedGlassButton()
-                        .disabled(model.providers.signingIn != nil || active.map { model.providers.accounts.isBusy($0) } == true)
+                    Button("Login") {
+                        Task { _ = await model.providers.signIn(.claude) }
                     }
+                    .themedGlassButton()
+                    .disabled(model.providers.signingIn != nil)
                 } else if provider == .dsh {
                     Button("Login") {
                         Task { _ = await model.providers.signIn(.dsh) }

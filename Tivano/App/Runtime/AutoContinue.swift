@@ -10,9 +10,6 @@ final class AutoContinue {
     /// The message sent to pick the task back up. Every provider gets the same one.
     static let continueMessage = "The usage limit has reset. Continue exactly where you left off and finish the task."
 
-    /// The message sent after a chat moves to another account with usage left.
-    static let switchContinueMessage = "The previous account reached its usage limit and this chat now continues on another account. Check the current state of the work first, then continue exactly where you left off and finish the task."
-
     /// The message sent to resume a turn that failed or was interrupted.
     static let failedTurnContinueMessage = "The previous turn ended with an error. Check the current files and your earlier tool results, then continue the task from where you left off without repeating work that is already done."
 
@@ -35,7 +32,6 @@ final class AutoContinue {
         var resetsAt: Date?
         /// Whether the user chose to continue once the limit resets.
         var isWaiting = false
-        var claudeAccountID: UUID? = nil
     }
 
     /// The chats with an open offer, read by their composer tab.
@@ -57,9 +53,6 @@ final class AutoContinue {
     @ObservationIgnored private var noted: [UUID: (turnID: UUID, resetsAt: Date?)] = [:]
     /// The countdown, or the reset-time lookup, of each chat's offer.
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
-
-    @ObservationIgnored private var switchCounts: [UUID: Int] = [:]
-    @ObservationIgnored private var pendingSwitch: Set<UUID> = []
 
     private struct TransientRetry {
         let id: UUID
@@ -96,34 +89,7 @@ final class AutoContinue {
         clear(threadID)
         guard !thread.isHydraHead,
               Self.supportedProviders.contains(thread.provider) else { return }
-        let accounts = app.providers.accounts
-        let usedAccount = app.existingRuntime(for: threadID)?.codexAccountInUse
-        guard ProviderAccounts.automaticSwitchingProviders.contains(thread.provider),
-              accounts.switchMode(for: thread.provider) == .automatic,
-              switchCounts[threadID, default: 0] < ProviderAccounts.maxSwitchesPerPrompt else {
-            openOffer(threadID, turnID: turnID, note: note, thread: thread)
-            return
-        }
-        // Account states load lazily, so a chat that hits its limit before Settings was opened
-        // reads them first; an account read in the last five minutes is not asked again.
-        tasks[threadID] = Task { [weak self] in
-            await accounts.refresh(thread.provider, force: false)
-            guard let self, !Task.isCancelled else { return }
-            self.tasks[threadID] = nil
-            guard accounts.switchMode(for: thread.provider) == .automatic else {
-                self.openOffer(threadID, turnID: turnID, note: note, thread: thread)
-                return
-            }
-            guard !self.switchAccount(threadID, turnID: turnID, provider: thread.provider, used: usedAccount, resetsAt: note.resetsAt) else { return }
-            // Every account is spent: wait for whichever recovers first, on that account.
-            var offerNote = note
-            if let recovery = accounts.earliestRecovery(for: thread.provider),
-               recovery.date < (note.resetsAt ?? .distantFuture) {
-                if accounts.activeAccount(for: thread.provider)?.id != recovery.account.id { accounts.use(recovery.account) }
-                offerNote.resetsAt = recovery.date
-            }
-            self.openOffer(threadID, turnID: turnID, note: offerNote, thread: thread)
-        }
+        openOffer(threadID, turnID: turnID, note: note, thread: thread)
     }
 
     /// Schedules the next attempt in the chain that began with the first failed turn.
@@ -194,33 +160,9 @@ final class AutoContinue {
         transientRetryOpening.remove(threadID)
     }
 
-    /// Moves the chat to another signed-in account with usage left and continues it there.
-    /// Returns false when no account can take over.
-    private func switchAccount(_ threadID: UUID, turnID: UUID, provider: ProviderKind, used: UUID?, resetsAt: Date?) -> Bool {
-        guard provider == .codex, let app else { return false }
-        let accounts = app.providers.accounts
-        guard let active = accounts.activeAccount(for: provider) else { return false }
-        let used = used ?? active.id
-        guard let current = accounts.accounts(for: provider).first(where: { $0.id == used }),
-              // Another chat may have moved to a fresh account already; follow it rather than skip past it.
-              let next = active.id != used && accounts.isUsable(active.id) ? active : accounts.nextAccount(for: provider, after: used)
-        else { return false }
-        if next.id != active.id { accounts.use(next) }
-        switchCounts[threadID, default: 0] += 1
-        let message: String
-        if let reset = resetsAt {
-            message = String(format: AppText.localized("Switched Codex from %@ to %@: the usage limit resets at %@."), accounts.title(of: current), accounts.title(of: next), Self.format(reset))
-        } else {
-            message = String(format: AppText.localized("Switched Codex from %@ to %@: the usage limit was reached."), accounts.title(of: current), accounts.title(of: next))
-        }
-        app.runtime(for: threadID).appendNotice(.info, message)
-        resumeSwitch(threadID, turnID: turnID, provider: provider)
-        return true
-    }
-
     private func openOffer(_ threadID: UUID, turnID: UUID, note: (turnID: UUID, resetsAt: Date?), thread: ChatThread) {
         let resetsAt = note.resetsAt.flatMap { UsageLimitSignal.supportsResetTime($0) ? $0 : nil }
-        let offer = Offer(id: UUID(), turnID: turnID, provider: thread.provider, model: thread.model, resetsAt: resetsAt, claudeAccountID: app.flatMap { ThreadRuntime.claudeAccountForChat(thread, app: $0)?.id })
+        let offer = Offer(id: UUID(), turnID: turnID, provider: thread.provider, model: thread.model, resetsAt: resetsAt)
         guard resetsAt == nil else {
             offers[threadID] = offer
             return
@@ -228,7 +170,7 @@ final class AutoContinue {
         // No time in the message: read the account's spent window before showing anything,
         // so the tab does not flash "no reset time" while the answer is on its way.
         tasks[threadID] = Task { [weak self] in
-            let reset = await self?.readResetTime(thread.provider, model: thread.model, claudeAccountID: offer.claudeAccountID)
+            let reset = await self?.readResetTime(thread.provider, model: thread.model)
             // Clearing the offer cancels this task, so one that is not cancelled is still current.
             guard let self, !Task.isCancelled, self.applies(offer, to: threadID) else { return }
             self.tasks[threadID] = nil
@@ -250,7 +192,6 @@ final class AutoContinue {
     private func applies(_ offer: Offer, to threadID: UUID) -> Bool {
         guard let thread = app?.thread(threadID) else { return false }
         return !thread.isArchived && thread.provider == offer.provider && thread.model == offer.model
-            && (offer.provider != .claude || app.flatMap { ThreadRuntime.claudeAccountForChat(thread, app: $0)?.id } == offer.claudeAccountID)
     }
 
     /// The user chose to continue once the limit resets.
@@ -307,31 +248,8 @@ final class AutoContinue {
     /// A new turn opened in the chat: whatever started it, the stop is behind it now.
     func turnOpened(_ threadID: UUID) {
         if transientRetryOpening.remove(threadID) == nil { cancelTransientRetry(threadID) }
-        if pendingSwitch.remove(threadID) == nil { switchCounts[threadID] = nil }
         guard offers[threadID] != nil || tasks[threadID] != nil else { return }
         clear(threadID)
-    }
-
-    private func resumeSwitch(_ threadID: UUID, turnID: UUID, provider: ProviderKind) {
-        guard let app, let thread = app.thread(threadID), !thread.isArchived,
-              thread.provider == provider, let runtime = app.existingRuntime(for: threadID),
-              runtime.turns.last?.id == turnID,
-              // Switching turned to Manual while the chat waited to go on: leave it stopped.
-              provider == .codex, app.providers.accounts.switchMode(for: provider) == .automatic else {
-            clear(threadID)
-            return
-        }
-        guard runtime.phase == .idle, !runtime.isReverting else {
-            tasks[threadID] = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                self?.resumeSwitch(threadID, turnID: turnID, provider: provider)
-            }
-            return
-        }
-        clear(threadID)
-        pendingSwitch.insert(threadID)
-        runtime.sendLimitContinuation(Self.switchContinueMessage)
     }
 
     private func resume(_ threadID: UUID, offerID: UUID) {
@@ -359,13 +277,6 @@ final class AutoContinue {
             return
         }
         clear(threadID)
-        // The account chosen when the wait began may have been swapped since; go on with one that has usage left.
-        let accounts = app.providers.accounts
-        if offer.provider == .codex, accounts.switchMode(for: offer.provider) == .automatic,
-           let active = accounts.activeAccount(for: offer.provider), !accounts.isUsable(active.id),
-           let next = accounts.nextAccount(for: offer.provider, after: active.id) {
-            accounts.use(next)
-        }
         runtime.sendLimitContinuation(Self.continueMessage)
     }
 
@@ -376,15 +287,12 @@ final class AutoContinue {
     }
 
     /// The reset time of the account's most-spent window, read fresh.
-    private func readResetTime(_ provider: ProviderKind, model: String?, claudeAccountID: UUID? = nil) async -> Date? {
+    private func readResetTime(_ provider: ProviderKind, model: String?) async -> Date? {
         guard let app else { return nil }
         let endpoints = app.settings.byokEndpoints
         guard PlanLimitsReader.exposesLimits(provider, model: model, endpoints: endpoints) else { return nil }
         let limits: PlanLimits?
-        if provider == .claude {
-            guard let claudeAccountID else { return nil }
-            limits = await app.providers.refreshClaudePlanLimits(accountID: claudeAccountID, force: true)
-        } else if let preset = PlanLimitsReader.limitsPreset(for: provider, model: model, endpoints: endpoints) {
+        if let preset = PlanLimitsReader.limitsPreset(for: provider, model: model, endpoints: endpoints) {
             let apiKey = app.settings.presetAPIKey(preset)
             guard !apiKey.isEmpty else { return nil }
             limits = await PlanLimitsReader.read(preset: preset, apiKey: apiKey)

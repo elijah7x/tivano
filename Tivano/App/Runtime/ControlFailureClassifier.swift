@@ -13,12 +13,6 @@ enum ControlFailureClassifier {
                 break
             }
         }
-        if let error = error as? ClaudeAccountValidationError {
-            switch error {
-            case .authentication, .settingsConflict: return failure("authentication")
-            default: return failure("provider_or_transport")
-            }
-        }
         if let error = error as? ResetCreditError, case .codexUnavailable = error {
             return failure("not_installed")
         }

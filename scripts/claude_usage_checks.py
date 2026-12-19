@@ -43,34 +43,20 @@ def main():
     source += r'''
 enum AppText { static func localized(_ text: String) -> String { text } }
 enum CaptureRun { static var isEnabled = false }
-enum ProviderKind { case claude }
-struct Account {
-    var id = UUID(); var provider = ProviderKind.claude
-    var home: String? = "/fixture/claude"
-    var isDefault = false
-    var requiresClaudeActivation = false
-    var requiresClaudeCleanup = false
+enum ClaudeCredentialError: LocalizedError {
+    case denied
+    var errorDescription: String? { "Fixture denied" }
 }
-enum ClaudeCredentialError: Error { case denied }
-enum ProviderAccountStore {
-    static var accounts = [Account()]
+enum ClaudeAccountCredentials {
     static var credential: Data?
     static var reads = 0
     static var denied = false
-    static func load() -> (accounts: [Account], unused: Bool) { (accounts, false) }
-    static func claudeCredentials(environment: [String: String]) async throws -> Data? {
+    static func readUnattended(environment: [String: String], timeout: TimeInterval = 5) async throws -> Data? {
+        precondition(environment == ["HOME": "/fixture"])
         reads += 1
         if denied { throw ClaudeCredentialError.denied }
         return credential
     }
-}
-enum ProviderAccounts {
-    static var locks = 0
-    static func beginClaudeCredentialRead(environment: [String: String]) throws -> UUID? {
-        locks += 1; return ProviderAccountStore.accounts.first?.id
-    }
-    static func endRead(_ id: UUID) { locks -= 1 }
-    static func safeClaudeError(_ error: Error) -> String { "Fixture denied" }
 }
 enum Shell {
     static var runs = 0
@@ -100,7 +86,7 @@ enum FixtureHTTP {
     source += r'''
 @main struct Checks {
     @MainActor static func main() async throws {
-        let env = ["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1", "CLAUDE_CONFIG_DIR": "/fixture/claude"]
+        let env = ["HOME": "/fixture"]
         // Native installs name the binary after its version, so the User-Agent needs no CLI run.
         let exe = URL(fileURLWithPath: "/fixture/claude-native/versions/2.1.321")
         func login(expired: Bool) throws -> Data {
@@ -109,31 +95,28 @@ enum FixtureHTTP {
                 "expiresAt": Date.now.addingTimeInterval(expired ? -600 : 3600).timeIntervalSince1970 * 1000
             ]])
         }
-        ProviderAccountStore.credential = try login(expired: true)
+        ClaudeAccountCredentials.credential = try login(expired: true)
         let expired = await PlanLimitsReader.readClaude(executable: exe, environment: env)
         precondition(expired?.problemKind == .unavailable && FixtureHTTP.calls == 0)
-        ProviderAccountStore.credential = try login(expired: false)
+        ClaudeAccountCredentials.credential = try login(expired: false)
         let success = await PlanLimitsReader.readClaude(executable: exe, environment: env)
         precondition(success?.windows.map(\.percent) == [25, 42] && FixtureHTTP.calls == 1)
         FixtureHTTP.status = 401
         let unauthorized = await PlanLimitsReader.readClaude(executable: exe, environment: env)
         precondition(unauthorized?.problemKind == .unavailable && FixtureHTTP.calls == 2)
-        ProviderAccountStore.denied = true
+        ClaudeAccountCredentials.denied = true
         let denied = await PlanLimitsReader.readClaude(executable: exe, environment: env)
         precondition(denied?.problemKind == .unavailable && FixtureHTTP.calls == 2)
-        let reads = ProviderAccountStore.reads
-        ProviderAccountStore.accounts[0].requiresClaudeActivation = true
-        let pending = await PlanLimitsReader.readClaude(executable: exe, environment: env)
-        precondition(pending == nil && ProviderAccountStore.reads == reads)
-        ProviderAccountStore.accounts[0].requiresClaudeActivation = false
-        ProviderAccountStore.accounts[0].requiresClaudeCleanup = true
-        let cleanup = await PlanLimitsReader.readClaude(executable: exe, environment: env)
-        precondition(cleanup == nil && ProviderAccountStore.reads == reads)
-        ProviderAccountStore.accounts[0].requiresClaudeCleanup = false
+        ClaudeAccountCredentials.denied = false
+        ClaudeAccountCredentials.credential = nil
+        let missing = await PlanLimitsReader.readClaude(executable: exe, environment: env)
+        precondition(missing?.problemKind == .unavailable && FixtureHTTP.calls == 2)
+        let reads = ClaudeAccountCredentials.reads
+        precondition(reads == 5)
         CaptureRun.isEnabled = true
         let capture = await PlanLimitsReader.readClaude(executable: exe, environment: env)
-        precondition(capture == nil && ProviderAccountStore.reads == reads && ProviderAccounts.locks == 0 && Shell.runs == 0)
-        print("PASS: Claude usage is read-only; expired/401, denied, pending, cleanup and capture paths use no refresh or CLI; the request carries the CLI User-Agent.")
+        precondition(capture == nil && ClaudeAccountCredentials.reads == reads && FixtureHTTP.calls == 2 && Shell.runs == 0)
+        print("PASS: Claude usage is read-only; expired/401, denied, missing credentials and capture paths use no refresh or CLI; the request carries the CLI User-Agent.")
     }
 }
 '''

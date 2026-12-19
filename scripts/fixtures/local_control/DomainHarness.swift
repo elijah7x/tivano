@@ -429,8 +429,6 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
             (ProviderError.notInstalled(.codex), "not_installed"),
             (ProviderError.notInstalled(.tivanoCode), "authentication"),
             (ProviderError.notRunning, "provider_or_transport"),
-            (ClaudeAccountValidationError.settingsConflict, "authentication"),
-            (ClaudeAccountValidationError.identityChanged, "provider_or_transport"),
             (ResetCreditError.codexUnavailable, "not_installed"),
             (ClaudeCredentialError.invalidCredential, "authentication")
         ]

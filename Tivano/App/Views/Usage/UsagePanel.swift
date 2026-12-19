@@ -89,7 +89,7 @@ struct UsagePanel: View {
             if showsContext {
                 Divider().padding(.vertical, 14)
             }
-            PlanLimitsView(provider: provider, modelID: modelID, isChat: true, claudeAccountID: claudeAccountID)
+            PlanLimitsView(provider: provider, modelID: modelID)
         }
 
         if showsCredits {
@@ -102,36 +102,20 @@ struct UsagePanel: View {
 
     private func refreshUsage(registry: ProviderRegistry, heads: ProviderKind?, leadModel: String?, headsModel: String?) {
         let endpoints = model.settings.byokEndpoints
-        if provider != .claude, PlanLimitsReader.exposesLimits(provider, model: leadModel, endpoints: endpoints) {
+        if PlanLimitsReader.exposesLimits(provider, model: leadModel, endpoints: endpoints) {
             registry.refreshPlanLimits(provider)
         }
         if CreditsReader.exposesCredits(provider, model: leadModel, endpoints: endpoints) {
             registry.refreshCredits(provider)
         }
         if let heads {
-            if heads != .claude, PlanLimitsReader.exposesLimits(heads, model: headsModel, endpoints: endpoints) {
+            if PlanLimitsReader.exposesLimits(heads, model: headsModel, endpoints: endpoints) {
                 registry.refreshPlanLimits(heads)
             }
             if CreditsReader.exposesCredits(heads, model: headsModel, endpoints: endpoints) {
                 registry.refreshCredits(heads)
             }
         }
-    }
-
-    private var claudeAccountID: UUID? {
-        guard let threadID, let thread = model.thread(threadID) else { return nil }
-        return ThreadRuntime.claudeAccountForChat(thread, app: model)?.id
-    }
-
-    private var claudeHeadsAccountIDs: [UUID] {
-        guard let threadID else { return [] }
-        return Self.claudeHeadAccountIDs(model.hydraHeads(of: threadID), app: model)
-    }
-
-    private static func claudeHeadAccountIDs(_ heads: [ChatThread], app: AppModel) -> [UUID] {
-        var seen = Set<UUID>()
-        return heads.compactMap { ThreadRuntime.claudeAccountForChat($0, app: app)?.id }
-            .filter { seen.insert($0).inserted }
     }
 
     /// One provider's limits and credits under a small Lead/Heads header. A provider
@@ -153,13 +137,7 @@ struct UsagePanel: View {
             }
             .padding(.bottom, 8)
             if showsLimits {
-                if p == .claude, p != provider, !claudeHeadsAccountIDs.isEmpty {
-                    ForEach(claudeHeadsAccountIDs, id: \.self) { accountID in
-                        PlanLimitsView(provider: p, modelID: providerModel, isChat: true, claudeAccountID: accountID)
-                    }
-                } else {
-                    PlanLimitsView(provider: p, modelID: providerModel, isChat: true, claudeAccountID: p == provider ? claudeAccountID : nil)
-                }
+                PlanLimitsView(provider: p, modelID: providerModel)
             }
             if showsLimits && showsCredits {
                 Divider().padding(.vertical, 14)

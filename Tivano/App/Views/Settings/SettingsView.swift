@@ -1582,10 +1582,6 @@ private struct ProviderSettingsSection: View {
                     if updateState != nil {
                         cliManagementRows(registry: registry, status: status, showsSignIn: showsSignIn)
                     }
-                    if ProviderAccounts.supportedProviders.contains(provider), status.isInstalled {
-                        ChromeRowDivider()
-                        ProviderAccountsSection(provider: provider)
-                    }
                 }
                 .modifier(ProviderCardTopAlignment(enabled: alignsCardTop))
             }
@@ -1771,21 +1767,13 @@ private struct ProviderSettingsSection: View {
                 signInDetail(registry: registry)
             }
             ChromeRow(title: "Sign in", detail: rowDetail) {
-                let managedClaudeAccount = provider == .claude
-                    ? registry.accounts.activeAccount(for: .claude).flatMap { $0.isDefault ? nil : $0 }
-                    : nil
-                if provider == .dsh || managedClaudeAccount != nil {
-                    let isSigningInHere = provider == .dsh
-                        ? registry.signingIn == .dsh
-                        : (signInTask != nil || managedClaudeAccount.map { registry.accounts.states[$0.id]?.isSigningIn == true } == true)
+                if provider == .dsh {
                     HStack(spacing: 8) {
-                        if isSigningInHere {
+                        if registry.signingIn == .dsh {
                             ProgressView().controlSize(.mini)
-                            if provider == .dsh {
-                                Button("Cancel") { signInTask?.cancel() }
-                                    .chromePillButton()
-                                    .disabled(signInTask == nil)
-                            }
+                            Button("Cancel") { signInTask?.cancel() }
+                                .chromePillButton()
+                                .disabled(signInTask == nil)
                         } else {
                             Button {
                                 signInError = nil
@@ -1797,7 +1785,7 @@ private struct ProviderSettingsSection: View {
                                 Text(verbatim: Chrome.localized("Sign in"))
                             }
                             .chromePillButton()
-                            .disabled(registry.signingIn != nil || managedClaudeAccount.map { registry.accounts.isBusy($0) } == true)
+                            .disabled(registry.signingIn != nil)
                         }
                     }
                 } else {

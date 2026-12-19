@@ -1076,37 +1076,6 @@ import Foundation
         allowShell: Bool,
         app: AppModel
     ) async throws -> any ProviderSession {
-        var claudeAccount: ProviderAccount?
-        var claudeIdentity: ClaudeAccountIdentity?
-
-        if provider == .claude {
-            guard let account = app.providers.accounts.activeAccount(for: .claude), account.provider == .claude else {
-                throw ProviderError.failed("Claude account is unavailable.")
-            }
-            guard !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                throw ProviderError.failed("Sign in again to this Claude account before using it.")
-            }
-            claudeAccount = account
-            if !account.isDefault {
-                guard let executable = app.providers.executable(for: .claude) else {
-                    throw ProviderError.notInstalled(.claude)
-                }
-                guard ProviderAccounts.canStartProcess(account.id), ProviderAccounts.beginRead(account.id) else {
-                    throw ProviderError.failed("This Claude account is busy.")
-                }
-                defer { ProviderAccounts.endRead(account.id) }
-                let actual = try await ProviderRegistry.claudeIdentity(
-                    executable: executable,
-                    environment: app.providers.environment(for: .claude, account: account),
-                    directory: cwdURL,
-                    reusingFor: account.id
-                )
-                guard !Task.isCancelled else { throw CancellationError() }
-                try app.providers.accounts.bindClaudeIdentity(actual, to: account.id)
-                claudeIdentity = actual
-            }
-        }
-
         let configuredEndpoints = app.settings.byokEndpoints
         let byokEndpoints = provider == .tivanoCode
             ? (configuredEndpoints.isEmpty ? BYOKCatalog.defaultEndpoints() : configuredEndpoints)
@@ -1147,8 +1116,7 @@ import Foundation
         }
 
         await app.mcp.ensureReady()
-        let launchAccount = provider == .claude ? claudeAccount : app.providers.accounts.activeAccount(for: provider)
-        let environment = app.providers.environment(for: provider, account: launchAccount)
+        let environment = app.providers.environment(for: provider)
         let needsCatalog = provider.namesModelVariants || provider == .dsh || provider == .minimaxCode || provider == .antigravity || provider == .tivanoCode
 
         let configuration = SessionConfiguration(
@@ -1174,8 +1142,6 @@ import Foundation
             modelCatalog: needsCatalog ? app.providers.models(for: provider) : [],
             dshMode: .standard,
             dshFinalReport: false,
-            claudeAccountID: claudeAccount?.id,
-            claudeIdentity: claudeIdentity,
             deniesShell: !allowShell,
             isEphemeral: true,
             appendSystemPrompt: effectiveSystemPrompt,
@@ -1370,11 +1336,6 @@ import Foundation
         let status = app.providers.status(provider)
         guard status.isInstalled else { return false }
         guard case .signedIn = status.auth else { return false }
-        if provider == .claude,
-           let account = app.providers.accounts.activeAccount(for: .claude),
-           account.requiresClaudeActivation || account.requiresClaudeCleanup {
-            return false
-        }
         return true
     }
 

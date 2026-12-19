@@ -22,7 +22,7 @@
    - `UsageViews` gates the Login button on `isInstalled` + `supportsSignIn` and routes CLI login via
      `ProviderTerminalActions.shared.launchSignIn`
    - `EffortSlider` filters `modelList` pins against `available` (`registry.availableProviders`)
-   - `ProviderTerminalActions`, `ProviderAccountsSection`, and `AppModel.makeThread` uphold unified status
+   - `ProviderTerminalActions` and `AppModel.makeThread` uphold unified status
 3. Runs in-memory mutation negative controls to prove the checkers catch historical bugs.
 
 No real network, Keychain, real HOME, or user data is touched.
@@ -49,7 +49,6 @@ COPILOT_SESSION = ROOT / 'Tivano/Services/Providers/CopilotSession.swift'
 CODEX_SESSION = ROOT / 'Tivano/Services/Providers/CodexSession.swift'
 OMP_CLI = ROOT / 'Tivano/Services/Providers/OmpCLI.swift'
 PROVIDER_REGISTRY = ROOT / 'Tivano/Services/Providers/ProviderRegistry.swift'
-PROVIDER_ACCOUNTS = ROOT / 'Tivano/Services/Providers/ProviderAccounts.swift'
 PROVIDER_SESSION = ROOT / 'Tivano/Services/Providers/ProviderSession.swift'
 ZCODE_CLI = ROOT / 'Tivano/Services/Providers/ZCodeCLI.swift'
 DSH_CLI = ROOT / 'Tivano/Services/Providers/DshCLI.swift'
@@ -60,7 +59,6 @@ PI_CLI_SUPPORT = ROOT / 'Tivano/Services/Providers/PiCLISupport.swift'
 CATALOG = ROOT / 'Tivano/Resources/Localizable.xcstrings'
 TERMINAL_ACTIONS = ROOT / 'Tivano/App/ProviderTerminalActions.swift'
 SETTINGS_VIEW = ROOT / 'Tivano/App/Views/Settings/SettingsView.swift'
-ACCOUNTS_SECTION = ROOT / 'Tivano/App/Views/Settings/ProviderAccountsSection.swift'
 ROOT_VIEW = ROOT / 'Tivano/App/Views/RootView.swift'
 USAGE_VIEWS = ROOT / 'Tivano/App/Views/Usage/UsageViews.swift'
 EFFORT_SLIDER = ROOT / 'Tivano/App/Views/Composer/EffortSlider.swift'
@@ -713,15 +711,6 @@ def check_provider_terminal_actions(text: str) -> list[str]:
     return failures
 
 
-def check_provider_accounts_section(text: str) -> list[str]:
-    block = extract_delimited_block(text, 'private enum AccountSupport', '{', '}', 'ProviderAccountsSection.swift')
-    if block is None:
-        return ['ProviderAccountsSection.swift: missing AccountSupport']
-    if 'account.isDefault' not in block or 'providerStatus.auth == .signedOut' not in block:
-        return ['ProviderAccountsSection.swift: AccountSupport must fall back to confirmed registry `.signedOut` for default account when `state?.auth == nil`']
-    return []
-
-
 def check_app_model(text: str) -> list[str]:
     block = extract_delimited_block(text, 'private func makeThread(', '{', '}', 'AppModel.swift')
     if block is None:
@@ -756,11 +745,6 @@ def check_provider_registry_and_adapters() -> list[str]:
     finish_limits = extract_delimited_block(reg_text, 'private func finishPlanLimits(', '{', '}', 'ProviderRegistry.swift')
     if finish_limits is None or 'markAuthenticationExpired(' not in finish_limits:
         failures.append('ProviderRegistry.finishPlanLimits must downgrade expired authentication via markAuthenticationExpired')
-
-    accounts_text = read_source(PROVIDER_ACCOUNTS)
-    refresh_acc = extract_delimited_block(accounts_text, 'private func refreshAccount(', '{', '}', 'ProviderAccounts.swift')
-    if refresh_acc is None or 'isCodexAuthenticationProblem(' not in refresh_acc or 'onAuthenticationExpired?(' not in refresh_acc:
-        failures.append('ProviderAccounts.refreshAccount must directly notify onAuthenticationExpired when Codex authentication fails')
 
     zcode_text = read_source(ZCODE_CLI)
     if 'static func isValidEntry(' not in zcode_text or 'runtime(entry: entry) != nil' not in zcode_text:
@@ -877,7 +861,6 @@ def main() -> int:
     omp_text = read_source(OMP_CLI)
     terminal_actions_text = read_source(TERMINAL_ACTIONS)
     settings_text = read_source(SETTINGS_VIEW)
-    accounts_text = read_source(ACCOUNTS_SECTION)
     root_text = read_source(ROOT_VIEW)
     usage_text = read_source(USAGE_VIEWS)
     effort_text = read_source(EFFORT_SLIDER)
@@ -893,7 +876,6 @@ def main() -> int:
     failures.extend(check_usage_views(usage_text))
     failures.extend(check_effort_slider(effort_text))
     failures.extend(check_provider_terminal_actions(terminal_actions_text))
-    failures.extend(check_provider_accounts_section(accounts_text))
     failures.extend(check_app_model(app_model_text))
     failures.extend(check_provider_registry_and_adapters())
 

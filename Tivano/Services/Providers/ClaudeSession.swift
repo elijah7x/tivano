@@ -67,13 +67,6 @@ final class ClaudeSession: ProviderSession {
     var isRunning: Bool { !isStopping && (process?.isRunning ?? false) }
     var lastOutputAt: Date? { process?.lastOutputAt }
 
-    var canReleaseForSignIn: Bool {
-        isStarted && !isStopping && !turnActive && preparationID == nil
-            && pendingTools.isEmpty && backgroundTasks.isEmpty && activeNativeTasks.isEmpty
-    }
-
-    var hasExitedForSignIn: Bool { hasClosed && process?.isRunning != true }
-
     private var workingDirectory: String { configuration.workingDirectory.path }
 
     /// The newer CLI options are only passed when `--help` lists them, so an older
@@ -104,13 +97,6 @@ final class ClaudeSession: ProviderSession {
     func start() async throws -> String {
         guard !CaptureRun.isEnabled else { throw ClaudeCredentialError.capture }
         guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
-        let accountID = configuration.claudeAccountID
-        if let accountID, !(await ProviderAccounts.beginProcessAsync(accountID)) {
-            throw ProviderError.failed(AppText.localized("This account is busy. Wait for its sessions and account checks to finish."))
-        }
-        var handedToReader = false
-        defer { if !handedToReader, let accountID { ProviderAccounts.endProcess(accountID) } }
-        try await validateAccountIdentity()
         let id = configuration.resumeID ?? UUID().uuidString.lowercased()
         let isForking = configuration.resumeID != nil && configuration.forkSession
         var arguments = [
@@ -175,9 +161,7 @@ final class ClaudeSession: ProviderSession {
         self.process = process
         try process.start()
         let messages = process.messages
-        handedToReader = true
         readTask = Task { [weak self] in
-            defer { if let accountID { ProviderAccounts.endProcess(accountID) } }
             for await message in messages {
                 if let self { await self.handle(message) }
             }
@@ -211,27 +195,6 @@ final class ClaudeSession: ProviderSession {
         }
     }
 
-    private func validateAccountIdentity() async throws {
-        let managedFlag: String? = configuration.environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"]
-        guard managedFlag == "1" else { return }
-        guard let expected: ClaudeAccountIdentity = configuration.claudeIdentity else {
-            throw ClaudeAccountValidationError.identityUnavailable
-        }
-        guard let executable: URL = configuration.executable else {
-            throw ProviderError.notInstalled(.claude)
-        }
-        let environment: [String: String] = configuration.environment
-        let directory: URL = configuration.workingDirectory
-        let accountID: UUID? = configuration.claudeAccountID
-        let actual: ClaudeAccountIdentity = try await ProviderRegistry.claudeIdentity(
-            executable: executable,
-            environment: environment,
-            directory: directory,
-            reusingFor: accountID
-        )
-        guard expected.matches(actual) else { throw ClaudeAccountValidationError.identityChanged }
-    }
-
     func send(_ input: TurnInput) async throws {
         guard isRunning, !turnActive, preparationID == nil else { throw ProviderError.notRunning }
         let preparation = UUID()
@@ -260,15 +223,8 @@ final class ClaudeSession: ProviderSession {
                 ["type": "image", "source": ["type": "base64", "media_type": .string(image.mimeType), "data": .string(base64)]]
             }
             content.append(["type": "text", "text": .string(input.text)])
-            try await validateAccountIdentity()
-            guard continuePreparation(preparation) else { return }
             preparationID = nil
             writeUserMessage(.array(content))
-        } catch ClaudeAccountValidationError.verificationFailed {
-            throw ClaudeAccountValidationError.verificationFailed
-        } catch let error as ClaudeAccountValidationError {
-            stop()
-            throw error
         } catch let error as ClaudeCredentialError {
             stop()
             throw error
@@ -306,9 +262,6 @@ final class ClaudeSession: ProviderSession {
 
     func compact() async throws {
         guard let process, process.isRunning else { throw ProviderError.notRunning }
-        do { try await validateAccountIdentity() }
-        catch ClaudeAccountValidationError.verificationFailed { throw ClaudeAccountValidationError.verificationFailed }
-        catch { stop(); throw error }
         guard isRunning else { throw ProviderError.notRunning }
         writeUserMessage("/compact")
     }

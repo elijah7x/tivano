@@ -8,8 +8,6 @@ struct PlanLimitsView: View {
     @Environment(AppModel.self) private var model
     let provider: ProviderKind
     var modelID: String? = nil
-    var isChat = false
-    var claudeAccountID: UUID? = nil
     @State private var loginError: String?
 
     private var sourceDisplayName: String {
@@ -24,22 +22,9 @@ struct PlanLimitsView: View {
 
     private var limitsContent: some View {
         let registry = model.providers
-        let scoped = provider == .claude && isChat
-        let account = claudeAccountID.flatMap { registry.accounts.account(id: $0) }
-        let eligible = account.map { !$0.requiresClaudeActivation && !$0.requiresClaudeCleanup } == true
-        let state = claudeAccountID.flatMap { registry.accounts.states[$0] }
-        let limits = scoped ? (eligible ? state?.limits : nil) : registry.planLimits[provider]
-        let isLoading = scoped ? (eligible && state?.isChecking == true) : registry.loadingLimits.contains(provider)
+        let limits = registry.planLimits[provider]
+        let isLoading = registry.loadingLimits.contains(provider)
         return VStack(alignment: .leading, spacing: 0) {
-            if scoped {
-                ChromeRow(title: account.map { registry.accounts.title(of: $0) } ?? Chrome.localized("No Claude account bound"),
-                          detail: account.map { Chrome.localized($0.requiresClaudeCleanup
-                            ? ($0.requiresClaudeActivation ? "Cleanup required. Retry removing this account." : "Sign-in needs attention. Sign in again to restore this account.")
-                            : $0.requiresClaudeActivation ? "Sign in again to use this account."
-                            : $0.isDefault ? "Default profile: follows the external Claude Code CLI login."
-                            : "This chat uses this Claude account, regardless of the account selected for new chats.") }
-                            ?? Chrome.localized("Usage appears after this chat binds to an account."), localizesDetail: false) {}
-            }
             HStack(spacing: 8) {
                 Text(verbatim: limits?.planName.map { String(format: Chrome.localized("Remaining plan limits · %@"), $0) } ?? Chrome.localized("Remaining plan limits"))
                     .font(.ui(.body))
@@ -77,15 +62,9 @@ struct PlanLimitsView: View {
                             .font(.ui(.subheadline))
                             .foregroundStyle(Chrome.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                        if scoped, limits.problemKind == .authentication {
-                            Text("Sign in again from this account’s settings.")
-                                .font(.ui(.subheadline))
-                                .foregroundStyle(Chrome.secondaryText)
-                        }
                         HStack(spacing: 8) {
                             if limits.problemKind == .authentication,
                                !provider.isAPIKeyBased,
-                               !scoped,
                                registry.status(provider).isInstalled,
                                provider.supportsSignIn {
                                 Button("Login") {
@@ -101,14 +80,10 @@ struct PlanLimitsView: View {
                             }
                             Button("Retry") {
                                 loginError = nil
-                                if scoped, let claudeAccountID, eligible {
-                                    Task { _ = await registry.refreshClaudePlanLimits(accountID: claudeAccountID, force: true) }
-                                } else if !scoped {
-                                    registry.refreshPlanLimits(provider, force: true)
-                                }
+                                registry.refreshPlanLimits(provider, force: true)
                             }
                             .chromePillButton(.compact)
-                            .disabled(isLoading || registry.signingIn == provider || (scoped && !eligible))
+                            .disabled(isLoading || registry.signingIn == provider)
                             if registry.signingIn == provider {
                                 ProgressView().controlSize(.mini)
                             }
@@ -116,7 +91,7 @@ struct PlanLimitsView: View {
                     }
                     .padding(.top, 14)
                 }
-            } else if !isLoading && (!scoped || eligible) {
+            } else if !isLoading {
                 Text(verbatim: String(format: Chrome.localized("%@ did not report plan limits."), sourceDisplayName))
                     .font(.ui(.callout))
                     .foregroundStyle(Chrome.secondaryText)
@@ -131,10 +106,6 @@ struct PlanLimitsView: View {
             }
         }
         .animation(Chrome.panelSlide, value: limits)
-        .task(id: claudeAccountID) {
-            guard scoped, eligible, let claudeAccountID else { return }
-            _ = await registry.refreshClaudePlanLimits(accountID: claudeAccountID)
-        }
     }
 }
 

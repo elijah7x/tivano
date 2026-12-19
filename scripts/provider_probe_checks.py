@@ -930,16 +930,8 @@ def check_provider_registry(failures: list[str]) -> None:
         'func environment(for provider: ProviderKind, includesMCP: Bool = true) -> [String: String]',
         PROVIDER_REGISTRY,
     )
-    if 'includesMCP: includesMCP' not in env_single:
-        failures.append('ProviderRegistry.environment(for:includesMCP:) must forward includesMCP')
-
-    env_account = extract_block(
-        text,
-        'func environment(for provider: ProviderKind, account: ProviderAccount?, includesMCP: Bool = true) -> [String: String]',
-        PROVIDER_REGISTRY,
-    )
-    if 'baseEnvironment(for: provider, includesMCP: includesMCP)' not in env_account:
-        failures.append('ProviderRegistry.environment(for:account:includesMCP:) must forward includesMCP to baseEnvironment')
+    if 'baseEnvironment(for: provider, includesMCP: includesMCP)' not in env_single:
+        failures.append('ProviderRegistry.environment(for:includesMCP:) must forward includesMCP to baseEnvironment')
 
     base_env = extract_block(
         text,
@@ -961,11 +953,11 @@ def check_provider_registry(failures: list[str]) -> None:
             failures.append(f'ProviderRegistry {marker!r} must pass {expected_call!r}')
 
     refresh_limits = extract_block(text, 'func refreshPlanLimits(_ provider: ProviderKind,', PROVIDER_REGISTRY)
-    if 'environment(for: provider, account: requestedAccount)' not in refresh_limits or 'includesMCP: false' in refresh_limits:
-        failures.append('ProviderRegistry.refreshPlanLimits must keep default includesMCP on environment(for:account:)')
+    if 'environment(for: provider)' not in refresh_limits or 'includesMCP: false' in refresh_limits:
+        failures.append('ProviderRegistry.refreshPlanLimits must keep default includesMCP on environment(for:)')
 
     runtime_text = source(THREAD_RUNTIME)
-    session_env_call = 'environment: app.providers.environment(for: thread.provider, account: launchAccount)'
+    session_env_call = 'environment: app.providers.environment(for: thread.provider)'
     if session_env_call not in runtime_text:
         failures.append(f'ThreadRuntime.swift session launch must keep MCP enabled via {session_env_call!r}')
 
