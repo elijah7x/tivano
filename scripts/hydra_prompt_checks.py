@@ -1223,6 +1223,128 @@ func testMarkdownDelegationRoutingAndClipboard() throws {
     print("PASS MarkdownView delegation predicates, fence matching, and MessageText clipboard stripping cover both hydra and chimera")
 }
 
+func testHydraDisabledNoticeAndRefusal() throws {
+    let notice = HydraPrompts.v2DisabledNotice
+    try require(
+        notice.hasPrefix("[Hydra]"),
+        "v2DisabledNotice must start with [Hydra]: got \(notice.debugDescription)"
+    )
+    try require(
+        notice.contains("Sub-agents are turned off"),
+        "v2DisabledNotice must mention sub-agents are turned off: got \(notice.debugDescription)"
+    )
+    let noticeBody = String(notice.dropFirst("[Hydra]".count)).lowercased()
+    try require(
+        noticeBody.contains("```hydra") || (noticeBody.contains("hydra") && (noticeBody.contains("block") || noticeBody.contains("fence"))),
+        "v2DisabledNotice must mention hydra fences/blocks: got \(notice.debugDescription)"
+    )
+    try require(
+        noticeBody.contains("```chimera") || (noticeBody.contains("chimera") && (noticeBody.contains("block") || noticeBody.contains("fence"))),
+        "v2DisabledNotice must mention chimera fences/blocks: got \(notice.debugDescription)"
+    )
+    try require(
+        notice.hasSuffix("\n\n---\n\n"),
+        "v2DisabledNotice must end with \\n\\n---\\n\\n: got \(notice.debugDescription)"
+    )
+
+    let refusal = HydraPrompts.v2DisabledRefusal
+    let expectedRefusalFirstLine = "[Hydra] No heads went out: sub-agents are turned off for this chat."
+    try require(
+        refusal.hasPrefix(expectedRefusalFirstLine),
+        "v2DisabledRefusal must start with \(expectedRefusalFirstLine.debugDescription): got \(refusal.debugDescription)"
+    )
+    let refusalLines = refusal
+        .split(separator: "\n", omittingEmptySubsequences: true)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    try require(
+        refusalLines.count >= 2,
+        "v2DisabledRefusal must include a second line of guidance: got \(refusal.debugDescription)"
+    )
+    let refusalSecond = refusalLines[1].lowercased()
+    let mentionsDelegationBlock =
+        (refusalSecond.contains("hydra") && refusalSecond.contains("chimera") && (refusalSecond.contains("block") || refusalSecond.contains("fence")))
+        || refusalSecond.contains("delegation block")
+    let mentionsNegation =
+        refusalSecond.contains("do not")
+        || refusalSecond.contains("don't")
+        || refusalSecond.contains("never")
+        || refusalSecond.contains("without")
+        || refusalSecond.contains("no ")
+    let mentionsSelf =
+        refusalSecond.contains("yourself")
+        || refusalSecond.contains("itself")
+        || refusalSecond.contains("directly")
+    try require(
+        mentionsDelegationBlock && mentionsNegation && mentionsSelf,
+        "v2DisabledRefusal second line must tell the lead to do the work itself without outputting a hydra or chimera block: got \(refusalLines[1].debugDescription)"
+    )
+
+    // Fresh chat with Hydra off.
+    var state = HydraDisabledNoticeState()
+    state.sessionInstalled(hasPriorTranscript: false, threadHasHydraHistory: false)
+    try require(!state.transcriptHasPolicy, "fresh chat without prior transcript must not set transcriptHasPolicy")
+    try require(!state.noticeSent, "fresh chat must not start with noticeSent")
+    try require(!state.shouldPrependNotice(hydraOn: false), "fresh chat with Hydra off must not prepend disabled notice")
+    try require(!state.shouldPrependNotice(hydraOn: true), "fresh chat with Hydra on must not prepend disabled notice")
+
+    // Turn sent with Hydra on.
+    state.recordHydraTurnSent()
+    try require(state.transcriptHasPolicy, "recordHydraTurnSent must set transcriptHasPolicy")
+    try require(!state.noticeSent, "recordHydraTurnSent must clear noticeSent")
+    try require(!state.shouldPrependNotice(hydraOn: true), "shouldPrependNotice must be false while Hydra is on")
+    try require(state.shouldPrependNotice(hydraOn: false), "shouldPrependNotice must be true once Hydra is turned off")
+
+    // Session restart with prior transcript while Hydra is off.
+    state.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(state.transcriptHasPolicy, "session restart with prior transcript must keep transcriptHasPolicy")
+    try require(state.shouldPrependNotice(hydraOn: false), "session restart with prior transcript while off must still prepend notice")
+
+    // Notice sent; subsequent restart with prior transcript must not re-arm it.
+    state.recordDisabledNoticeSent()
+    try require(state.noticeSent, "recordDisabledNoticeSent must set noticeSent")
+    try require(!state.shouldPrependNotice(hydraOn: false), "shouldPrependNotice must be false after notice is sent")
+    state.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(!state.shouldPrependNotice(hydraOn: false), "session restart with prior transcript must not re-arm notice after it was sent")
+
+    // Re-enabling Hydra and sending a turn re-arms the notice when turned off again.
+    state.recordHydraTurnSent()
+    try require(state.transcriptHasPolicy && !state.noticeSent, "recordHydraTurnSent must re-arm disabled notice state")
+    try require(!state.shouldPrependNotice(hydraOn: true), "shouldPrependNotice must remain false while Hydra is re-enabled")
+    try require(state.shouldPrependNotice(hydraOn: false), "turning Hydra off after another Hydra turn must re-arm notice")
+
+    // Fresh state simulating app restart + resumed session with prior Hydra history.
+    var resumedState = HydraDisabledNoticeState()
+    resumedState.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(resumedState.transcriptHasPolicy, "resumed session with prior Hydra history must set transcriptHasPolicy")
+    try require(!resumedState.noticeSent, "resumed session must start with noticeSent == false")
+    try require(resumedState.shouldPrependNotice(hydraOn: false), "resumed session with prior Hydra history while off must prepend notice")
+
+    // Fresh session with no prior transcript (even when thread has prior Hydra history).
+    var freshWithHistory = HydraDisabledNoticeState()
+    freshWithHistory.sessionInstalled(hasPriorTranscript: false, threadHasHydraHistory: true)
+    try require(!freshWithHistory.transcriptHasPolicy, "fresh session with no prior transcript must not set transcriptHasPolicy")
+    try require(!freshWithHistory.shouldPrependNotice(hydraOn: false), "fresh session with no prior transcript must not prepend notice")
+
+    // Rewinding via revert/edit clears noticeSent so resumed session with Hydra history re-arms.
+    var revertedState = HydraDisabledNoticeState()
+    revertedState.recordHydraTurnSent()
+    revertedState.recordDisabledNoticeSent()
+    try require(!revertedState.shouldPrependNotice(hydraOn: false), "delivered notice must not repeat before revert")
+    revertedState.resetForRevert()
+    try require(!revertedState.noticeSent && !revertedState.transcriptHasPolicy, "resetForRevert must clear noticeSent and transcriptHasPolicy")
+    revertedState.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(revertedState.shouldPrependNotice(hydraOn: false), "resumed session after revert with Hydra history must re-arm disabled notice")
+
+    // Failed turn rollback re-arms disabled notice for retry.
+    var failedDeliveryState = HydraDisabledNoticeState()
+    failedDeliveryState.recordHydraTurnSent()
+    failedDeliveryState.recordDisabledNoticeSent()
+    failedDeliveryState.revertFailedDisabledNotice()
+    try require(failedDeliveryState.shouldPrependNotice(hydraOn: false), "revertFailedDisabledNotice must re-arm disabled notice for retry")
+
+    print("PASS v2DisabledNotice, v2DisabledRefusal, and HydraDisabledNoticeState state machine checks")
+}
+
 @MainActor
 @main
 enum HydraPromptChecks {
@@ -1236,6 +1358,7 @@ enum HydraPromptChecks {
             try testDelegationBlockRemoval()
             try testMultiBlockAndDirtyFenceDelegationHardening()
             try testMarkdownDelegationRoutingAndClipboard()
+            try testHydraDisabledNoticeAndRefusal()
             print("OK: hydra prompt checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

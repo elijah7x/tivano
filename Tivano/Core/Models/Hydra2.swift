@@ -8,6 +8,49 @@ struct HydraJobStamp: Hashable, Sendable {
     var jobID: UUID?
 }
 
+/// Tracks whether the lead's active transcript still carries Hydra/Chimera policy
+/// instructions and whether the one-time disabled notice has already been sent.
+struct HydraDisabledNoticeState: Equatable, Sendable {
+    private(set) var transcriptHasPolicy = false
+    private(set) var noticeSent = false
+
+    mutating func sessionInstalled(hasPriorTranscript: Bool, threadHasHydraHistory: Bool) {
+        if !hasPriorTranscript {
+            transcriptHasPolicy = false
+            return
+        }
+        if threadHasHydraHistory && !noticeSent {
+            transcriptHasPolicy = true
+        }
+    }
+
+    func shouldPrependNotice(hydraOn: Bool) -> Bool {
+        !hydraOn && transcriptHasPolicy && !noticeSent
+    }
+
+    mutating func recordHydraTurnSent() {
+        transcriptHasPolicy = true
+        noticeSent = false
+    }
+
+    mutating func recordDisabledNoticeSent() {
+        transcriptHasPolicy = false
+        noticeSent = true
+    }
+
+    /// Re-arms the notice when the turn that carried it fails before or during delivery.
+    mutating func revertFailedDisabledNotice() {
+        transcriptHasPolicy = true
+        noticeSent = false
+    }
+
+    /// Clears delivered-notice tracking when the conversation is rewound via revert/edit.
+    mutating func resetForRevert() {
+        transcriptHasPolicy = false
+        noticeSent = false
+    }
+}
+
 /// How a v2 job ends: the lead answered, or its last turn failed, was stopped, or
 /// Hydra was switched off under it.
 enum HydraJobEnding: String, Codable, Sendable {

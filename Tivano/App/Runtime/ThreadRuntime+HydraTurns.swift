@@ -20,6 +20,98 @@ extension ThreadRuntime {
         /// Background commands a stop killed with the session while a head's turn ran, with
         /// that turn, until the head's report takes them (`AppModel.hydraHeadTurnFinished`).
         var stoppedTasks: [(turnID: UUID, tasks: [String])] = []
+        /// Whether the live transcript still carries Hydra/Chimera policy and whether the
+        /// disabled notice has been delivered after sub-agents were switched off.
+        var disabledNotice = HydraDisabledNoticeState()
+        /// Turn whose provider emitted `.turnCompleted(status: .failed, ...)`, so `startTurn`
+        /// does not commit disabled-notice delivery if `session.send` returns normally.
+        var failedTurnID: UUID?
+        /// Turn that most recently committed `recordDisabledNoticeSent()`, rolled back if that
+        /// turn later fails asynchronously.
+        var disabledNoticeCommitTurnID: UUID?
+    }
+
+    // MARK: - Sub-agents turned off mid-chat
+
+    func threadHasPriorHydraHistory(app: AppModel, thread: ChatThread) -> Bool {
+        hydraLifecycle.disabledNotice.transcriptHasPolicy
+            || hydraJobID != nil
+            || !thread.hydraJobs.isEmpty
+            || !app.hydraTeam(of: threadID).isEmpty
+    }
+
+    func installHydraDisabledNoticeState(thread: ChatThread, app: AppModel, hasPriorTranscript: Bool) {
+        guard !thread.isHelper else { return }
+        let hasHistory = !thread.hydraJobs.isEmpty || !app.hydraTeam(of: threadID).isEmpty
+        hydraLifecycle.disabledNotice.sessionInstalled(hasPriorTranscript: hasPriorTranscript, threadHasHydraHistory: hasHistory)
+    }
+
+    func prependHydraDisabledNoticeIfNeeded(
+        to promptBody: inout String,
+        addedContextOrPrefix: inout Bool,
+        thread: ChatThread,
+        hydraOn: Bool,
+        text: String,
+        isFinalReport: Bool,
+        hydraHeads: [Int]?
+    ) -> Bool {
+        guard !thread.isHelper, !isFinalReport, hydraHeads == nil,
+              SlashCommand.name(in: text) == nil,
+              hydraLifecycle.disabledNotice.shouldPrependNotice(hydraOn: hydraOn) else { return false }
+        promptBody = HydraPrompts.v2DisabledNotice + promptBody
+        addedContextOrPrefix = true
+        return true
+    }
+
+    func commitHydraDisabledNoticeState(
+        sentWithHydra: Bool,
+        sentDisabledNotice: Bool,
+        text: String,
+        hydraHeads: [Int]?,
+        turnID: UUID
+    ) {
+        guard hydraLifecycle.failedTurnID != turnID else { return }
+        if sentWithHydra {
+            hydraLifecycle.disabledNotice.recordHydraTurnSent()
+            hydraLifecycle.disabledNoticeCommitTurnID = nil
+        } else if sentDisabledNotice || (hydraHeads?.isEmpty == true && text == HydraPrompts.v2DisabledRefusal) {
+            hydraLifecycle.disabledNotice.recordDisabledNoticeSent()
+            hydraLifecycle.disabledNoticeCommitTurnID = turnID
+            deferredRefusals.removeAll { $0 == HydraPrompts.v2DisabledRefusal }
+        }
+    }
+
+    func noteHydraTurnFailed(_ turnID: UUID?) {
+        guard let turnID else { return }
+        hydraLifecycle.failedTurnID = turnID
+        if hydraLifecycle.disabledNoticeCommitTurnID == turnID {
+            hydraLifecycle.disabledNotice.revertFailedDisabledNotice()
+            hydraLifecycle.disabledNoticeCommitTurnID = nil
+        }
+    }
+
+    func reconcileHydraDisabledNoticeAfterRevert(app: AppModel) {
+        hydraLifecycle.disabledNotice.resetForRevert()
+        hydraLifecycle.disabledNoticeCommitTurnID = nil
+        guard let thread = app.thread(threadID), !thread.isHelper, !turns.isEmpty else { return }
+        let hasHistory = !thread.hydraJobs.isEmpty || !app.hydraTeam(of: threadID).isEmpty
+        hydraLifecycle.disabledNotice.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: hasHistory)
+    }
+
+    func replaceAssistantMessage(_ entry: TimelineEntry, _ message: AssistantMessage, text: String) {
+        var updated = message
+        updated.text = text
+        entry.item.content = .assistant(updated)
+        saveRevision += 1
+        scheduleSave()
+    }
+
+    /// The reports an idle lead can hear now: every one waiting. A delegation's reports
+    /// only get here once its whole batch is back (see `settleBatches`), and a head the
+    /// user queued or sent out directly has nothing to do with a batch; neither waits on
+    /// another delegation still out, which can mean waiting out a job of twenty minutes.
+    func flushableHydraReports() -> [HydraReport] {
+        hydraPendingReports.sorted { $0.headIndex < $1.headIndex }
     }
 
     // MARK: - Stamping a turn into its job

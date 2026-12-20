@@ -12,6 +12,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### English
 
+### Bug fixes
+
+- Switching sub-agents off mid-conversation now tells the model to work directly instead of delegating. If a reply still outputs a sub-agent dispatch block while sub-agents are off, Tivano strips the stale "Starting sub-agents" card and automatically prompts the model to finish the task itself rather than stalling.
+
 ### Refinements
 
 - Codex and Claude Code now use your default CLI sign-in directly instead of managing separate in-app account lists or automatic account switching, avoiding credential conflicts with external account switchers. Switching accounts outside Tivano refreshes limits and picks up the new account automatically on the next turn.
@@ -21,6 +25,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Inline code paths in replies now resolve sibling artifact paths and highlight as links only when the target file exists. Clicking a missing local link opens a compact popover with the path and quick actions instead of failing silently.
 
 ### 简体中文
+
+### 问题修复
+
+- 对话中途关闭子代理后，下一轮会自动提醒模型改由自己直接完成，不再沿用之前的派发指令。若回复在关闭状态下仍输出子代理派发块，Tivano 会清除残留的「正在派出子代理」卡片并自动让主模型接手完成，不再直接卡住中断。
 
 ### 优化改进
 

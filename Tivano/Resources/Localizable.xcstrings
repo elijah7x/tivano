@@ -78118,6 +78118,41 @@
         }
       }
     },
+    "Sub-agents are turned off for this chat, and the lead had been told so already.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les sous-agents sont désactivés pour cette discussion, et l’agent principal en a déjà été informé."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットではサブエージェントがオフになっており、リードにはすでに通知されています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 대화에서는 하위 에이전트가 꺼져 있으며, 리드에게도 이미 전달되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此对话已关闭子代理，且此前已告知过它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此對話已關閉子代理，且先前已告知過它。"
+          }
+        }
+      }
+    },
     "Sub-agents at once per chat": {
       "extractionState": "manual",
       "localizations": {

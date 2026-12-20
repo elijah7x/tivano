@@ -572,7 +572,7 @@ final class ThreadRuntime {
     @ObservationIgnored var hydraLedgerTurn: HydraLedgerTurn?
     @ObservationIgnored var hydraReviewJobID: UUID?
     /// Reports from Tivano-run heads waiting for the lead to be idle.
-    @ObservationIgnored private var hydraPendingReports: [HydraReport] = []
+    @ObservationIgnored var hydraPendingReports: [HydraReport] = []
     /// The reports' turn is on its way (see `flushHydraReports`): a head finishing in the
     /// meantime joins it rather than starting a turn of its own.
     @ObservationIgnored private var hydraFlushScheduled = false
@@ -593,7 +593,7 @@ final class ThreadRuntime {
     @ObservationIgnored private var chimeraSkippedReports: [String] = []
     /// Block refusals that came while the lead was busy, told at the end of its turn
     /// (with the reports when a report turn goes first; see `refuseBlock`).
-    @ObservationIgnored private var deferredRefusals: [String] = []
+    @ObservationIgnored var deferredRefusals: [String] = []
     /// The per-request budgets behind a lead's delegation blocks: rounds of heads gone
     /// out, failed rounds refunded, refusals given a turn of their own, and a dropped
     /// block's notice waiting to ride on the lead's next turn. A turn the user actually
@@ -2218,7 +2218,10 @@ final class ThreadRuntime {
             // and Claude, Codex and Copilot) gets the team note here; every other CLI also
             // gets the policy, having nowhere else to keep it. The user's enabled delegation
             // request is added below both paths.
+            let sentWithHydra: Bool
+            var sentHydraDisabledNotice = false
             if let launch = app.hydraLaunch(for: thread) {
+                sentWithHydra = true
                 let team = HydraPrompts.teamStatus(app.hydraTeam(of: threadID).compactMap(\.hydra), currentJobID: hydraJobID)
                 let canDelegate = hydraBudget.canDelegate
                 let remainingRounds = hydraBudget.remainingRounds
@@ -2268,6 +2271,12 @@ final class ThreadRuntime {
                         addedContextOrPrefix = true
                     }
                 }
+            } else {
+                sentWithHydra = false
+                sentHydraDisabledNotice = prependHydraDisabledNoticeIfNeeded(
+                    to: &promptBody, addedContextOrPrefix: &addedContextOrPrefix,
+                    thread: thread, hydraOn: false, text: text, isFinalReport: isFinalReport, hydraHeads: hydraHeads
+                )
             }
             // Forwarded context from the source thread precedes the first ordinary
             // message, after the prompt the user's own words built. A slash command
@@ -2337,6 +2346,7 @@ final class ThreadRuntime {
             if let sentCompactReminder, sessionEpoch == compactEpoch {
                 commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app)
             }
+            commitHydraDisabledNoticeState(sentWithHydra: sentWithHydra, sentDisabledNotice: sentHydraDisabledNotice, text: text, hydraHeads: hydraHeads, turnID: turn.id)
             // A session started outside a send (voice) skipped the commit; the first
             // delivered message makes it.
             completePendingProviderSwitch()
@@ -2523,6 +2533,7 @@ final class ThreadRuntime {
             session = candidate
             sessionSignature = signature
             installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: apiResumedID)
+            installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: apiResumedID != nil || !transcript.isEmpty)
             let sessionID: String
             var started = false
             defer {
@@ -2543,6 +2554,7 @@ final class ThreadRuntime {
                 session = candidate
                 sessionSignature = signature
                 installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
+                installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: !transcript.isEmpty)
                 sessionID = try await startCandidate(candidate, provider: thread.provider)
             }
             guard session === candidate, !Task.isCancelled else { throw CancellationError() }
@@ -2609,6 +2621,7 @@ final class ThreadRuntime {
         session = candidate
         sessionSignature = signature
         installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: resumedID)
+        installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: resumedID != nil)
         let sessionID: String
         var started = false
         isStartingSession = true
@@ -2644,6 +2657,7 @@ final class ThreadRuntime {
             session = candidate
             sessionSignature = signature
             installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
+            installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: false)
             sessionID = try await startCandidate(candidate, provider: thread.provider)
         }
         guard session === candidate, !Task.isCancelled else { throw CancellationError() }
@@ -3305,6 +3319,7 @@ final class ThreadRuntime {
             $0.unreadRevision = UUID()
         }
         reconcileCompactReplyOverrideAfterRevert(removed: removed, app: app)
+        reconcileHydraDisabledNoticeAfterRevert(app: app)
         invalidateThreadCueAfterRevert()
         app.updateDockBadge()
         if continuation?.isProviderHandoff == true, !continuationSent {
@@ -3834,7 +3849,7 @@ final class ThreadRuntime {
             if currentTurnID != nil { currentProviderAnchor = anchor }
         case .turnCompleted(let status, let error):
             providerCompletedTurnID = currentTurnID
-            if status == .interrupted { sendInterruptedTurnID = currentTurnID }
+            if status == .interrupted { sendInterruptedTurnID = currentTurnID } else if status == .failed { noteHydraTurnFailed(currentTurnID) }
             flushDeltas()
             let turnID = currentTurnID
             if let error, finishTurnWithCLIUpdateHint(error, turnID: turnID) { break }
@@ -4320,14 +4335,6 @@ final class ThreadRuntime {
         return true
     }
 
-    /// The reports an idle lead can hear now: every one waiting. A delegation's reports
-    /// only get here once its whole batch is back (see `settleBatches`), and a head the
-    /// user queued or sent out directly has nothing to do with a batch; neither waits on
-    /// another delegation still out, which can mean waiting out a job of twenty minutes.
-    private func flushableHydraReports() -> [HydraReport] {
-        hydraPendingReports.sorted { $0.headIndex < $1.headIndex }
-    }
-
     /// The turn `flushHydraReports` scheduled. A lead no longer idle (the user got a word
     /// in first) keeps the reports waiting for the end of that turn instead.
     private func startHydraReportTurn() async {
@@ -4383,27 +4390,32 @@ final class ThreadRuntime {
         // The row holding the block: the last reply row that has one, since a reply can
         // come as several rows with tool calls between them and the block may sit in any
         // of them; with none, the last reply row (which may be empty of blocks).
-        guard let app, let thread, let launch = app.hydraLaunch(for: thread),
+        guard let app, let thread,
               let entry = entries.last(where: { $0.turnID == turnID && $0.kind == .assistant && Self.holdsDelegationBlock($0) })
                 ?? entries.last(where: { $0.turnID == turnID && $0.kind == .assistant }),
               case .assistant(var message) = entry.item.content else { return .none }
+        guard let launch = app.hydraLaunch(for: thread) else {
+            guard !thread.isHelper, threadHasPriorHydraHistory(app: app, thread: thread),
+                  HydraPrompts.hasDelegationBlock(in: message.text) else { return .none }
+            let stripped = HydraPrompts.withoutDelegationBlock(message.text)
+            if let delegations = HydraPrompts.delegations(in: message.text), delegations.isEmpty {
+                replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Done, with no sub-agents.") : stripped)
+                return .none
+            }
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped)
+            return refuseBlock(HydraPrompts.v2DisabledRefusal, dropped: Chrome.localized("Sub-agents are turned off for this chat, and the lead had been told so already."))
+        }
         guard let delegations = HydraPrompts.delegations(in: message.text) else {
             guard HydraPrompts.hasDelegationBlock(in: message.text) else { return .none }
-            message.text = HydraPrompts.withoutDelegationBlock(message.text)
-            if message.text.isEmpty { message.text = Chrome.localized("Asking for sub-agents.") }
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            let cleaned = HydraPrompts.withoutDelegationBlock(message.text)
+            replaceAssistantMessage(entry, message, text: cleaned.isEmpty ? Chrome.localized("Asking for sub-agents.") : cleaned)
             return refuseBlock(HydraPrompts.unreadableBlockMessage(reason: nil), dropped: Chrome.localized("Its delegation block could not be read, and it had been told so already."))
         }
         let stripped = HydraPrompts.withoutDelegationBlock(message.text)
         // An empty block is the lead saying it did the work itself: the block leaves the
         // reply, a one-line note says no heads went out, and no turn is spent on it.
         if delegations.isEmpty {
-            message.text = stripped.isEmpty ? Chrome.localized("Done, with no sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Done, with no sub-agents.") : stripped)
             appendHydraNote(Chrome.localized("No sub-agents went out: the lead did this itself."))
             return .none
         }
@@ -4414,10 +4426,7 @@ final class ThreadRuntime {
         // One request gets so many rounds of heads; past that the lead hears why none went
         // out and finishes by itself, so no request chains heads without end.
         guard hydraBudget.canDelegate else {
-            message.text = stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped)
             let idleStalled = hydraBudget.stalledByIdleRounds
             let dropped = idleStalled
                 ? String(format: Chrome.localized("This request had %d rounds of sub-agents in a row with no file changes, and the lead had been told so already."), HydraDelegationBudget.maxIdleRounds)
@@ -4438,18 +4447,12 @@ final class ThreadRuntime {
         var message = message
         var targetNotice: String?
         func refuse(_ refusal: String) -> DelegationOutcome {
-            message.text = stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped)
             return refuseBlock([refusal, targetNotice].compactMap { $0 }.joined(separator: "\n"), dropped: Chrome.localized("Its delegation block was refused, and it had been told so already."))
         }
         guard let job = app.openHydraJob(of: threadID), job.id == hydraJobID else {
             if hydraClosedJobRefused {
-                message.text = stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped
-                entry.item.content = .assistant(message)
-                saveRevision += 1
-                scheduleSave()
+                replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped)
                 hydraBudget.noteDropped([HydraPrompts.v2ClosedJobRefusal, targetNotice].compactMap { $0 }.joined(separator: "\n"))
                 appendHydraNote(
                     String(
@@ -4569,10 +4572,7 @@ final class ThreadRuntime {
             if hydraBudget.cancelCharge(generation: budgetGeneration) {
                 app.updateHydraJob(job.id, of: threadID) { $0.rounds = max(0, $0.rounds - 1) }
             }
-            message.text = stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped)
             return refuseBlock(refusals.joined(separator: "\n\n"), dropped: droppedReason)
         }
         holdSentDelegationBlock(entry.id, castsRoles: castsRoles)

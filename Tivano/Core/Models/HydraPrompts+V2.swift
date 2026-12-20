@@ -72,6 +72,16 @@ extension HydraPrompts {
         return "[Hydra 2, \(name)] Before you start, decide which parts go to heads: \(rule). Every new-head entry needs \"files\" ([] for read-only).\n\n---\n\n"
     }
 
+    /// One-time notice prepended when sub-agents are turned off on a transcript that
+    /// still carries earlier Hydra or Chimera delegation instructions.
+    static let v2DisabledNotice = "[Hydra] Sub-agents are turned off for this chat. Ignore earlier Hydra or Chimera delegation instructions in this conversation, do not output a ```hydra or ```chimera block, and do the work yourself.\n\n---\n\n"
+
+    /// Why a delegation block was refused when sub-agents are turned off for this chat.
+    static let v2DisabledRefusal = """
+    [Hydra] No heads went out: sub-agents are turned off for this chat.
+    Do not output a ```hydra or ```chimera block. Complete the work yourself directly.
+    """
+
     /// In front of a report message: team state and whether another round is available.
     static func v2ReportNote(team: String?, merge: String? = nil, canDelegate: Bool, remainingRounds: Int? = nil, stalledByIdleRounds: Bool = false, nearIdleStall: Bool = false, isChimera: Bool = false) -> String {
         var more: String
