@@ -8793,6 +8793,17 @@
         }
       }
     },
+    "A reader for the AI era: agents create, you focus on reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 时代的阅读器，智能体创作，你专注阅读"
+          }
+        }
+      }
+    },
     "A rebase or merge is underway in the checkout, or its Git state could not be read.": {
       "extractionState": "manual",
       "localizations": {
@@ -9084,13 +9095,13 @@
         }
       }
     },
-    "A styled token dashboard to see where it went, reflect, and share": {
+    "A styled Token dashboard to review and share your spend": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "风格化的 Token 看板，看清消耗去向，回顾并分享每次投入"
+            "value": "风格化的 Token 看板，回顾和分享你的投入"
           }
         }
       }
@@ -12406,6 +12417,17 @@
         }
       }
     },
+    "An elegant, zen-minded macOS cleaner and uninstaller": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
+          }
+        }
+      }
+    },
     "An enabled marketplace or ACP plugin could not activate. Check required host services and installed dependencies.": {
       "extractionState": "manual",
       "localizations": {
@@ -12483,17 +12505,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "一间专注打磨小而美工具的开源工作室，愿让日常创作更简单、更惬意。"
-          }
-        }
-      }
-    },
-    "An unhurried, zen-minded macOS cleaner and uninstaller": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
           }
         }
       }
@@ -18246,17 +18257,6 @@
         }
       }
     },
-    "Calm reader for the AI era, built to focus and revise with AI": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 时代的专注阅读器，静心读与思，就文与 AI 直接改稿"
-          }
-        }
-      }
-    },
     "Cancel": {
       "extractionState": "manual",
       "localizations": {
@@ -18463,6 +18463,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法解析所選的市集 bundle 及其已安裝的相依項目。"
+          }
+        }
+      }
+    },
+    "Capture and stage fleeting ideas, then pass them to your ADE": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时截取灵感暂存，稍后传递给你的 ADE"
           }
         }
       }
@@ -28903,13 +28914,13 @@
         }
       }
     },
-    "Curate your taste as a lasting asset, and co-create with AI in it": {
+    "Curate and manage your aesthetic assets so agents share your design sense": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "沉淀与管理你的审美资产，让 AI 与你带着同样品味共创"
+            "value": "沉淀与管理你的审美资产，让智能体懂你的设计理念"
           }
         }
       }
@@ -46180,6 +46191,17 @@
         }
       }
     },
+    "Lightweight menu bar account switcher for multi-model providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻菜单栏，多模型服务商轻巧切号"
+          }
+        }
+      }
+    },
     "Line": {
       "extractionState": "manual",
       "localizations": {
@@ -48154,17 +48176,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "認識子代理"
-          }
-        }
-      }
-    },
-    "Menu bar account switcher focused purely on core AI providers": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常驻菜单栏，只专注核心 AI 服务商的轻巧切号助手"
           }
         }
       }
@@ -50778,17 +50789,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "原生 API · %@"
-          }
-        }
-      }
-    },
-    "Native macOS multi-agent workbench: let agents work, keep judgement yours": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原生 macOS 多 Agent 协同工作台，让 Agent 去忙，判断留给你"
           }
         }
       }
@@ -61645,6 +61645,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "拉取请求与合并会自动匹配各仓库远程地址对应的托管平台。"
+          }
+        }
+      }
+    },
+    "Pure native macOS ADE, making creation smoother and calmer": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 纯原生 ADE，让创造更舒心、更惬意"
           }
         }
       }
@@ -75567,17 +75578,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "阶段"
-          }
-        }
-      }
-    },
-    "Stage edit ideas on the fly and pass them cleanly to any agent": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "随时暂存修改灵感，一键顺畅传递给你的编码 Agent"
           }
         }
       }

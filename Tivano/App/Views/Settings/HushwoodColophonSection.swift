@@ -55,39 +55,15 @@ struct HushwoodStudioPage: View {
         PeerTool(
             id: "tivano",
             name: "Tivano",
-            detail: "Native macOS multi-agent workbench: let agents work, keep judgement yours",
+            detail: "Pure native macOS ADE, making creation smoother and calmer",
             url: URL(string: "https://hushwood.io/tivano/")!,
             monochromeAsset: "FamilyTotemTivano",
             colorAsset: "FamilyTotemTivanoColor"
         ),
         PeerTool(
-            id: "token-taken",
-            name: "Token Taken",
-            detail: "A styled token dashboard to see where it went, reflect, and share",
-            url: URL(string: "https://hushwood.io/token-taken/")!,
-            monochromeAsset: "FamilyTotemTokenTaken",
-            colorAsset: "FamilyTotemTokenTakenColor"
-        ),
-        PeerTool(
-            id: "turna",
-            name: "Turna",
-            detail: "Menu bar account switcher focused purely on core AI providers",
-            url: URL(string: "https://hushwood.io/turna/")!,
-            monochromeAsset: "FamilyTotemTurna",
-            colorAsset: "FamilyTotemTurnaColor"
-        ),
-        PeerTool(
-            id: "markode",
-            name: "Markode",
-            detail: "Stage edit ideas on the fly and pass them cleanly to any agent",
-            url: URL(string: "https://hushwood.io/markode/")!,
-            monochromeAsset: "FamilyTotemMarkode",
-            colorAsset: "FamilyTotemMarkodeColor"
-        ),
-        PeerTool(
             id: "beread",
             name: "BeRead",
-            detail: "Calm reader for the AI era, built to focus and revise with AI",
+            detail: "A reader for the AI era: agents create, you focus on reading",
             url: URL(string: "https://hushwood.io/beread/")!,
             monochromeAsset: "FamilyTotemBeRead",
             colorAsset: "FamilyTotemBeReadColor"
@@ -95,18 +71,42 @@ struct HushwoodStudioPage: View {
         PeerTool(
             id: "haustyle",
             name: "Haustyle",
-            detail: "Curate your taste as a lasting asset, and co-create with AI in it",
+            detail: "Curate and manage your aesthetic assets so agents share your design sense",
             url: URL(string: "https://hushwood.io/haustyle/")!,
             monochromeAsset: "FamilyTotemHaustyle",
             colorAsset: "FamilyTotemHaustyleColor"
         ),
         PeerTool(
+            id: "token-taken",
+            name: "Token Taken",
+            detail: "A styled Token dashboard to review and share your spend",
+            url: URL(string: "https://hushwood.io/token-taken/")!,
+            monochromeAsset: "FamilyTotemTokenTaken",
+            colorAsset: "FamilyTotemTokenTakenColor"
+        ),
+        PeerTool(
             id: "jing",
             name: "Jing",
-            detail: "An unhurried, zen-minded macOS cleaner and uninstaller",
+            detail: "An elegant, zen-minded macOS cleaner and uninstaller",
             url: URL(string: "https://hushwood.io/jing/")!,
             monochromeAsset: "FamilyTotemJing",
             colorAsset: "FamilyTotemJingColor"
+        ),
+        PeerTool(
+            id: "markode",
+            name: "Markode",
+            detail: "Capture and stage fleeting ideas, then pass them to your ADE",
+            url: URL(string: "https://hushwood.io/markode/")!,
+            monochromeAsset: "FamilyTotemMarkode",
+            colorAsset: "FamilyTotemMarkodeColor"
+        ),
+        PeerTool(
+            id: "turna",
+            name: "Turna",
+            detail: "Lightweight menu bar account switcher for multi-model providers",
+            url: URL(string: "https://hushwood.io/turna/")!,
+            monochromeAsset: "FamilyTotemTurna",
+            colorAsset: "FamilyTotemTurnaColor"
         ),
     ]
 

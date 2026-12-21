@@ -160,7 +160,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "version", "à propos", "mise à jour", "mises à jour", "canal", "stable", "aperçu", "bêta", "crédits", "remerciements", "licence", "licences", "souvenir", "souvenirs", "premiers soutiens",
         ]
         case .hushwood: [
-            "hushwood", "studio", "open-source", "tools", "tivano", "token taken", "turna", "markode", "beread", "haustyle", "jing",
+            "hushwood", "studio", "open-source", "tools", "tivano", "beread", "haustyle", "token taken", "jing", "markode", "turna",
             "工作室", "开源作品",
         ]
         }
