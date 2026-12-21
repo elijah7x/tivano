@@ -86,9 +86,9 @@ function isWithin(root: string, path: string): boolean {
 }
 
 /**
- * Whether a file tool's path really lies outside the project (the session's folder and its additional
- * directories), and if so, for reading or for changing, with the real path to show. Pi's own output
- * files and the thread's read-only files may be read. Symlinks count as what they point to.
+ * Whether a file tool's path really lies outside what the session may access without asking:
+ * `cwd` for reads and changes, plus `additionalDirectories`, `readOnlyFiles`, and Pi's own
+ * output files for reads only. Symlinks count as what they point to.
  */
 export function outsideAccess(
 	toolName: string,
@@ -107,7 +107,8 @@ export function outsideAccess(
 	} catch {
 		return { kind, path: raw };
 	}
-	for (const directory of [ctx.cwd, ...ctx.additionalDirectories]) {
+	const allowedDirectories = changes ? [ctx.cwd] : [ctx.cwd, ...ctx.additionalDirectories];
+	for (const directory of allowedDirectories) {
 		if (directory.length > 0 && isWithin(canonical(resolveToolPath(directory, ctx.cwd)), target)) return undefined;
 	}
 	if (!changes && isReadOnlyFile(input, ctx)) return undefined;

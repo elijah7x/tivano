@@ -1818,6 +1818,7 @@ def scenario_gate_outside_project(runtime, fake, root):
     planted.symlink_to(secret)
     read = lambda path: {"name": "read", "arguments": {"path": str(path)}}
     write = lambda path: {"name": "write", "arguments": {"path": str(path), "content": "changed"}}
+    edit = lambda path: {"name": "edit", "arguments": {"path": str(path), "oldText": "shared-body", "newText": "edited"}}
 
     def outcome(mode, name, steps, answer, **options):
         marker = "TIVANO_FAKE_OUTSIDE_" + name.upper().replace("-", "_")
@@ -1830,21 +1831,24 @@ def scenario_gate_outside_project(runtime, fake, root):
         return [(payload.get("kind"), payload.get("outsidePath")) for payload in asked], [result_text(end) for end in ends]
 
     real_secret, real_new = os.path.realpath(secret), os.path.realpath(outside) + "/new.txt"
+    real_extra_new, real_extra_shared = os.path.realpath(extra) + "/made.txt", os.path.realpath(extra / "shared.txt")
     try:
         with running(runtime, root) as client:
-            inside = [read("inside.txt"), read(extra / "shared.txt"), read(snapshot), write(extra / "made.txt")]
+            inside = [read("inside.txt"), read(extra / "shared.txt"), read(snapshot), write("made.txt")]
             asked, results = outcome("autoAcceptEdits", "inside", inside, "Deny")
             require(asked == [], "paths inside the project asked: %s" % asked)
             for text, expected in zip(results, ("inside-body", "shared-body", "snapshot-body")):
                 require(expected in text, "a read inside the project failed: %s" % text[:300])
-            require((extra / "made.txt").exists(), "a write to an additional directory did not run")
+            require((root / "work" / "made.txt").exists(), "a write inside cwd did not run")
 
             leaving = [read(secret), read("link/secret.txt"), read(planted), write(outside / "new.txt"), write("link/new.txt"),
+                       write(extra / "made.txt"), edit(extra / "shared.txt"),
                        {"name": "grep", "arguments": {"pattern": "secret", "path": "../outside"}}]
             for mode in ("supervised", "autoAcceptEdits"):
                 asked, results = outcome(mode, "denied-" + mode.lower(), leaving, "Deny")
                 require(
                     asked == [("outsideRead", real_secret)] * 3 + [("outsideChange", real_new)] * 2
+                    + [("outsideChange", real_extra_new), ("outsideChange", real_extra_shared)]
                     + [("outsideRead", os.path.realpath(outside))],
                     "%s asked %s" % (mode, asked),
                 )
@@ -1852,26 +1856,33 @@ def scenario_gate_outside_project(runtime, fake, root):
                     require(DECLINED_TEXT in text, "%s: not reported as declined: %s" % (mode, text[:300]))
                     require("outside-secret" not in text, "%s: a declined read returned the file" % mode)
                 require(not (outside / "new.txt").exists(), "%s: a declined write reached the disk" % mode)
+                require(not (extra / "made.txt").exists(), "%s: a declined write in additional dir reached the disk" % mode)
+                require((extra / "shared.txt").read_text(encoding="utf-8") == "shared-body",
+                        "%s: a declined edit in additional dir modified the file" % mode)
 
-            asked, results = outcome("auto", "auto", [read(secret), write(outside / "new.txt")], "Deny")
-            require(asked == [("outsideChange", real_new)], "auto asked %s" % asked)
+            asked, results = outcome("auto", "auto", [read(secret), write(outside / "new.txt"), write(extra / "made.txt")], "Deny")
+            require(asked == [("outsideChange", real_new), ("outsideChange", real_extra_new)], "auto asked %s" % asked)
             require("outside-secret" in results[0], "auto did not read outside the project: %s" % results[0][:300])
             require(not (outside / "new.txt").exists(), "auto: a declined write reached the disk")
+            require(not (extra / "made.txt").exists(), "auto: a declined write in additional dir reached the disk")
 
             asked, _ = outcome("supervised", "plan", [write(outside / "new.txt")], "Allow", interaction="plan")
             require(asked == [] and not (outside / "new.txt").exists(), "plan mode let an outside write through: %s" % asked)
 
-            asked, results = outcome("autoAcceptEdits", "allowed", [read(secret), write(outside / "new.txt")], "Allow")
-            require([kind for kind, _ in asked] == ["outsideRead", "outsideChange"], "allowed run asked %s" % asked)
-            require("outside-secret" in results[0] and (outside / "new.txt").exists(), "an allowed outside call did not run")
+            asked, results = outcome("autoAcceptEdits", "allowed", [read(secret), write(outside / "new.txt"), write(extra / "made.txt")], "Allow")
+            require([kind for kind, _ in asked] == ["outsideRead", "outsideChange", "outsideChange"], "allowed run asked %s" % asked)
+            require("outside-secret" in results[0] and (outside / "new.txt").exists() and (extra / "made.txt").exists(),
+                    "an allowed outside call did not run")
             (outside / "new.txt").unlink()
+            (extra / "made.txt").unlink()
 
-            asked, results = outcome("fullAccess", "full", [read(secret), write(outside / "new.txt")], "Deny")
+            asked, results = outcome("fullAccess", "full", [read(secret), write(outside / "new.txt"), write(extra / "made.txt")], "Deny")
             require(asked == [], "fullAccess asked %s" % asked)
-            require("outside-secret" in results[0] and (outside / "new.txt").exists(), "fullAccess did not run")
+            require("outside-secret" in results[0] and (outside / "new.txt").exists() and (extra / "made.txt").exists(),
+                    "fullAccess did not run")
     finally:
         planted.unlink(missing_ok=True)
-    return "inside, additional and snapshot paths pass; outside ones ask with their own kind, by real path"
+    return "cwd reads/writes and additional/snapshot reads pass; outside paths and additional-dir writes ask with their own kind, by real path"
 
 
 @scenario("gate_outside_truncated_output")

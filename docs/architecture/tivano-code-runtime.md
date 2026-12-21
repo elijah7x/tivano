@@ -152,10 +152,11 @@ under the id) before the new one opens.
   `readOnlyFiles` are blocked outright, matched by real path (symlinks resolved through the longest existing ancestor,
   so a new file reached through a symlinked directory still matches). `deniesShell` removes `bash` from the tool set.
 - **Project boundary** (`outsideAccess` in `gate.ts`): Pi's file tools reach any path, so in every mode but `fullAccess` a
-  file tool whose real path lies outside `cwd` and `additionalDirectories` asks first, with its own kinds
-  `outsideRead` and `outsideChange` and the real path in `outsidePath`. `auto` still reads anywhere, because it passes the
-  same reads as shell commands. The thread's `readOnlyFiles` and the files Pi writes for the model to read back
-  (`$TMPDIR/pi-bash-*`, `pi-codemode-*`) are readable without asking. In Swift both kinds are `.permissions` requests with
+  file tool whose real path lies outside `cwd` asks first, with its own kinds `outsideRead` and `outsideChange` and the
+  real path in `outsidePath`. `auto` still reads anywhere, because it passes the same reads as shell commands.
+  `additionalDirectories`, the thread's `readOnlyFiles`, and the files Pi writes for the model to read back
+  (`$TMPDIR/pi-bash-*`, `pi-codemode-*`) are readable without asking, while writes or edits under `additionalDirectories`
+  still require `outsideChange` approval. In Swift both kinds are `.permissions` requests with
   their own `grantScope`: accepting edits inside the project, or approving them for the session, never covers them, and
   unattended `agent run` sessions decline them. Commands are not bounded: approving one is approving what it does.
 - **Search** (`src/search.ts`): Pi leaves `grep`, `find`, and `ls` off and runs the first two on ripgrep and fd, which it
