@@ -780,6 +780,16 @@ final class ClaudeSession: ProviderSession {
         interruptRequested = false
     }
 
+    private func shouldAutoApproveToolRequest(_ request: JSONValue, kind: ToolCall.Kind) -> Bool {
+        guard !interruptRequested,
+              runtimeMode == .fullAccess,
+              permissionMode == "bypassPermissions",
+              permissionModeIsConfirmed else { return false }
+        if configuration.deniesShell && kind == .command { return false }
+        if request["requires_user_interaction"]?.bool == true { return false }
+        return true
+    }
+
     private func handleControlRequest(_ message: JSONValue) {
         guard let requestID = message["request_id"]?.string, let request = message["request"] else { return }
         guard request["subtype"]?.string == "can_use_tool" else {
@@ -789,13 +799,17 @@ final class ClaudeSession: ProviderSession {
             ])
             return
         }
+        if interruptRequested {
+            sendToolResponse(requestID, ["behavior": "deny", "message": "The user stopped the turn.", "interrupt": true])
+            return
+        }
         let name = request["tool_name"]?.string ?? "Tool"
         let input = request["input"] ?? [:]
         let toolUseID = request["tool_use_id"]?.string
-        pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
 
         switch name {
         case "AskUserQuestion":
+            pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
             let questions = (input["questions"]?.array ?? []).compactMap { question -> QuestionRequest.Question? in
                 guard let prompt = question["question"]?.string else { return nil }
                 return QuestionRequest.Question(
@@ -812,6 +826,7 @@ final class ClaudeSession: ProviderSession {
             }
             onEvent?(.question(QuestionRequest(id: requestID, questions: questions)))
         case "ExitPlanMode":
+            pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
             onEvent?(.planCompleted(id: toolUseID ?? requestID, markdown: input["plan"]?.string ?? ""))
             onEvent?(.approval(ApprovalRequest(
                 id: requestID,
@@ -827,6 +842,11 @@ final class ClaudeSession: ProviderSession {
             // The card shows the kind, title and detail; the edits' diffs are built once,
             // when the assistant message lands.
             let call = toolCall(name: name, input: input, withEdits: false) ?? ToolCall(kind: .other, title: name)
+            if shouldAutoApproveToolRequest(request, kind: call.kind) {
+                sendToolResponse(requestID, ["behavior": "allow", "updatedInput": input])
+                return
+            }
+            pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
             let kind: ApprovalRequest.Kind = switch call.kind {
             case .command: .command
             case .edit: .fileChange
