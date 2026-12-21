@@ -3,8 +3,8 @@
 regional endpoints, discovered-model reasoning inference, multi-protocol routing,
 Z.ai Standard error wording, BYOKConfig Codable compatibility, and zh-Hans strings.
 
-Compiles the real production Swift sources (`BYOKConfig.swift`, `BYOKCatalog.swift`, the
-DeepSeek/Meta/Z.ai API helpers, and every wire transport) with
+Compiles the real production Swift sources (`BYOKConfig.swift`, `BYOKCatalog.swift`,
+`WireModelList.swift`, `GeminiFiles.swift`, and the DeepSeek/Meta/Z.ai API helpers) with
 `xcrun swiftc -swift-version 6 -parse-as-library` inside a temporary directory.
 `PlanLimits`, `ResetCreditError`, `PlanLimitsReader.windowTitle/planName`, and
 `ProviderCredits` are lifted verbatim from their production files so their heavy
@@ -38,13 +38,8 @@ PRODUCTION_SOURCES = (
     "Tivano/Services/Providers/DeepSeekAPI.swift",
     "Tivano/Services/Providers/MetaAPI.swift",
     "Tivano/Services/Providers/ZaiAPI.swift",
-    "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
-    "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
-    "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/WireModelList.swift",
+    "Tivano/Services/Providers/TivanoCode/GeminiFiles.swift",
     "Tivano/Services/Providers/TivanoCode/BYOKCatalog.swift",
 )
 
@@ -53,7 +48,6 @@ PLAN_LIMITS_PATH = "Tivano/Services/Providers/PlanLimits.swift"
 PROVIDER_CREDITS_PATH = "Tivano/Services/Providers/ProviderCredits.swift"
 SETTINGS_SECTION_PATH = "Tivano/App/Views/Settings/TivanoCodeSettingsSection.swift"
 BYOK_CATALOG_PATH = "Tivano/Services/Providers/TivanoCode/BYOKCatalog.swift"
-AGENT_LOOP_PATH = "Tivano/Services/Providers/TivanoCode/AgentLoop.swift"
 LOCALIZATION_CATALOG_PATH = "Tivano/Resources/Localizable.xcstrings"
 
 # New English strings the preset work added, each tied to the source file that must still
@@ -74,22 +68,6 @@ REQUIRED_LOCALIZATIONS = (
         "Use a DashScope Coding Plan key (sk-sp-…); standard DashScope keys will not work here. "
         "Stored in your Keychain. Get one at %@.",
         SETTINGS_SECTION_PATH,
-    ),
-    (
-        "%@ hit its output token limit while generating arguments for %@. Retrying with smaller edits.",
-        AGENT_LOOP_PATH,
-    ),
-    (
-        "%@ returned incomplete arguments for %@. Retrying.",
-        AGENT_LOOP_PATH,
-    ),
-    (
-        "%@ hit its output token limit while generating arguments for %@.",
-        BYOK_CATALOG_PATH,
-    ),
-    (
-        "%@ ended with truncated tool call arguments for %@.",
-        BYOK_CATALOG_PATH,
     ),
 )
 
@@ -258,26 +236,6 @@ func testGroupedTemplates() throws {
     try require(kimiCode.wireProtocol == .anthropicMessages, "Kimi Code must speak Anthropic Messages")
     let minimax = BYOKCatalog.minimaxTemplate()
     try require(minimax.wireProtocol == .anthropicMessages, "MiniMax must speak Anthropic Messages")
-    // Verify Kimi Code and MiniMax Anthropic presets leave ample response headroom and distinct thinking budgets for every offered level.
-    for endpoint in [kimiCode, minimax] {
-        for spec in endpoint.models {
-            var previousBudget = 0
-            for effort in spec.reasoningEfforts {
-                guard let budget = AnthropicMessagesTransport.thinkingBudgetTokens(for: effort, maxTokens: spec.maxOutputTokens) else {
-                    throw CheckFailure("\(endpoint.id)/\(spec.id) effort \(effort) produced nil thinking budget")
-                }
-                try require(
-                    budget > previousBudget,
-                    "\(endpoint.id)/\(spec.id) effort \(effort) budget \(budget) must exceed prior level \(previousBudget) (maxOutputTokens=\(spec.maxOutputTokens))"
-                )
-                try require(
-                    spec.maxOutputTokens - budget >= 16_384,
-                    "\(endpoint.id)/\(spec.id) effort \(effort) leaves only \(spec.maxOutputTokens - budget) tokens outside thinking budget"
-                )
-                previousBudget = budget
-            }
-        }
-    }
     try require(kimiCode.models.first?.maxOutputTokens == 32_768 && kimiCode.models.first?.reasoningEfforts == ["low", "medium", "high"], "Kimi Code starter model must use 32k output cap with low/medium/high")
     try require(minimax.models.allSatisfy { $0.maxOutputTokens == 64_000 && $0.reasoningEfforts == ["low", "medium", "high", "max"] }, "MiniMax starter models must use 64k output cap with low/medium/high/max")
     try require(BYOKCatalog.xaiTemplate().wireProtocol == .openAIResponses, "xAI (Grok) must speak OpenAI Responses")
@@ -868,19 +826,25 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
         "resolveModel must preserve advertised non-reasoning empty ladder, got \(resolvedExplicitOff.spec.reasoningEfforts)"
     )
 
-    // Finding 3: WireHelpers.parseDiscoveredReasoning recognizes reasoning_effort and gives explicit fields precedence.
+    // Finding 3: WireModelList.models recognizes reasoning_effort and gives explicit fields precedence.
+    func parsedHints(_ item: JSONValue) throws -> DiscoveredWireModel {
+        guard let parsed = WireModelList.models(in: .array([item]), wireProtocol: .openAIChat).first else {
+            throw CheckFailure("WireModelList.models returned no model for hint item")
+        }
+        return parsed
+    }
     let openRouterItem = JSONValue.object([
         "id": .string("provider/non-reasoner"),
         "supported_parameters": .array([.string("temperature"), .string("top_p")]),
     ])
-    let parsedFalse = WireHelpers.parseDiscoveredReasoning(from: openRouterItem)
+    let parsedFalse = try parsedHints(openRouterItem)
     try require(parsedFalse.supportsReasoning == false && parsedFalse.reasoningEfforts == nil, "supported_parameters without reasoning must report false")
 
     let reasoningEffortParamItem = JSONValue.object([
         "id": .string("provider/oai-compat-reasoner"),
         "supported_parameters": .array([.string("temperature"), .string("reasoning_effort")]),
     ])
-    let parsedEffortParam = WireHelpers.parseDiscoveredReasoning(from: reasoningEffortParamItem)
+    let parsedEffortParam = try parsedHints(reasoningEffortParamItem)
     try require(parsedEffortParam.supportsReasoning == true, "supported_parameters containing reasoning_effort must report supportsReasoning=true")
 
     let precedenceItem = JSONValue.object([
@@ -889,7 +853,7 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
         "reasoning": .bool(true),
         "supported_efforts": .array([.string("max"), .string("low")]),
     ])
-    let parsedPrecedence = WireHelpers.parseDiscoveredReasoning(from: precedenceItem)
+    let parsedPrecedence = try parsedHints(precedenceItem)
     try require(
         parsedPrecedence.supportsReasoning == true && parsedPrecedence.reasoningEfforts == ["low", "max"],
         "explicit reasoning/efforts must take precedence over incomplete supported_parameters"
@@ -900,7 +864,7 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
         "reasoning": .bool(true),
         "supported_efforts": .array([.string("max"), .string("high"), .string("low"), .string("invalid-tier")]),
     ])
-    let parsedTrue = WireHelpers.parseDiscoveredReasoning(from: advertisedItem)
+    let parsedTrue = try parsedHints(advertisedItem)
     try require(parsedTrue.supportsReasoning == true && parsedTrue.reasoningEfforts == ["low", "high", "max"], "supported_efforts must filter and order recognized efforts")
 
     // Finding 4: OpenRouter (.openRouterReasoning) encodes explicit off via reasoning.effort=none, whereas OpenAI Chat (.openAIReasoningEffort) omits unsupported off.
@@ -914,7 +878,7 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
     let orDeepSeek = try catalogOption("openrouter/deepseek/deepseek-v4", in: orCatalog)
     try require(orDeepSeek.efforts == deepSeekOpenRouterEfforts, "OpenRouter DeepSeek must include explicit off, got \(orDeepSeek.efforts)")
 
-    // Finding 5: Native Gemini endpoint only exposes distinct levels represented by GeminiNativeTransport.thinkingConfig.
+    // Finding 5: Native Gemini endpoint exposes the catalog effort ladders and GeminiFiles treats the models as multimodal.
     var gemini = BYOKCatalog.geminiTemplate()
     gemini.isEnabled = true
     let geminiDiscovered = makeDiscovered(["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-argon"])
@@ -931,9 +895,10 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
     ] {
         let opt = try catalogOption("gemini/\(modelID)", in: geminiCatalog)
         try require(opt.efforts == expected, "native Gemini \(modelID) must expose \(expected), got \(opt.efforts)")
-        let encoded = opt.efforts.compactMap { GeminiNativeTransport.thinkingConfig(for: $0, modelID: modelID) }
-        try require(encoded.count == opt.efforts.count && Set(encoded).count == opt.efforts.count,
-                    "every native Gemini effort for \(modelID) must encode a distinct non-nil thinkingConfig")
+        try require(
+            GeminiFiles.isMultimodalGeminiModel(modelID),
+            "native Gemini \(modelID) must be treated as multimodal by GeminiFiles"
+        )
     }
 
     // Cached UserDefaults catalog entries with empty or narrow legacy ["low","medium","high"] scales upgrade on launch.
@@ -950,9 +915,9 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
     print("PASS frontier codenames, server-advertised reasoning hints, and cached catalog upgrades")
 }
 
-// MARK: - maxOutputTokens presets, discovery, resolution, and truncatedToolCall friendly errors
+// MARK: - maxOutputTokens presets, discovery, and resolution
 
-func testMaxOutputTokensAndTruncatedToolCallErrors() throws {
+func testMaxOutputTokensDiscoveryAndResolution() throws {
     // 1. DeepSeekAPI and starter template maxOutputTokens.
     try require(
         DeepSeekAPI.maxOutputTokens == 131_072,
@@ -1170,31 +1135,7 @@ func testMaxOutputTokensAndTruncatedToolCallErrors() throws {
         "resolvedSpec via resolveModel must keep custom opencode-go/deepseek-v4.1-flash at 16_384, got \(resolvedCustom.spec.maxOutputTokens)"
     )
 
-    // 4. BYOKCatalog.friendlyError for WireError.truncatedToolCall.
-    let lengthMessage = BYOKCatalog.friendlyError(
-        endpoint: go,
-        error: WireError.truncatedToolCall(toolName: "edit_file", stopReason: "length")
-    )
-    try require(
-        lengthMessage.contains(go.name)
-            && lengthMessage.contains("output token limit")
-            && lengthMessage.contains("edit_file"),
-        "friendlyError for length-truncated tool call must mention endpoint, output token limit, and edit_file, got \(lengthMessage)"
-    )
-
-    let toolCallsMessage = BYOKCatalog.friendlyError(
-        endpoint: go,
-        error: WireError.truncatedToolCall(toolName: "edit_file", stopReason: "tool_calls")
-    )
-    try require(
-        toolCallsMessage.contains(go.name)
-            && toolCallsMessage.contains("truncated tool call arguments")
-            && toolCallsMessage.contains("edit_file")
-            && !toolCallsMessage.contains("output token limit"),
-        "friendlyError for tool_calls-truncated tool call must mention endpoint, truncated tool call arguments, and edit_file, got \(toolCallsMessage)"
-    )
-
-    print("PASS maxOutputTokens presets, specFromDiscovered, resolvedSpec/enrichedSpec upgrades, and truncatedToolCall friendly errors")
+    print("PASS maxOutputTokens presets, specFromDiscovered, resolvedSpec/enrichedSpec upgrades")
 }
 
 @main
@@ -1209,7 +1150,7 @@ enum TivanoCodePresetsChecks {
             try testZaiStandardReasoningAndFriendlyErrors()
             try testBYOKConfigCodableCompatibility()
             try testFrontierEffortsDiscoveryAndCacheUpgrade()
-            try testMaxOutputTokensAndTruncatedToolCallErrors()
+            try testMaxOutputTokensDiscoveryAndResolution()
             print("OK: tivano code preset checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare chunked SSE framing with the former per-byte parsers and benchmark both."""
+"""Compare chunked SSE framing with the former per-byte MCP parser and benchmark both."""
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +8,6 @@ import tempfile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 FRAMER = ROOT / 'Tivano/Core/Support/SSEByteFramer.swift'
-PROVIDER = ROOT / 'Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift'
 WIRE = ROOT / 'Tivano/Services/MCP/MCPWire.swift'
 PROXY = ROOT / 'Tivano/Services/MCP/MCPProxy.swift'
 
@@ -37,30 +36,22 @@ def require(text, marker, path):
 
 
 def main():
-    for path in (FRAMER, PROVIDER, WIRE, PROXY):
+    for path in (FRAMER, WIRE, PROXY):
         if not path.is_file():
             raise RuntimeError(f'missing required source file: {path}')
-    provider = PROVIDER.read_text(encoding='utf-8')
     wire = WIRE.read_text(encoding='utf-8')
     proxy = PROXY.read_text(encoding='utf-8')
     framer = FRAMER.read_text(encoding='utf-8')
 
     require(framer, 'static func read(for request: URLRequest, session: URLSession = .shared)', FRAMER)
     require(framer, 'URLSessionDataDelegate', FRAMER)
-    require(provider, 'drainSSE(chunks: AsyncThrowingStream<Data, Error>', PROVIDER)
-    require(provider, 'SSEByteFramer(byteLimit: 16 * 1024 * 1024, newlineMode: .lf)', PROVIDER)
     require(wire, 'for text in try event.append(contentsOf: chunk)', WIRE)
     require(wire, 'guard chunk.count <= responseLimit - data.count', WIRE)
     require(proxy, 'SSEByteFramer(byteLimit: Int.max)', PROXY)
     require(proxy, 'guard chunk.count <= Self.responseLimit - payload.count', PROXY)
-    for path, text in ((PROVIDER, provider), (WIRE, wire), (PROXY, proxy)):
+    for path, text in ((WIRE, wire), (PROXY, proxy)):
         if 'for try await byte in' in text:
             raise RuntimeError(f'{path}: per-byte URLSession iteration remains')
-
-    handle_line = declaration(provider, '        func handleLine(_ line: Data) async throws -> Bool', PROVIDER)
-    for marker in ('if line.last == UInt8(ascii: "\\r")', 'let trimmed = String(decoding: line, as: UTF8.self).trimmed',
-                   'if data == "[DONE]"', 'JSONValue.parse(data)', 'payload += "\\n"'):
-        require(handle_line, marker, PROVIDER)
 
     event = declaration(wire, '    private struct SSEEvent {', WIRE)
     event = event.replace('private struct SSEEvent', 'struct SSEEvent', 1)
@@ -131,11 +122,6 @@ enum EventOutcome: Equatable {
     case failure(String)
 }
 
-enum LineOutcome: Equatable {
-    case lines([Data])
-    case failure(String)
-}
-
 func referenceEvents(_ input: Data) -> EventOutcome {
     var event = ReferenceEvent()
     var events: [String] = []
@@ -158,39 +144,6 @@ func framedEvents(_ chunks: [Data]) -> EventOutcome {
         }
         events.append(contentsOf: try event.finish())
         return .events(events)
-    } catch {
-        return .failure(String(describing: error))
-    }
-}
-
-func referenceProviderLines(_ input: Data) -> LineOutcome {
-    let limit = 16 * 1024 * 1024
-    var line = Data()
-    var lines: [Data] = []
-    for byte in input {
-        if byte == 0x0A {
-            lines.append(line)
-            line.removeAll(keepingCapacity: true)
-        } else {
-            guard line.count < limit else { return .failure("lineTooLarge") }
-            line.append(byte)
-        }
-    }
-    if !line.isEmpty { lines.append(line) }
-    return .lines(lines)
-}
-
-func framedProviderLines(_ chunks: [Data]) -> LineOutcome {
-    var framer = SSEByteFramer(byteLimit: 16 * 1024 * 1024, newlineMode: .lf)
-    var lines: [Data] = []
-    do {
-        for chunk in chunks {
-            for frame in try framer.append(chunk) {
-                if case .line(let line) = frame { lines.append(line.content) }
-            }
-        }
-        if let line = try framer.finish() { lines.append(line.content) }
-        return .lines(lines)
     } catch {
         return .failure(String(describing: error))
     }
@@ -254,10 +207,8 @@ func matrix() throws {
             randomChunks(input, seed: 17), randomChunks(input, seed: 99),
         ]
         let expectedEvents = referenceEvents(input)
-        let expectedLines = referenceProviderLines(input)
         for chunks in plans {
             precondition(framedEvents(chunks) == expectedEvents, "SSE event mismatch in fixture \(index)")
-            precondition(framedProviderLines(chunks) == expectedLines, "provider line mismatch in fixture \(index)")
             try checkRawPreservation(input, chunks: chunks)
         }
     }
@@ -270,7 +221,6 @@ func matrix() throws {
 
     let overLimit = Data(repeating: 0x61, count: MCPWire.responseLimit + 1)
     precondition(referenceEvents(overLimit) == framedEvents([overLimit]), "event limit mismatch")
-    precondition(referenceProviderLines(overLimit) == framedProviderLines([overLimit]), "provider limit mismatch")
 
     let prefix = Data("data: x\n".utf8)
     var acrossChunks = prefix
@@ -287,7 +237,7 @@ func matrix() throws {
         _ = try small.append(Data("12345".utf8))
         preconditionFailure("small explicit byte limit was not enforced")
     } catch is SSEByteFramer.Error {}
-    print("PASS: chunk framing matches per-byte SSE events, provider lines, raw bytes and limits")
+    print("PASS: chunk framing matches per-byte SSE events, raw bytes and limits")
 }
 
 func bench() throws {

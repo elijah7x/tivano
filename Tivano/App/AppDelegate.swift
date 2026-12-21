@@ -141,6 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         AppUpdater.shared.installStagedOnQuit()
         // The MCP servers the hub started go with the app.
         if !mcpShutdownCompleted { MCPHub.terminateAll() }
+        // So does the Tivano Code runtime, with every session it hosts.
+        TivanoCodeRuntimeHost.shared.shutdown()
     }
 
     nonisolated func userNotificationCenter(

@@ -793,41 +793,6 @@
         }
       }
     },
-    "%@ could not reach the network after %lld attempts. Check the connection, then try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ n’a pas pu joindre le réseau après %lld tentatives. Vérifiez la connexion, puis réessayez."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ は %lld 回試行しましたがネットワークに接続できませんでした。接続を確認してからやり直してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 %lld회 시도 후에도 네트워크에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 尝试 %lld 次后仍连不上网络。请检查网络后重试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 嘗試 %lld 次後仍無法連線至網路。請檢查網路連線後重試。"
-          }
-        }
-      }
-    },
     "%@ couldn't pick this conversation back up (%@). It starts a new one here, without the messages above.": {
       "extractionState": "manual",
       "localizations": {
@@ -1178,17 +1143,6 @@
         }
       }
     },
-    "%@ ended with truncated tool call arguments for %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 结束响应时，%@ 的工具调用参数被截断。"
-          }
-        }
-      }
-    },
     "%@ exited while background tasks were still running: %@. They were stopped.": {
       "extractionState": "manual",
       "localizations": {
@@ -1290,28 +1244,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 已完成工作"
-          }
-        }
-      }
-    },
-    "%@ hit its output token limit while generating arguments for %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在为 %@ 生成参数时达到了输出 token 上限。"
-          }
-        }
-      }
-    },
-    "%@ hit its output token limit while generating arguments for %@. Retrying with smaller edits.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在为 %@ 生成参数时达到了输出 token 上限。正在改用更小幅度的编辑重试。"
           }
         }
       }
@@ -1804,41 +1736,6 @@
         }
       }
     },
-    "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ a perdu la connexion pendant sa réponse. Celle-ci a été coupée et redémarre."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ は応答中に接続が切れました。その返答は中断されたため、応答をやり直しています。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 응답 중 연결이 끊겼습니다. 이전 응답이 중단되어 이번 응답을 다시 시작합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在回答时断开了连接。那条回复已中断，这次回答会重新开始。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在回覆時中斷了連線。該則回覆已中斷，系統正在重新產生這次的回應。"
-          }
-        }
-      }
-    },
     "%@ more than the previous period": {
       "extractionState": "manual",
       "localizations": {
@@ -2124,41 +2021,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 或自托管域名"
-          }
-        }
-      }
-    },
-    "%@ paused after %lld rounds of tool calls in one turn. Say “continue” to pick up where it left off.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ s’est mis en pause après %lld séries d’appels d’outils en un tour. Dites « continuer » pour reprendre."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ は 1 ターン内でツール呼び出しを %lld ラウンド行ったため一時停止しました。再開するには「続行」と入力してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 한 턴에 %lld라운드 연속 도구를 호출한 뒤 일시 중지했습니다. 이어서 진행하려면 “계속”을 입력하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 一轮内连续调用了 %lld 轮工具后暂停。回复“继续”，它就会接着做。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在單一回合內連續呼叫 %lld 輪工具後已暫停。回覆「繼續」即可接續先前進度。"
           }
         }
       }
@@ -2450,17 +2312,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 回報了待處理事項"
-          }
-        }
-      }
-    },
-    "%@ returned incomplete arguments for %@. Retrying.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 返回的 %@ 参数不完整。正在重试。"
           }
         }
       }
@@ -8548,41 +8399,6 @@
         }
       }
     },
-    "A file path must not contain a null character.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un chemin de fichier ne doit pas contenir de caractère nul."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファイルパスに NULL 文字を含めることはできません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "파일 경로에는 null 문자를 포함할 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件路径不能包含空字符。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "檔案路徑不得包含空字元（null）。"
-          }
-        }
-      }
-    },
     "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.": {
       "extractionState": "manual",
       "localizations": {
@@ -8905,41 +8721,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已儲存的主代理與子代理的模型搭配；子代理會執行搭配指定的模型。"
-          }
-        }
-      }
-    },
-    "A search pattern must not contain a null character.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un motif de recherche ne doit pas contenir de caractère nul."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "検索パターンに NULL 文字を含めることはできません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "검색 패턴에는 null 문자를 포함할 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索模式不能包含空字符。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜尋模式不得包含空字元（null）。"
           }
         }
       }
@@ -11450,6 +11231,41 @@
         }
       }
     },
+    "Agent engine behind Tivano Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moteur d'agent de Tivano Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code のエージェントエンジン"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code의 에이전트 엔진"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 的智能体引擎"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 的智慧代理引擎"
+          }
+        }
+      }
+    },
     "Agent mode": {
       "extractionState": "manual",
       "localizations": {
@@ -13936,41 +13752,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在本次工作階段核准"
-          }
-        }
-      }
-    },
-    "Approve for turn": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approuver pour ce tour"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このターンで承認"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이번 턴에서 승인"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本轮批准"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在本輪核准"
           }
         }
       }
@@ -17592,6 +17373,41 @@
         }
       }
     },
+    "Built on Pi": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basé sur Pi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pi ベース"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pi 기반"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基于 Pi 构建"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基於 Pi 打造"
+          }
+        }
+      }
+    },
     "Built-in terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -18008,41 +17824,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "快取寫入"
-          }
-        }
-      }
-    },
-    "Call %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appeler %1$@ %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ %2$@ を呼び出す"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ %2$@ 호출"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "调用 %@ %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "呼叫 %1$@ %2$@"
           }
         }
       }
@@ -18544,6 +18325,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "卡片"
+          }
+        }
+      }
+    },
+    "Change %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifier %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を変更"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 변경"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改 %@"
           }
         }
       }
@@ -27083,17 +26899,6 @@
         }
       }
     },
-    "Could not access Tivano Code conversation history: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取 Tivano Code 对话历史：%@"
-          }
-        }
-      }
-    },
     "Could not branch chat": {
       "extractionState": "manual",
       "localizations": {
@@ -27763,17 +27568,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法重新命名分支"
-          }
-        }
-      }
-    },
-    "Could not save Tivano Code conversation history: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法保存 Tivano Code 对话历史：%@"
           }
         }
       }
@@ -34628,41 +34422,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "編輯"
-          }
-        }
-      }
-    },
-    "Edit %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modifier %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ を編集"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 편집"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编辑 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "編輯 %@"
           }
         }
       }
@@ -44574,17 +44333,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "將所有執行中的子代理集中於同一個懸浮面板；可從面板左上角選單切換檢視，或手動將個別子代理單獨彈出。"
-          }
-        }
-      }
-    },
-    "Keeps key tool outputs verbatim during long Tivano Code sessions instead of summarizing away details you still need.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Tivano Code 的长对话中完整保留关键工具输出，避免仍需用到的细节在压缩摘要时丢失。"
           }
         }
       }
@@ -62275,6 +62023,41 @@
         }
       }
     },
+    "Ran a script": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Script exécuté"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スクリプトを実行しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스크립트 실행됨"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已运行脚本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已執行指令碼"
+          }
+        }
+      }
+    },
     "Ran commands": {
       "extractionState": "manual",
       "localizations": {
@@ -67556,6 +67339,41 @@
         }
       }
     },
+    "Running a script": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécution d’un script"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スクリプトを実行中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스크립트 실행 중"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在运行脚本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在執行指令碼"
+          }
+        }
+      }
+    },
     "Running background tasks": {
       "extractionState": "manual",
       "localizations": {
@@ -67994,6 +67812,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "再次執行更新。"
+          }
+        }
+      }
+    },
+    "Runtime for the Tivano Code engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Environnement d'exécution du moteur Tivano Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code エンジンのランタイム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 엔진의 런타임"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 引擎的运行环境"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 引擎的執行環境"
           }
         }
       }
@@ -68674,41 +68527,6 @@
         }
       }
     },
-    "Search failed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Échec de la recherche."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "検索に失敗しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "검색에 실패했습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索失败。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜尋失敗。"
-          }
-        }
-      }
-    },
     "Search files, chats, or skills…": {
       "extractionState": "manual",
       "localizations": {
@@ -68716,41 +68534,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索文件、对话或技能…"
-          }
-        }
-      }
-    },
-    "Search for “%@”": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rechercher « %@ »"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」を検索"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” 검색"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索“%@”"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜尋「%@」"
           }
         }
       }
@@ -68821,41 +68604,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜尋伺服器"
-          }
-        }
-      }
-    },
-    "Search stopped because a line exceeds 1 MiB. Results are incomplete.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recherche interrompue : une ligne dépasse 1 Mio. Les résultats sont incomplets."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 MiB を超える行が見つかったため検索を停止しました。結果は不完全です。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 MiB를 초과하는 줄이 있어 검색이 중단되었습니다. 결과가 완전하지 않습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "遇到超过 1 MiB 的单行内容，搜索已中止，结果不完整。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "因單行內容超過 1 MiB，搜尋已停止，結果不完整。"
           }
         }
       }
@@ -74827,13 +74575,13 @@
         }
       }
     },
-    "Silently assists across long sessions, large reviews, and visual checks using your configured decision model.": {
+    "Silently assists across large reviews and visual checks using your configured decision model.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用你配置的决策模型，在长对话、大规模审查与视觉检查中静默提供辅助。"
+            "value": "使用你配置的决策模型，在大规模审查与视觉检查中静默提供辅助。"
           }
         }
       }
@@ -80441,76 +80189,6 @@
         }
       }
     },
-    "That path is not a regular file.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce chemin n’est pas un fichier ordinaire."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このパスは通常のファイルではありません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "해당 경로는 일반 파일이 아닙니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该路径不是普通文件。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "該路徑不是一般檔案。"
-          }
-        }
-      }
-    },
-    "That path is outside the project. Stay inside %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce chemin se trouve en dehors du projet. Restez dans %@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "そのパスはプロジェクト外にあります。%@ の範囲内に指定してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "해당 경로는 프로젝트 밖에 있습니다. %@ 내부의 경로를 지정하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该路径位于项目之外。请限定在 %@ 内。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "該路徑位於專案之外。請限定在 %@ 內。"
-          }
-        }
-      }
-    },
     "That repository was not found, or your account cannot see it.": {
       "extractionState": "manual",
       "localizations": {
@@ -80577,41 +80255,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此重設已使用過。"
-          }
-        }
-      }
-    },
-    "That search regular expression is invalid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cette expression régulière de recherche n’est pas valide."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "検索用の正規表現が無効です。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "검색 정규 표현식이 유효하지 않습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该搜索正则表达式无效。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "該搜尋正規表示式無效。"
           }
         }
       }
@@ -81428,6 +81071,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "MCP 回應超過 16 MiB。"
+          }
+        }
+      }
+    },
+    "The MCP tool call was cancelled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP 工具调用已取消。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime did not answer when it started.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时启动时未响应。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime did not open the session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时未能打开会话。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime does not match this version of Tivano.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时与此版本的 Tivano 不匹配。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime is missing from this copy of Tivano.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Tivano 副本中缺少 Tivano Code 运行时。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime reported an error.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时报告了一个错误。"
           }
         }
       }
@@ -85602,41 +85311,6 @@
         }
       }
     },
-    "The server sent a stream line larger than 16 MB.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le serveur a envoyé une ligne de flux dépassant 16 Mo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サーバーが 16 MB を超えるストリーム行を送信しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "서버가 16 MB를 초과하는 스트림 줄을 보냈습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务器返回的流数据单行超过 16 MB。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "伺服器傳回的串流單行資料超過 16 MB。"
-          }
-        }
-      }
-    },
     "The server sent an invalid tool list.": {
       "extractionState": "manual",
       "localizations": {
@@ -88130,6 +87804,41 @@
         }
       }
     },
+    "This is outside the project folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet emplacement est en dehors du dossier du projet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトフォルダの外にあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프로젝트 폴더 밖에 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该路径在项目文件夹之外。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此路徑在專案資料夾之外。"
+          }
+        }
+      }
+    },
     "This key from an earlier version is still stored unencrypted because the Keychain refused it (%@). Enter it again to retry.": {
       "extractionState": "manual",
       "localizations": {
@@ -89826,6 +89535,184 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code"
+          }
+        }
+      }
+    },
+    "Tivano Code could not apply the permission mode.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法应用权限模式。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not change its thinking level.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法更改思考级别。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not start: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法启动：%@"
+          }
+        }
+      }
+    },
+    "Tivano Code could not switch to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法切换到 %@。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not switch to %@: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法切换到 %@：%@"
+          }
+        }
+      }
+    },
+    "Tivano Code exited with status %d%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 已退出，状态码为 %d%@"
+          }
+        }
+      }
+    },
+    "Tivano Code is retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 正在重试。"
+          }
+        }
+      }
+    },
+    "Tivano Code is still on the last turn.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 仍在处理上一轮。"
+          }
+        }
+      }
+    },
+    "Tivano Code no longer has this conversation; starting a new one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中已不存在此对话；将开始新对话。"
+          }
+        }
+      }
+    },
+    "Tivano Code reported an error.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 报告了一个错误。"
+          }
+        }
+      }
+    },
+    "Tivano Code reported an extension error.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 报告了扩展错误。"
+          }
+        }
+      }
+    },
+    "Tivano Code runs on Pi, an open-source agent harness": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code s'appuie sur Pi, un moteur d'agent open source"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code は、オープンソースのエージェント基盤 Pi 上で動作します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code는 오픈 소스 에이전트 기반인 Pi에서 실행됩니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行在开源智能体框架 Pi 之上"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 執行於開源智慧代理框架 Pi 之上"
+          }
+        }
+      }
+    },
+    "Tivano Code sent a notification.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 发来了一条通知。"
+          }
+        }
+      }
+    },
+    "Tivano Code started without MCP tools: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 启动时未加载 MCP 工具：%@"
           }
         }
       }
@@ -98791,41 +98678,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Worktree"
-          }
-        }
-      }
-    },
-    "Write %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Écrire %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ に書き込み"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에 쓰기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "写入 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "寫入 %@"
           }
         }
       }

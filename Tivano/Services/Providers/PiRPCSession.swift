@@ -30,7 +30,7 @@ class PiRPCSession: ProviderSession {
     var onEvent: ((ProviderEvent) -> Void)?
 
     let configuration: SessionConfiguration
-    var process: StdioProcess?
+    var process: (any RPCChannel)?
     var readTask: Task<Void, Never>?
     /// The session file path, taken from `configuration.resumeID`.
     var sessionID: String?
@@ -92,11 +92,9 @@ class PiRPCSession: ProviderSession {
     // MARK: - Lifecycle
 
     func start() async throws -> String {
-        guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        guard configuration.executable != nil else { throw ProviderError.notInstalled(configuration.provider) }
         try validateStart()
-        if let sessionID, !FileManager.default.fileExists(atPath: sessionID) {
-            throw ProviderError.failed(config.missingSessionError())
-        }
+        try validateResumeID()
 
         let launch: (arguments: [String], environment: [String: String])
         do {
@@ -108,34 +106,28 @@ class PiRPCSession: ProviderSession {
         }
         stopped = false
 
-        let process = StdioProcess(
-            executable: executable,
-            arguments: launch.arguments,
-            directory: configuration.workingDirectory,
-            environment: launch.environment,
-            framing: .lines
-        )
-        do {
-            try process.start()
-        } catch {
-            removeLaunchFiles()
-            throw ProviderError.failed(config.startFailureError(error.localizedDescription))
-        }
+        let process = try await openChannel(launch: launch)
         self.process = process
-        let messages = process.messages
-        readTask = Task { [weak self] in
-            for await message in messages {
-                guard let self else { return }
-                self.handle(message)
-            }
-            let status = await process.waitForExit()
-            self?.didClose(status: status)
-        }
+        readTask = startReading(process)
 
         try await completeStartup(process: process)
         started = true
         stopped = false
         return self.sessionID ?? ""
+    }
+
+    /// Reads the channel on the main actor until it closes. Generic so the read loop runs on
+    /// the channel's own stream type (a `StdioProcess` keeps its backlog accounting).
+    private func startReading(_ channel: some RPCChannel) -> Task<Void, Never> {
+        let messages = channel.messages
+        return Task { [weak self] in
+            for await message in messages {
+                guard let self else { return }
+                self.handle(message)
+            }
+            let status = await channel.waitForExit()
+            self?.didClose(status: status)
+        }
     }
 
     func send(_ input: TurnInput) async throws {
@@ -155,7 +147,7 @@ class PiRPCSession: ProviderSession {
         let promptSpec = makePromptFields(for: input, turnNumber: turnNumber)
         var fields = promptSpec.fields
         let promptID = promptSpec.promptID
-        let encodedImages = await Attachment.base64Images(input.images)
+        let encodedImages = await Attachment.base64Images(promptImages(for: input))
         guard continuePreparation(preparation) else { return }
         let images: [JSONValue] = encodedImages.map { image, base64 in
             ["type": "image", "data": .string(base64), "mimeType": .string(image.mimeType)]
@@ -175,7 +167,7 @@ class PiRPCSession: ProviderSession {
         toolInputs.removeAll()
         editSnapshots.removeAll()
         willStartTurn(input: input, promptID: promptID)
-        process.write(payload)
+        process.write(payload, completion: nil)
         onEvent?(.turnStarted(providerTurnID: nil))
     }
 
@@ -201,12 +193,12 @@ class PiRPCSession: ProviderSession {
             onEvent?(.turnCompleted(status: .interrupted, error: nil))
             return
         }
-        process?.send(["type": .string("abort")])
+        process?.send(["type": .string("abort")], completion: nil)
     }
 
     func compact() async throws {
         guard isRunning, let process else { throw ProviderError.notRunning }
-        process.send(["type": .string("compact")])
+        process.send(["type": .string("compact")], completion: nil)
     }
 
     func stop() {
@@ -228,7 +220,7 @@ class PiRPCSession: ProviderSession {
         switch request.options.first(where: { $0.id == optionID })?.role {
         case .approveAlways:
             value = config.approveAlwaysValue
-            sessionGrants.insert(request.kind.grantKey)
+            sessionGrants.insert(request.grantScope ?? request.kind.grantKey)
         case .decline, .cancel, nil:
             value = "Deny"
         case .approve:
@@ -243,9 +235,9 @@ class PiRPCSession: ProviderSession {
         guard let method = pendingQuestions.removeValue(forKey: requestID) else { return }
         let texts = answers.values.flatMap { $0 }
         if texts.isEmpty {
-            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true])
+            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true], completion: nil)
         } else if method == "confirm" {
-            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "confirmed": .bool(texts.first == config.confirmYesLabel())])
+            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "confirmed": .bool(texts.first == config.confirmYesLabel())], completion: nil)
         } else {
             sendUIResponse(requestID, value: texts.first ?? "")
         }
@@ -258,14 +250,19 @@ class PiRPCSession: ProviderSession {
     /// carries it, or `.null` after the timeout.
     func request(_ fields: [String: JSONValue], timeout: Duration = .seconds(30)) async -> JSONValue {
         guard let process else { return .null }
-        requestCounter += 1
-        let id = "tivano-\(requestCounter)"
+        let id = nextRequestID()
         var line = fields
         line["id"] = .string(id)
         let value = try? await pendingResponses.register(id, timeout: timeout, timeoutValue: .null) {
-            process.send(.object(line))
+            process.send(.object(line), completion: nil)
         }
         return value ?? .null
+    }
+
+    /// A fresh id for a request line, unique on this session's channel.
+    func nextRequestID() -> String {
+        requestCounter += 1
+        return "tivano-\(requestCounter)"
     }
 
     /// The gate the extension reads before every tool call.
@@ -301,7 +298,7 @@ class PiRPCSession: ProviderSession {
     }
 
     func sendUIResponse(_ id: String, value: String) {
-        process?.send(["type": .string("extension_ui_response"), "id": .string(id), "value": .string(value)])
+        process?.send(["type": .string("extension_ui_response"), "id": .string(id), "value": .string(value)], completion: nil)
     }
 
     func emitSelectQuestion(id: String, title: String, params: JSONValue) {
@@ -551,21 +548,50 @@ class PiRPCSession: ProviderSession {
 
     func validateStart() throws {}
 
+    /// A resumed session must still have its file; the resume id is that file's path.
+    func validateResumeID() throws {
+        if let sessionID, !FileManager.default.fileExists(atPath: sessionID) {
+            throw ProviderError.failed(config.missingSessionError())
+        }
+    }
+
     func prepareLaunch() throws -> (arguments: [String], environment: [String: String]) {
         ([], configuration.environment)
     }
 
-    func completeStartup(process: StdioProcess) async throws {}
+    /// Starts the harness and returns the channel to it: by default its own child process,
+    /// launched with `prepareLaunch`'s arguments and environment.
+    func openChannel(launch: (arguments: [String], environment: [String: String])) async throws -> any RPCChannel {
+        guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        let process = StdioProcess(
+            executable: executable,
+            arguments: launch.arguments,
+            directory: configuration.workingDirectory,
+            environment: launch.environment,
+            framing: .lines
+        )
+        do {
+            try process.start()
+        } catch {
+            removeLaunchFiles()
+            throw ProviderError.failed(config.startFailureError(error.localizedDescription))
+        }
+        return process
+    }
+
+    func completeStartup(process: any RPCChannel) async throws {}
 
     func validateBeforeBusyCheck(_ input: TurnInput) throws {}
 
     func validateModesForTurn(_ input: TurnInput) throws {}
 
-    func prepareTurn(_ input: TurnInput, preparation: UUID, process: StdioProcess) async throws -> Bool { true }
+    func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool { true }
 
     func makePromptFields(for input: TurnInput, turnNumber: Int) -> (fields: [String: JSONValue], promptID: String?) {
         (["type": .string("prompt"), "message": .string(input.text)], nil)
     }
+
+    func promptImages(for input: TurnInput) -> [Attachment] { input.images }
 
     func willStartTurn(input: TurnInput, promptID: String?) {}
 

@@ -1045,7 +1045,7 @@ enum BYOKCatalog {
         if matchesAny(geminiMarkers) {
             let isFastVariant = matches("flash") || matches("lite")
             if endpoint.presetKind == .gemini {
-                // GeminiNativeTransport encodes distinct budgets for 2.5 (with off=0 on flash/lite only)
+                // Gemini takes distinct budgets for 2.5 (with off=0 on flash/lite only)
                 // and distinct thinkingLevel values LOW/MEDIUM/HIGH for Gemini 3/4.
                 if matches("gemini-2.5") || matches("gemini-2-5") || matches("gemini-thinking") {
                     let levels = isFastVariant
@@ -1268,8 +1268,8 @@ enum BYOKCatalog {
             break
         }
         do {
-            let transport = try WireTransports.transport(for: endpoint.wireProtocol)
-            _ = try await transport.listModels(
+            _ = try await WireModelList.fetch(
+                endpoint.wireProtocol,
                 baseURL: endpoint.baseURL,
                 apiKey: key,
                 compat: endpoint.compat
@@ -1281,12 +1281,11 @@ enum BYOKCatalog {
                 return .rejected
             case .transport:
                 return .unverifiable
-            case .httpError(let statusCode, _):
-                if statusCode == 401 || statusCode == 403 { return .rejected }
+            case .httpError(let statusCode, let rawBody):
+                // Overloaded is an answer: the endpoint and its key work.
+                if statusCode == 529 || (statusCode == 503 && WireErrorBody.isOverloaded(rawBody)) { return .valid }
                 if statusCode == 400 || statusCode == 404 { return .failed }
                 if statusCode == 405 || (500...599).contains(statusCode) { return .unverifiable }
-                return .valid
-            case .rateLimited, .overloaded, .contextLengthExceeded, .truncatedToolCall:
                 return .valid
             }
         } catch {
@@ -1368,7 +1367,7 @@ enum BYOKCatalog {
     }
 
     /// Discovers live models for one endpoint, reusing `ZaiAPI.listModels` for the built-in
-    /// Z.ai preset and `WireTransports` for every other endpoint.
+    /// Z.ai preset and `WireModelList` for every other endpoint.
     static func discoverModels(for endpoint: BYOKEndpoint, apiKey: String) async throws -> [DiscoveredWireModel] {
         if endpoint.presetKind == .zai {
             let zaiOptions = try await ZaiAPI.listModels(apiKey: apiKey)
@@ -1380,8 +1379,8 @@ enum BYOKCatalog {
                 )
             }
         }
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
-        return try await transport.listModels(
+        return try await WireModelList.fetch(
+            endpoint.wireProtocol,
             baseURL: endpoint.baseURL,
             apiKey: apiKey,
             compat: endpoint.compat
@@ -1924,7 +1923,7 @@ enum BYOKCatalog {
                 maxOutputTokens: geminiMaxOutput.tokens,
                 maxOutputTokensSource: geminiMaxOutput.source,
                 supportsVision: matchedExisting?.supportsVision
-                    ?? (GeminiNativeTransport.isMultimodalGeminiModel(item.id) || inferredSupportsVision(for: item.id)),
+                    ?? (GeminiFiles.isMultimodalGeminiModel(item.id) || inferredSupportsVision(for: item.id)),
                 reasoningEfforts: resolvedEfforts,
                 defaultEffort: resolvedDefault,
                 reasoningEffortSource: resolvedSource,
@@ -2214,40 +2213,94 @@ enum BYOKCatalog {
         }
         if let wireError = error as? WireError {
             switch wireError {
-            case .contextLengthExceeded:
-                return AppText.localized("The conversation no longer fits the model's context window. Start a new thread or compact first.")
-            case .truncatedToolCall(let toolName, let stopReason):
-                if WireError.isLengthStopReason(stopReason) {
-                    return String(
-                        format: AppText.localized("%@ hit its output token limit while generating arguments for %@."),
-                        endpoint.name,
-                        toolName
-                    )
-                }
-                return String(
-                    format: AppText.localized("%@ ended with truncated tool call arguments for %@."),
-                    endpoint.name,
-                    toolName
-                )
             case .authFailed(let statusCode, let message):
                 return friendlyError(endpoint: endpoint, message: message, statusCode: statusCode, businessCode: nil)
-            case .rateLimited(_, let statusCode, let rawBody):
-                let summary = WireErrorClassifier.extractMessage(from: rawBody)
-                let code = extractBusinessCode(from: rawBody)
-                return friendlyError(endpoint: endpoint, message: summary.isEmpty ? rawBody : summary, statusCode: statusCode, businessCode: code)
-            case .overloaded(_, let statusCode, let rawBody):
-                let summary = WireErrorClassifier.extractMessage(from: rawBody)
-                let code = extractBusinessCode(from: rawBody)
-                return friendlyError(endpoint: endpoint, message: summary.isEmpty ? rawBody : summary, statusCode: statusCode, businessCode: code)
             case .httpError(let statusCode, let rawBody):
-                let summary = WireErrorClassifier.extractMessage(from: rawBody)
-                let code = extractBusinessCode(from: rawBody)
-                return friendlyError(endpoint: endpoint, message: summary.isEmpty ? rawBody : summary, statusCode: statusCode, businessCode: code)
+                return friendlyError(endpoint: endpoint, rawBody: rawBody, statusCode: statusCode)
             case .transport(let inner):
                 return friendlyError(endpoint: endpoint, message: inner.localizedDescription, statusCode: 0, businessCode: nil)
             }
         }
         return friendlyError(endpoint: endpoint, message: error.localizedDescription, statusCode: 0, businessCode: nil)
+    }
+
+    /// A turn's error as the Tivano Code runtime reports it. Pi passes on what its provider clients
+    /// throw: the status and the body ("429: {…}", "401 Incorrect API key provided", or OpenAI
+    /// Responses' "<provider> API error (<status>): {…}"), a bare JSON body (Gemini, with the
+    /// status inside), a JSON body followed by metadata lines, or a sentence without either.
+    nonisolated static func friendlyError(endpoint: BYOKEndpoint, runtimeError: String) -> String {
+        let trimmed = runtimeError.trimmed
+        var body = trimmed[...]
+        var statusCode = 0
+        if let match = trimmed.prefixMatch(of: #/^.+? API error \(([45]\d{2})\):\s*/#),
+           let status = Int(match.1) {
+            statusCode = status
+            body = trimmed[match.range.upperBound...]
+        } else {
+            let digits = body.prefix(while: \.isNumber)
+            if digits.count == 3, let status = Int(digits), (400...599).contains(status),
+               let next = body.dropFirst(3).first, next == ":" || next == " " {
+                statusCode = status
+                body = body.dropFirst(4)
+            }
+        }
+        var rawBody = String(body).trimmed
+        var parsedJSON = JSONValue.parse(rawBody)
+        if parsedJSON == nil, let leading = leadingJSONObject(in: rawBody) {
+            rawBody = leading.body
+            parsedJSON = leading.json
+        }
+        if statusCode == 0, let json = parsedJSON,
+           let status = (json.array?.first ?? json)["error"]?["code"]?.int, (400...599).contains(status) {
+            statusCode = status
+        }
+        return friendlyError(endpoint: endpoint, rawBody: rawBody, statusCode: statusCode)
+    }
+
+    /// The first complete JSON object `raw` starts with, when trailing metadata keeps the whole
+    /// body from parsing as one JSON value.
+    private nonisolated static func leadingJSONObject(in raw: String) -> (body: String, json: JSONValue)? {
+        let bytes = raw.utf8
+        guard bytes.first == UInt8(ascii: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for index in bytes.indices {
+            let byte = bytes[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            if byte == UInt8(ascii: "\"") {
+                inString = true
+            } else if byte == UInt8(ascii: "{") {
+                depth += 1
+            } else if byte == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 {
+                    let candidate = String(decoding: bytes[...index], as: UTF8.self)
+                    guard let json = JSONValue.parse(candidate), case .object = json else { return nil }
+                    return (candidate, json)
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func friendlyError(endpoint: BYOKEndpoint, rawBody: String, statusCode: Int) -> String {
+        let summary = WireErrorBody.message(in: rawBody)
+        return friendlyError(
+            endpoint: endpoint,
+            message: summary.isEmpty ? rawBody : summary,
+            statusCode: statusCode,
+            businessCode: extractBusinessCode(from: rawBody)
+        )
     }
 
     /// Formats HTTP 401/402/403/429/5xx errors and Z.ai business codes

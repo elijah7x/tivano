@@ -2169,6 +2169,7 @@ enum ToolPresentation {
         "create pull request": ("Creating a pull request", "Created a pull request"),
         "generate image": ("Generating an image", "Generated an image"),
         "sql query": ("Running a SQL query", "Ran a SQL query"),
+        "run script": ("Running a script", "Ran a script"),
         "stop shell": ("Stopping the shell task", "Stopped the shell task"),
         "monitor command": ("Monitoring the command", "Monitored the command"),
         "review": ("Reviewing the change", "Reviewed the change"),

@@ -1492,9 +1492,10 @@ def verify_static_and_extract_consumers(
     resolve_key_block = extract_declaration(
         session_source,
         session_masked,
-        r"^[ \t]*func[ \t]+resolveAPIKey\([ \t]*for[ \t]+endpoint\s*:",
+        r"^[ \t]*(?:private[ \t]+)?func[ \t]+resolveAPIKey\([ \t]*for[ \t]+endpoint\s*:",
         "TivanoCodeSession.resolveAPIKey",
     )
+    resolve_key_block = resolve_key_block.replace("private func", "func", 1)
     if "configuration.byokKeyResolver" not in mask_swift_comments_and_strings(resolve_key_block, mask_strings=False):
         fail("TivanoCodeSession.resolveAPIKey must consult configuration.byokKeyResolver")
     static_checks += 1

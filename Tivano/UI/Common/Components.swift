@@ -13,6 +13,42 @@ struct ProviderIcon: View {
     }
 }
 
+/// The project a provider is built on, beside the provider's name in its card header: a
+/// hairline, the project's mark and a short line that opens its site.
+struct ProviderFoundation {
+    let provider: ProviderKind
+    let title: String
+    let help: String
+    let url: URL
+}
+
+private struct ProviderFoundationTag: View {
+    let foundation: ProviderFoundation
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(Chrome.overlay(0.16))
+                .frame(width: 1, height: 11)
+                .accessibilityHidden(true)
+            Link(destination: foundation.url) {
+                HStack(alignment: .center, spacing: 4.5) {
+                    ProviderIcon(provider: foundation.provider, size: 12)
+                    Text(verbatim: Chrome.localized(foundation.title))
+                        .font(.ui(.subheadline))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Chrome.secondaryText)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .help(Text(verbatim: Chrome.localized(foundation.help)))
+        }
+        .fixedSize()
+    }
+}
+
 struct ProviderCardHeader<Trailing: View>: View {
     static var iconSize: CGFloat { 28 }
     static var iconSpacing: CGFloat { 12 }
@@ -21,16 +57,19 @@ struct ProviderCardHeader<Trailing: View>: View {
 
     let provider: ProviderKind
     let subtitle: String?
+    let foundation: ProviderFoundation?
     private let hasTrailing: Bool
     private let trailing: Trailing
 
     init(
         provider: ProviderKind,
         subtitle: String? = nil,
+        foundation: ProviderFoundation? = nil,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.provider = provider
         self.subtitle = subtitle
+        self.foundation = foundation
         self.hasTrailing = Trailing.self != EmptyView.self
         self.trailing = trailing()
     }
@@ -39,10 +78,15 @@ struct ProviderCardHeader<Trailing: View>: View {
         HStack(spacing: Self.iconSpacing) {
             ProviderIcon(provider: provider, size: Self.iconSize)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: provider.displayName)
-                    .font(.ui(.title3, weight: .semibold))
-                    .foregroundStyle(Chrome.primaryText)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .center, spacing: 8) {
+                    Text(verbatim: provider.displayName)
+                        .font(.ui(.title3, weight: .semibold))
+                        .foregroundStyle(Chrome.primaryText)
+                        .accessibilityAddTraits(.isHeader)
+                    if let foundation {
+                        ProviderFoundationTag(foundation: foundation)
+                    }
+                }
                 if let subtitle, !subtitle.isEmpty {
                     Text(verbatim: subtitle)
                         .font(.ui(.subheadline))

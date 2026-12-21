@@ -76,10 +76,7 @@ extension ThreadRuntime {
             readOnlyFiles: readOnlyFiles,
             threadID: thread.id,
             byokEndpoints: byokEndpoints,
-            byokKeyResolver: byokKeyResolver,
-            decisionConfigProvider: { [weak app] in
-                app?.settings.activeDecisionRuntimeConfig
-            }
+            byokKeyResolver: byokKeyResolver
         )
         configuration.forkSession = resumeID != nil && thread.providerForkPending
         return configuration

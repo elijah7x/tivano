@@ -49,13 +49,8 @@ PRODUCTION_SOURCES = (
     "Tivano/Services/Providers/DeepSeekAPI.swift",
     "Tivano/Services/Providers/MetaAPI.swift",
     "Tivano/Services/Providers/ZaiAPI.swift",
-    "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
-    "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
-    "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/WireModelList.swift",
+    "Tivano/Services/Providers/TivanoCode/GeminiFiles.swift",
     "Tivano/Services/Providers/TivanoCode/BYOKCatalog.swift",
 )
 

@@ -615,6 +615,14 @@ final class StdioProcess: @unchecked Sendable {
 
     /// Writes raw bytes to the process's stdin: a prompt piped to a one-shot CLI.
     func write(_ data: Data, completion: ((Bool) -> Void)? = nil) {
+        if !tryWrite(data, completion: completion) {
+            fail(AppText.localized("The agent input queue exceeded 32 MB or the connection closed."))
+        }
+    }
+
+    /// Enqueues raw bytes for the process's stdin without failing the process when the
+    /// queue lacks room, the process is terminating, or output has finished.
+    func tryWrite(_ data: Data, completion: ((Bool) -> Void)? = nil) -> Bool {
         let accepted = state.withLock { state in
             guard !state.terminating, !state.outputFinished,
                   state.queuedBytes <= 32 * 1024 * 1024 - data.count else { return false }
@@ -622,9 +630,8 @@ final class StdioProcess: @unchecked Sendable {
             return true
         }
         guard accepted else {
-            fail(AppText.localized("The agent input queue exceeded 32 MB or the connection closed."))
             completion?(false)
-            return
+            return false
         }
         writeQueue.async { [self] in
             defer { state.withLock { $0.queuedBytes -= data.count } }
@@ -637,6 +644,7 @@ final class StdioProcess: @unchecked Sendable {
                 completion?(false)
             }
         }
+        return true
     }
 
     fileprivate struct ProcessIdentity: Sendable {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline regression checks for Experimental Decision Model infrastructure and A/B/C features.
+"""Offline regression checks for Experimental Decision Model infrastructure and supporting features.
 
 Covers:
 - Suite 1 (SecretMask): redacts PEM keys, sk-/sk-ant-/ghp_/AIza tokens, Bearer & x-goog-api-key
@@ -9,15 +9,12 @@ Covers:
   System One Danger-Zone headers + assets + derived noul confidence + 422; OpenAI Decisions
   predicate + array questions/answers + refusal; OpenRouter Decisions state media + answers +
   HTTP 402), outbound secret masking, and CaptureRun.isIsolated fail-closed guard.
-- Suite 3 (Feature A - Relevance-ranked soft masking): compiles real ContextCompactor.swift
-  and verifies softMaskCandidates matches callID arguments, applySoftMasking preserves ranked
-  indices verbatim, masks unranked older results with softMaskMarker, and never drops toolCall.
-- Suite 4 (Feature B - Diff risk prioritization & semantic audit): compiles real
-  DecisionAssist.swift and verifies assemblePrioritizedPatch keeps higher-risk slices first
-  inside maxChars with omitted-files footer, and filterSemanticAuditFindings enforces >= 0.85.
-- Suite 5 (Feature C - Multimodal visual verification): verifies evaluateVisualAnswers across
-  clean, uncertain inspection, and high-confidence warning bands.
-- Suite 6 (Settings, UI, and zh-Hans i18n static invariants + negative controls): verifies
+- Suite 3 (Review risk prioritization & semantic audit): compiles real DecisionAssist.swift
+  and verifies assemblePrioritizedPatch keeps higher-risk slices first inside maxChars with
+  omitted-files footer, and filterSemanticAuditFindings enforces >= 0.85.
+- Suite 4 (Multimodal visual verification): verifies evaluateVisualAnswers across clean,
+  uncertain inspection, and high-confidence warning bands.
+- Suite 5 (Settings, UI, and zh-Hans i18n static invariants + negative controls): verifies
   default-OFF experimental flags, Extensions/SettingsView/ExperimentalSettingsPage wiring,
   absence of debug telemetry/ledgers, and non-empty zh-Hans translations.
 
@@ -49,10 +46,6 @@ PRODUCTION_SOURCES = (
     "Tivano/Core/Models/DecisionModel.swift",
     "Tivano/Services/Providers/DecisionClient.swift",
     "Tivano/Services/Providers/DecisionAssist.swift",
-    "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
-    "Tivano/Services/Providers/TivanoCode/ThreadTranscriptStore.swift",
-    "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
-    "Tivano/Services/Providers/TivanoCode/ContextCompactor.swift",
 )
 
 REQUIRED_ZH_HANS_KEYS = (
@@ -62,7 +55,7 @@ REQUIRED_ZH_HANS_KEYS = (
     "Experimental features stay off by default and may evolve or be removed. Turning off Experimental in Extensions pauses them immediately without erasing your settings.",
     "Decision model",
     "Enable decision model",
-    "Silently assists across long sessions, large reviews, and visual checks using your configured decision model.",
+    "Silently assists across large reviews and visual checks using your configured decision model.",
     "Preset models",
     "Endpoint URL",
     "Base URL used for custom decision requests.",
@@ -116,45 +109,6 @@ struct SessionConfiguration: Sendable {
     var readOnlyFiles: [String] = []
     var appendSystemPrompt: String? = nil
     var hydra: HydraLaunch? = nil
-}
-
-struct WireToolDefinition: Sendable {
-    var name: String
-    var description: String
-    var inputSchema: JSONValue
-}
-
-struct WireRequest: Sendable {
-    var baseURL: String
-    var apiKey: String
-    var model: ModelSpec
-    var systemPrompt: String
-    var messages: [AgentMessage]
-    var tools: [WireToolDefinition]
-    var effort: String?
-    var compat: WireCompat
-    var sessionID: String? = nil
-}
-
-enum WireStreamEvent: Sendable {
-    case textDelta(String)
-    case completed(stopReason: String?)
-}
-
-protocol WireTransport: Sendable {
-    func stream(_ request: WireRequest) -> AsyncThrowingStream<WireStreamEvent, Error>
-}
-
-enum WireTransports {
-    private struct NoopTransport: WireTransport {
-        func stream(_ request: WireRequest) -> AsyncThrowingStream<WireStreamEvent, Error> {
-            AsyncThrowingStream { continuation in
-                continuation.yield(.completed(stopReason: "stop"))
-                continuation.finish()
-            }
-        }
-    }
-    static func transport(for wireProtocol: WireProtocol) throws -> any WireTransport { NoopTransport() }
 }
 
 struct CheckFailure: Error, CustomStringConvertible {
@@ -387,58 +341,7 @@ func runDecisionClientSuite() async throws {
     print("PASS: Suite 2 DecisionClient (4 wire formats + SecretMask + CaptureRun isolation)")
 }
 
-func runFeatureASuite() throws {
-    // 12 tool call/result pairs, each > 240 bytes -> 4 maskable older candidates + 8 protected tail
-    var messages: [AgentMessage] = [
-        AgentMessage(id: UUID(), timestamp: .now, role: .user, blocks: [.text("Fix auth race")])
-    ]
-    for i in 0..<12 {
-        let callID = "call_\(i)"
-        let payload = "RESULT_\(i)_" + String(repeating: "x", count: 320)
-        messages.append(AgentMessage(
-            id: UUID(), timestamp: .now, role: .assistant,
-            blocks: [.toolCall(id: callID, name: "read_file", argumentsJSON: "{\"path\":\"file_\(i).swift\"}")]
-        ))
-        messages.append(AgentMessage(
-            id: UUID(), timestamp: .now, role: .toolResult,
-            blocks: [.toolResult(callID: callID, name: "read_file", output: payload, isError: i == 1)]
-        ))
-    }
-
-    let candidates = ContextCompactor.softMaskCandidates(in: messages)
-    try expect(candidates.count == 4, "Expected 4 older candidates before tail of 8, got \(candidates.count)")
-    try expect(candidates[1].index == 1 && candidates[1].callID == "call_1" && candidates[1].isError, "Candidate 1 metadata mismatch")
-    try expect(candidates[1].argumentsPreview.contains("file_1.swift"), "Candidate 1 must resolve toolCall argumentsJSON")
-
-    let masked = ContextCompactor.applySoftMasking(
-        to: messages,
-        estimatedTokens: 80_000,
-        contextWindow: 100_000,
-        force: false,
-        preservedIndices: [1, 3]
-    )
-
-    var toolCallCount = 0
-    var outputsByCall: [String: String] = [:]
-    for msg in masked {
-        for block in msg.blocks {
-            switch block {
-            case .toolCall: toolCallCount += 1
-            case .toolResult(let callID, _, let output, _): outputsByCall[callID] = output
-            default: break
-            }
-        }
-    }
-    try expect(toolCallCount == 12, "Soft masking must NEVER drop toolCall blocks")
-    try expect(outputsByCall["call_0"]?.contains(ContextCompactor.softMaskMarker) == true, "Unpreserved index 0 must be masked")
-    try expect(outputsByCall["call_1"]?.hasPrefix("RESULT_1_") == true && outputsByCall["call_1"]?.contains(ContextCompactor.softMaskMarker) == false, "Preserved index 1 must stay verbatim")
-    try expect(outputsByCall["call_2"]?.contains(ContextCompactor.softMaskMarker) == true, "Unpreserved index 2 must be masked")
-    try expect(outputsByCall["call_3"]?.hasPrefix("RESULT_3_") == true && outputsByCall["call_3"]?.contains(ContextCompactor.softMaskMarker) == false, "Preserved index 3 must stay verbatim")
-    try expect(outputsByCall["call_4"]?.hasPrefix("RESULT_4_") == true, "Protected tail index 4 must stay verbatim")
-    print("PASS: Suite 3 Feature A (ContextCompactor relevance-ranked soft masking)")
-}
-
-func runFeatureBSuite() throws {
+func runReviewPrioritizationSuite() throws {
     let slices = [
         ReviewDiffSlice(path: "a_docs.md", diffText: "diff --git a/a_docs.md b/a_docs.md\n" + String(repeating: "+doc\n", count: 40), churn: 40),
         ReviewDiffSlice(path: "b_auth.swift", diffText: "diff --git a/b_auth.swift b/b_auth.swift\n+guard verifyToken() else { throw AuthError.denied }\n", churn: 10),
@@ -484,10 +387,10 @@ func runFeatureBSuite() throws {
         "missing_edge_handling": .noul(probability: 0.40, confidence: 0.60),
     ])
     try expect(realAlerts.count == 2, "Expected 2 high-confidence semantic alerts, got \(realAlerts.count)")
-    print("PASS: Suite 4 Feature B (Diff risk prioritization + semantic audit filter)")
+    print("PASS: Suite 3 (Diff risk prioritization + semantic audit filter)")
 }
 
-func runFeatureCSuite() throws {
+func runVisualSuite() throws {
     let clean = DecisionAssist.evaluateVisualAnswers([
         "blank_or_broken_render": .noul(probability: 0.02, confidence: 0.98),
         "clipping_or_overlap": .noul(probability: 0.05, confidence: 0.95),
@@ -511,7 +414,7 @@ func runFeatureCSuite() throws {
         "matches_task_intent": .noul(probability: 0.12, confidence: 0.88),
     ])
     try expect(flagged.warnings.count == 2 && flagged.formattedNote != nil, "High-confidence visual defects must emit warnings")
-    print("PASS: Suite 5 Feature C (Multimodal visual rubric evaluation)")
+    print("PASS: Suite 4 (Multimodal visual rubric evaluation)")
 }
 
 @main
@@ -519,9 +422,8 @@ struct DecisionModelChecksMain {
     static func main() async throws {
         try runSecretMaskSuite()
         try await runDecisionClientSuite()
-        try runFeatureASuite()
-        try runFeatureBSuite()
-        try runFeatureCSuite()
+        try runReviewPrioritizationSuite()
+        try runVisualSuite()
     }
 }
 '''
@@ -606,7 +508,7 @@ def run_static_and_negative_controls() -> None:
     if not check_static_invariants(app_settings, extensions_page, settings_view, experimental_page, bad_i18n):
         fail("Negative control failed: did not catch missing zh-Hans localization")
 
-    print("PASS: Suite 6 Settings, UI, i18n invariants + negative controls")
+    print("PASS: Suite 5 Settings, UI, i18n invariants + negative controls")
 
 
 def run_swift_suites() -> None:

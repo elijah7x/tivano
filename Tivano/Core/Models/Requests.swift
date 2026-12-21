@@ -30,6 +30,8 @@ struct ApprovalRequest: Identifiable, Sendable {
     var reason: String?
     var options: [Option]
     var toolItemID: String?
+    /// What "Approve for session" covers, when that is narrower than every request of this kind.
+    var grantScope: String?
 
     var headline: String {
         switch kind {

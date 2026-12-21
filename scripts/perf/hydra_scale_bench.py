@@ -39,7 +39,10 @@ from blackbox_replay.runner import _wait_app_ready, _wait_providers_ready
 
 from hydra_scale_support import (
     HEAD_PROVIDER_BINARY_NAMES,
+    HEAD_PROVIDER_CHOICES,
     HEAD_PROVIDER_PROTOCOLS,
+    TIVANO_CODE_SCALE_MODEL_ID,
+    TIVANO_CODE_SCALE_MODEL_REF,
     ExternalMonitor,
     ScaleAppRunner,
     ScaleControlCLI,
@@ -66,6 +69,7 @@ from hydra_scale_support import (
 SCALE_FIXTURES_DIR = _SCRIPTS_DIR / "fixtures" / "hydra_scale"
 SCALE_LEAD_SCRIPT = SCALE_FIXTURES_DIR / "scale_lead.py"
 SCALE_HEAD_SCRIPT = SCALE_FIXTURES_DIR / "scale_head.py"
+SCALE_OPENAI_ENDPOINT_SCRIPT = SCALE_FIXTURES_DIR / "scale_openai_endpoint.py"
 SCALE_OUTPUT_ROOT = _REPO_ROOT / "build.noindex" / "hydra-scale"
 
 
@@ -179,8 +183,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--head-provider",
         type=str,
         default="codex",
-        choices=sorted(HEAD_PROVIDER_BINARY_NAMES.keys()),
-        help="Provider running sub-agents (default: codex).",
+        choices=list(HEAD_PROVIDER_CHOICES),
+        help="Provider running sub-agents (default: codex; use tivanoCode for BYOK HTTP A/B).",
+    )
+    parser.add_argument(
+        "--tivano-code-scripts",
+        action="store_true",
+        help="With --head-provider tivanoCode: sub-agents run their shell steps inside codemode scripts.",
     )
     parser.add_argument("--rate", type=float, default=40.0, help="Agent message deltas per second per head (default: 40).")
     parser.add_argument("--duration", type=float, default=45.0, help="Streaming duration in seconds per head (default: 45).")
@@ -227,6 +236,7 @@ def _run_offline_compare(base_path: Path, candidate_path: Path, enforce: bool) -
         summary_mode(candidate),
         base_label=str(base_path),
         candidate_label=str(candidate_path),
+        candidate_config=candidate.get("config") if isinstance(candidate.get("config"), dict) else None,
     )
     if "thresholds" not in candidate:
         candidate["thresholds"] = evaluate_thresholds(candidate)
@@ -438,11 +448,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.rotate_seconds < 0:
         parser.error("--rotate-seconds must be >= 0")
 
-    for script in (SCALE_LEAD_SCRIPT, SCALE_HEAD_SCRIPT):
+    required_scripts: List[Path] = [SCALE_LEAD_SCRIPT]
+    if args.head_provider == "tivanoCode":
+        required_scripts.extend([SCALE_HEAD_SCRIPT, SCALE_OPENAI_ENDPOINT_SCRIPT])
+    else:
+        required_scripts.append(SCALE_HEAD_SCRIPT)
+    for script in required_scripts:
         if not script.is_file():
             raise SystemExit(f"Missing scale fixture script: {script}")
 
     mode = "window" if args.windowed else "headless"
+    is_tivano_code = args.head_provider == "tivanoCode"
+    if args.tivano_code_scripts and not is_tivano_code:
+        raise SystemExit("--tivano-code-scripts needs --head-provider tivanoCode")
+    candidate_shape_cfg: Dict[str, Any] = {
+        "head_provider": args.head_provider,
+        "leads": args.leads,
+        "heads": args.heads,
+        "rate": args.rate,
+        "duration": args.duration,
+        "tool_every": args.tool_every,
+        "tool_lines": args.tool_lines,
+        "writers": args.writers,
+    }
     base_summary: Optional[Dict[str, Any]] = None
     if args.compare is not None:
         base_summary = _load_summary_json(args.compare)
@@ -451,6 +479,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             mode,
             base_label=str(args.compare),
             candidate_label=f"this run (--{mode})",
+            candidate_config=candidate_shape_cfg,
         )
 
     source_dir = args.source.expanduser().resolve()
@@ -474,6 +503,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         build_root=build_root,
         require_probe=not args.allow_missing_probe,
         require_window=args.windowed,
+        require_tivano_code_runtime=is_tivano_code,
     )
 
     run_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
@@ -520,7 +550,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     provider_bins["claude"] = lead_bin
 
     required_providers: List[str] = ["claude"]
-    if args.head_provider != "claude":
+    if is_tivano_code:
+        required_providers.append("tivanoCode")
+    elif args.head_provider != "claude":
         head_bin = bin_dir / HEAD_PROVIDER_BINARY_NAMES[args.head_provider]
         head_env = dict(common_scale_env)
         head_env["TIVANO_SCALE_PROTOCOL"] = HEAD_PROVIDER_PROTOCOLS[args.head_provider]
@@ -528,26 +560,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         provider_bins[args.head_provider] = head_bin
         required_providers.append(args.head_provider)
 
-    pair_id = write_replay_seed(
-        replay_dir,
-        head_provider=args.head_provider,
-        provider_bins=provider_bins,
-        windowed=args.windowed,
-    )
-
-    runner = ScaleAppRunner(
-        app_exec=app_exec,
-        replay_dir=replay_dir,
-        replay_home=replay_home,
-        socket_dir=socket_dir,
-        workspace=workspace_dir,
-        log_dir=log_dir,
-        probe_output=probe_output,
-        nofile=args.nofile,
-        windowed=args.windowed,
-        rotate_seconds=args.rotate_seconds,
-    )
-    cli = ScaleControlCLI(cli_exec=cli_exec, socket_dir=socket_dir, replay_home=replay_home)
+    fake_openai_server: Optional[Any] = None
+    fake_openai_stats: Optional[Dict[str, int]] = None
+    pair_id = ""
+    runner: Optional[ScaleAppRunner] = None
 
     phases: Dict[str, Any] = {"started_at": _now_iso()}
     handshake: Dict[str, Any] = {}
@@ -563,6 +579,56 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     monitor: Optional[ExternalMonitor] = None
 
     try:
+        tivano_code_base_url: Optional[str] = None
+        if is_tivano_code:
+            if str(SCALE_FIXTURES_DIR) not in sys.path:
+                sys.path.insert(0, str(SCALE_FIXTURES_DIR))
+            from scale_head import HeadConfig
+            from scale_openai_endpoint import ScaleOpenAIServer
+
+            fake_openai_server = ScaleOpenAIServer(
+                host="127.0.0.1",
+                port=0,
+                model_id=TIVANO_CODE_SCALE_MODEL_ID,
+                config=HeadConfig(
+                    seed=args.seed,
+                    rate=args.rate,
+                    duration=args.duration,
+                    tool_every=args.tool_every,
+                    tool_lines=args.tool_lines,
+                    protocol="openai",
+                ),
+                scripts=args.tivano_code_scripts,
+            )
+            bound_port = fake_openai_server.start()
+            tivano_code_base_url = fake_openai_server.base_url
+            print(
+                f"==> Started fake OpenAI endpoint on {tivano_code_base_url} (port={bound_port})",
+                flush=True,
+            )
+
+        pair_id = write_replay_seed(
+            replay_dir,
+            head_provider=args.head_provider,
+            provider_bins=provider_bins,
+            windowed=args.windowed,
+            tivano_code_base_url=tivano_code_base_url,
+        )
+
+        runner = ScaleAppRunner(
+            app_exec=app_exec,
+            replay_dir=replay_dir,
+            replay_home=replay_home,
+            socket_dir=socket_dir,
+            workspace=workspace_dir,
+            log_dir=log_dir,
+            probe_output=probe_output,
+            nofile=args.nofile,
+            windowed=args.windowed,
+            rotate_seconds=args.rotate_seconds,
+        )
+        cli = ScaleControlCLI(cli_exec=cli_exec, socket_dir=socket_dir, replay_home=replay_home)
+
         phases["boot_started_unix"] = time.time()
         print(
             f"==> Launching isolated Tivano Dev (mode={mode}, RLIMIT_NOFILE={args.nofile}, "
@@ -650,19 +716,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         # Phase 5: Clean quit.
         phases["quit_started_unix"] = time.time()
         print("==> Phase 5: clean quit", flush=True)
-        quit_info = runner.clean_quit(timeout=30.0)
+        quit_info = runner.clean_quit(
+            timeout=30.0,
+            observed_runtime_pids=monitor.observed_runtime_pids() if monitor is not None else (),
+        )
         phases["quit_ended_unix"] = time.time()
         phases["finished_at"] = _now_iso()
     except Exception as exc:
         run_error = f"{type(exc).__name__}: {exc}"
         print(f"!! Benchmark aborted with error: {run_error}", file=sys.stderr, flush=True)
-        try:
-            quit_info = runner.clean_quit(timeout=15.0)
-        except Exception:
-            runner.stop()
+        if runner is not None:
+            try:
+                quit_info = runner.clean_quit(
+                    timeout=15.0,
+                    observed_runtime_pids=monitor.observed_runtime_pids() if monitor is not None else (),
+                )
+            except Exception:
+                runner.stop()
     finally:
         if monitor is not None:
             monitor.stop()
+        if fake_openai_server is not None:
+            try:
+                fake_openai_stats = fake_openai_server.stats()
+            except Exception:
+                pass
+            fake_openai_server.stop()
         shutil.rmtree(socket_parent, ignore_errors=True)
 
     time.sleep(0.2)
@@ -680,14 +759,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         host_canary["error"] = canary_error
 
     probe_summary = analyze_scale_probe(probe_output, phases)
-    ext_summary = analyze_external_monitor(ext_output, phases)
+    ext_summary = analyze_external_monitor(ext_output, phases, quit_info=quit_info)
+    runner_log_paths = runner.log_paths if runner is not None else []
     subagents_full = analyze_subagents(
         storage_dir=storage_dir,
         lead_records=lead_records,
         cli_heads=cli_heads,
         cli_history_fallbacks=cli_history_fallbacks,
         expected_heads_per_lead=args.heads,
-        log_paths=runner.log_paths,
+        log_paths=runner_log_paths,
+        workspace_dir=workspace_dir,
     )
     per_subagent = subagents_full.pop("subagents")
     leads_detail = subagents_full.pop("leads")
@@ -707,6 +788,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "leads": args.leads,
             "heads": args.heads,
             "head_provider": args.head_provider,
+            "tivano_code_scripts": is_tivano_code and args.tivano_code_scripts,
+            "tivano_code_model": TIVANO_CODE_SCALE_MODEL_REF if is_tivano_code else None,
             "rate": args.rate,
             "duration": args.duration,
             "tool_every": args.tool_every,
@@ -733,7 +816,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "crashed": crashed,
             "error": run_error,
             "quit": quit_info,
-            "log_paths": runner.log_paths,
+            "log_paths": runner_log_paths,
+            "fake_openai_endpoint": fake_openai_stats,
         },
         "host_canary": host_canary,
         "scale_probe": probe_summary,
@@ -758,7 +842,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     lat = probe_summary.get("latency") or {}
     mem = probe_summary.get("memory") or {}
     res = probe_summary.get("resources") or {}
+    rt = ext_summary.get("tivano_code_runtime") or {}
     thr = summary["thresholds"]
+    runtime_line = ""
+    if is_tivano_code:
+        runtime_line = (
+            f"    Tivano Code  : "
+            f"helper_procs(peak={rt.get('peak_process_count')}, settle={rt.get('final_settle_process_count')}) "
+            f"helper_rss(peak={format_mib(rt.get('peak_rss_bytes'))}, settled={format_mib(rt.get('settled_rss_bytes'))}) "
+            f"helper_footprint(peak={format_mib(rt.get('peak_phys_footprint_bytes'))}, "
+            f"settled={format_mib(rt.get('settled_phys_footprint_bytes'))}) "
+            f"left_after_quit={rt.get('left_after_clean_quit')}\n"
+        )
     print(
         f"\n==> Run complete: {run_id} (mode={mode})\n"
         f"    Summary JSON : {summary_json_path}\n"
@@ -770,6 +865,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"    Footprint    : idle={format_mib(mem.get('idle_phys_footprint_bytes'))} "
         f"peak={format_mib(mem.get('peak_phys_footprint_bytes'))} "
         f"settled-idle={format_mib(mem.get('settled_minus_idle_bytes'))}\n"
+        f"{runtime_line}"
         f"    Sub-agents   : {subagents_full.get('completed_count')}/{subagents_full.get('expected_total')} completed, "
         f"infra_fail={subagents_full.get('infra_failed_heads')}, "
         f"admitted_start_p95={format_sec((subagents_full.get('admitted_start_latency') or {}).get('p95_s'))}\n"

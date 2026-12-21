@@ -2528,7 +2528,7 @@ final class ThreadRuntime {
                 observe(created)
                 return created
             }
-            let apiResumedID = thread.providerSessionID
+            let apiResumedID = thread.providerSessionID.flatMap { TivanoCodeSession.isSessionID($0) ? $0 : nil }
             var candidate = makeAPISession(resumeID: apiResumedID)
             session = candidate
             sessionSignature = signature
@@ -3276,7 +3276,7 @@ final class ThreadRuntime {
                 // timeline and draft go back all the same, and the next turn opens from the
                 // shortened history rather than the one that was reverted away.
                 releaseSession(stop: true)
-                if thread.provider == .tivanoCode { ThreadTranscriptStore.deleteTranscripts(threadIDs: [thread.id]) }
+                if thread.provider == .tivanoCode { TivanoCodeSession.deleteSessionFiles(threadIDs: [thread.id], sessionIDs: Set([thread.providerSessionID].compactMap { $0 })) }
                 app.updateThread(threadID) {
                     $0.providerSessionID = nil
                     $0.providerResumeAt = nil

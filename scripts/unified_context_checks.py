@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks for unified context attachments: inline @chat + @file chips,
-ThreadReferenceSnapshot rendering & budget truncation, per-session readOnlyFiles
-isolation in NativeFileTools, slash-command index-0 preservation, and
-Composer / QuickChat wiring invariants.
+ThreadReferenceSnapshot rendering & budget truncation, slash-command index-0
+preservation, and Composer / QuickChat wiring invariants.
 """
 from pathlib import Path
 import subprocess
@@ -243,65 +242,6 @@ enum UnifiedContextChecks {
             )
         }
 
-        // 4. NativeFileTools per-session readOnlyFiles isolation
-        do {
-            let tempRoot = FileManager.default.temporaryDirectory
-                .appendingPathComponent("tivano-ro-check-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: tempRoot) }
-            let projectDir = tempRoot.appendingPathComponent("project", isDirectory: true)
-            let ownerADir = tempRoot.appendingPathComponent("thread-refs/owner-a", isDirectory: true)
-            let ownerBDir = tempRoot.appendingPathComponent("thread-refs/owner-b", isDirectory: true)
-            try! FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
-            try! FileManager.default.createDirectory(at: ownerADir, withIntermediateDirectories: true)
-            try! FileManager.default.createDirectory(at: ownerBDir, withIntermediateDirectories: true)
-
-            let allowedSnap = ownerADir.appendingPathComponent("ref-allowed.md")
-            let unreferencedSibling = ownerADir.appendingPathComponent("ref-unreferenced.md")
-            let otherChatSnap = ownerBDir.appendingPathComponent("ref-other-chat.md")
-            let originalBody = "# Referenced Conversation\nRead-only snapshot content\n"
-            try! originalBody.write(to: allowedSnap, atomically: true, encoding: .utf8)
-            try! "Sibling secret".write(to: unreferencedSibling, atomically: true, encoding: .utf8)
-            try! "Other chat secret".write(to: otherChatSnap, atomically: true, encoding: .utf8)
-
-            let tools = NativeFileTools(
-                workingDirectory: projectDir.path,
-                additionalDirectories: [],
-                readOnlyFiles: [allowedSnap.path]
-            )
-
-            let readBack = try? await tools.readFile(allowedSnap.path)
-            check(readBack == originalBody, "NativeFileTools reads explicitly referenced snapshot file")
-
-            let searched = try? await tools.searchText(pattern: "Read-only snapshot", path: allowedSnap.path, regex: false)
-            check(searched?.contains("Read-only snapshot content") == true, "NativeFileTools searches explicitly referenced snapshot file")
-
-            let readSibling = try? await tools.readFile(unreferencedSibling.path)
-            let readOther = try? await tools.readFile(otherChatSnap.path)
-            check(readSibling == nil && readOther == nil, "NativeFileTools blocks unreferenced and cross-chat snapshot files")
-
-            let listOwner = try? await tools.listFiles(ownerADir.path, recursive: false)
-            let listRoot = try? await tools.listFiles(tempRoot.appendingPathComponent("thread-refs").path, recursive: true)
-            check(listOwner == nil && listRoot == nil, "NativeFileTools blocks directory enumeration of snapshot folders")
-
-            var writeRejectedAsReadOnly = false
-            do {
-                try await tools.writeFile(path: allowedSnap.path, content: "overwritten")
-            } catch {
-                writeRejectedAsReadOnly = error.localizedDescription.contains("read-only")
-            }
-            var editRejectedAsReadOnly = false
-            do {
-                try await tools.editFile(path: allowedSnap.path, old: "Read-only", new: "Writable")
-            } catch {
-                editRejectedAsReadOnly = error.localizedDescription.contains("read-only")
-            }
-            let diskAfter = try? String(contentsOf: allowedSnap, encoding: .utf8)
-            check(
-                writeRejectedAsReadOnly && editRejectedAsReadOnly && diskAfter == originalBody,
-                "NativeFileTools rejects writeFile and editFile on readOnlyFiles and leaves snapshot intact"
-            )
-        }
-
         print("\(passed) unified context checks passed.")
     }
 }
@@ -456,7 +396,6 @@ def main() -> None:
 
     core_files = sorted((ROOT / 'Tivano/Core').rglob('*.swift'))
     extra_files = [
-        ROOT / 'Tivano/Services/Providers/NativeFileTools.swift',
         ROOT / 'Tivano/App/Views/Composer/FileMentionText.swift',
     ]
     source_paths = [str(p) for p in (*core_files, *extra_files)]

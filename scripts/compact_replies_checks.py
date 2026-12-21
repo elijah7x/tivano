@@ -703,7 +703,7 @@ def check_structure(sources: dict, catalog) -> list:
         config = call(body, path, rf"\b{name}\(", name)
         guard(config, path, rf"\bappendSystemPrompt: {value}\s*[,)]", f"{name} forwarding {value}")
     for candidate, assignment in (
-        ("let apiResumedID = thread.providerSessionID var candidate = makeAPISession(resumeID: apiResumedID)", API_RESUMED_BASELINE),
+        ("let apiResumedID = thread.providerSessionID.flatMap { TivanoCodeSession.isSessionID($0) ? $0 : nil } var candidate = makeAPISession(resumeID: apiResumedID)", API_RESUMED_BASELINE),
         ("clearCompactReplyTranscriptOverride(app: app) candidate = makeAPISession(resumeID: nil)", BASELINE),
         ("var candidate = makeSession(resumeID: resumedID)", RESUMED_BASELINE),
         ("candidate = makeSession(resumeID: nil)", BASELINE),

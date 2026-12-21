@@ -12,12 +12,20 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### English
 
+### New features
+
+- Tivano Code is now built on Pi, the open-source agent harness, and ships with it inside the app. Your endpoints, Keychain keys, approvals, plan mode, and MCP servers work as before, and existing chats continue with their recent exchanges.
+- Models in Tivano Code can now write a short script that runs several tool calls at once, with each call still asking for approval as usual.
+- Tivano Code can now work with files outside the project folder. It asks before changing one unless Full access is on, and before reading one except in Auto and Full access.
+
 ### Bug fixes
 
 - Switching sub-agents off mid-conversation now tells the model to work directly instead of delegating. If a reply still outputs a sub-agent dispatch block while sub-agents are off, Tivano strips the stale "Starting sub-agents" card and automatically prompts the model to finish the task itself rather than stalling.
 
 ### Refinements
 
+- The experimental decision model no longer chooses which older tool output to keep in long Tivano Code chats. It still helps with large reviews and visual checks.
+- Tivano Code now also follows AGENTS.md or CLAUDE.md in folders above the project, as other coding agents do. Very long rule files are pointed to rather than included whole.
 - Codex and Claude Code now use your default CLI sign-in directly instead of managing separate in-app account lists or automatic account switching, avoiding credential conflicts with external account switchers. Switching accounts outside Tivano refreshes limits and picks up the new account automatically on the next turn.
 - Settings › About (formerly Version) adopts a cleaner layout that brings live update status together with full-width, filterable release notes and collapsible trays for update preferences and credits.
 - A Hushwood studio page pinned to the bottom of the Settings sidebar collects studio details, contact actions, and direct links to all Hushwood tools.
@@ -26,12 +34,20 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 简体中文
 
+### 新功能
+
+- Tivano Code 改为基于开源智能体框架 Pi 构建，随应用内置，无需另外安装。端点、钥匙串密钥、审批、计划模式与 MCP 服务器照常可用，已有对话会带着最近的往来内容继续。
+- Tivano Code 的模型现在可以写一小段脚本，一次完成多步工具调用，其中每一步仍照常请求审批。
+- Tivano Code 现在可以读写项目文件夹之外的文件。除「完全访问」模式外，修改前都会先征求你的同意；读取也会先询问，「自动」模式除外。
+
 ### 问题修复
 
 - 对话中途关闭子代理后，下一轮会自动提醒模型改由自己直接完成，不再沿用之前的派发指令。若回复在关闭状态下仍输出子代理派发块，Tivano 会清除残留的「正在派出子代理」卡片并自动让主模型接手完成，不再直接卡住中断。
 
 ### 优化改进
 
+- 实验性的决策模型不再为 Tivano Code 长对话挑选要保留的旧工具输出，仍会协助大型审查与界面检查。
+- Tivano Code 现在也会遵循项目上层文件夹中的 AGENTS.md 或 CLAUDE.md，与其他编程智能体一致；过长的规则文件只给出位置，不整篇放入。
 - Codex 与 Claude Code 现直接使用默认 CLI 登录，移除内置多账号管理与自动切号，避免与外部切号工具发生登录态冲突。在外部切换账号后，下次发送消息或刷新用量会自动切换到新账号并更新额度。
 - 「设置 › 关于」（原「版本」）现采用更轻盈的无框版式，将实时更新状态、可按分类筛选的通栏更新说明，以及更新偏好与致谢许可托盘收拢在同一阅读流中。
 - 设置侧栏底部新增 Hushwood 工作室专页入口，集中展示工作室简介、联系方式与家族各款工具页面链接。

@@ -9,6 +9,7 @@ struct CreditsDisclosureContent: View {
     )
 
     private static let entries: [(name: String, role: String)] = [
+        ("Pi", "Agent engine behind Tivano Code"),
         ("Zeron", "Voice, sounds and working indicators"),
         ("SwiftTerm", "Built-in terminal"),
         ("Thinking orbs", "Voice orb animation"),
@@ -18,6 +19,7 @@ struct CreditsDisclosureContent: View {
         ("OpenAI Codex", "Voice protocol"),
         ("anti-slop", "Writing guidance"),
         ("MonoCode", "Usage reset flow"),
+        ("Bun", "Runtime for the Tivano Code engine"),
     ]
 
     var body: some View {

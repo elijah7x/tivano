@@ -1201,6 +1201,8 @@ extension AppModel {
         } else {
             stoppedBackgroundTasks = stoppedWithTurn
         }
+        // A Tivano Code head resumes from its session file, so its session goes too (it reports no background commands).
+        if head.provider.isAPIKeyBased, historySession == nil { headRuntime?.stopHeadSessionAfterProviderHistory() }
         let report = stoppedBackgroundTasks.isEmpty
             ? baseReport
             : baseReport + "\n\n[Tivano] Background commands this sub-agent left running were stopped when it finished: \(stoppedBackgroundTasks.joined(separator: ", ")). Their results are missing; rerun them if they matter."

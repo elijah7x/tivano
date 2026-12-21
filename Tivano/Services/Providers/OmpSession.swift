@@ -119,7 +119,7 @@ final class OmpSession: PiRPCSession {
         return (arguments, environment)
     }
 
-    override func completeStartup(process: StdioProcess) async throws {
+    override func completeStartup(process: any RPCChannel) async throws {
         // The gate is what keeps omp's tools in check: omp runs without it only if it did not
         // load the extension, and then nothing is let through, so the session does not start.
         let commandsResponse = await request(["type": .string("get_available_commands")])
@@ -204,7 +204,7 @@ final class OmpSession: PiRPCSession {
         }
     }
 
-    override func prepareTurn(_ input: TurnInput, preparation: UUID, process: StdioProcess) async throws -> Bool {
+    override func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool {
         do {
             try await selectModel(input.model, preparation: preparation)
         } catch {

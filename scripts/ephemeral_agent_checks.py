@@ -4,7 +4,7 @@
 Compiles production `Tivano/Core/Models/LocalControl.swift`, `PathIdentity.swift`, `Coding.swift` and
 `BYOKConfig.swift` together with verbatim extracted helpers from
 `Tivano/App/Control/EphemeralAgentRunner.swift`, `EphemeralAgentRunner+Media.swift`,
-`GeminiNativeTransport.swift`, `WireTransport.swift`, `Provider.swift`, `Text.swift` and `Storage.swift`, and verifies:
+`WireModelList.swift`, `GeminiFiles.swift`, `Provider.swift`, `Text.swift` and `Storage.swift`, and verifies:
 - `ControlAgentCapabilities` and `ControlAgentModels` v1.0/v1.1 Codable compatibility plus v1.2 `images`/`videos`
   (older payloads default both to false; `.current` advertises both).
 - `ControlAgentModel` v1.0/v1.1 decode with `provider`/`supportsImages`/`supportsVideo` nil, and v1.2 round-trip.
@@ -37,8 +37,8 @@ APP_CONTROL = ROOT / 'Tivano/App/Control/AppControlService.swift'
 APP_MODEL = ROOT / 'Tivano/App/AppModel.swift'
 RUNNER = ROOT / 'Tivano/App/Control/EphemeralAgentRunner.swift'
 RUNNER_MEDIA = ROOT / 'Tivano/App/Control/EphemeralAgentRunner+Media.swift'
-WIRE_TRANSPORT = ROOT / 'Tivano/Services/Providers/TivanoCode/WireTransport.swift'
-GEMINI_TRANSPORT = ROOT / 'Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift'
+WIRE_MODEL_LIST = ROOT / 'Tivano/Services/Providers/TivanoCode/WireModelList.swift'
+GEMINI_FILES = ROOT / 'Tivano/Services/Providers/TivanoCode/GeminiFiles.swift'
 
 CANONICALIZE_MARKER = 'private static func canonicalizeDirectories(_ rawDirs: [String]?, cwdPath: String) -> Result<[String], ResolutionFailure>'
 EFFECTIVE_PROMPT_MARKER = 'private static func buildEffectiveSystemPrompt(deniesShell: Bool, requested: String?) -> String?'
@@ -122,13 +122,13 @@ extension String {
     __STRING_TRIMMED_LINE__
 }
 
-/// The production `GeminiNativeTransport` struct needs the whole wire stack; only its pure
+/// The production `GeminiFiles` enum needs the upload/wire stack; only its pure
 /// capability helpers are exercised here, verbatim.
 enum WireURL {
     __WIRE_NORMALIZED_BASE_URL_FN__
 }
 
-enum GeminiNativeTransport {
+enum GeminiFiles {
     __GEMINI_ENDPOINT_FN__
 
     __GEMINI_MODEL_FN__
@@ -823,7 +823,7 @@ def check_sources():
             'case localReadFile',
             'case unsupported',
             'option.supportsVision ?? provider.supportsImages',
-            'GeminiNativeTransport.supportsNativeVideo(',
+            'GeminiFiles.supportsNativeVideo(',
             'contentType.conforms(to: .image)',
             'contentType.conforms(to: .movie)',
             'LocalControl.maxAgentImageBytes',
@@ -1013,16 +1013,16 @@ def check_sources():
             source(TEXT), 'var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }', TEXT
         ),
         '__WIRE_NORMALIZED_BASE_URL_FN__': extract_block(
-            source(WIRE_TRANSPORT), 'static func normalizedBaseURL(_ raw: String) -> String', WIRE_TRANSPORT
+            source(WIRE_MODEL_LIST), 'static func normalizedBaseURL(_ raw: String) -> String', WIRE_MODEL_LIST
         ),
         '__GEMINI_ENDPOINT_FN__': extract_block(
-            source(GEMINI_TRANSPORT), 'nonisolated static func isGoogleGeminiEndpoint(', GEMINI_TRANSPORT
+            source(GEMINI_FILES), 'nonisolated static func isGoogleGeminiEndpoint(', GEMINI_FILES
         ),
         '__GEMINI_MODEL_FN__': extract_block(
-            source(GEMINI_TRANSPORT), 'nonisolated static func isMultimodalGeminiModel(', GEMINI_TRANSPORT
+            source(GEMINI_FILES), 'nonisolated static func isMultimodalGeminiModel(', GEMINI_FILES
         ),
         '__GEMINI_NATIVE_VIDEO_FN__': extract_block(
-            source(GEMINI_TRANSPORT), 'nonisolated static func supportsNativeVideo(', GEMINI_TRANSPORT
+            source(GEMINI_FILES), 'nonisolated static func supportsNativeVideo(', GEMINI_FILES
         ),
         '__MEDIA_EXTENSION__': extract_block(media, 'extension EphemeralAgentRunner', RUNNER_MEDIA),
         '__MIME_TYPE_ENUM__': extract_block(source(STORAGE), 'enum MimeType', STORAGE),

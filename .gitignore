@@ -12,3 +12,6 @@ __pycache__/
 # Private icon deliveries and source archives are kept outside the repository.
 /Tivano-Icon-*.zip
 /design/icons/Tivano-Icon-v*/
+
+# Bun install cache for the Tivano Code runtime build.
+runtime/tivano-code/node_modules/

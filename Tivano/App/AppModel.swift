@@ -1406,19 +1406,11 @@ final class AppModel {
             idleSessionStops.removeValue(forKey: id)?.cancel()
             return
         }
-        if thread(id)?.provider == .tivanoCode {
-            idleSessionStops.removeValue(forKey: id)?.cancel()
-            return
-        }
         idleSessionStops[id]?.cancel()
         idleSessionStops[id] = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(600))
                 guard !Task.isCancelled, let self, self.selectedThreadID != id, let runtime = self.runtimes[id] else { return }
-                if self.thread(id)?.provider == .tivanoCode {
-                    self.idleSessionStops[id] = nil
-                    return
-                }
                 // A turn still working or waiting on background tasks keeps its session; check again after the next interval.
                 guard !runtime.isRunning, runtime.backgroundTasks.isEmpty, self.voice.threadID != id,
                       !(self.settings.floatingChatOrbEnabled && self.isFloatingOrbPodVisible && self.floatingOrbThreadID == id) else { continue }
@@ -2650,7 +2642,7 @@ final class AppModel {
         })
         let backups = StoragePaths.hydraBackupsRoot
         Task.detached {
-            ThreadTranscriptStore.deleteTranscripts(threadIDs: ids, sessionIDs: sessionIDs)
+            TivanoCodeSession.deleteSessionFiles(threadIDs: ids, sessionIDs: sessionIDs)
             for id in ids {
                 try? FileManager.default.removeItem(at: backups.appendingPathComponent(id.uuidString))
             }

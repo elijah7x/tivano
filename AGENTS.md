@@ -44,6 +44,9 @@
 - `Tivano/App` (entry, model, runtime, window, captures, control, quick chat, token usage, views) reaches all.
 - Place new code in the lowest layer whose dependencies it needs; split upward dependencies into an extension
   above (see `App/HydraCookbook+Resolve.swift`). No test target; verification uses `python3 scripts/verify.py`.
+- `runtime/tivano-code` is the TypeScript sidecar that runs Tivano Code on Pi (built with Bun by
+  `scripts/build_tivano_code_runtime.sh`, contract in `docs/architecture/tivano-code-runtime.md`, checked by
+  `scripts/tivano_code_runtime_checks.py`); it must never load user or project Pi extensions.
 
 ## Checks
 

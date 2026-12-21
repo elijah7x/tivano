@@ -1,0 +1,1741 @@
+#!/usr/bin/env python3
+"""Compile extracted Tivano Code / Pi session code against in-memory fake peers.
+
+No provider, process, socket, user configuration, or user data is opened. Only
+the Swift compiler and the resulting isolated fixture executable are launched.
+Run this from the lead checkout; heads do not execute it.
+"""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PROVIDERS = ROOT / "Tivano/Services/Providers"
+TIVANO_CODE_SESSION = "Tivano/Services/Providers/TivanoCode/TivanoCodeSession.swift"
+
+
+def declaration(path: Path, marker: str) -> str:
+    source = path.read_text()
+    count = source.count(marker)
+    if count != 1:
+        raise ValueError(f"{path}: marker {marker!r} found {count} times, expected 1")
+    start = source.index(marker)
+    opening = source.index("{", start)
+    depth, end = 1, opening + 1
+    length = len(source)
+    while depth and end < length:
+        char = source[end]
+        if char == "/" and end + 1 < length:
+            nxt = source[end + 1]
+            if nxt == "/":
+                newline = source.find("\n", end)
+                end = length if newline == -1 else newline + 1
+                continue
+            if nxt == "*":
+                comment_depth = 1
+                end += 2
+                while end < length and comment_depth:
+                    if source.startswith("/*", end):
+                        comment_depth += 1
+                        end += 2
+                    elif source.startswith("*/", end):
+                        comment_depth -= 1
+                        end += 2
+                    else:
+                        end += 1
+                continue
+        if char == '"':
+            if source.startswith('"""', end):
+                end += 3
+                while end < length and not source.startswith('"""', end):
+                    end += 2 if source[end] == "\\" else 1
+                end += 3
+                continue
+            end += 1
+            while end < length:
+                if source[end] == "\\":
+                    end += 2
+                    continue
+                if source[end] == '"':
+                    end += 1
+                    break
+                if source[end] == "\n":
+                    break
+                end += 1
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                end += 1
+                break
+        end += 1
+    if depth:
+        raise ValueError(f"Unterminated declaration: {path}: {marker}")
+    # Access control is the only change to extracted declarations.
+    return source[start:end].replace("private ", "")
+
+
+def unique_declaration(path: Path, marker: str) -> str:
+    return declaration(path, marker)
+
+
+def strip_imports(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.startswith("import "))
+
+
+# file, extraction marker. Each marker must occur exactly once; declarations are
+# extracted with balanced braces and only `private ` stripped.
+EXTRACTIONS = {
+    "pi_session_runtime": [
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handle(_ message: JSONValue)"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleUpdate(_ message: JSONValue)"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleMessageEnd(_ message: JSONValue)"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    static func unifiedDiff("),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    var isRunning: Bool {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    var workingDirectory: String {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    var busyTurnError: String {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func send(_ input: TurnInput) async throws {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func promptImages(for input: TurnInput) -> [Attachment] {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func continuePreparation(_ id: UUID) -> Bool {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func stop() {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func finishTurn() {"),
+    ],
+    "pi_session": [
+        ("Tivano/Services/Providers/PiSession.swift", "    override func reportUpdateUsage("),
+        ("Tivano/Services/Providers/PiSession.swift", "    override func didFinishAssistantMessage("),
+        ("Tivano/Services/Providers/PiSession.swift", "    override func editDiff("),
+        ("Tivano/Services/Providers/PiSession.swift", "    static func combinedDiff("),
+        ("Tivano/Services/Providers/PiSession.swift", "    override func describeTool("),
+        ("Tivano/Services/Providers/PiSession.swift", "    override func formatToolOutput("),
+        ("Tivano/Services/Providers/PiSession.swift", "    override func handleUnmatchedResponse("),
+        ("Tivano/Services/Providers/PiSession.swift", "    override func handleProviderEvent("),
+    ],
+    "tivano_code_session": [
+        (TIVANO_CODE_SESSION, "    nonisolated static var sessionsDirectory: URL {"),
+        (TIVANO_CODE_SESSION, "    nonisolated static func sessionFile(for id: String) -> URL {"),
+        (TIVANO_CODE_SESSION, "    nonisolated static func isSessionID(_ id: String) -> Bool {"),
+        (TIVANO_CODE_SESSION, "    nonisolated static func deleteSessionFiles("),
+        (TIVANO_CODE_SESSION, "    override init(configuration: SessionConfiguration) {"),
+        (TIVANO_CODE_SESSION, "    private var sessionFileURL: URL? {"),
+        (TIVANO_CODE_SESSION, "    override func completeStartup("),
+        (TIVANO_CODE_SESSION, "    override func prepareTurn("),
+        (TIVANO_CODE_SESSION, "    override func makePromptFields("),
+        (TIVANO_CODE_SESSION, "    override func promptImages("),
+        (TIVANO_CODE_SESSION, "    override func nextRequestID() -> String {"),
+        (TIVANO_CODE_SESSION, "    override func stop() {"),
+        (TIVANO_CODE_SESSION, "    override func willFinishTurn() {"),
+        (TIVANO_CODE_SESSION, "    override func willReportTurnError("),
+        (TIVANO_CODE_SESSION, "    private func uploadVideos("),
+        (TIVANO_CODE_SESSION, "    private func removeTurnVideos() {"),
+        (TIVANO_CODE_SESSION, "    private func withFriendlyError("),
+        (TIVANO_CODE_SESSION, "    override func handleUnmatchedResponse("),
+        (TIVANO_CODE_SESSION, "    override func handleProviderEvent("),
+        (TIVANO_CODE_SESSION, "    override func reportUpdateUsage("),
+        (TIVANO_CODE_SESSION, "    override func didFinishAssistantMessage("),
+        (TIVANO_CODE_SESSION, "    private func gate(finalReport: Bool) -> JSONValue {"),
+        (TIVANO_CODE_SESSION, "    private var systemPromptAddition: String {"),
+        (TIVANO_CODE_SESSION, "    private static var hydraBudget: JSONValue {"),
+        (TIVANO_CODE_SESSION, "    private func applyRuntimeState("),
+        (TIVANO_CODE_SESSION, "    private func loadMCPTools()"),
+        (TIVANO_CODE_SESSION, "    private var activeEndpoints: [BYOKEndpoint] {"),
+        (TIVANO_CODE_SESSION, "    private func resolveModel("),
+        (TIVANO_CODE_SESSION, "    private func resolveAPIKey("),
+        (TIVANO_CODE_SESSION, "    private func validateCredentials("),
+    ],
+    "gemini_files": [
+        ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "    nonisolated static func isGoogleGeminiEndpoint("),
+        ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "    nonisolated static func isMultimodalGeminiModel("),
+        ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "    nonisolated static func supportsNativeVideo("),
+        ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "    nonisolated static func apiRootComponents("),
+        ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "    nonisolated static func apiBaseURL("),
+    ],
+    "channel": [
+        ("Tivano/Services/Providers/TivanoCode/TivanoCodeRuntimeHost.swift",
+         "final class TivanoCodeRuntimeChannel: RPCChannel {"),
+    ],
+    "models": [
+        ("Tivano/Services/Providers/TivanoCode/TivanoCodePiModels.swift", "enum TivanoCodePiModels {"),
+        ("Tivano/Services/Providers/TivanoCode/WireModelList.swift", "enum WireURL {"),
+    ],
+    "shared": [
+        ("Tivano/Services/Providers/ProviderSession.swift", "enum ToolTitles {"),
+        ("Tivano/Services/Providers/ProviderSession.swift", "enum ToolText {"),
+        ("Tivano/Core/Models/Timeline.swift", "struct FileEdit: Codable, Hashable, Sendable {"),
+        ("Tivano/Core/Models/Timeline.swift", "struct ToolCall: Codable, Hashable, Sendable {"),
+        ("Tivano/Core/Models/Timeline.swift", "struct ContextUsage: Codable, Hashable, Sendable {"),
+        ("Tivano/Services/Providers/SessionSupport.swift", "struct StreamedTextTracker {"),
+        ("Tivano/Core/Support/RPCChannel.swift", "protocol RPCChannel: AnyObject, Sendable {"),
+        ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "struct GeminiUploadedFile: Sendable, Hashable {"),
+    ],
+}
+
+# Whole dependency files included verbatim (imports stripped; the fixture header
+# imports Foundation/CoreFoundation/Synchronization once).
+SOURCE_FILES = (
+    "Tivano/Core/Support/JSONValue.swift",
+    "Tivano/Core/Support/Coding.swift",
+    "Tivano/Core/Models/BYOKConfig.swift",
+    "Tivano/Services/Providers/UsageLimitSignal.swift",
+)
+
+
+def extract(group: str) -> str:
+    return "\n".join(
+        unique_declaration(ROOT / relative, marker)
+        for relative, marker in EXTRACTIONS[group]
+    ) + "\n"
+
+
+def build_source() -> str:
+    swift = "import Foundation\nimport CoreFoundation\nimport Synchronization\nimport Darwin\n\n"
+    for relative in SOURCE_FILES:
+        swift += strip_imports((ROOT / relative).read_text()) + "\n\n"
+
+    swift += r'''
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+enum AppText {
+    static func localized(_ key: String) -> String { key }
+}
+
+enum ProviderKind {
+    case tivanoCode
+}
+
+enum RuntimeMode: String, Sendable {
+    case supervised, autoAcceptEdits, auto, fullAccess
+}
+
+enum InteractionMode: String, Sendable {
+    case build, plan
+}
+
+enum TurnStatus: Equatable, Sendable {
+    case completed, interrupted, failed
+}
+
+struct Notice: Sendable {
+    enum Level: Equatable, Sendable { case info, warning, error }
+    var level: Level
+    var message: String
+}
+
+struct TokenSpend {
+    var provider: ProviderKind
+    var totalTokens: Int
+    var inputTokens: Int? = nil
+    var outputTokens: Int? = nil
+    var cachedInputTokens: Int? = nil
+    var model: String? = nil
+}
+
+enum ProviderEvent {
+    case sessionReady(sessionID: String)
+    case turnStarted(providerTurnID: String?)
+    case messageDelta(id: String, text: String)
+    case reasoningDelta(id: String, text: String)
+    case reasoningCompleted(id: String, text: String)
+    case messageCompleted(id: String, text: String)
+    case toolOutput(id: String, text: String)
+    case notice(Notice)
+    case usage(ContextUsage)
+    case tokenSpend(TokenSpend)
+    case usageLimit(resetsAt: Date?)
+    case turnCompleted(status: TurnStatus, error: String?)
+    case planCompleted(id: String, markdown: String)
+    case requestResolved(id: String)
+}
+
+final class ImageEncodeLog: @unchecked Sendable {
+    static let shared = ImageEncodeLog()
+    private let batches = Mutex<[[String]]>([])
+
+    func reset() { batches.withLock { $0.removeAll() } }
+    func record(_ names: [String]) { batches.withLock { $0.append(names) } }
+    var encodedBatches: [[String]] { batches.withLock { $0 } }
+}
+
+struct Attachment: Codable, Hashable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var path: String
+    var mimeType: String
+
+    var url: URL { URL(fileURLWithPath: path) }
+    var isImage: Bool { mimeType.hasPrefix("image/") }
+
+    static func base64Images(_ images: [Attachment]) async -> [(image: Attachment, base64: String)] {
+        let usable = images.filter(\.isImage)
+        ImageEncodeLog.shared.record(usable.map(\.name))
+        return usable.map { ($0, Data($0.name.utf8).base64EncodedString()) }
+    }
+}
+
+struct TurnInput: Sendable {
+    var text: String = "fixture"
+    var images: [Attachment] = []
+    var videos: [Attachment] = []
+    var model: String?
+    var effort: String?
+    var fastMode = false
+    var runtimeMode: RuntimeMode = .supervised
+    var interactionMode: InteractionMode = .build
+    var isFinalReport = false
+}
+
+struct TranscriptMessage: Sendable {
+    enum Role: Sendable { case user, assistant }
+    var role: Role
+    var text: String
+}
+
+struct HydraLaunch: Sendable {}
+
+struct ModelOption: Sendable {}
+
+struct SessionConfiguration {
+    var provider: ProviderKind = .tivanoCode
+    var executable: URL?
+    var workingDirectory: URL = URL(fileURLWithPath: "/work")
+    var environment: [String: String] = [:]
+    var resumeID: String?
+    var resumeAt: String?
+    var forkSession = false
+    var model: String?
+    var effort: String?
+    var fastMode = false
+    var runtimeMode: RuntimeMode = .supervised
+    var interactionMode: InteractionMode = .build
+    var hydra: HydraLaunch?
+    var transcript: [TranscriptMessage] = []
+    var isHydraHead = false
+    var appendSystemPrompt: String? = nil
+    var additionalDirectories: [String] = []
+    var readOnlyFiles: [String] = []
+    var isEphemeral = false
+    var byokEndpoints: [BYOKEndpoint] = []
+    var modelCatalog: [ModelOption] = []
+    var byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)? = nil
+    var attachesMCPServers = false
+    var deniesShell = false
+}
+
+enum ProviderError: Error, LocalizedError {
+    case notInstalled(ProviderKind)
+    case notRunning
+    case failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notInstalled: "not installed"
+        case .notRunning: "not running"
+        case .failed(let message): message
+        }
+    }
+}
+
+struct PendingReplies {
+    func resolve(_ id: String, _ message: JSONValue) -> Bool { false }
+    func resolveAll(_ value: JSONValue) {}
+}
+
+struct EditSnapshots {
+    private var contents: [String: String] = [:]
+    mutating func discard(_ id: String) { contents.removeValue(forKey: id) }
+    mutating func removeAll() { contents.removeAll() }
+    func text(_ id: String) -> String { contents[id] ?? "" }
+}
+
+struct CheckFailure: Error, CustomStringConvertible {
+    let reason: String
+    init(_ reason: String) { self.reason = reason }
+    var description: String { reason }
+}
+
+final class StdioProcess: @unchecked Sendable {
+    var isRunning = true
+    var errorTail = "shared runtime diagnostics"
+    var rejectWrites = false
+    var written: [Data] = []
+    func tryWrite(_ data: Data, completion: ((Bool) -> Void)? = nil) -> Bool {
+        if rejectWrites {
+            completion?(false)
+            return false
+        }
+        written.append(data)
+        completion?(true)
+        return true
+    }
+}
+
+final class CloseCounter: @unchecked Sendable {
+    var count = 0
+}
+
+final class BoolLog: @unchecked Sendable {
+    var values: [Bool] = []
+}
+
+final class FixtureChannel: RPCChannel, @unchecked Sendable {
+    typealias Messages = AsyncStream<JSONValue>
+    let messages: AsyncStream<JSONValue>
+    private let continuation: AsyncStream<JSONValue>.Continuation
+    private struct State: Sendable {
+        var running = true
+        var written: [JSONValue] = []
+    }
+    private let state = Mutex(State())
+
+    init() {
+        let stream = AsyncStream.makeStream(of: JSONValue.self)
+        messages = stream.stream
+        continuation = stream.continuation
+    }
+
+    var isRunning: Bool { state.withLock { $0.running } }
+    var errorTail: String { "" }
+    var written: [JSONValue] { state.withLock { $0.written } }
+
+    func send(_ message: JSONValue, completion: ((Bool) -> Void)?) {
+        state.withLock { $0.written.append(message) }
+        completion?(true)
+    }
+
+    func write(_ data: Data, completion: ((Bool) -> Void)?) {
+        if let value = JSONValue.parse(data) {
+            state.withLock { $0.written.append(value) }
+        }
+        completion?(true)
+    }
+
+    func terminate() {
+        state.withLock { $0.running = false }
+        continuation.finish()
+    }
+
+    func waitForExit() async -> Int32 { 0 }
+}
+
+enum TivanoCodeRuntimeHost {
+    nonisolated static var executableURL: URL? { nil }
+    nonisolated static var isAvailable: Bool { true }
+    nonisolated static var storageDirectory: URL {
+        let root = ProcessInfo.processInfo.environment["TIVANO_CHECK_STORAGE_ROOT"] ?? NSTemporaryDirectory()
+        return URL(fileURLWithPath: root, isDirectory: true)
+    }
+}
+
+enum LoginEnvironment {
+    nonisolated static let current: [String: String] = [:]
+}
+
+struct HydraBudget {
+    static let pacingTools = 1
+    static let wrapUpTools = 1
+    static let maxTools = 1
+    static let wrapUpSeconds: TimeInterval = 1
+    static let maxSeconds: TimeInterval = 1
+    static let pacingNote = ""
+    static let wrapUpNote = ""
+    static let v2ReportTrailer = ""
+    static let finalNote = ""
+}
+
+enum HydraPrompts {
+    static func fallbackPolicy(_ launch: HydraLaunch) -> String { "hydra-policy" }
+}
+
+enum AntiSlopPolicy {
+    static let instructions = "anti-slop"
+}
+
+enum BYOKCatalog {
+    nonisolated static func friendlyError(endpoint: BYOKEndpoint, runtimeError: String) -> String {
+        "FRIENDLY[\(endpoint.id)] \(runtimeError)"
+    }
+
+    nonisolated static func friendlyError(endpoint: BYOKEndpoint, error: Error) -> String {
+        "FRIENDLY[\(endpoint.id)] \(error.localizedDescription)"
+    }
+
+    nonisolated static func defaultEndpoints() -> [BYOKEndpoint] { [] }
+
+    nonisolated static func resolveModel(
+        ref rawRef: String?,
+        endpoints: [BYOKEndpoint],
+        catalog: [ModelOption],
+        keyResolver: (BYOKEndpoint) -> String
+    ) -> (endpoint: BYOKEndpoint, spec: ModelSpec, ref: BYOKModelRef)? {
+        if let rawRef, let parsed = BYOKModelRef.parse(rawRef),
+           let endpoint = endpoints.first(where: { $0.isEnabled && $0.id == parsed.endpointID }),
+           let spec = endpoint.models.first(where: { $0.id == parsed.modelID }) {
+            return (endpoint: endpoint, spec: spec, ref: parsed)
+        }
+        guard let endpoint = endpoints.first(where: { $0.isEnabled }),
+              let spec = endpoint.models.first else { return nil }
+        return (endpoint: endpoint, spec: spec, ref: BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
+    }
+}
+
+actor MCPHub {
+    static let shared = MCPHub()
+
+    struct Tool: Sendable, Hashable {
+        var server: String
+        var name: String
+        var description: String
+        var inputSchema: JSONValue
+        var callName: String { "mcp__" + server + "__" + name }
+    }
+
+    func tools() async throws -> [Tool] { [] }
+}
+
+enum WireError: Error {
+    case transport(Error)
+}
+
+final class GeminiStub: @unchecked Sendable {
+    struct UploadRecord: Sendable {
+        var name: String
+        var mimeType: String
+        var baseURL: String
+        var apiKey: String
+    }
+
+    struct DeleteRecord: Sendable {
+        var names: [String]
+        var baseURL: String
+        var apiKey: String
+    }
+
+    struct State: Sendable {
+        var attempts = 0
+        var uploads: [UploadRecord] = []
+        var deletions: [DeleteRecord] = []
+        var suspendOnAttempt: Int? = nil
+        var nextFileIndex = 0
+    }
+
+    static let shared = GeminiStub()
+    let state = Mutex(State())
+
+    func reset() {
+        state.withLock { $0 = State() }
+    }
+
+    var attempts: Int { state.withLock { $0.attempts } }
+    var uploads: [UploadRecord] { state.withLock { $0.uploads } }
+    var deletions: [DeleteRecord] { state.withLock { $0.deletions } }
+    var suspendOnAttempt: Int? {
+        get { state.withLock { $0.suspendOnAttempt } }
+        set { state.withLock { $0.suspendOnAttempt = newValue } }
+    }
+}
+
+func withTimeout<T: Sendable>(_ seconds: Double = 2, _ operation: @escaping @Sendable () async -> T) async -> T? {
+    await withTaskGroup(of: T?.self) { group in
+        group.addTask { Optional(await operation()) }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(seconds))
+            return nil
+        }
+        guard let first = await group.next() else {
+            group.cancelAll()
+            return nil
+        }
+        group.cancelAll()
+        return first
+    }
+}
+'''
+
+    swift += "enum GeminiFiles {\n"
+    swift += r'''
+    struct APIRootComponents: Sendable, Hashable {
+        var origin: String
+        var pathPrefix: String
+        var apiVersion: String
+    }
+'''
+    swift += extract("gemini_files")
+    swift += r'''
+    static func uploadVideo(
+        at fileURL: URL,
+        mimeType: String,
+        displayName: String,
+        baseURL: String,
+        apiKey: String,
+        compat: WireCompat
+    ) async throws -> GeminiUploadedFile {
+        let stub = GeminiStub.shared
+        let shouldSuspend = stub.state.withLock { state -> Bool in
+            state.attempts += 1
+            if state.suspendOnAttempt == state.attempts {
+                state.suspendOnAttempt = nil
+                return true
+            }
+            return false
+        }
+        if shouldSuspend {
+            try await Task.sleep(for: .seconds(60))
+        }
+        let index = stub.state.withLock { state -> Int in
+            state.nextFileIndex += 1
+            state.uploads.append(GeminiStub.UploadRecord(
+                name: displayName,
+                mimeType: mimeType,
+                baseURL: baseURL,
+                apiKey: apiKey
+            ))
+            return state.nextFileIndex
+        }
+        return GeminiUploadedFile(
+            name: "files/video-\(index)",
+            uri: "https://generativelanguage.googleapis.com/v1beta/files/video-\(index)",
+            mimeType: mimeType,
+            state: "ACTIVE"
+        )
+    }
+
+    static func deleteFiles(_ files: [GeminiUploadedFile], baseURL: String, apiKey: String, compat: WireCompat) {
+        GeminiStub.shared.state.withLock { state in
+            state.deletions.append(GeminiStub.DeleteRecord(
+                names: files.map(\.name),
+                baseURL: baseURL,
+                apiKey: apiKey
+            ))
+        }
+    }
+}
+'''
+
+    swift += extract("models")
+    swift += extract("shared")
+
+    swift += r'''
+@MainActor
+class PiRPCSession {
+    struct Config {
+        let displayName: String
+        let approveValue: String
+        let approveAlwaysValue: String
+        let confirmYesLabel: () -> String
+        let confirmNoLabel: () -> String
+        let missingSessionError: () -> String
+        let startFailureError: (String) -> String
+        let busyTurnError: () -> String
+        let extensionErrorFallback: () -> String
+        let notificationFallback: () -> String
+        let exitedError: (Int32, String) -> String
+    }
+
+    let config: Config
+    var onEvent: ((ProviderEvent) -> Void)?
+    let configuration: SessionConfiguration
+    var process: (any RPCChannel)?
+    var readTask: Task<Void, Never>?
+    var sessionID: String?
+    var started = false
+    var stopped = false
+    var runtimeMode: RuntimeMode
+    var interactionMode: InteractionMode
+    var model: String?
+    var effort: String?
+    var turnActive = false
+    var preparationID: UUID?
+    var interruptRequested = false
+    let launchID: String
+    var stream: StreamedTextTracker
+    var contextWindow: Int?
+    var gateURL: URL?
+    var editSnapshots = EditSnapshots()
+    var turnError: String?
+    var lastReplyText = ""
+    var toolNames: [String: String] = [:]
+    var toolInputs: [String: JSONValue] = [:]
+    var turnCounter = 0
+    var pendingResponses = PendingReplies()
+    var requestCounter = 0
+    var requests: [JSONValue] = []
+
+    init(config: Config, configuration: SessionConfiguration) {
+        self.config = config
+        let launchID = String(UUID().uuidString.prefix(8))
+        self.launchID = launchID
+        self.stream = StreamedTextTracker(
+            messageID: { "\(launchID)-m-\($0)" },
+            thinkingID: { "\(launchID)-t-\($0)" }
+        )
+        self.configuration = configuration
+        self.runtimeMode = configuration.runtimeMode
+        self.interactionMode = configuration.interactionMode
+        self.model = configuration.model
+        self.effort = configuration.effort
+        self.sessionID = configuration.resumeID.flatMap { $0.isEmpty ? nil : $0 }
+    }
+'''
+    swift += extract("pi_session_runtime")
+    swift += r'''
+    @concurrent
+    private static func encodePrompt(_ prompt: JSONValue) async -> Data {
+        prompt.data() + Data([0x0A])
+    }
+
+    func request(_ fields: [String: JSONValue], timeout: Duration = .seconds(30)) async -> JSONValue {
+        requests.append(.object(fields))
+        return ["success": true, "data": .object(["model": .object(["contextWindow": .int(128_000)])])]
+    }
+
+    func nextRequestID() -> String {
+        requestCounter += 1
+        return "tivano-\(requestCounter)"
+    }
+
+    func clearRequests() {}
+    func removeLaunchFiles() {}
+    func validateStart() throws {}
+    func validateResumeID() throws {}
+    func extraGateFields(finalReport: Bool) -> [String: JSONValue] { [:] }
+    func validateBeforeBusyCheck(_ input: TurnInput) throws {}
+    func validateModesForTurn(_ input: TurnInput) throws {}
+    func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool { true }
+    func completeStartup(process: any RPCChannel) async throws {}
+    func makePromptFields(for input: TurnInput, turnNumber: Int) -> (fields: [String: JSONValue], promptID: String?) {
+        (["type": .string("prompt"), "message": .string(input.text)], nil)
+    }
+    func willStartTurn(input: TurnInput, promptID: String?) {}
+    func didResolveApproval(_ requestID: String, optionID: String) {}
+    func handleUnmatchedResponse(id: String, message: JSONValue) {}
+    func handleProviderEvent(type: String, message: JSONValue) {}
+    func reportUpdateUsage(message: JSONValue, event: JSONValue) {}
+    func didFinishAssistantMessage(_ message: JSONValue) {}
+    func isHiddenToolCall(_ id: String) -> Bool { false }
+    func willStartTool(id: String, name: String, args: JSONValue) -> Bool { true }
+    func describeTool(name: String, args: JSONValue) -> ToolCall { ToolCall(kind: .other, title: name, detail: nil) }
+    func consumeHiddenToolEnd(id: String, details: JSONValue, isError: Bool) -> Bool { false }
+    func isDeclinedToolOutput(_ output: String) -> Bool { false }
+    func formatToolOutput(_ output: String, isError: Bool) -> String { output }
+    func editDiff(name: String, args: JSONValue, details: JSONValue, id: String, isError: Bool) -> [FileEdit]? { nil }
+    func willFinishTurn() {}
+    func willReportTurnError(_ error: String) {}
+    func didCancelRequest(_ target: String) {}
+    func handleCustomNotification(_ params: JSONValue) -> Bool { false }
+    func handleSelect(id: String, params: JSONValue) {}
+    func handleToolStart(_ message: JSONValue) {}
+    func handleToolEnd(_ message: JSONValue) {}
+    func handleExtensionUI(_ message: JSONValue) {}
+}
+
+@MainActor
+class PiSession: PiRPCSession {
+    static let fixtureConfig = Config(
+        displayName: "Pi",
+        approveValue: "Allow",
+        approveAlwaysValue: "Allow for session",
+        confirmYesLabel: { "Yes" },
+        confirmNoLabel: { "No" },
+        missingSessionError: { "Pi no longer has this conversation; starting a new one." },
+        startFailureError: { "Pi could not start: \($0)" },
+        busyTurnError: { "Pi is still on the last turn." },
+        extensionErrorFallback: { "Pi reported an extension error." },
+        notificationFallback: { "Pi sent a notification." },
+        exitedError: { status, suffix in "Pi exited with status \(status)\(suffix)" }
+    )
+
+    init(configuration: SessionConfiguration) {
+        super.init(config: Self.fixtureConfig, configuration: configuration)
+    }
+
+    override init(config: Config, configuration: SessionConfiguration) {
+        super.init(config: config, configuration: configuration)
+    }
+'''
+    swift += extract("pi_session")
+    swift += r'''
+}
+
+@MainActor
+final class TivanoCodeSession: PiSession {
+    static let tivanoCodeConfig = Config(
+        displayName: "Tivano Code",
+        approveValue: "Allow",
+        approveAlwaysValue: "Allow for session",
+        confirmYesLabel: { "Yes" },
+        confirmNoLabel: { "No" },
+        missingSessionError: { "Tivano Code no longer has this conversation; starting a new one." },
+        startFailureError: { "Tivano Code could not start: \($0)" },
+        busyTurnError: { "Tivano Code is still on the last turn." },
+        extensionErrorFallback: { "Tivano Code reported an extension error." },
+        notificationFallback: { "Tivano Code sent a notification." },
+        exitedError: { status, suffix in "Tivano Code exited with status \(status)\(suffix)" }
+    )
+
+    nonisolated static let sessionIDPrefix = "pi-"
+    static var requestSequence = 0
+
+    let runtimeSessionID: String
+    let resumedSessionID: String?
+    var activeModel: (endpoint: BYOKEndpoint, spec: ModelSpec, ref: BYOKModelRef)? = nil
+    var activeAPIKey = ""
+    var mcpCalls: [String: Task<Void, Never>] = [:]
+    var turnVideos: [GeminiUploadedFile] = []
+    var removeVideos: (() -> Void)? = nil
+    var videoUpload: Task<[GeminiUploadedFile], Error>? = nil
+    var usesGeminiAPI = false
+'''
+    swift += extract("tivano_code_session")
+    swift += r'''
+    private func handleMCPCall(_ message: JSONValue) {}
+}
+'''
+
+    swift += extract("channel")
+
+    swift += r'''
+@MainActor
+final class EventLog {
+    enum SequenceEvent: Equatable, Sendable {
+        case usageLimit
+        case turnCompleted(TurnStatus)
+    }
+
+    var completed: [(status: TurnStatus, error: String?)] = []
+    var notices: [Notice] = []
+    var usage: [ContextUsage] = []
+    var usageLimits: [Date?] = []
+    var sequence: [SequenceEvent] = []
+
+    func receive(_ event: ProviderEvent) {
+        switch event {
+        case .turnCompleted(let status, let error):
+            completed.append((status: status, error: error))
+            sequence.append(.turnCompleted(status))
+        case .notice(let notice):
+            notices.append(notice)
+        case .usage(let usage):
+            self.usage.append(usage)
+        case .usageLimit(let resetsAt):
+            usageLimits.append(resetsAt)
+            sequence.append(.usageLimit)
+        default:
+            break
+        }
+    }
+
+    func reset() {
+        completed.removeAll()
+        notices.removeAll()
+        usage.removeAll()
+        usageLimits.removeAll()
+        sequence.removeAll()
+    }
+}
+
+@main
+struct Checks {
+    static func makeEndpoint(
+        id: String = "ep",
+        wireProtocol: WireProtocol = .openAIChat,
+        baseURL: String = "https://api.example.com/v1",
+        presetKind: BuiltInPresetKind? = nil,
+        auth: AuthSource = .none,
+        models: [ModelSpec] = []
+    ) -> BYOKEndpoint {
+        BYOKEndpoint(
+            id: id,
+            name: "Endpoint \(id)",
+            presetKind: presetKind,
+            baseURL: baseURL,
+            wireProtocol: wireProtocol,
+            auth: auth,
+            models: models
+        )
+    }
+
+    static func makeSpec(id: String = "model-1", supportsVision: Bool = false) -> ModelSpec {
+        ModelSpec(
+            id: id,
+            name: "Model \(id)",
+            contextWindow: 200_000,
+            maxOutputTokens: 8_192,
+            supportsVision: supportsVision
+        )
+    }
+
+    static func makeConfig() -> SessionConfiguration {
+        var config = SessionConfiguration()
+        config.provider = .tivanoCode
+        config.workingDirectory = URL(fileURLWithPath: "/work")
+        config.runtimeMode = .supervised
+        config.interactionMode = .build
+        return config
+    }
+
+    @MainActor
+    static func codemodeRow() throws {
+        let session = PiSession(configuration: makeConfig())
+        let call = session.describeTool(name: "codemode", args: ["code": .string("const a = 1;\nreturn a;\n")])
+        guard call.kind == .other, call.title == "Run script", call.detail == "const a = 1;\nreturn a;" else {
+            throw CheckFailure("codemode row was \(call.title) / \(call.detail ?? "nil"): the script must show as written, not as JSON")
+        }
+        let done = session.formatToolOutput("Script completed\nWall time 0.3 seconds\nOutput:\n\nfound 3", isError: false)
+        guard done == "found 3" else { throw CheckFailure("codemode output kept its header: \(done)") }
+        let failed = session.formatToolOutput("Script failed\nWall time 12.0 seconds\nOutput:\n\nScript error:\nboom", isError: true)
+        guard failed == "Script error:\nboom" else { throw CheckFailure("failed script output was \(failed)") }
+        let other = "total 3\nScript completed\nWall time 0.3 seconds\nOutput:\n"
+        guard session.formatToolOutput(other, isError: false) == other else { throw CheckFailure("another tool's output was changed") }
+    }
+
+    @MainActor
+    static func editDiffMultiEdit() throws {
+        let session = PiSession(configuration: makeConfig())
+        let multi: JSONValue = [
+            "path": .string("/work/demo.swift"),
+            "edits": .array([
+                .object(["oldText": .string("let alpha = 1"), "newText": .string("let alpha = 2")]),
+                .object(["oldText": .string("let beta = 3"), "newText": .string("let beta = 4")]),
+            ]),
+        ]
+        guard let edits = session.editDiff(name: "edit", args: multi, details: .null, id: "call-1", isError: false),
+              edits.count == 1 else {
+            throw CheckFailure("Pi 1.10 multi-edit shape did not produce one diff")
+        }
+        guard edits[0].path == "/work/demo.swift" else {
+            throw CheckFailure("multi-edit diff path was \(edits[0].path)")
+        }
+        guard let diff = edits[0].diff else {
+            throw CheckFailure("multi-edit diff was nil")
+        }
+        let lines = diff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        for expected in ["-let alpha = 1", "+let alpha = 2", "-let beta = 3", "+let beta = 4"]
+        where !lines.contains(expected) {
+            throw CheckFailure("multi-edit diff is missing line \(expected): \(diff)")
+        }
+
+        let legacy: JSONValue = [
+            "path": .string("/work/legacy.swift"),
+            "oldText": .string("let legacyOld = 1"),
+            "newText": .string("let legacyNew = 2"),
+        ]
+        guard let legacyEdits = session.editDiff(name: "edit", args: legacy, details: .null, id: "call-2", isError: false),
+              legacyEdits.count == 1,
+              let legacyDiff = legacyEdits[0].diff else {
+            throw CheckFailure("legacy single-edit shape did not produce one diff")
+        }
+        let legacyLines = legacyDiff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard legacyLines.contains("-let legacyOld = 1"), legacyLines.contains("+let legacyNew = 2") else {
+            throw CheckFailure("legacy diff is missing the old/new lines: \(legacyDiff)")
+        }
+    }
+
+    @MainActor
+    static func usageOncePerMessage() throws {
+        let updates: [JSONValue] = (0..<50).map { n -> JSONValue in
+            [
+                "type": .string("message_update"),
+                "assistantMessageEvent": .object([
+                    "type": .string("text_delta"),
+                    "delta": .string("chunk-\(n) "),
+                ]),
+                "usage": .object(["input": .int(100), "output": .int(n)]),
+            ]
+        }
+        let end: JSONValue = [
+            "type": .string("message_end"),
+            "message": .object([
+                "role": .string("assistant"),
+                "stopReason": .string("stop"),
+                "content": .array([.object(["type": .string("text"), "text": .string("final reply")])]),
+                "usage": .object(["input": .int(100), "output": .int(50)]),
+            ]),
+        ]
+
+        let code = TivanoCodeSession(configuration: makeConfig())
+        let codeEvents = EventLog()
+        code.onEvent = { codeEvents.receive($0) }
+        for update in updates { code.handle(update) }
+        guard codeEvents.usage.isEmpty else {
+            throw CheckFailure("TivanoCodeSession emitted \(codeEvents.usage.count) usage events during message_update; expected 0")
+        }
+        code.handle(end)
+        guard codeEvents.usage.count == 1 else {
+            throw CheckFailure("TivanoCodeSession emitted \(codeEvents.usage.count) usage events after message_end; expected 1")
+        }
+        guard codeEvents.usage[0].usedTokens == 150 else {
+            throw CheckFailure("message_end usage was \(codeEvents.usage[0].usedTokens) tokens; expected 150")
+        }
+
+        let plain = PiSession(configuration: makeConfig())
+        let plainEvents = EventLog()
+        plain.onEvent = { plainEvents.receive($0) }
+        for update in updates { plain.handle(update) }
+        guard plainEvents.usage.count == 50 else {
+            throw CheckFailure("plain PiSession emitted \(plainEvents.usage.count) usage events during 50 message_update deltas; expected 50")
+        }
+        plain.handle(end)
+        guard plainEvents.usage.count == 50 else {
+            throw CheckFailure("plain PiSession changed usage from 50 to \(plainEvents.usage.count) on message_end; expected 50")
+        }
+    }
+
+    @MainActor
+    static func channelOverflowIsolated() async throws {
+        let process = StdioProcess()
+        process.errorTail = "runtime stderr tail"
+        let closes = CloseCounter()
+        let channel = TivanoCodeRuntimeChannel(sessionID: "s1", process: process) { _ in
+            closes.count += 1
+        }
+
+        process.rejectWrites = true
+        let completionLog = BoolLog()
+        let payload = Data("{\"type\":\"prompt\"}\n".utf8)
+        channel.write(payload, completion: { accepted in completionLog.values.append(accepted) })
+        guard completionLog.values == [false] else {
+            throw CheckFailure("rejected write completions were \(completionLog.values); expected exactly [false]")
+        }
+        guard closes.count == 1 else {
+            throw CheckFailure("onClose called \(closes.count) times after a rejected write; expected 1")
+        }
+        guard let finished = await withTimeout(2, {
+            for await _ in channel.messages {}
+            return true
+        }), finished else {
+            throw CheckFailure("channel messages stream did not finish after a rejected write")
+        }
+        guard channel.errorTail.hasPrefix("The agent input queue exceeded 32 MB or the connection closed.") else {
+            throw CheckFailure("channel errorTail was \(channel.errorTail)")
+        }
+        let exitStatus = await withTimeout(2, { await channel.waitForExit() })
+        guard let exitStatus, exitStatus == 1 else {
+            throw CheckFailure("waitForExit returned \(String(describing: exitStatus)); expected 1")
+        }
+
+        channel.write(payload, completion: { _ in })
+        channel.terminate()
+        guard closes.count == 1 else {
+            throw CheckFailure("onClose called \(closes.count) times after a second write and terminate(); expected 1")
+        }
+
+        process.rejectWrites = false
+        process.written.removeAll()
+        let secondCloses = CloseCounter()
+        let secondLog = BoolLog()
+        let second = TivanoCodeRuntimeChannel(sessionID: "s2", process: process) { _ in
+            secondCloses.count += 1
+        }
+        guard second.isRunning else {
+            throw CheckFailure("second channel on the shared process is not running")
+        }
+        second.write(payload, completion: { accepted in secondLog.values.append(accepted) })
+        guard secondLog.values == [true] else {
+            throw CheckFailure("second channel write completion was \(secondLog.values); expected [true]")
+        }
+        guard secondCloses.count == 0, second.isRunning else {
+            throw CheckFailure("second channel closed or lost its shared process")
+        }
+        guard let line = JSONValue.parse(process.written.last ?? Data()),
+              line["session"]?.string == "s2" else {
+            throw CheckFailure("second channel write did not reach the shared process as session s2")
+        }
+    }
+
+    @MainActor
+    static func modelConfigHeaders() throws {
+        let spec = ModelSpec(id: "model-1", name: "Model 1", contextWindow: 200_000, maxOutputTokens: 8_192)
+        func makeEndpoint(
+            _ wireProtocol: WireProtocol,
+            baseURL: String = "https://api.example.com/v1",
+            compat: WireCompat = WireCompat()
+        ) -> BYOKEndpoint {
+            BYOKEndpoint(
+                id: "ep",
+                name: "Endpoint",
+                baseURL: baseURL,
+                wireProtocol: wireProtocol,
+                auth: .none,
+                compat: compat
+            )
+        }
+        func config(_ endpoint: BYOKEndpoint, sessionID: String? = nil) -> JSONValue {
+            TivanoCodePiModels.modelConfig(endpoint: endpoint, spec: spec, sessionID: sessionID)
+        }
+
+        let omit = config(makeEndpoint(.openAIChat, compat: WireCompat(maxTokensField: .omit)))
+        guard omit["omitMaxTokens"]?.bool == true else {
+            throw CheckFailure("openAIChat + .omit did not set omitMaxTokens=true")
+        }
+        let maxTokens = config(makeEndpoint(.openAIChat, compat: WireCompat(maxTokensField: .maxTokens)))
+        guard maxTokens["omitMaxTokens"] == nil else {
+            throw CheckFailure("openAIChat + .maxTokens must not set omitMaxTokens")
+        }
+        let responses = config(makeEndpoint(.openAIResponses, compat: WireCompat(maxTokensField: .omit)))
+        guard responses["omitMaxTokens"] == nil else {
+            throw CheckFailure("openAIResponses + .omit must not set omitMaxTokens")
+        }
+
+        let defaultConfig = config(makeEndpoint(.openAIChat))
+        guard let defaultAgent = defaultConfig["headers"]?["User-Agent"]?.string, !defaultAgent.isEmpty else {
+            throw CheckFailure("default model config is missing a User-Agent header")
+        }
+        for headerName in ["user-agent", "USER-AGENT", "User-Agent"] {
+            let overridden = config(makeEndpoint(
+                .openAIChat,
+                compat: WireCompat(extraHeaders: [headerName: "custom-agent"])
+            ))
+            let headers = overridden["headers"]?.object ?? [:]
+            let agentKeys = headers.keys.filter { $0.lowercased() == "user-agent" }
+            guard agentKeys.count == 1, headers[agentKeys[0]]?.string == "custom-agent" else {
+                throw CheckFailure("extraHeaders \(headerName) was overridden or duplicated: \(headers)")
+            }
+        }
+
+        let opencode = config(
+            makeEndpoint(.openAIChat, baseURL: "https://opencode.ai/zen/v1"),
+            sessionID: "pi-session-123"
+        )
+        guard opencode["headers"]?["x-opencode-session"]?.string == "pi-session-123" else {
+            throw CheckFailure("opencode.ai base URL is missing x-opencode-session: \(String(describing: opencode["headers"]))")
+        }
+        let nonOpencode = config(
+            makeEndpoint(.openAIChat, baseURL: "https://api.example.com/v1"),
+            sessionID: "pi-session-123"
+        )
+        guard nonOpencode["headers"]?["x-opencode-session"] == nil else {
+            throw CheckFailure("non-opencode base URL unexpectedly has x-opencode-session")
+        }
+
+        let anthropic = config(makeEndpoint(.anthropicMessages, baseURL: "https://api.anthropic.com/v1/messages"))
+        guard anthropic["baseUrl"]?.string == "https://api.anthropic.com" else {
+            throw CheckFailure("anthropic sdkBaseURL was \(anthropic["baseUrl"]?.string ?? "nil"); expected the root URL")
+        }
+        let anthropicSlash = config(makeEndpoint(.anthropicMessages, baseURL: "https://api.anthropic.com/v1/messages/"))
+        guard anthropicSlash["baseUrl"]?.string == "https://api.anthropic.com" else {
+            throw CheckFailure("anthropic sdkBaseURL with trailing slash was \(anthropicSlash["baseUrl"]?.string ?? "nil")")
+        }
+    }
+
+    @MainActor
+    static func friendlyErrors() throws {
+        let endpoint = makeEndpoint()
+        let spec = makeSpec()
+        let session = TivanoCodeSession(configuration: makeConfig())
+        session.activeModel = (endpoint: endpoint, spec: spec, ref: BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
+        let log = EventLog()
+        session.onEvent = { log.receive($0) }
+
+        let raw = #"429: {"error":{"message":"Too many requests"}}"#
+        let expected = BYOKCatalog.friendlyError(endpoint: endpoint, runtimeError: raw)
+        let fallback = AppText.localized("Tivano Code reported an error.")
+        guard expected.contains(raw) else { throw CheckFailure("stub friendlyError lost the raw text") }
+
+        func beginTurn() {
+            session.turnActive = true
+            session.turnError = nil
+            session.interruptRequested = false
+        }
+
+        // message_end with stopReason error reaches the friendly error through didFinishAssistantMessage.
+        beginTurn()
+        session.handle([
+            "type": .string("message_end"),
+            "message": .object([
+                "role": .string("assistant"),
+                "stopReason": .string("error"),
+                "errorMessage": .string(raw),
+                "content": .array([.object(["type": .string("text"), "text": .string("partial")])]),
+            ]),
+        ])
+        session.handleProviderEvent(type: "agent_end", message: .object([:]))
+        guard let messageEnd = log.completed.last, messageEnd.status == .failed, messageEnd.error == expected else {
+            throw CheckFailure("message_end 429 reached \(String(describing: log.completed.last)); expected failed with \(expected)")
+        }
+
+        beginTurn()
+        session.handle([
+            "type": .string("message_end"),
+            "message": .object([
+                "role": .string("assistant"),
+                "stopReason": .string("error"),
+                "content": .array([.object(["type": .string("text"), "text": .string("partial")])]),
+            ]),
+        ])
+        session.handleProviderEvent(type: "agent_end", message: .object([:]))
+        guard let missingMessage = log.completed.last, missingMessage.status == .failed, missingMessage.error == fallback else {
+            throw CheckFailure("message_end without errorMessage reached \(String(describing: log.completed.last)); expected \(fallback)")
+        }
+
+        // auto_retry_start shows the friendly error in its notice, and the localized fallback when absent.
+        session.handleProviderEvent(type: "auto_retry_start", message: ["errorMessage": .string(raw)])
+        guard let retryNotice = log.notices.last, retryNotice.level == .warning, retryNotice.message == expected else {
+            throw CheckFailure("auto_retry_start posted \(String(describing: log.notices.last)); expected warning \(expected)")
+        }
+        let errorKeyRaw = #"503: {"error":{"message":"overloaded"}}"#
+        session.handleProviderEvent(type: "auto_retry_start", message: ["error": .string(errorKeyRaw)])
+        let errorKeyExpected = BYOKCatalog.friendlyError(endpoint: endpoint, runtimeError: errorKeyRaw)
+        guard let errorKeyNotice = log.notices.last, errorKeyNotice.message == errorKeyExpected else {
+            throw CheckFailure("auto_retry_start error key posted \(String(describing: log.notices.last)); expected \(errorKeyExpected)")
+        }
+        session.handleProviderEvent(type: "auto_retry_start", message: ["attempt": .int(2)])
+        let retrying = AppText.localized("Tivano Code is retrying.")
+        guard let bareNotice = log.notices.last, bareNotice.message == retrying else {
+            throw CheckFailure("auto_retry_start without error text posted \(String(describing: log.notices.last)); expected \(retrying)")
+        }
+
+        // auto_retry_end failure fails the turn with the friendly finalError; success leaves the turn open.
+        beginTurn()
+        session.handleProviderEvent(type: "auto_retry_end", message: [
+            "success": .bool(false),
+            "finalError": .string(raw),
+        ])
+        guard let retryEnd = log.completed.last, retryEnd.status == .failed, retryEnd.error == expected else {
+            throw CheckFailure("auto_retry_end reached \(String(describing: log.completed.last)); expected \(expected)")
+        }
+        beginTurn()
+        session.handleProviderEvent(type: "auto_retry_end", message: ["success": .bool(false)])
+        guard let retryEndMissing = log.completed.last, retryEndMissing.status == .failed, retryEndMissing.error == fallback else {
+            throw CheckFailure("auto_retry_end without finalError reached \(String(describing: log.completed.last)); expected \(fallback)")
+        }
+        beginTurn()
+        let completedBeforeSuccess = log.completed.count
+        session.handleProviderEvent(type: "auto_retry_end", message: ["success": .bool(true)])
+        guard log.completed.count == completedBeforeSuccess else {
+            throw CheckFailure("auto_retry_end success must not finish the turn")
+        }
+        session.turnActive = false
+
+        // An unmatched failed prompt response carries the same friendly error into the failed turn.
+        beginTurn()
+        session.handle([
+            "type": .string("response"),
+            "id": .string("unmatched-1"),
+            "command": .string("prompt"),
+            "success": .bool(false),
+            "error": .string(raw),
+        ])
+        guard let unmatched = log.completed.last, unmatched.status == .failed, unmatched.error == expected else {
+            throw CheckFailure("failed prompt response reached \(String(describing: log.completed.last)); expected \(expected)")
+        }
+        beginTurn()
+        session.handle([
+            "type": .string("response"),
+            "id": .string("unmatched-2"),
+            "command": .string("prompt"),
+            "success": .bool(false),
+        ])
+        guard let unmatchedMissing = log.completed.last, unmatchedMissing.status == .failed, unmatchedMissing.error == fallback else {
+            throw CheckFailure("failed prompt response without error reached \(String(describing: log.completed.last)); expected \(fallback)")
+        }
+    }
+
+    @MainActor
+    static func legacySessionID() async throws {
+        let endpoint = makeEndpoint()
+        let spec = makeSpec()
+        var config = makeConfig()
+        config.resumeID = "legacy-session-id"
+        config.transcript = [
+            TranscriptMessage(role: .user, text: "earlier question"),
+            TranscriptMessage(role: .assistant, text: "earlier answer"),
+        ]
+        let fresh = TivanoCodeSession(configuration: config)
+        guard fresh.resumedSessionID == nil,
+              fresh.runtimeSessionID.hasPrefix("pi-"),
+              fresh.runtimeSessionID != "legacy-session-id",
+              fresh.sessionID == fresh.runtimeSessionID else {
+            throw CheckFailure("legacy resumeID did not start a new pi- session: \(fresh.runtimeSessionID)")
+        }
+        fresh.activeModel = (endpoint: endpoint, spec: spec, ref: BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
+        fresh.activeAPIKey = ""
+        try await fresh.completeStartup(process: FixtureChannel())
+        guard let open = fresh.requests.first(where: { $0["type"]?.string == "open_session" }) else {
+            throw CheckFailure("completeStartup did not send open_session")
+        }
+        let freshFile = TivanoCodeSession.sessionFile(for: fresh.runtimeSessionID).path
+        guard freshFile.hasSuffix("\(fresh.runtimeSessionID).jsonl"),
+              open["sessionFile"]?.string == freshFile else {
+            throw CheckFailure("open_session sessionFile was \(open["sessionFile"]?.string ?? "nil"); expected \(freshFile)")
+        }
+        guard let seeds = open["seedMessages"]?.array,
+              seeds.count == 2,
+              seeds[0]["role"]?.string == "user",
+              seeds[0]["text"]?.string == "earlier question",
+              seeds[1]["role"]?.string == "assistant",
+              seeds[1]["text"]?.string == "earlier answer" else {
+            throw CheckFailure("legacy session seedMessages did not equal configuration.transcript: \(String(describing: open["seedMessages"]))")
+        }
+
+        let resumeID = "pi-12345678-aaaa-bbbb-cccc-1234567890ab"
+        var resumedConfig = makeConfig()
+        resumedConfig.resumeID = resumeID
+        resumedConfig.transcript = [TranscriptMessage(role: .user, text: "ignored seed")]
+        let resumed = TivanoCodeSession(configuration: resumedConfig)
+        guard resumed.resumedSessionID == resumeID, resumed.runtimeSessionID == resumeID else {
+            throw CheckFailure("pi- resumeID did not resume its own session: \(resumed.runtimeSessionID)")
+        }
+        resumed.activeModel = (endpoint: endpoint, spec: spec, ref: BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
+        resumed.activeAPIKey = ""
+        try await resumed.completeStartup(process: FixtureChannel())
+        guard let resumedOpen = resumed.requests.first(where: { $0["type"]?.string == "open_session" }) else {
+            throw CheckFailure("resumed completeStartup did not send open_session")
+        }
+        let resumedFile = TivanoCodeSession.sessionFile(for: resumeID).path
+        guard resumedOpen["sessionFile"]?.string == resumedFile else {
+            throw CheckFailure("resumed sessionFile was \(resumedOpen["sessionFile"]?.string ?? "nil"); expected \(resumedFile)")
+        }
+        guard let resumedSeeds = resumedOpen["seedMessages"]?.array, resumedSeeds.isEmpty else {
+            throw CheckFailure("pi- resume sent seedMessages: \(String(describing: resumedOpen["seedMessages"]))")
+        }
+    }
+
+    @MainActor
+    static func deleteSessionFiles() throws {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("tivano-session-delete-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let piSessions = root.appendingPathComponent("pi-sessions", isDirectory: true)
+        let legacy = root.appendingPathComponent("sessions", isDirectory: true)
+        try fm.createDirectory(at: piSessions, withIntermediateDirectories: true)
+        try fm.createDirectory(at: legacy, withIntermediateDirectories: true)
+        _ = setenv("TIVANO_CHECK_STORAGE_ROOT", root.path, 1)
+
+        let threadA = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+        let threadB = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
+        let ownedSession = "pi-\(UUID().uuidString.lowercased())"
+        let otherSession = "pi-\(UUID().uuidString.lowercased())"
+        let legacySessionID = "legacy-session-id"
+
+        func write(_ url: URL) throws {
+            try Data("{}".utf8).write(to: url)
+        }
+
+        let removedPi = piSessions.appendingPathComponent("\(ownedSession).jsonl")
+        let keptOtherPi = piSessions.appendingPathComponent("\(otherSession).jsonl")
+        let keptNonPi = piSessions.appendingPathComponent("\(legacySessionID).jsonl")
+        let removedLegacySession = legacy.appendingPathComponent("\(legacySessionID).jsonl")
+        let removedLegacyPiSession = legacy.appendingPathComponent("\(ownedSession).jsonl")
+        let removedThread = legacy.appendingPathComponent("\(threadA.uuidString.lowercased()).jsonl")
+        let removedThreadDash = legacy.appendingPathComponent("\(threadA.uuidString.lowercased())-part2.jsonl")
+        let removedThreadUnderscore = legacy.appendingPathComponent("\(threadA.uuidString.lowercased())_part3.jsonl")
+        let keptB = legacy.appendingPathComponent("\(threadB.uuidString.lowercased()).jsonl")
+        let keptBDash = legacy.appendingPathComponent("\(threadB.uuidString.lowercased())-part2.jsonl")
+        let keptUnrelated = legacy.appendingPathComponent("unrelated.jsonl")
+        let keptNonJSONL = legacy.appendingPathComponent("\(threadA.uuidString.lowercased()).json")
+
+        let removed = [removedPi, removedLegacySession, removedLegacyPiSession, removedThread, removedThreadDash, removedThreadUnderscore]
+        let kept = [keptOtherPi, keptNonPi, keptB, keptBDash, keptUnrelated, keptNonJSONL]
+        for url in removed + kept { try write(url) }
+
+        TivanoCodeSession.deleteSessionFiles(threadIDs: [threadA], sessionIDs: [ownedSession, legacySessionID])
+        for url in removed where fm.fileExists(atPath: url.path) {
+            throw CheckFailure("deleteSessionFiles kept \(url.lastPathComponent)")
+        }
+        for url in kept where !fm.fileExists(atPath: url.path) {
+            throw CheckFailure("deleteSessionFiles removed \(url.lastPathComponent)")
+        }
+    }
+
+    @MainActor
+    static func videoTurn() async throws {
+        let spec = makeSpec(id: "gemini-2.5-pro", supportsVision: true)
+        let endpoint = makeEndpoint(
+            id: "gemini",
+            baseURL: "https://generativelanguage.googleapis.com/v1beta",
+            presetKind: .gemini,
+            auth: .none,
+            models: [spec]
+        )
+        var config = makeConfig()
+        config.byokEndpoints = [endpoint]
+        config.model = nil
+
+        let session = TivanoCodeSession(configuration: config)
+        let channel = FixtureChannel()
+        session.started = true
+        session.process = channel
+        GeminiStub.shared.reset()
+
+        let video = Attachment(name: "clip.mp4", path: "/tmp/clip.mp4", mimeType: "video/mp4")
+        try await session.send(TurnInput(text: "watch", videos: [video]))
+
+        guard let gateIndex = session.requests.firstIndex(where: { $0["type"]?.string == "set_gate" }),
+              let modelIndex = session.requests.firstIndex(where: { $0["type"]?.string == "set_model" }),
+              modelIndex > gateIndex else {
+            throw CheckFailure("video turn did not send set_gate then set_model: \(session.requests)")
+        }
+        let geminiModel = session.requests[modelIndex]
+        guard geminiModel["model"]?["api"]?.string == "google-generative-ai" else {
+            throw CheckFailure("video turn set_model api was \(geminiModel["model"]?["api"]?.string ?? "nil"); expected google-generative-ai")
+        }
+        guard channel.written.count == 1, let prompt = channel.written.first else {
+            throw CheckFailure("video turn wrote \(channel.written.count) channel messages; expected one prompt")
+        }
+        guard prompt["type"]?.string == "prompt",
+              let videos = prompt["videos"]?.array, videos.count == 1,
+              videos[0]["mimeType"]?.string == "video/mp4",
+              videos[0]["fileUri"]?.string == "https://generativelanguage.googleapis.com/v1beta/files/video-1" else {
+            throw CheckFailure("video prompt was \(prompt)")
+        }
+        guard GeminiStub.shared.uploads.count == 1,
+              GeminiStub.shared.uploads[0].name == "clip.mp4",
+              GeminiStub.shared.uploads[0].mimeType == "video/mp4" else {
+            throw CheckFailure("first video upload recorded \(GeminiStub.shared.uploads)")
+        }
+        guard GeminiStub.shared.deletions.isEmpty else {
+            throw CheckFailure("video files were deleted before the turn ended")
+        }
+        session.finishTurn()
+        guard GeminiStub.shared.deletions.count == 1,
+              GeminiStub.shared.deletions[0].names == ["files/video-1"] else {
+            throw CheckFailure("turn end deletions were \(GeminiStub.shared.deletions)")
+        }
+
+        // A second video turn uploads again and refers to the new file.
+        let secondVideo = Attachment(name: "second.mp4", path: "/tmp/second.mp4", mimeType: "video/mp4")
+        try await session.send(TurnInput(text: "again", videos: [secondVideo]))
+        guard GeminiStub.shared.uploads.count == 2,
+              GeminiStub.shared.uploads[1].name == "second.mp4" else {
+            throw CheckFailure("second video turn uploads were \(GeminiStub.shared.uploads)")
+        }
+        guard channel.written.count == 2, let secondPrompt = channel.written.last,
+              let secondVideos = secondPrompt["videos"]?.array, secondVideos.count == 1,
+              secondVideos[0]["fileUri"]?.string == "https://generativelanguage.googleapis.com/v1beta/files/video-2" else {
+            throw CheckFailure("second video prompt was \(String(describing: channel.written.last))")
+        }
+        let secondModel = session.requests.last(where: { $0["type"]?.string == "set_model" })
+        guard secondModel?["model"]?["api"]?.string == "google-generative-ai" else {
+            throw CheckFailure("second video turn did not keep google-generative-ai")
+        }
+        session.finishTurn()
+        guard GeminiStub.shared.deletions.count == 2,
+              GeminiStub.shared.deletions[1].names == ["files/video-2"] else {
+            throw CheckFailure("second turn end deletions were \(GeminiStub.shared.deletions)")
+        }
+
+        // A plain turn switches the model back to the endpoint's protocol and sends no videos.
+        let modelsBeforePlain = session.requests.filter { $0["type"]?.string == "set_model" }.count
+        try await session.send(TurnInput(text: "plain"))
+        let modelsAfterPlain = session.requests.filter { $0["type"]?.string == "set_model" }
+        guard modelsAfterPlain.count == modelsBeforePlain + 1,
+              let plainModel = modelsAfterPlain.last else {
+            throw CheckFailure("plain turn after video did not send set_model")
+        }
+        guard plainModel["model"]?["api"]?.string == "openai-completions",
+              plainModel["model"]?["provider"]?.string == "tivano-gemini" else {
+            throw CheckFailure("plain turn set_model was \(String(describing: plainModel["model"]))")
+        }
+        guard channel.written.count == 3, let plainPrompt = channel.written.last else {
+            throw CheckFailure("plain turn wrote \(channel.written.count) channel messages; expected three")
+        }
+        guard plainPrompt["type"]?.string == "prompt", plainPrompt["videos"] == nil else {
+            throw CheckFailure("plain turn prompt kept videos: \(plainPrompt)")
+        }
+        guard GeminiStub.shared.uploads.count == 2 else {
+            throw CheckFailure("plain turn uploaded a video: \(GeminiStub.shared.uploads)")
+        }
+        session.finishTurn()
+        guard GeminiStub.shared.deletions.count == 2 else {
+            throw CheckFailure("plain turn deleted videos: \(GeminiStub.shared.deletions)")
+        }
+
+        // Stopping during an upload deletes what was uploaded and starts no prompt.
+        let stopSession = TivanoCodeSession(configuration: config)
+        let stopChannel = FixtureChannel()
+        stopSession.started = true
+        stopSession.process = stopChannel
+        let uploadsBeforeStop = GeminiStub.shared.uploads.count
+        let deletionsBeforeStop = GeminiStub.shared.deletions.count
+        let suspendTarget = GeminiStub.shared.attempts + 2
+        GeminiStub.shared.suspendOnAttempt = suspendTarget
+        let first = Attachment(name: "a.mp4", path: "/tmp/a.mp4", mimeType: "video/mp4")
+        let second = Attachment(name: "b.mp4", path: "/tmp/b.mp4", mimeType: "video/mp4")
+        let pending = Task { try? await stopSession.send(TurnInput(text: "stopping", videos: [first, second])) }
+        var spins = 0
+        while GeminiStub.shared.attempts < suspendTarget && spins < 100_000 {
+            await Task.yield()
+            spins += 1
+        }
+        guard GeminiStub.shared.attempts == suspendTarget,
+              GeminiStub.shared.uploads.count == uploadsBeforeStop + 1 else {
+            throw CheckFailure("stop test did not reach the second upload: attempts=\(GeminiStub.shared.attempts) uploads=\(GeminiStub.shared.uploads.count)")
+        }
+        stopSession.stop()
+        await pending.value
+        guard stopChannel.written.isEmpty else {
+            throw CheckFailure("stopped upload started a prompt: \(stopChannel.written)")
+        }
+        guard GeminiStub.shared.uploads.count == uploadsBeforeStop + 1 else {
+            throw CheckFailure("stopped upload completed the second file: \(GeminiStub.shared.uploads)")
+        }
+        guard GeminiStub.shared.deletions.count == deletionsBeforeStop + 1,
+              GeminiStub.shared.deletions.last?.names == ["files/video-\(uploadsBeforeStop + 1)"] else {
+            throw CheckFailure("stop during upload deletions were \(GeminiStub.shared.deletions)")
+        }
+        guard stopSession.stopped else {
+            throw CheckFailure("stop did not mark the session stopped")
+        }
+    }
+
+    @MainActor
+    static func nonVisionImages() async throws {
+        let textSpec = makeSpec(id: "text-only", supportsVision: false)
+        let visionSpec = makeSpec(id: "vision-1", supportsVision: true)
+        let endpoint = makeEndpoint(id: "ep", auth: .none, models: [textSpec, visionSpec])
+        var config = makeConfig()
+        config.byokEndpoints = [endpoint]
+        config.model = "ep/text-only"
+
+        let session = TivanoCodeSession(configuration: config)
+        session.activeModel = (endpoint: endpoint, spec: textSpec, ref: BYOKModelRef(endpointID: endpoint.id, modelID: textSpec.id))
+        let channel = FixtureChannel()
+        session.started = true
+        session.process = channel
+        ImageEncodeLog.shared.reset()
+
+        let firstImage = Attachment(name: "diagram.png", path: "/tmp/diagram.png", mimeType: "image/png")
+        let secondImage = Attachment(name: "chart.jpg", path: "/tmp/chart.jpg", mimeType: "image/jpeg")
+        try await session.send(TurnInput(text: "describe", images: [firstImage, secondImage]))
+
+        guard ImageEncodeLog.shared.encodedBatches == [[]] else {
+            throw CheckFailure("non-vision model passed images to encoding: \(ImageEncodeLog.shared.encodedBatches)")
+        }
+        guard channel.written.count == 1, let noVisionPrompt = channel.written.first else {
+            throw CheckFailure("non-vision turn wrote \(channel.written.count) messages; expected 1")
+        }
+        guard noVisionPrompt["images"] == nil else {
+            throw CheckFailure("non-vision prompt unexpectedly included images: \(noVisionPrompt)")
+        }
+        let expectedNote = "describe\n\n[Attached images (model cannot see them): diagram.png, chart.jpg]"
+        guard noVisionPrompt["message"]?.string == expectedNote else {
+            throw CheckFailure("non-vision prompt message was \(noVisionPrompt["message"]?.string ?? "nil"); expected \(expectedNote)")
+        }
+        session.finishTurn()
+
+        // Switching to a vision model in prepareTurn sends at most 8 images and no note.
+        let tenImages = (1...10).map { index in
+            Attachment(name: "img-\(index).png", path: "/tmp/img-\(index).png", mimeType: "image/png")
+        }
+        try await session.send(TurnInput(text: "look", images: tenImages, model: "ep/vision-1"))
+
+        let expectedNames = (1...8).map { "img-\($0).png" }
+        guard ImageEncodeLog.shared.encodedBatches.count == 2,
+              ImageEncodeLog.shared.encodedBatches[1] == expectedNames else {
+            throw CheckFailure("vision model encoded \(ImageEncodeLog.shared.encodedBatches); expected \(expectedNames)")
+        }
+        guard channel.written.count == 2, let visionPrompt = channel.written.last else {
+            throw CheckFailure("vision turn wrote \(channel.written.count) messages; expected 2")
+        }
+        guard visionPrompt["message"]?.string == "look" else {
+            throw CheckFailure("vision prompt message was \(visionPrompt["message"]?.string ?? "nil"); expected no note")
+        }
+        guard let encoded = visionPrompt["images"]?.array, encoded.count == 8 else {
+            throw CheckFailure("vision prompt carried \(visionPrompt["images"]?.array?.count ?? 0) images; expected 8")
+        }
+        guard encoded[0]["type"]?.string == "image",
+              encoded[0]["mimeType"]?.string == "image/png",
+              encoded[0]["data"]?.string == Data("img-1.png".utf8).base64EncodedString(),
+              encoded[7]["data"]?.string == Data("img-8.png".utf8).base64EncodedString() else {
+            throw CheckFailure("vision prompt encoded unexpected images: \(encoded)")
+        }
+        session.finishTurn()
+
+        // Plain PiSession keeps the base PiRPCSession hook (every image encoded, no note).
+        let pi = PiSession(configuration: makeConfig())
+        let piChannel = FixtureChannel()
+        pi.started = true
+        pi.process = piChannel
+        try await pi.send(TurnInput(text: "all", images: tenImages))
+        guard ImageEncodeLog.shared.encodedBatches.last?.count == 10,
+              let piPrompt = piChannel.written.first,
+              piPrompt["images"]?.array?.count == 10,
+              piPrompt["message"]?.string == "all" else {
+            throw CheckFailure("plain PiSession did not preserve all 10 images: \(String(describing: piChannel.written.first))")
+        }
+        pi.finishTurn()
+    }
+
+    @MainActor
+    static func usageLimitEvent() throws {
+        let endpoint = makeEndpoint(id: "zai", presetKind: .zai)
+        let spec = makeSpec()
+        let session = TivanoCodeSession(configuration: makeConfig())
+        session.activeModel = (endpoint: endpoint, spec: spec, ref: BYOKModelRef(endpointID: endpoint.id, modelID: spec.id))
+        let log = EventLog()
+        session.onEvent = { log.receive($0) }
+
+        func beginTurn() {
+            log.reset()
+            session.turnActive = true
+            session.turnError = nil
+            session.interruptRequested = false
+        }
+
+        // A failed turn whose error matches UsageLimitSignal emits .usageLimit before .turnCompleted(.failed).
+        let timedLimit = "Your GLM Coding Plan usage limit is reached for this window. Try again in 30m"
+        beginTurn()
+        session.handle([
+            "type": .string("message_end"),
+            "message": .object([
+                "role": .string("assistant"),
+                "stopReason": .string("error"),
+                "errorMessage": .string(timedLimit),
+                "content": .array([.object(["type": .string("text"), "text": .string("partial")])]),
+            ]),
+        ])
+        session.handleProviderEvent(type: "agent_end", message: .object([:]))
+        guard log.sequence == [.usageLimit, .turnCompleted(.failed)] else {
+            throw CheckFailure("usage-limit turn event order was \(log.sequence); expected [.usageLimit, .turnCompleted(.failed)]")
+        }
+        guard log.usageLimits.count == 1, let resetsAt = log.usageLimits[0] else {
+            throw CheckFailure("usage-limit turn did not parse reset time: \(log.usageLimits)")
+        }
+        let wait = resetsAt.timeIntervalSinceNow
+        guard wait > 25 * 60 && wait < 35 * 60 else {
+            throw CheckFailure("usage-limit reset wait was \(wait)s; expected ~1800s")
+        }
+
+        // A matching usage-limit sentence without a reset time still emits .usageLimit(resetsAt: nil) first.
+        let zaiSentence = "Your GLM Coding Plan usage limit is reached for this window. It refreshes on its own; the usage ring shows when. Details at z.ai/manage-apikey/subscription."
+        beginTurn()
+        session.handleProviderEvent(type: "auto_retry_end", message: [
+            "success": .bool(false),
+            "finalError": .string(zaiSentence),
+        ])
+        guard log.sequence == [.usageLimit, .turnCompleted(.failed)] else {
+            throw CheckFailure("auto_retry_end usage-limit order was \(log.sequence); expected [.usageLimit, .turnCompleted(.failed)]")
+        }
+        guard log.usageLimits.count == 1, log.usageLimits[0] == nil else {
+            throw CheckFailure("auto_retry_end usage-limit resetsAt was \(log.usageLimits); expected [nil]")
+        }
+
+        // A plain 500 error emits no .usageLimit event.
+        beginTurn()
+        session.handle([
+            "type": .string("message_end"),
+            "message": .object([
+                "role": .string("assistant"),
+                "stopReason": .string("error"),
+                "errorMessage": .string("500: Internal server error"),
+                "content": .array([.object(["type": .string("text"), "text": .string("partial")])]),
+            ]),
+        ])
+        session.handleProviderEvent(type: "agent_end", message: .object([:]))
+        guard log.usageLimits.isEmpty, log.sequence == [.turnCompleted(.failed)] else {
+            throw CheckFailure("plain 500 error emitted usageLimit: sequence=\(log.sequence) limits=\(log.usageLimits)")
+        }
+    }
+
+    @MainActor
+    static func reportFailure(_ name: String, _ error: Error) {
+        if let failure = error as? CheckFailure {
+            print("FAIL \(name): \(failure.reason)")
+        } else {
+            print("FAIL \(name): \(error)")
+        }
+    }
+
+    @MainActor
+    static func main() async {
+        var passed = true
+
+        func run(_ name: String, _ body: @MainActor () throws -> Void) {
+            do {
+                try body()
+                print("PASS \(name)")
+            } catch {
+                passed = false
+                reportFailure(name, error)
+            }
+        }
+
+        func runAsync(_ name: String, _ body: @MainActor () async throws -> Void) async {
+            do {
+                try await body()
+                print("PASS \(name)")
+            } catch {
+                passed = false
+                reportFailure(name, error)
+            }
+        }
+
+        run("codemode_row", codemodeRow)
+        run("edit_diff_multi_edit", editDiffMultiEdit)
+        run("usage_once_per_message", usageOncePerMessage)
+        await runAsync("channel_overflow_isolated", channelOverflowIsolated)
+        run("model_config_headers", modelConfigHeaders)
+        run("friendly_errors", friendlyErrors)
+        await runAsync("legacy_session_id", legacySessionID)
+        run("delete_session_files", deleteSessionFiles)
+        await runAsync("video_turn", videoTurn)
+        await runAsync("non_vision_images", nonVisionImages)
+        run("usage_limit_event", usageLimitEvent)
+
+        if !passed {
+            print("FAIL tivano_code_session_checks: one or more cases failed")
+            exit(1)
+        }
+    }
+}
+'''
+    return swift
+
+
+def main() -> int:
+    try:
+        swift = build_source()
+    except Exception as error:  # Missing/duplicate extraction markers fail loudly.
+        print(f"FAIL extract: {error}")
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="tivano-code-session-") as folder:
+        out = Path(folder)
+        source, binary = out / "Checks.swift", out / "checks"
+        source.write_text(swift)
+
+        compile_result = subprocess.run(
+            ["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", str(source), "-o", str(binary)],
+            cwd=out,
+            text=True,
+            capture_output=True,
+            timeout=180,
+        )
+        if compile_result.returncode != 0:
+            if compile_result.stdout:
+                print(compile_result.stdout, end="")
+            if compile_result.stderr:
+                print(compile_result.stderr, end="", file=sys.stderr)
+            print(f"FAIL compile: swiftc exited with status {compile_result.returncode}")
+            return 1
+
+        environment = os.environ.copy()
+        environment.update(HOME=str(out), TMPDIR=str(out))
+        run_result = subprocess.run(
+            [str(binary)],
+            cwd=out,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=90,
+        )
+        if run_result.stdout:
+            print(run_result.stdout, end="")
+        if run_result.stderr:
+            print(run_result.stderr, end="", file=sys.stderr)
+        if run_result.returncode != 0:
+            if "FAIL " not in (run_result.stdout or ""):
+                print(f"FAIL run: fixture exited with status {run_result.returncode}")
+            return run_result.returncode
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

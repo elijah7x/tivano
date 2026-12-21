@@ -96,13 +96,13 @@ CHECKS = (
     check('standalone_task_checks', 'fast', (), 300, SWIFT, TASK_SOURCES),
     check('runtime_audit_checks', 'fast', (), 360, SWIFT,
           (*paths(PROVIDERS, 'ACPSession.swift ACPSession+MiniMax.swift PiRPCSession.swift PiSession.swift OmpSession.swift ClaudeSession.swift '
-                  'CopilotSession.swift TivanoCode/TivanoCodeTools.swift'),
+                  'CopilotSession.swift'),
+           'runtime/tivano-code/src/mcp.ts',
            'Tivano/Core/Support/JSONValue.swift', 'Tivano/Services/MCP/MCPHub.swift',
            'Tivano/App/AppModel.swift', 'Tivano/App/AppModel+Hydra.swift',
            'Tivano/App/Runtime/ThreadRuntime.swift')),
     check('sse_framing_checks', 'fast', (), 480, SWIFT,
           (*paths(SUPPORT, 'SSEByteFramer.swift'),
-           'Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift',
            'Tivano/Services/MCP/MCPWire.swift', 'Tivano/Services/MCP/MCPProxy.swift')),
     check('claude_accounts_checks', 'fast', (), 600, SWIFT,
           (*DOMAIN, *paths(PROVIDERS, 'ClaudeAccountCredentials.swift ProviderRegistry.swift '
@@ -216,10 +216,10 @@ CHECKS = (
            'Tivano/App/Control/AppControlService.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift',
            'Tivano/App/Control/EphemeralAgentRunner+Media.swift',
-           *paths(PROVIDERS, 'TivanoCode/GeminiNativeTransport.swift TivanoCode/WireTransport.swift'),
+           *paths(PROVIDERS, 'TivanoCode/GeminiFiles.swift TivanoCode/WireModelList.swift'),
            'TivanoCLI/main.swift',
            *paths(PROVIDERS, 'ProviderSession.swift ACPSession.swift ClaudeSession.swift '
-                  'CodexSession.swift TivanoCode/TivanoCodeSession.swift NativeFileTools.swift '
+                  'CodexSession.swift TivanoCode/TivanoCodeSession.swift '
                   'CopilotSession.swift OmpSession.swift PiSession.swift')),
           'none (read-only)'),
     check('pi_catalog_checks', 'fast', (), 60, (), (*paths(PROVIDERS, 'PiCLI.swift PiCLISupport.swift'),), 'none (read-only)'),
@@ -369,9 +369,9 @@ CHECKS = (
            'Tivano/Core/Models/ThreadReferenceSnapshot.swift',
            'Tivano/Services/Store/Storage.swift',
            'Tivano/Services/Providers/ProviderSession.swift',
-           'Tivano/Services/Providers/NativeFileTools.swift',
+           'runtime/tivano-code/src/gate.ts',
            'Tivano/Services/Providers/TivanoCode/TivanoCodeSession.swift',
-           'Tivano/Services/Providers/TivanoCode/TivanoCodeTools.swift',
+           'runtime/tivano-code/src/mcp.ts',
            'Tivano/Services/Providers/CopilotSession.swift',
            'Tivano/App/Views/Composer/FileMentionText.swift',
            'Tivano/App/Views/Composer/ComposerTextView.swift',
@@ -647,9 +647,7 @@ CHECKS = (
            *paths(SUPPORT, 'JSONValue.swift SSEByteFramer.swift'),
            *paths(PROVIDERS, 'APIKeychain.swift ProviderSettings+PresetKey.swift ProviderCredits.swift PlanLimits.swift ProviderRegistry.swift '
                   'OpenAICompatibleAPI.swift DeepSeekAPI.swift MetaAPI.swift ZaiAPI.swift '
-                  'TivanoCode/AgentMessage.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
-                  'TivanoCode/OpenAIChatTransport.swift TivanoCode/OpenAIResponsesTransport.swift '
-                  'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/GeminiNativeTransport.swift '
+                  'TivanoCode/WireModelList.swift TivanoCode/GeminiFiles.swift '
                   'TivanoCode/BYOKCatalog.swift TivanoCode/TivanoCodeSession.swift'),
            'Tivano/App/AppSettings.swift',
            'Tivano/App/Runtime/ThreadRuntime+TivanoCode.swift',
@@ -659,9 +657,7 @@ CHECKS = (
           (*paths(MODELS, 'BYOKConfig.swift Provider.swift ZaiRegion.swift'),
            *paths(SUPPORT, 'CaptureRun.swift Coding.swift JSONValue.swift SSEByteFramer.swift'),
            *paths(PROVIDERS, 'OpenAICompatibleAPI.swift DeepSeekAPI.swift MetaAPI.swift ZaiAPI.swift PlanLimits.swift ProviderCredits.swift '
-                  'TivanoCode/AgentMessage.swift TivanoCode/AgentLoop.swift TivanoCode/MessageTransformer.swift TivanoCode/WireTransport.swift '
-                  'TivanoCode/OpenAIChatTransport.swift TivanoCode/OpenAIResponsesTransport.swift '
-                  'TivanoCode/AnthropicMessagesTransport.swift TivanoCode/GeminiNativeTransport.swift TivanoCode/BYOKCatalog.swift'),
+                  'TivanoCode/WireModelList.swift TivanoCode/GeminiFiles.swift TivanoCode/BYOKCatalog.swift'),
            'Tivano/Services/Providers/ProviderRegistry.swift',
            'Tivano/App/AppModel.swift',
            'Tivano/App/AppSettings.swift',
@@ -671,27 +667,33 @@ CHECKS = (
            'Tivano/App/Views/Common/ChimeraPickPicker.swift',
            'Tivano/UI/Chrome/Chrome.swift',
            'Tivano/Resources/Localizable.xcstrings')),
-    check('tivano_code_compaction_checks', 'fast', (), 180, SWIFT,
-          ('Tivano/Core/Models/BYOKConfig.swift',
-           *paths(PROVIDERS, 'TivanoCode/AgentMessage.swift TivanoCode/ContextCompactor.swift '
-                  'TivanoCode/MessageTransformer.swift TivanoCode/ThreadTranscriptStore.swift '
-                  'TivanoCode/AgentLoop.swift TivanoCode/TivanoCodeSession.swift TivanoCode/GeminiNativeTransport.swift'))),
-    check('tivano_code_transport_checks', 'fast', (), 180, SWIFT,
-          ('Tivano/Core/Models/BYOKConfig.swift',
-           *paths(SUPPORT, 'SSEByteFramer.swift JSONValue.swift'),
-           *paths(PROVIDERS, 'TivanoCode/WireTransport.swift TivanoCode/OpenAIChatTransport.swift '
-                  'TivanoCode/OpenAIResponsesTransport.swift TivanoCode/AnthropicMessagesTransport.swift '
-                  'TivanoCode/AgentMessage.swift TivanoCode/BYOKCatalog.swift TivanoCode/AgentLoop.swift '
-                  'TivanoCode/ContextCompactor.swift TivanoCode/ThreadTranscriptStore.swift '
-                  'TivanoCode/TivanoCodeSession.swift TivanoCode/MessageTransformer.swift TivanoCode/GeminiNativeTransport.swift'))),
-    check('tivano_code_tools_checks', 'fast', (), 180, SWIFT,
-          ('Tivano/Core/Models/BYOKConfig.swift',
-           'Tivano/Core/Models/Provider.swift',
-           'Tivano/Services/MCP/MCPHub.swift',
-           *paths(PROVIDERS, 'NativeFileTools.swift TivanoCode/TivanoCodeTools.swift '
-                  'TivanoCode/AgentMessage.swift TivanoCode/AgentLoop.swift '
-                  'TivanoCode/TivanoCodeSession.swift TivanoCode/WireTransport.swift '
-                  'TivanoCode/OpenAIResponsesTransport.swift'))),
+    check('tivano_code_model_list_checks', 'fast', (), 240, SWIFT,
+          (*paths(MODELS, 'BYOKConfig.swift Provider.swift ZaiRegion.swift'),
+           *paths(SUPPORT, 'CaptureRun.swift Coding.swift JSONValue.swift SSEByteFramer.swift'),
+           *paths(PROVIDERS, 'OpenAICompatibleAPI.swift DeepSeekAPI.swift MetaAPI.swift ZaiAPI.swift '
+                  'PlanLimits.swift ProviderCredits.swift UsageLimitSignal.swift '
+                  'TivanoCode/WireModelList.swift TivanoCode/GeminiFiles.swift TivanoCode/BYOKCatalog.swift'))),
+    check('tivano_code_runtime_checks', 'fast', (), 600, ('macOS', 'arm64', 'bun'),
+          ('runtime/tivano-code/package.json',
+           'runtime/tivano-code/bun.lock',
+           *paths('runtime/tivano-code/src/',
+                  'main.ts protocol.ts host.ts session.ts models.ts extension.ts gate.ts '
+                  'readOnlyCommands.ts search.ts guidance.ts wire.ts retry.ts mcp.ts hydra.ts jsonEvent.ts '
+                  'codemode.ts assets.d.ts extensions/codemode/worker.ts'),
+           'scripts/build_tivano_code_runtime.sh',
+           'config/tivano-code-runtime.entitlements',
+           'scripts/fixtures/tivano_code_runtime/fake_providers.py')),
+    check('tivano_code_wire_mapping_checks', 'fast', (), 240, SWIFT,
+          (*paths(PROVIDERS, 'TivanoCode/TivanoCodePiModels.swift TivanoCode/WireModelList.swift TivanoCode/BYOKCatalog.swift'),
+           *paths(SUPPORT, 'JSONValue.swift'),
+           *paths(MODELS, 'BYOKConfig.swift'))),
+    check('tivano_code_session_checks', 'fast', (), 360, SWIFT,
+          (*paths(PROVIDERS, 'PiRPCSession.swift PiSession.swift ProviderSession.swift SessionSupport.swift '
+                  'TivanoCode/TivanoCodeSession.swift TivanoCode/TivanoCodeRuntimeHost.swift '
+                  'TivanoCode/TivanoCodePiModels.swift TivanoCode/WireModelList.swift '
+                  'TivanoCode/GeminiFiles.swift TivanoCode/BYOKCatalog.swift'),
+           *paths(SUPPORT, 'JSONValue.swift Coding.swift RPCChannel.swift'),
+           *paths(MODELS, 'Timeline.swift BYOKConfig.swift'))),
     check('decision_model_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Support/SecretMask.swift',
            'Tivano/Core/Models/DecisionModel.swift',
@@ -703,8 +705,6 @@ CHECKS = (
            'Tivano/App/Views/Settings/SettingsView.swift',
            'Tivano/App/AppModel+HydraReview.swift',
            'Tivano/App/Runtime/ThreadRuntime+DecisionVisual.swift',
-           'Tivano/Services/Providers/TivanoCode/ContextCompactor.swift',
-           'Tivano/Services/Providers/TivanoCode/AgentLoop.swift',
            'Tivano/Resources/Localizable.xcstrings',
            'scripts/decision_model_checks.py')),
     check('update_channel_checks', 'fast', (), 120, SWIFT,
@@ -1178,6 +1178,10 @@ def missing_prerequisites(requirements, run, git, short=None):
                 ok = all(subprocess.run(['xcrun', *arguments], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, timeout=30).returncode == 0
                          for arguments in (('--find', 'swiftc'), ('--sdk', 'macosx', '--show-sdk-path')))
+            elif requirement == 'bun':
+                candidates = (shutil.which('bun'), str(Path.home() / '.bun/bin/bun'), '/opt/homebrew/bin/bun')
+                ok = any(candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+                         for candidate in candidates)
             elif requirement == 'git-cat-file-Z':
                 result = subprocess.run([git, 'cat-file', '-h'], cwd=ROOT,
                                         capture_output=True, timeout=10)
