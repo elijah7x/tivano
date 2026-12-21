@@ -91,7 +91,7 @@ Once active:
    uses an app-specific password, entered at the command's secure prompt:
 
    ```bash
-   xcrun notarytool store-credentials "Tivano-Notarize" \
+   xcrun notarytool store-credentials "Notarize" \
      --apple-id "YOUR_APPLE_ID" --team-id "YOUR_TEAM_ID"
    ```
 
@@ -101,7 +101,7 @@ Once active:
 
    ```bash
    security find-identity -v -p codesigning
-   xcrun notarytool history --keychain-profile "Tivano-Notarize"
+   xcrun notarytool history --keychain-profile "Notarize"
    ```
 
 Apple references: [Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)

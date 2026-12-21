@@ -7,7 +7,7 @@
 #   scripts/release.sh --preflight  # checks setup without building or installing
 #
 # Needs Xcode, XcodeGen, a Developer ID Application certificate for the team below
-# and a notarytool keychain profile (NOTARY_PROFILE, "Tivano-Notarize" by default).
+# and a notarytool keychain profile (NOTARY_PROFILE, "Notarize" by default).
 set -euo pipefail
 
 PREFLIGHT_ONLY=0
@@ -21,7 +21,7 @@ esac
 cd "$(dirname "$0")/.."
 ROOT=$(pwd -P)
 TEAM_ID="5WF7HRPLRX"
-NOTARY_PROFILE="${NOTARY_PROFILE:-Tivano-Notarize}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-Notarize}"
 APP_NAME="Tivano"
 # ".noindex" keeps Spotlight and Launchpad from listing the build copies of the app.
 BUILD="$ROOT/build.noindex/public-release"
