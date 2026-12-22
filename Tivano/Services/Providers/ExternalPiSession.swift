@@ -45,8 +45,8 @@ final class ExternalPiSession: PiSession {
         let output = usage["output"]?.int ?? usage["outputTokens"]?.int ?? 0
         let cacheRead = usage["cacheRead"]?.int ?? usage["cacheReadTokens"]?.int ?? 0
         let cacheWrite = usage["cacheWrite"]?.int ?? usage["cacheWriteTokens"]?.int ?? 0
-        let promptTokens = input + cacheRead + cacheWrite
-        let total = usage["totalTokens"]?.int ?? (promptTokens + output)
+        let promptTokens = input.addingClamped(cacheRead).addingClamped(cacheWrite)
+        let total = usage["totalTokens"]?.int ?? promptTokens.addingClamped(output)
         if total > 0 || promptTokens > 0 || output > 0 {
             onEvent?(.tokenSpend(TokenSpend(
                 provider: .pi,

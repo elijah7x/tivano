@@ -164,7 +164,7 @@ class PiSession: PiRPCSession {
         let output = usage["output"]?.int ?? usage["outputTokens"]?.int ?? 0
         let cacheRead = usage["cacheRead"]?.int ?? usage["cacheReadTokens"]?.int ?? 0
         let cacheWrite = usage["cacheWrite"]?.int ?? usage["cacheWriteTokens"]?.int ?? 0
-        let used = total ?? (input + output + cacheRead + cacheWrite)
+        let used = total ?? input.addingClamped(output).addingClamped(cacheRead).addingClamped(cacheWrite)
         if used > 0 { onEvent?(.usage(ContextUsage(usedTokens: used, windowTokens: contextWindow))) }
     }
 

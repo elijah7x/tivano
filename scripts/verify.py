@@ -454,6 +454,9 @@ CHECKS = (
            'Tivano/UI/Markdown/ProseRunView.swift',
            'Tivano/UI/Markdown/LinkParagraphView.swift',
            'Tivano/App/Views/Chat/TimelineRows.swift')),
+    check('markdown_stream_render_checks', 'fast', (), 300, SWIFT,
+          ('Tivano/Core/', 'Tivano/UI/', 'scripts/fixtures/markdown_stream_render/')),
+    check('index_shadow_checks', 'fast', (), 60, (), ('Tivano/',), 'none (read-only)'),
     check('markdown_table_checks', 'fast', (), 120, SWIFT,
           ('Tivano/UI/Markdown/MarkdownParser.swift',
            'Tivano/UI/Markdown/MarkdownTableLayout.swift',
@@ -760,7 +763,7 @@ CHECKS = (
                   'TivanoCode/TivanoCodePiModels.swift TivanoCode/WireModelList.swift '
                   'TivanoCode/GeminiFiles.swift TivanoCode/BYOKCatalog.swift'),
            *paths(SUPPORT, 'JSONValue.swift Coding.swift RPCChannel.swift'),
-           *paths(MODELS, 'Timeline.swift BYOKConfig.swift'))),
+           *paths(MODELS, 'Timeline.swift TokenSpend.swift BYOKConfig.swift'))),
     check('decision_model_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Support/SecretMask.swift',
            'Tivano/Core/Models/DecisionModel.swift',

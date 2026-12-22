@@ -1,5 +1,14 @@
 import Foundation
 
+extension Int {
+    /// Adds counts a provider or a saved chat supplied: a nonsense value stops at the
+    /// limit instead of overflowing, which would quit the app.
+    func addingClamped(_ other: Int) -> Int {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? (other < 0 ? .min : .max) : sum
+    }
+}
+
 /// One observation of newly consumed tokens, as a provider reported them.
 ///
 /// The amount is what this event is responsible for — the usage one request or
@@ -40,7 +49,7 @@ struct TokenSpend: Codable, Hashable, Sendable {
     }
 
     mutating func merge(_ other: TokenSpend) {
-        totalTokens += other.totalTokens
+        totalTokens = totalTokens.addingClamped(other.totalTokens)
         inputTokens = Self.sum(inputTokens, other.inputTokens)
         outputTokens = Self.sum(outputTokens, other.outputTokens)
         cachedInputTokens = Self.sum(cachedInputTokens, other.cachedInputTokens)
@@ -48,7 +57,7 @@ struct TokenSpend: Codable, Hashable, Sendable {
 
     private static func sum(_ lhs: Int?, _ rhs: Int?) -> Int? {
         guard let lhs, let rhs else { return nil }
-        return lhs + rhs
+        return lhs.addingClamped(rhs)
     }
 
     /// Read field by field, so a record written by a build that knew fewer of

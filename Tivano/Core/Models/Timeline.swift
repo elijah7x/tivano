@@ -387,6 +387,12 @@ struct ContextUsage: Codable, Hashable, Sendable {
         guard let windowTokens, windowTokens > 0 else { return nil }
         return Double(usedTokens) / Double(windowTokens)
     }
+
+    /// A fraction as a whole percentage. A provider's numbers can put it past what an
+    /// `Int` holds, and converting that directly would quit the app.
+    static func percent(_ fraction: Double) -> Int {
+        fraction.isNaN ? 0 : Int(min(max(fraction * 100, 0), 1_000_000))
+    }
 }
 
 struct ThreadTurnReference: Codable, Equatable, Sendable {

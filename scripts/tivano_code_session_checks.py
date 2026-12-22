@@ -180,6 +180,7 @@ EXTRACTIONS = {
         ("Tivano/Core/Models/Timeline.swift", "struct FileEdit: Codable, Hashable, Sendable {"),
         ("Tivano/Core/Models/Timeline.swift", "struct ToolCall: Codable, Hashable, Sendable {"),
         ("Tivano/Core/Models/Timeline.swift", "struct ContextUsage: Codable, Hashable, Sendable {"),
+        ("Tivano/Core/Models/TokenSpend.swift", "extension Int {"),
         ("Tivano/Core/Models/Timeline.swift", "struct TodoStep: Codable, Hashable, Sendable {"),
         ("Tivano/Core/Models/Requests.swift", "struct ApprovalRequest: Identifiable, Sendable {"),
         ("Tivano/Core/Models/Requests.swift", "struct QuestionRequest: Identifiable, Sendable {"),

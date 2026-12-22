@@ -348,6 +348,7 @@ final class ComposerNSTextView: NSTextView {
     }
 
     func clearUndoHistory() {
+        breakUndoCoalescing()
         textUndoManager.removeAllActions()
     }
 
@@ -1057,6 +1058,7 @@ struct ComposerTextView: NSViewRepresentable {
             textView.mentionResolver = FileMentionText.resolver(root: mentionRoot)
             if !textView.hasMarkedText(), let storage = textView.textStorage {
                 textView.setModelText(text)
+                textView.clearUndoHistory()
                 let location = FileMentionText.viewOffset(min(cursor, (text as NSString).length), in: storage)
                 textView.setSelectedRange(NSRange(location: location, length: 0))
                 Task { @MainActor in context.coordinator.updateHeight() }
@@ -1098,9 +1100,9 @@ struct ComposerTextView: NSViewRepresentable {
         }
         if !textView.hasMarkedText(), textView.modelText != text {
             textView.setModelText(text)
-            if text.isEmpty {
-                textView.clearUndoHistory()
-            }
+            // Recorded edits hold ranges in the text that was just replaced. Undoing one in a
+            // shorter draft raises NSRangeException and quits the app.
+            textView.clearUndoHistory()
             let end = textView.textStorage?.length ?? (textView.string as NSString).length
             textView.setSelectedRange(NSRange(location: end, length: 0))
             textView.stripMentionTypingAttributes()

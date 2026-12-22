@@ -244,7 +244,8 @@ class PiRPCSession: ProviderSession {
             delivered(false)
             return
         }
-        let completion: (Bool) -> Void = { succeeded in
+        // Runs on the process's write queue, never on the main actor.
+        let completion: @Sendable (Bool) -> Void = { succeeded in
             Task { @MainActor in
                 delivered(succeeded)
             }

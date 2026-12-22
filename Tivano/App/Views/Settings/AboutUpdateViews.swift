@@ -225,7 +225,7 @@ struct UpdateReleaseNotesDigest: Equatable {
         guard let extraIndex = words.firstIndex(where: { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) == "extra" }),
               extraIndex > words.startIndex else { return nil }
         let digits = words[words.index(before: extraIndex)].filter(\.isNumber)
-        guard let value = Int(digits), value > 0 else { return nil }
+        guard let value = Int(digits), (1...100_000).contains(value) else { return nil }
         return value
     }
 

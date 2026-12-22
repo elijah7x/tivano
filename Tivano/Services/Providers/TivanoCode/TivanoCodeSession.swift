@@ -594,8 +594,8 @@ final class TivanoCodeSession: PiSession {
         let cacheWrite = usage["cacheWrite"]?.int ?? 0
         // Pi counts uncached input apart from cache reads and writes; Tivano's spend counts
         // every input token, with the cache reads as the cached part.
-        let promptTokens = input + cacheRead + cacheWrite
-        let total = usage["totalTokens"]?.int ?? (promptTokens + output)
+        let promptTokens = input.addingClamped(cacheRead).addingClamped(cacheWrite)
+        let total = usage["totalTokens"]?.int ?? promptTokens.addingClamped(output)
         guard total > 0 || promptTokens > 0 || output > 0 else { return }
         onEvent?(.tokenSpend(TokenSpend(
             provider: .tivanoCode,

@@ -1207,7 +1207,7 @@ private struct ContextMeter: View {
             .accessibilityLabel(Text(verbatim: label(fraction: fraction, hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)))
             // The ring is the only reading of the context window on screen, so the number
             // behind it is spoken rather than left to the tooltip.
-            .accessibilityValue(Text(verbatim: fraction.map { String(format: Chrome.localized("%d%% of the context window used"), Int($0 * 100)) } ?? ""))
+            .accessibilityValue(Text(verbatim: fraction.map { String(format: Chrome.localized("%d%% of the context window used"), ContextUsage.percent($0)) } ?? ""))
             .popover(isPresented: $isPresented, arrowEdge: .bottom) {
                 VStack(spacing: 0) {
                     HStack {
@@ -1244,7 +1244,7 @@ private struct ContextMeter: View {
     }
 
     private func helpText(fraction: Double?, hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
-        if let fraction { return String(format: Chrome.localized("%d%% of the context window used"), Int(fraction * 100)) }
+        if let fraction { return String(format: Chrome.localized("%d%% of the context window used"), ContextUsage.percent(fraction)) }
         return fallbackLabel(hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)
     }
 

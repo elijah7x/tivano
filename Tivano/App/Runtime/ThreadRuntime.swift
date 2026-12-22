@@ -927,7 +927,7 @@ final class ThreadRuntime {
         let wasDirty = saveRevision != lastSavedRevision
         turns = document.turns + turns
         if thread?.hydra?.kind == .tivano {
-            hydraTokens = turns.flatMap { $0.tokenSpends ?? [] }.reduce(0) { $0 + $1.totalTokens }
+            hydraTokens = turns.flatMap { $0.tokenSpends ?? [] }.reduce(0) { $0.addingClamped($1.totalTokens) }
         }
         // Claude's older saved meter came from turn spend, not context occupancy.
         // Only a fresh report from the live CLI may populate its meter.
@@ -3864,7 +3864,7 @@ final class ThreadRuntime {
             if spend.agentID == nil {
                 recordTokenSpend(spend)
                 if spend.provider == .pi, spend.totalTokens > 0 {
-                    sessionTokenSpendTotal += spend.totalTokens
+                    sessionTokenSpendTotal = sessionTokenSpendTotal.addingClamped(spend.totalTokens)
                 }
             }
         case .piUsage(let snapshot):
@@ -3912,7 +3912,7 @@ final class ThreadRuntime {
         }
         turns[index].tokenSpends = amounts
         markTurnDirty(turns[index].id)
-        if thread?.hydra?.kind == .tivano { hydraTokens += spend.totalTokens }
+        if thread?.hydra?.kind == .tivano { hydraTokens = hydraTokens.addingClamped(spend.totalTokens) }
         saveRevision += 1
         scheduleSave()
     }

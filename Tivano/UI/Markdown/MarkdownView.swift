@@ -510,6 +510,13 @@ struct MarkdownView: View, Equatable {
         return out
     }
 
+    /// The directories that resolve a segment's relative links. They only decide which file
+    /// paths become links, so a position that does not match loses links, never the app.
+    private static func contextDirectories(_ contexts: [[String]], at position: Int) -> [String] {
+        assert(contexts.indices.contains(position), "No link context for position \(position) of \(contexts.count)")
+        return contexts.indices.contains(position) ? contexts[position] : []
+    }
+
     private static func blockContextDirectories(
         for blocks: [MarkdownBlock],
         base: String?
@@ -552,10 +559,10 @@ struct MarkdownView: View, Equatable {
                     Group {
                         switch segment {
                         case .prose(let run):
-                            ProseRunView(blocks: run, contextDirectories: contexts[index])
+                            ProseRunView(blocks: run, contextDirectories: Self.contextDirectories(contexts, at: index))
                                 .equatable()
                         case .block(let block):
-                            MarkdownBlockView(block: block, contextDirectories: contexts[index])
+                            MarkdownBlockView(block: block, contextDirectories: Self.contextDirectories(contexts, at: index))
                                 .equatable()
                                 .transition(Self.transition(for: block))
                         }
@@ -569,10 +576,10 @@ struct MarkdownView: View, Equatable {
             let streamSegments = Self.streamingSegments(blocks, mergeParagraphs: proseRuns)
             let contexts = Self.streamingSegmentContextDirectories(for: streamSegments, base: markdownLinkBase)
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(streamSegments.enumerated()), id: \.element.id) { index, segment in
+                ForEach(Array(streamSegments.enumerated()), id: \.element.id) { position, segment in
                     let topGap: CGFloat = {
-                        guard index > 0,
-                              let prevLastBlock = Self.lastBlock(in: streamSegments[index - 1], blocks: blocks),
+                        guard position > 0,
+                              let prevLastBlock = Self.lastBlock(in: streamSegments[position - 1], blocks: blocks),
                               let currFirstBlock = Self.firstBlock(in: segment, blocks: blocks) else { return 0 }
                         return Self.interBlockGap(after: prevLastBlock, before: currFirstBlock, pointSize: resolvedSize)
                     }()
@@ -584,16 +591,18 @@ struct MarkdownView: View, Equatable {
                                 isStreamingTail: isStreaming && end == last,
                                 settled: end < stable,
                                 generation: parse.generation,
-                                contextDirectories: contexts[index]
+                                contextDirectories: Self.contextDirectories(contexts, at: position)
                             )
                             .equatable()
                             .transition(.softAppear)
-                        case .block(let index, let block):
-                            MarkdownBlockView(block: block, settled: index < stable, generation: parse.generation, contextDirectories: contexts[index])
+                        // The block's index counts parsed blocks. Merged paragraphs leave fewer
+                        // segments than blocks, so it must never look anything up by segment.
+                        case .block(let blockIndex, let block):
+                            MarkdownBlockView(block: block, settled: blockIndex < stable, generation: parse.generation, contextDirectories: Self.contextDirectories(contexts, at: position))
                                 .equatable()
                                 // Only the block still being written is streaming; the ones above it are
                                 // settled and cache like any finished text.
-                                .environment(\.markdownStreaming, isStreaming && index == last)
+                                .environment(\.markdownStreaming, isStreaming && blockIndex == last)
                                 .transition(Self.transition(for: block))
                         }
                     }
@@ -611,7 +620,7 @@ struct MarkdownView: View, Equatable {
             let contexts = Self.blockContextDirectories(for: blocks, base: markdownLinkBase)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                    MarkdownBlockView(block: block, contextDirectories: contexts[index])
+                    MarkdownBlockView(block: block, contextDirectories: Self.contextDirectories(contexts, at: index))
                         .equatable()
                         .transition(Self.transition(for: block))
                         .padding(.top, index == 0 ? 0 : Self.interBlockGap(after: blocks[index - 1], before: block, pointSize: resolvedSize))
@@ -793,7 +802,7 @@ struct MarkdownView: View, Equatable {
                         mentions: mentions,
                         targets: targets,
                         linkBase: linkBase,
-                        initialContextDirectories: contexts[index]
+                        initialContextDirectories: contextDirectories(contexts, at: index)
                     )
                 }
             }

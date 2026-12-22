@@ -398,6 +398,13 @@ def check_sources(sources: dict[str, str]) -> list[str]:
             failures.append(f'{COMPOSER_TEXT_VIEW}: ComposerNSTextView must set levelsOfUndo to 100')
         if 'override var undoManager: UndoManager?' not in tv_cls or 'func clearUndoHistory()' not in tv_cls:
             failures.append(f'{COMPOSER_TEXT_VIEW}: ComposerNSTextView must isolate its UndoManager and expose clearUndoHistory()')
+        # Undo entries hold ranges in the text they were recorded for: undoing one after a
+        # shorter draft took its place raises NSRangeException, so replacing text drops them.
+        update_fn = find_block(ct_masked, r'\bfunc\s+updateNSView\s*\([^)]*\)\s*\{', 'ComposerTextView.updateNSView')
+        replaced = [line.strip() for line in update_fn.splitlines() if line.strip()]
+        replacements = [index for index, line in enumerate(replaced) if line == 'textView.setModelText(text)']
+        if not replacements or any(replaced[index + 1] != 'textView.clearUndoHistory()' for index in replacements):
+            failures.append(f'{COMPOSER_TEXT_VIEW}: updateNSView must clear the undo history right after every setModelText')
         send_fn = find_block(cv_masked, r'\bprivate\s+func\s+send\s*\(\s*\)\s*\{', 'ComposerView.send')
         if 'controller.clearUndoHistory()' not in send_fn:
             failures.append(f'{COMPOSER_VIEW}: ComposerView.send must call controller.clearUndoHistory() after sending')
@@ -471,6 +478,12 @@ def run_negative_controls(sources: dict[str, str]) -> list[str]:
             COMPOSER_TEXT_VIEW,
             'static let undoLevelLimit = 100',
             'static let undoLevelLimit = 0',
+        ),
+        (
+            'undo history kept when another draft replaces the text',
+            COMPOSER_TEXT_VIEW,
+            '            textView.clearUndoHistory()\n            let end =',
+            '            if text.isEmpty { textView.clearUndoHistory() }\n            let end =',
         ),
     ]
 
