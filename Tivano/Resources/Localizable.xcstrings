@@ -5031,6 +5031,76 @@
         }
       }
     },
+    "%d sub-agents finished working": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d sous-agents ont terminé"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 個のサブエージェントが作業を完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 %d개 작업 완료"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 个子代理已完成工作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 個子代理已完成工作"
+          }
+        }
+      }
+    },
+    "%d sub-agents finished, %d failed or stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d sous-agents ont terminé, %2$d en échec ou arrêtés"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 個のサブエージェントが完了、%2$d 個が失敗または停止"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 %1$d개 완료, %2$d개 실패 또는 중지"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 个子代理已结束，%2$d 个失败或被停止"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 個子代理已結束，%2$d 個失敗或被停止"
+          }
+        }
+      }
+    },
     "%d sub-agents landed": {
       "extractionState": "manual",
       "localizations": {
@@ -40835,6 +40905,41 @@
         }
       }
     },
+    "Hide each sub-agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer chaque sous-agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各サブエージェントを隠す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "각 하위 에이전트 숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起子代理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起子代理"
+          }
+        }
+      }
+    },
     "Hide earlier versions": {
       "extractionState": "manual",
       "localizations": {
@@ -72062,6 +72167,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "顯示各 CLI 的可執行檔路徑及自訂路徑輸入框。"
+          }
+        }
+      }
+    },
+    "Show each sub-agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher chaque sous-agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各サブエージェントを表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "각 하위 에이전트 표시"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开每个子代理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開每個子代理"
           }
         }
       }

@@ -35,6 +35,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - A Hushwood studio page pinned to the bottom of the Settings sidebar collects studio details, contact actions, and direct links to all Hushwood tools.
 - Compact sub-agent progress panels now keep long task titles on a single ellipsized line with a hover tooltip for the full text, leaving clear breathing room between the live status line and the message box.
 - Inline code paths in replies now resolve sibling artifact paths and highlight as links only when the target file exists. Clicking a missing local link opens a compact popover with the path and quick actions instead of failing silently.
+- Sub-agents that finish while the rest of their batch is still working now gather into one expandable pill in the conversation, instead of stacking a pill each. Failed or stopped ones are still called out on it.
 
 ### 简体中文
 
@@ -61,6 +62,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 设置侧栏底部新增 Hushwood 工作室专页入口，集中展示工作室简介、联系方式与家族各款工具页面链接。
 - 子代理紧凑进度面板中的长任务标题现收敛为单行末尾省略，悬停可查看完整标题，为底部状态与输入框之间留出清晰间距。
 - 回复中的行内代码路径现可定位同级产物路径，且仅在目标文件存在时高亮为链接。点击找不到的本地链接会弹出紧凑浮层，显示路径并提供快捷操作，不再毫无反应。
+- 同一批子代理中先完成的几个，现在会在对话中合并为一个可展开的胶囊，不再逐个往下堆叠；其中失败或被停止的仍会单独标明。
 
 ## [3.4.2] - 2026-12-18
 

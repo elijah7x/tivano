@@ -772,6 +772,8 @@ struct HydraHeadsWorkingRow: View {
     let heads: [Int]
     let runtime: ThreadRuntime
 
+    @State private var isExpanded = false
+
     var body: some View {
         // Read through this thread's own cells (`helpers(of:)` holds every unarchived head,
         // in the panel or not), the same list as `hydraTeam(of:)` without its scan of
@@ -785,16 +787,26 @@ struct HydraHeadsWorkingRow: View {
         // Every pill starts at the same left edge, glyphs in one column, whatever its
         // width: trailing alignment hung each narrower pill off the widest one's right
         // edge, and a head coming or going moved them all.
+        // Two or more finished heads fold into one group pill, so a batch of dozens never
+        // fills the stream with a pill each; the reader expands it for each head's own pill.
+        let grouped = finished.count > 1
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(finished, id: \.info.index) { entry in
-                FinishedHeadPill(
-                    head: entry.info,
-                    modelBadge: HydraPopoverModelBadge.resolve(for: entry.thread, registry: model.providers)
-                )
-                .transition(.settleGlide)
+            if grouped {
+                FinishedHeadsGroupPill(heads: finished.map(\.info), isExpanded: $isExpanded)
+            }
+            if !grouped || isExpanded {
+                ForEach(finished, id: \.info.index) { entry in
+                    FinishedHeadPill(
+                        head: entry.info,
+                        modelBadge: HydraPopoverModelBadge.resolve(for: entry.thread, registry: model.providers)
+                    )
+                    .padding(.leading, grouped ? 14 : 0)
+                    .transition(.settleGlide)
+                }
             }
         }
         .animation(.smooth(duration: 0.3), value: finished.map(\.info.index))
+        .animation(.smooth(duration: 0.25), value: isExpanded)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 96)
     }
@@ -812,6 +824,59 @@ struct HydraHeadsWorkingRow: View {
             guard let batch = info.batchID else { return (info.finishedAt ?? .distantPast) >= since }
             return running.contains { $0.batchID == batch }
         }
+    }
+}
+
+/// Several heads finished while their batch still works, as one pill: up to three glyphs
+/// with their outcome marks, how many are done (and how many failed or stopped, so a
+/// failure never hides behind "finished"), and a chevron that unfolds each head's own pill.
+private struct FinishedHeadsGroupPill: View {
+    let heads: [HydraHeadInfo]
+    @Binding var isExpanded: Bool
+
+    private static let glyphLimit = 3
+
+    var body: some View {
+        let troubled = heads.filter { $0.status == .failed || $0.status == .stopped }.count
+        let title = troubled == 0
+            ? String(format: Chrome.localized("%d sub-agents finished working"), heads.count)
+            : String(format: Chrome.localized("%d sub-agents finished, %d failed or stopped"), heads.count, troubled)
+        let shown = heads.suffix(Self.glyphLimit)
+        let extra = heads.count - shown.count
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                HStack(spacing: -4) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, head in
+                        HydraGlyph(persona: head.persona, size: 18, status: head.status)
+                    }
+                }
+                Text(verbatim: title)
+                    .foregroundColor(Chrome.primaryText.opacity(0.9))
+                    .font(.chat(.callout, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if extra > 0 {
+                    Text(verbatim: "+\(extra)")
+                        .font(.chat(.caption, weight: .semibold))
+                        .foregroundStyle(Chrome.secondaryText)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.chat(.caption2, weight: .semibold))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            }
+            .padding(.leading, TimelineMetrics.pillLeading)
+            .padding(.trailing, TimelineMetrics.pillTrailing)
+            .padding(.vertical, TimelineMetrics.pillVertical)
+            .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: TimelineMetrics.pillRadius, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: Chrome.localized(isExpanded ? "Hide each sub-agent" : "Show each sub-agent")))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: title))
     }
 }
 
