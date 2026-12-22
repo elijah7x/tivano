@@ -908,7 +908,7 @@ CHECKS = (
            *paths(PROVIDERS, 'PiRPCSession.swift OmpSession.swift PiCLISupport.swift OmpCLI.swift '
                   'CLIProbeCache.swift ProviderSession.swift SessionSupport.swift '
                   'UsageLimitSignal.swift ProviderRegistry.swift'),
-           *paths(SUPPORT, 'StdioProcess.swift StreamCoalescing.swift StdioFramer.swift JSONValue.swift PendingReplies.swift '
+           *paths(SUPPORT, 'StdioProcess.swift StreamCoalescing.swift StdioFramer.swift JSONValue.swift PendingReplies.swift RPCChannel.swift '
                   'StoragePaths.swift Text.swift Coding.swift'),
            *paths(MODELS, 'Provider.swift Requests.swift TokenSpend.swift AntiSlopPolicy.swift Timeline.swift '
                   'ProviderAccount.swift DshAgentMode.swift Voice.swift ZaiRegion.swift BYOKConfig.swift')),
