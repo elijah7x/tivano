@@ -32,7 +32,7 @@ fi
 checkout_of() {
   git -c core.quotePath=false worktree list --porcelain | awk -v ref="refs/heads/$1" '
     /^worktree / { path = substr($0, 10) }
-    $0 == "branch " ref { print path; exit }'
+    $0 == "branch " ref && !found { print path; found = 1 }'
 }
 version_in() { git show "$1:config/$2.xcconfig" | sed -nE 's/^MARKETING_VERSION[[:space:]]*=[[:space:]]*([0-9.]+)[[:space:]]*$/\1/p'; }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
@@ -151,7 +151,7 @@ fi
   || fail "Could not determine numeric X.Y.Z release version (got: $VERSION)."
 TAG="v$VERSION"
 # Only tags in main's history count; tags inherited from upstream Droppy do not.
-LAST=$(git tag --merged origin/main -l 'v[0-9]*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
+LAST=$(git tag --merged origin/main -l 'v[0-9]*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found = 1 }')
 if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
   [ "$(git rev-parse "$TAG^{tree}")" = "$(git rev-parse "main^{tree}")" ] \
     || fail "$TAG already exists for other code. Advance the version on main or pass a newer X.Y.Z, then ship."
