@@ -16,8 +16,8 @@ worktree). Before merging or finalizing changes, run `python3 scripts/verify.py`
 which automatically uses `main` as its baseline (or `preview` when `HEAD`
 carries unmerged preview commits), then merge finished worktree changes back
 into local `main` (updating `## [Unreleased]` for user-facing changes and
-optionally bumping the local Dev version with
-`python3 scripts/set_version.py dev patch` or `<x.y.z>`). The owner host does
+for code changes, bumping the local Dev version with
+`python3 scripts/set_version.py dev patch`). The owner host does
 not keep a permanent `Tivano Dev.app` installed: for visual checks, use
 `scripts/quick_run.sh` (only when explicitly requested), which builds Debug in
 `build.noindex`, verifies Developer ID signing, and launches a temporary isolated

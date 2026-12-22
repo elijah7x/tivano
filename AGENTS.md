@@ -118,6 +118,13 @@
   "Merge" and "package" authorize local work only —
   pushing, PRs, creating/pushing/deleting `preview` or `beta`, or publishing require separate explicit authorization.
   Never rewrite history, force-push unprompted, or bypass the pre-push guard.
+- **Version stepping (shared by all Hushwood products):** Step the last number (`dev patch`) once for every
+  merge of code into `main`, including fixes and small features; docs, CI and script-only changes do not step
+  it. The middle number (accumulated changes, or a clearly visible feature or large change such as the 3.5 base
+  switch) and the first number (framework or look substantially reworked, or a flagship feature) are the
+  maintainer's decision: suggest them, never step them unasked. A release ships the current Dev version, a
+  released version is never reused, and never release with only a higher build. Rebuild the same version only
+  when it is unreleased and its code is unchanged after packaging or notarization failed.
 - **Releasing:** Explicit "发版" authorizes `scripts/ship.sh [x.y.z]` (uses the current `config/dev.xcconfig`
   version by default or an explicit `x.y.z`; creates the `Prepare` commit on `main`, builds and notarizes the
   DMG, fast-forward pushes `origin/main`, tags `vX.Y.Z`, and publishes the GitHub Release and static update
