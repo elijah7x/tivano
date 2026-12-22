@@ -6,12 +6,14 @@ import SwiftUI
 struct FollowUpEditor: View {
     @Bindable var edit: PromptEdit
     let runtime: ThreadRuntime
+    @State private var composerController = ComposerController()
 
     var body: some View {
         PromptEditor(
             title: "Edit follow-up",
             text: $edit.text,
             attachments: $edit.attachments,
+            controller: composerController,
             onSubmit: save,
             onCancel: cancel
         ) {
@@ -25,6 +27,7 @@ struct FollowUpEditor: View {
     }
 
     private func save() {
+        composerController.commitPendingText()
         guard !edit.isEmpty else { return }
         runtime.updateFollowUp(edit.id, text: edit.text, attachments: edit.attachments)
         runtime.followUpEdit = nil

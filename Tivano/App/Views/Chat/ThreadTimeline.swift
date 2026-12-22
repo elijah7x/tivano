@@ -6284,6 +6284,11 @@ extension EnvironmentValues {
     }
 }
 
+struct CachedPromptPreview {
+    let source: String
+    let preview: String
+}
+
 @MainActor
 @Observable
 final class TimelinePresentation {
@@ -6292,7 +6297,7 @@ final class TimelinePresentation {
     var prompts: [String: Bool] = [:]
     var stepLimits: [UUID: Int] = [:]
     var disclosures: [String: Bool] = [:]
-    @ObservationIgnored var previews: [String: String] = [:]
+    @ObservationIgnored var previews: [String: CachedPromptPreview] = [:]
     @ObservationIgnored var anchorID: String?
     @ObservationIgnored var anchorOffset: CGFloat = 0
     @ObservationIgnored var pinned = true

@@ -93,12 +93,19 @@ Command ids (`id`) are unique per host connection; every command gets exactly on
 | `set_thinking_level` | `session`, `level` | `{}` |
 | `set_gate` | `session`, `gate` | `{}` |
 | `get_state` | `session` | State |
-| `extension_ui_response` | `session`, `id` (the request's id), one of `value` / `confirmed` / `cancelled` | none (no response line) |
+| `get_branch_messages` | `session` | `{messages: [BranchMessage]}` — user messages on the active branch (`sessionManager.getBranch()`), in branch order |
+| `branch` | `session`, `entryId` | `{cancelled: bool, state: State}` — rewinds the session tree to before `entryId` via `navigateTree`; fails while streaming or when `entryId` is not on the active branch |
+| `extension_ui_response` | `session`, `id` (the request's id), one of `value` / `confirmed` / `cancelled`, or `answers` (`Record<string, string[]>`) + `written` (`Record<string, string>`) for `ask_user` | none (no response line) |
 | `mcp_result` | `session`, `id` (the call's id), `content` (`[{type:"text",text}` or `{type:"image",data,mimeType}]`), `isError` | none |
 
 `open_session` on an id that is still open replaces that session: Tivano reopens a thread whose earlier session it
 never stopped. The earlier session is closed quietly (its pending dialogs and MCP calls end, and it writes nothing more
 under the id) before the new one opens.
+
+`branch` rewinds the conversation tree in place in the same JSONL session file. Because `navigateTree` only moves
+Pi's in-memory leaf pointer, a non-cancelled `branch` on a non-empty session appends a `tivano-rewind` custom entry
+(`{rewoundFrom: entryId}`) to the session file: custom entries do not enter LLM context, and making it the file's
+last entry ensures reopening the session later lands on the rewound branch instead of the old tail.
 
 ### Events (runtime → Tivano)
 
@@ -109,8 +116,10 @@ under the id) before the new one opens.
   `turn_start`, `turn_end`, `message_start`, `message_update`, `message_end`, `tool_execution_start`,
   `tool_execution_update`, `tool_execution_end`, `compaction_start`, `compaction_end`, `auto_retry_start`,
   `auto_retry_end`, …
-- `extension_ui_request`: `{session, id, method, title?, options?, message?, notifyType?, targetId?}`, the same shape
-  as Pi's RPC mode (`select`, `confirm`, `input`, `editor`, `notify`, `cancel`).
+- `extension_ui_request`: `{session, id, method, title?, options?, questions?, message?, notifyType?, targetId?}`, the same shape
+  as Pi's RPC mode (`select`, `confirm`, `input`, `editor`, `notify`, `cancel`) plus `ask_user` (`questions: [AskUserQuestion]`).
+- `user_entry`: `{session, entryId}`, emitted after Pi persists a user message to the session file so Tivano can store the
+  exact `entryId` on `TurnRecord.providerTurnID` for deterministic `branch` rewind.
 - `mcp_call`: `{session, id, name, arguments}`; Tivano answers with `mcp_result`.
 - `extension_error`: `{session, error, …}`; `runtime_error`: `{session?, message}`.
 
@@ -140,11 +149,14 @@ under the id) before the new one opens.
 - **HydraBudget**: `{maxTools, maxSeconds, wrapUpTools, wrapUpSeconds, pacingTools, finalNote, wrapUpNote, pacingNote,
   reportTrailer}` from `HydraBudget` (Hydra heads only).
 - **State**: `{sessionId, sessionFile, model: {provider, id, contextWindow}, thinkingLevel, isStreaming, messageCount}`.
+- **BranchMessage**: `{entryId, text}`.
+- **TodoItem**: `{text, status: "pending"|"in_progress"|"done"}`.
+- **AskUserQuestion**: `{id, header, prompt, choices: [{label, detail?}], allowsMultiple, allowsOther, isSecret}`.
 
 ## Tivano extension (inside the runtime)
 
 - **Gate** (`tool_call`), the Pi provider's `tivano-gate` rules plus the project boundary below: read-only tools (`read`,
-  `grep`, `find`, `ls`) pass; `finalReport` blocks every tool; plan mode blocks the rest; `fullAccess` passes; `autoAcceptEdits`
+  `grep`, `find`, `ls`, `todo`, `ask_user`, `web_fetch`, `web_search`) pass; `finalReport` blocks every tool; plan mode blocks the rest; `fullAccess` passes; `autoAcceptEdits`
   and `auto` pass `edit`/`write`; `auto` passes read-only shell commands (same `isReadOnlyCommand` rules and
   rewrite); a `codemode` script passes (below); everything else, including MCP tools and unknown tools, asks through
   `ctx.ui.select("tivano-gate " + JSON.stringify({kind, toolName, toolCallId, parentToolCallId, input}),
@@ -152,18 +164,62 @@ under the id) before the new one opens.
   `readOnlyFiles` are blocked outright, matched by real path (symlinks resolved through the longest existing ancestor,
   so a new file reached through a symlinked directory still matches). `deniesShell` removes `bash` from the tool set.
 - **Project boundary** (`outsideAccess` in `gate.ts`): Pi's file tools reach any path, so in every mode but `fullAccess` a
-  file tool whose real path lies outside `cwd` and `additionalDirectories` asks first, with its own kinds
-  `outsideRead` and `outsideChange` and the real path in `outsidePath`. `auto` still reads anywhere, because it passes the
-  same reads as shell commands. The thread's `readOnlyFiles` and the files Pi writes for the model to read back
-  (`$TMPDIR/pi-bash-*`, `pi-codemode-*`) are readable without asking. In Swift both kinds are `.permissions` requests with
+  file tool whose real path lies outside `cwd` asks first, with its own kinds `outsideRead` and `outsideChange` and the
+  real path in `outsidePath`. `auto` still reads anywhere, because it passes the same reads as shell commands.
+  `additionalDirectories`, the thread's `readOnlyFiles`, and the files Pi writes for the model to read back
+  (`$TMPDIR/pi-bash-*`, `pi-codemode-*`) are readable without asking, while writes or edits under `additionalDirectories`
+  still require `outsideChange` approval. In Swift both kinds are `.permissions` requests with
   their own `grantScope`: accepting edits inside the project, or approving them for the session, never covers them, and
   unattended `agent run` sessions decline them. Commands are not bounded: approving one is approving what it does.
+- **Hashline read & edit** (`src/hashline.ts`, `src/hashlineTools.ts`): replaces Pi's `read` and `edit` tools under
+  the same names and schemas (plus `outputSchema`/`structuredContent` on `read` for `codemode`). Text reads prefix each
+  1-indexed line with `LINE#HASH| ` (two-letter `xxHash32` tag over exact line content including indentation and
+  whitespace, seeded with the line number when the line has no letter or digit) while preserving Pi's 2,000-line / 50 KB
+  head truncation and delegating image files untouched to Pi's built-in `read`. `edit` accepts Hashline operations
+  (`replace`, `insert_after`, `insert_before`, `delete`) anchored by `LINE#HASH` (`insert_after` / `insert_before`
+  without `pos` append to EOF or prepend to BOF), validates all explicit anchors plus every interior line of multiline
+  `replace`/`delete` ranges against the session's recorded 32-bit line hashes from `read`/`grep` atomically before
+  mutating disk (returning `±2` live context lines marked with `>>> ` and fresh anchors on mismatch or unread interior
+  lines), preserves UTF-8 BOM, per-line endings on untouched
+  lines (using the dominant line ending for inserted lines), and trailing-newline semantics, defensively strips echoed
+  `LINE#HASH| ` prefixes when absent from the original target slice, and
+  returns `{diff, patch, firstChangedLine}` in `details` (`PiSession.editDiff` reads `details.patch` for Hashline
+  edits). Both `gate.ts` and `read` resolve macOS screenshot filename fallbacks through the same `resolveReadPathSync`
+  helper so symlinked fallback paths cannot bypass `outsideRead`. Legacy `{oldText, newText}` replacements (including top-level `{path, oldText, newText}` and stringified or
+  single-object `edits` normalized via `prepareArguments`) remain supported by delegating to Pi's built-in `edit`;
+  mixing Hashline and legacy entries in a single call is rejected.
 - **Search** (`src/search.ts`): Pi leaves `grep`, `find`, and `ls` off and runs the first two on ripgrep and fd, which it
   downloads when they are missing. Here all three are on, so a supervised model searches without an approval per shell
-  command and a session without a shell can search at all. `grep` and `find` are replaced under the same names, schemas,
-  and output format: files come from `git ls-files` (or a walk outside Git), contents are searched by up to four
-  `/usr/bin/grep` processes, symlinks are never followed out of a searched directory, and a search ends after 30 seconds.
-  About as fast as ripgrep on this repository (~0.1 s).
+  command and a session without a shell can search at all. `grep` and `find` are replaced under the same names and
+  schemas: files come from `git ls-files` (or a walk outside Git), contents are searched by up to four `/usr/bin/grep`
+  processes, symlinks are never followed out of a searched directory, and a search ends after 30 seconds. `grep` hashes
+  each untruncated line before applying line-length truncation and formats matches as `file:line#HASH| text` and
+  context lines as `file-line#HASH| text` so anchors pass directly into `edit`. About as fast as ripgrep on this
+  repository (~0.1 s).
+- **Web fetch & search** (`src/webSafety.ts`, `src/webTools.ts`): headless `web_fetch` and `web_search` tools (both
+  read-only in the gate; mapped to `.web` in `PiSession.describeTool`). `web_fetch` fetches public `http:`/`https:` URLs
+  through `safeFetch` and converts HTML to Markdown (`node-html-parser` stripping chrome elements + `node-html-markdown`),
+  extracts page-delimited PDF text via `unpdf` (calling `definePDFJSModule(() => import("unpdf/pdfjs"))` lazily so Bun
+  bundles the serverless PDF.js build into the single binary, bounded to 100 pages, 512 KB extracted text, and a 15 s
+  timeout with abort checks and `loadingTask.destroy()` cleanup), passes through text/Markdown/JSON/XML (pretty-printing
+  small valid JSON), and bounds output with optional `maxLength` and Pi's `truncateHead`. `safeFetch` enforces SSRF
+  protections on every redirect hop: rejects non-`http:`/`https:` schemes, embedded credentials, local/internal hostnames
+  (`localhost`, `*.localhost`, `*.local`, `*.internal`, `metadata.google.internal`), and private/reserved IPv4/IPv6 ranges
+  (including IPv4-mapped IPv6); pins `node:http`/`node:https` socket `lookup` to the DNS-validated IP while preserving TLS
+  SNI and `Host`; strips `Authorization`/`Cookie` across origins; and enforces upfront + streaming + decompressed byte
+  limits (2 MB non-PDF, 10 MB PDF). For offline checks only, `TIVANO_WEB_ALLOW_LOOPBACK_PORT` permits exact `127.0.0.1`
+  on that single port while keeping all other loopback/private/scheme blocks intact. `web_search` routes through a
+  pluggable `WebSearchProvider` interface defaulting to zero-key DuckDuckGo HTML (`POST` via `safeFetch`, `TIVANO_WEB_SEARCH_URL`
+  override for offline checks, Lite fallback when unset and primary is non-200/empty, explicit failure without bypass on
+  HTTP 202/403/429 or bot/CAPTCHA pages).
+- **Todo** (`src/todo.ts`): replaces the session's structured checklist (`{items: [{text, status}]}`), normalizes aliases
+  (`active` → `in_progress`, `completed` → `done`), persists each update to the session file as a `tivano-todo` custom entry,
+  and returns `{items}` in `details`. `TivanoCodeSession` hides `todo` tool rows and maps completed `details.items` to `.todos`.
+- **Ask user** (`src/askUser.ts`): asks 1–4 structured questions via an `ask_user` `extension_ui_request` dialog and
+  resolves with `answers` + `written` (falling back to legacy `value` on the first question if present). Turn abort
+  throws an abort error; user dismissal or unattended cancellation returns a non-error note instructing the model not
+  to take unconfirmed actions depending on the missing answer. Only registered when
+  `hydra` is null (Hydra sub-agents never block on human questions); `TivanoCodeSession` hides `ask_user` tool rows.
 - **System prompt** (`before_agent_start`): Pi's own, except that it names Tivano Code instead of Pi and leaves out the
   pointers to Pi's docs, which the app does not ship. Tivano appends the final-report instruction, plan-mode instruction, `gate.systemPrompt`, and
   a line listing `additionalDirectories`.

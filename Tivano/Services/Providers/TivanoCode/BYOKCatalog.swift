@@ -1168,7 +1168,9 @@ enum BYOKCatalog {
             compat.supportsPromptCache = true
             compat.thinkingFormat = .anthropic
             compat.reasoningReplay = .anthropicSignature
-            compat.useBearerAuth = true
+            // OpenCode Go/Zen `/v1/messages` requires `x-api-key` and rejects Bearer-only auth;
+            // Command Code GOAT expects Bearer auth.
+            compat.useBearerAuth = (preset == .commandCode)
             compat.extraHeaders = endpoint.compat.extraHeaders
             return (.anthropicMessages, compat)
         }

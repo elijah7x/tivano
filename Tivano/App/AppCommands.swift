@@ -69,7 +69,10 @@ struct AppCommands: Commands {
         CommandMenu("Thread") {
             Button("Stop") { runtime?.interrupt() }
                 .disabled(chatIsCovered || !(existingRuntime?.isRunning ?? false))
-            Button("Queue message") { runtime?.queueDraftAsFollowUp() }
+            Button("Queue message") {
+                ComposerController.commitPendingTextInActiveWindow()
+                runtime?.queueDraftAsFollowUp()
+            }
                 .disabled(chatIsCovered || (existingRuntime?.draftIsEmpty ?? true)
                     || !(existingRuntime?.approvals.isEmpty ?? true))
             Button("Toggle plan mode") {

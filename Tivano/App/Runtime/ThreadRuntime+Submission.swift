@@ -71,6 +71,24 @@ extension ThreadRuntime {
         }
     }
 
+    var sentPrompts: [String] {
+        entries.compactMap { entry in
+            if case .user(let message) = entry.item.content, !message.isFromHydra, !message.isHydraBrief { return message.text }
+            return nil
+        }
+    }
+
+    var hasSentPrompts: Bool {
+        entries.contains { entry in
+            if case .user(let message) = entry.item.content { return !message.isFromHydra }
+            return false
+        }
+    }
+
+    var pendingPlanApproval: ApprovalRequest? {
+        approvals.first { $0.kind == .plan }
+    }
+
     /// Whether the conversation's end shows work: a turn, or a message about to open one.
     var showsRunning: Bool { isRunning || !outgoing.isEmpty }
 

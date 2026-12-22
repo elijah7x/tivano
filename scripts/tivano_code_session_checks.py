@@ -94,6 +94,9 @@ EXTRACTIONS = {
         ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handle(_ message: JSONValue)"),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleUpdate(_ message: JSONValue)"),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleMessageEnd(_ message: JSONValue)"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleToolStart(_ message: JSONValue)"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleToolEnd(_ message: JSONValue)"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    private func handleExtensionUI(_ message: JSONValue)"),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    static func unifiedDiff("),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    var isRunning: Bool {"),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    var workingDirectory: String {"),
@@ -103,6 +106,11 @@ EXTRACTIONS = {
         ("Tivano/Services/Providers/PiRPCSession.swift", "    func continuePreparation(_ id: UUID) -> Bool {"),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    func stop() {"),
         ("Tivano/Services/Providers/PiRPCSession.swift", "    func finishTurn() {"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func isHiddenToolCall("),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func willStartTool("),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    func consumeHiddenToolEnd("),
+        ("Tivano/Services/Providers/PiRPCSession.swift",
+         "    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String]"),
     ],
     "pi_session": [
         ("Tivano/Services/Providers/PiSession.swift", "    override func reportUpdateUsage("),
@@ -135,6 +143,9 @@ EXTRACTIONS = {
         (TIVANO_CODE_SESSION, "    override func handleUnmatchedResponse("),
         (TIVANO_CODE_SESSION, "    override func handleProviderEvent("),
         (TIVANO_CODE_SESSION, "    override func reportUpdateUsage("),
+        (TIVANO_CODE_SESSION, "    override func isHiddenToolCall("),
+        (TIVANO_CODE_SESSION, "    override func willStartTool("),
+        (TIVANO_CODE_SESSION, "    override func consumeHiddenToolEnd("),
         (TIVANO_CODE_SESSION, "    override func didFinishAssistantMessage("),
         (TIVANO_CODE_SESSION, "    private func gate(finalReport: Bool) -> JSONValue {"),
         (TIVANO_CODE_SESSION, "    private var systemPromptAddition: String {"),
@@ -145,6 +156,8 @@ EXTRACTIONS = {
         (TIVANO_CODE_SESSION, "    private func resolveModel("),
         (TIVANO_CODE_SESSION, "    private func resolveAPIKey("),
         (TIVANO_CODE_SESSION, "    private func validateCredentials("),
+        (TIVANO_CODE_SESSION, "    func rollback(to "),
+        (TIVANO_CODE_SESSION, "func rollback(removing "),
     ],
     "gemini_files": [
         ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "    nonisolated static func isGoogleGeminiEndpoint("),
@@ -167,6 +180,10 @@ EXTRACTIONS = {
         ("Tivano/Core/Models/Timeline.swift", "struct FileEdit: Codable, Hashable, Sendable {"),
         ("Tivano/Core/Models/Timeline.swift", "struct ToolCall: Codable, Hashable, Sendable {"),
         ("Tivano/Core/Models/Timeline.swift", "struct ContextUsage: Codable, Hashable, Sendable {"),
+        ("Tivano/Core/Models/Timeline.swift", "struct TodoStep: Codable, Hashable, Sendable {"),
+        ("Tivano/Core/Models/Requests.swift", "struct ApprovalRequest: Identifiable, Sendable {"),
+        ("Tivano/Core/Models/Requests.swift", "struct QuestionRequest: Identifiable, Sendable {"),
+        ("Tivano/Services/Providers/ProviderSession.swift", "struct ToolUpdate: Sendable {"),
         ("Tivano/Services/Providers/SessionSupport.swift", "struct StreamedTextTracker {"),
         ("Tivano/Core/Support/RPCChannel.swift", "protocol RPCChannel: AnyObject, Sendable {"),
         ("Tivano/Services/Providers/TivanoCode/GeminiFiles.swift", "struct GeminiUploadedFile: Sendable, Hashable {"),
@@ -239,17 +256,22 @@ struct TokenSpend {
 enum ProviderEvent {
     case sessionReady(sessionID: String)
     case turnStarted(providerTurnID: String?)
+    case contextUsageCleared
     case messageDelta(id: String, text: String)
     case reasoningDelta(id: String, text: String)
     case reasoningCompleted(id: String, text: String)
     case messageCompleted(id: String, text: String)
+    case toolStarted(id: String, call: ToolCall)
     case toolOutput(id: String, text: String)
+    case toolUpdated(id: String, update: ToolUpdate)
     case notice(Notice)
     case usage(ContextUsage)
     case tokenSpend(TokenSpend)
     case usageLimit(resetsAt: Date?)
     case turnCompleted(status: TurnStatus, error: String?)
     case planCompleted(id: String, markdown: String)
+    case todos([TodoStep])
+    case question(QuestionRequest)
     case requestResolved(id: String)
 }
 
@@ -348,6 +370,7 @@ struct PendingReplies {
 
 struct EditSnapshots {
     private var contents: [String: String] = [:]
+    mutating func capture(_ id: String, path: String) {}
     mutating func discard(_ id: String) { contents.removeValue(forKey: id) }
     mutating func removeAll() { contents.removeAll() }
     func text(_ id: String) -> String { contents[id] ?? "" }
@@ -661,10 +684,15 @@ class PiRPCSession {
     var lastReplyText = ""
     var toolNames: [String: String] = [:]
     var toolInputs: [String: JSONValue] = [:]
+    var pendingApprovals: [String: ApprovalRequest] = [:]
+    var pendingQuestions: [String: String] = [:]
+    var sessionGrants: Set<String> = []
+    var hiddenCalls: Set<String> = []
     var turnCounter = 0
     var pendingResponses = PendingReplies()
     var requestCounter = 0
     var requests: [JSONValue] = []
+    var requestResponder: ((JSONValue) -> JSONValue)? = nil
 
     init(config: Config, configuration: SessionConfiguration) {
         self.config = config
@@ -690,13 +718,19 @@ class PiRPCSession {
     }
 
     func request(_ fields: [String: JSONValue], timeout: Duration = .seconds(30)) async -> JSONValue {
-        requests.append(.object(fields))
+        let recorded = JSONValue.object(fields)
+        requests.append(recorded)
+        if let responder = requestResponder { return responder(recorded) }
         return ["success": true, "data": .object(["model": .object(["contextWindow": .int(128_000)])])]
     }
 
     func nextRequestID() -> String {
         requestCounter += 1
         return "tivano-\(requestCounter)"
+    }
+
+    func sendUIResponse(_ id: String, value: String) {
+        process?.send(["type": .string("extension_ui_response"), "id": .string(id), "value": .string(value)], completion: nil)
     }
 
     func clearRequests() {}
@@ -717,10 +751,7 @@ class PiRPCSession {
     func handleProviderEvent(type: String, message: JSONValue) {}
     func reportUpdateUsage(message: JSONValue, event: JSONValue) {}
     func didFinishAssistantMessage(_ message: JSONValue) {}
-    func isHiddenToolCall(_ id: String) -> Bool { false }
-    func willStartTool(id: String, name: String, args: JSONValue) -> Bool { true }
     func describeTool(name: String, args: JSONValue) -> ToolCall { ToolCall(kind: .other, title: name, detail: nil) }
-    func consumeHiddenToolEnd(id: String, details: JSONValue, isError: Bool) -> Bool { false }
     func isDeclinedToolOutput(_ output: String) -> Bool { false }
     func formatToolOutput(_ output: String, isError: Bool) -> String { output }
     func editDiff(name: String, args: JSONValue, details: JSONValue, id: String, isError: Bool) -> [FileEdit]? { nil }
@@ -728,10 +759,8 @@ class PiRPCSession {
     func willReportTurnError(_ error: String) {}
     func didCancelRequest(_ target: String) {}
     func handleCustomNotification(_ params: JSONValue) -> Bool { false }
+    func handleStatus(key: String, text: String?) {}
     func handleSelect(id: String, params: JSONValue) {}
-    func handleToolStart(_ message: JSONValue) {}
-    func handleToolEnd(_ message: JSONValue) {}
-    func handleExtensionUI(_ message: JSONValue) {}
 }
 
 @MainActor
@@ -786,6 +815,7 @@ final class TivanoCodeSession: PiSession {
     var activeModel: (endpoint: BYOKEndpoint, spec: ModelSpec, ref: BYOKModelRef)? = nil
     var activeAPIKey = ""
     var mcpCalls: [String: Task<Void, Never>] = [:]
+    var hiddenToolCalls: [String: String] = [:]
     var turnVideos: [GeminiUploadedFile] = []
     var removeVideos: (() -> Void)? = nil
     var videoUpload: Task<[GeminiUploadedFile], Error>? = nil
@@ -812,9 +842,18 @@ final class EventLog {
     var usage: [ContextUsage] = []
     var usageLimits: [Date?] = []
     var sequence: [SequenceEvent] = []
+    var contextUsageCleared = 0
+    var toolsStarted: [String] = []
+    var toolsUpdated: [String] = []
+    var todos: [[TodoStep]] = []
+    var questions: [QuestionRequest] = []
+    var resolved: [String] = []
+    var turnStartedIDs: [String?] = []
 
     func receive(_ event: ProviderEvent) {
         switch event {
+        case .turnStarted(let providerTurnID):
+            turnStartedIDs.append(providerTurnID)
         case .turnCompleted(let status, let error):
             completed.append((status: status, error: error))
             sequence.append(.turnCompleted(status))
@@ -825,6 +864,18 @@ final class EventLog {
         case .usageLimit(let resetsAt):
             usageLimits.append(resetsAt)
             sequence.append(.usageLimit)
+        case .contextUsageCleared:
+            contextUsageCleared += 1
+        case .toolStarted(let id, _):
+            toolsStarted.append(id)
+        case .toolUpdated(let id, _):
+            toolsUpdated.append(id)
+        case .todos(let steps):
+            todos.append(steps)
+        case .question(let request):
+            questions.append(request)
+        case .requestResolved(let id):
+            resolved.append(id)
         default:
             break
         }
@@ -836,6 +887,12 @@ final class EventLog {
         usage.removeAll()
         usageLimits.removeAll()
         sequence.removeAll()
+        contextUsageCleared = 0
+        toolsStarted.removeAll()
+        toolsUpdated.removeAll()
+        todos.removeAll()
+        questions.removeAll()
+        resolved.removeAll()
     }
 }
 
@@ -895,6 +952,25 @@ struct Checks {
     }
 
     @MainActor
+    static func webToolRows() throws {
+        let session = PiSession(configuration: makeConfig())
+        let fetch = session.describeTool(
+            name: "web_fetch",
+            args: ["url": .string("https://example.org/docs?a=1")]
+        )
+        guard fetch.kind == .web, fetch.title == "https://example.org/docs?a=1" else {
+            throw CheckFailure("web_fetch row was \(fetch.kind.rawValue) / \(fetch.title); expected .web with the URL title")
+        }
+        let search = session.describeTool(
+            name: "web_search",
+            args: ["query": .string("tivano code web search")]
+        )
+        guard search.kind == .web, search.title == "tivano code web search" else {
+            throw CheckFailure("web_search row was \(search.kind.rawValue) / \(search.title); expected .web with the query title")
+        }
+    }
+
+    @MainActor
     static func editDiffMultiEdit() throws {
         let session = PiSession(configuration: makeConfig())
         let multi: JSONValue = [
@@ -933,6 +1009,51 @@ struct Checks {
         let legacyLines = legacyDiff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard legacyLines.contains("-let legacyOld = 1"), legacyLines.contains("+let legacyNew = 2") else {
             throw CheckFailure("legacy diff is missing the old/new lines: \(legacyDiff)")
+        }
+    }
+
+    @MainActor
+    static func hashlineEditDiff() throws {
+        let session = PiSession(configuration: makeConfig())
+        let patch = """
+        --- a/demo.swift
+        +++ b/demo.swift
+        @@ -1,4 +1,5 @@
+         let alpha = 1
+        -let beta = 2
+        +let beta = 3
+        +let delta = 4
+         let gamma = 3
+        """
+        let args: JSONValue = [
+            "path": .string("/work/demo.swift"),
+            "edits": .array([
+                .object([
+                    "op": .string("replace"),
+                    "pos": .string("2#ZP"),
+                    "lines": .array([.string("new")]),
+                ]),
+            ]),
+        ]
+        let details: JSONValue = [
+            "patch": .string(patch),
+            "diff": .string("-let beta = 2\n+let beta = 3\n+let delta = 4"),
+        ]
+        guard let edits = session.editDiff(name: "edit", args: args, details: details, id: "call-hashline", isError: false),
+              edits.count == 1 else {
+            throw CheckFailure("Hashline edit shape did not produce one diff")
+        }
+        guard edits[0].path == "/work/demo.swift" else {
+            throw CheckFailure("Hashline diff path was \(edits[0].path)")
+        }
+        guard edits[0].diff == patch else {
+            throw CheckFailure("Hashline diff did not carry details.patch: \(edits[0].diff ?? "nil")")
+        }
+        guard edits[0].additions == 2, edits[0].deletions == 1 else {
+            throw CheckFailure("Hashline diff stats were +\(edits[0].additions) -\(edits[0].deletions); expected +2 -1")
+        }
+        guard session.editDiff(name: "edit", args: args, details: details, id: "call-hashline-error", isError: true) == nil else {
+            throw CheckFailure("failed Hashline edit still produced a diff")
         }
     }
 
@@ -1635,6 +1756,458 @@ struct Checks {
     }
 
     @MainActor
+    static func rollbackBranch() async throws {
+        let promptPrefix = "second prompt goes here and keeps talking beyond forty characters"
+        let removed = [promptPrefix + " of the original list", "third prompt"]
+        let branchMessages: [JSONValue] = [
+            ["entryId": "entry-0", "text": "first prompt"],
+            ["entryId": "entry-decoy", "text": .string(promptPrefix + " decoy")],
+            ["entryId": "entry-2", "text": .string(promptPrefix + " near expected")],
+            ["entryId": "entry-3", "text": "third prompt"],
+        ]
+
+        func makeSession(
+            messages: [JSONValue],
+            branchData: JSONValue,
+            turnActive: Bool
+        ) -> (TivanoCodeSession, EventLog) {
+            let session = TivanoCodeSession(configuration: makeConfig())
+            let channel = FixtureChannel()
+            session.started = true
+            session.process = channel
+            session.turnActive = turnActive
+            let log = EventLog()
+            session.onEvent = { log.receive($0) }
+            session.requestResponder = { (request: JSONValue) -> JSONValue in
+                switch request["type"]?.string {
+                case "get_branch_messages":
+                    return ["success": true, "data": ["messages": .array(messages)]]
+                case "branch":
+                    return ["success": true, "data": branchData]
+                default:
+                    return ["success": true, "data": ["model": ["contextWindow": 128_000]]]
+                }
+            }
+            return (session, log)
+        }
+
+        func expectFailure(
+            _ label: String,
+            messages: [JSONValue],
+            branchData: JSONValue,
+            turnActive: Bool
+        ) async throws -> TivanoCodeSession {
+            let (session, log) = makeSession(messages: messages, branchData: branchData, turnActive: turnActive)
+            do {
+                _ = try await session.rollback(removing: removed)
+                throw CheckFailure("\(label): rollback unexpectedly succeeded")
+            } catch let failure as CheckFailure {
+                throw failure
+            } catch let error as ProviderError {
+                guard case .failed = error else {
+                    throw CheckFailure("\(label): rollback threw \(error); expected ProviderError.failed")
+                }
+            } catch let error {
+                throw CheckFailure("\(label): rollback threw \(error); expected ProviderError.failed")
+            }
+            guard log.contextUsageCleared == 0 else {
+                throw CheckFailure("\(label): failed rollback emitted \(log.contextUsageCleared) contextUsageCleared events")
+            }
+            return session
+        }
+
+        // Success: matches the first removed prompt by its 40-char prefix nearest `expected`,
+        // branches to that entry, returns runtimeSessionID, and emits .contextUsageCleared.
+        let (session, log) = makeSession(
+            messages: branchMessages,
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        let returned = try await session.rollback(removing: removed)
+        guard returned == session.runtimeSessionID else {
+            throw CheckFailure("rollback returned \(returned); expected runtimeSessionID \(session.runtimeSessionID)")
+        }
+        guard log.contextUsageCleared == 1 else {
+            throw CheckFailure("rollback emitted \(log.contextUsageCleared) contextUsageCleared events; expected 1")
+        }
+        let types = session.requests.compactMap { $0["type"]?.string }
+        guard let listingIndex = types.firstIndex(of: "get_branch_messages"),
+              let branchIndex = types.firstIndex(of: "branch"),
+              listingIndex < branchIndex else {
+            throw CheckFailure("rollback requests were \(types); expected get_branch_messages then branch")
+        }
+        let branchEntry = session.requests[branchIndex]["entryId"]?.string
+        guard branchEntry == "entry-2" else {
+            throw CheckFailure("rollback branched to \(branchEntry ?? "nil"); expected entry-2 near expected")
+        }
+
+        // A prompt that matches nothing throws without branching or clearing context usage.
+        let mismatch = try await expectFailure(
+            "mismatched prompt",
+            messages: [
+                ["entryId": "entry-0", "text": "first prompt"],
+                ["entryId": "entry-1", "text": "second prompt"],
+                ["entryId": "entry-2", "text": "third prompt"],
+            ],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        guard !mismatch.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("mismatched prompt still sent branch: \(mismatch.requests)")
+        }
+
+        // A matching first prompt whose subsequent removed prompt contradicts the branch fails closed.
+        let suffixMismatch = try await expectFailure(
+            "mismatched subsequent prompt",
+            messages: [
+                ["entryId": "entry-0", "text": "first prompt"],
+                ["entryId": "entry-1", "text": .string(promptPrefix + " of the original list")],
+                ["entryId": "entry-2", "text": "unrelated follow-up"],
+            ],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        guard !suffixMismatch.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("mismatched subsequent prompt still sent branch: \(suffixMismatch.requests)")
+        }
+
+        // Fewer branch messages than removed prompts throws before branching.
+        let short = try await expectFailure(
+            "fewer messages",
+            messages: [["entryId": "entry-0", "text": "first prompt"]],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        guard !short.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("fewer messages still sent branch: \(short.requests)")
+        }
+
+        // A runtime that reports cancelled: true fails the rollback despite success: true.
+        let cancelled = try await expectFailure(
+            "cancelled branch",
+            messages: branchMessages,
+            branchData: ["cancelled": true, "state": ["messageCount": 4]],
+            turnActive: false
+        )
+        guard cancelled.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("cancelled case never sent branch: \(cancelled.requests)")
+        }
+
+        // user_entry emits .turnStarted with the persisted Pi entryId while a turn is active.
+        let (entrySession, entryLog) = makeSession(
+            messages: branchMessages,
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: true
+        )
+        entrySession.handleProviderEvent(type: "user_entry", message: ["entryId": .string("entry-42")])
+        guard entryLog.turnStartedIDs == ["entry-42"] else {
+            throw CheckFailure("user_entry emitted turnStartedIDs \(entryLog.turnStartedIDs); expected [\"entry-42\"]")
+        }
+
+        // Direct rollback(to:) branches by persistent entryId without calling get_branch_messages.
+        let (directSession, directLog) = makeSession(
+            messages: branchMessages,
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        let directReturned = try await directSession.rollback(to: "entry-2")
+        guard directReturned == directSession.runtimeSessionID else {
+            throw CheckFailure("direct rollback returned \(directReturned); expected \(directSession.runtimeSessionID)")
+        }
+        guard directLog.contextUsageCleared == 1 else {
+            throw CheckFailure("direct rollback emitted \(directLog.contextUsageCleared) contextUsageCleared events; expected 1")
+        }
+        guard directSession.requests.count == 1,
+              directSession.requests[0]["type"]?.string == "branch",
+              directSession.requests[0]["entryId"]?.string == "entry-2" else {
+            throw CheckFailure("direct rollback requests were \(directSession.requests); expected single branch to entry-2")
+        }
+
+        // A failed duplicate turn that never reached the runtime cannot rewind into kept turns.
+        let (keptGuardSession, keptGuardLog) = makeSession(
+            messages: [["entryId": "entry-0", "text": "first prompt"]],
+            branchData: ["cancelled": false, "state": ["messageCount": 0]],
+            turnActive: false
+        )
+        do {
+            _ = try await keptGuardSession.rollback(removing: ["first prompt"], keptCount: 1)
+            throw CheckFailure("keptCount guard: rollback unexpectedly removed kept turn")
+        } catch let failure as CheckFailure {
+            throw failure
+        } catch is ProviderError {
+            // Expected refusal.
+        }
+        guard keptGuardLog.contextUsageCleared == 0,
+              !keptGuardSession.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("keptCount guard still branched or cleared context: \(keptGuardSession.requests)")
+        }
+
+        // Mixed legacy + tracked range: beforeEntryID bounds the match strictly before the later tracked turn.
+        let (mixedSession, mixedLog) = makeSession(
+            messages: [
+                ["entryId": "entry-0", "text": "first prompt"],
+                ["entryId": "entry-1", "text": "legacy second prompt"],
+                ["entryId": "entry-2", "text": "tracked third prompt"],
+            ],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        let mixedReturned = try await mixedSession.rollback(
+            removing: ["legacy second prompt", "tracked third prompt"],
+            keptCount: 1,
+            beforeEntryID: "entry-2"
+        )
+        guard mixedReturned == mixedSession.runtimeSessionID, mixedLog.contextUsageCleared == 1 else {
+            throw CheckFailure("mixed rollback returned \(mixedReturned), cleared=\(mixedLog.contextUsageCleared)")
+        }
+        guard mixedSession.requests.last?["type"]?.string == "branch",
+              mixedSession.requests.last?["entryId"]?.string == "entry-1" else {
+            throw CheckFailure("mixed rollback requests were \(mixedSession.requests); expected branch to entry-1")
+        }
+
+        // Mixed range fails closed when no entry between keptCount and beforeEntryID matches the first removed prompt.
+        let (mixedMissingSession, mixedMissingLog) = makeSession(
+            messages: [
+                ["entryId": "entry-0", "text": "first prompt"],
+                ["entryId": "entry-2", "text": "tracked third prompt"],
+            ],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        do {
+            _ = try await mixedMissingSession.rollback(
+                removing: ["legacy second prompt", "tracked third prompt"],
+                keptCount: 1,
+                beforeEntryID: "entry-2"
+            )
+            throw CheckFailure("mixed missing guard: rollback unexpectedly rewound only to later tracked turn")
+        } catch let failure as CheckFailure {
+            throw failure
+        } catch is ProviderError {
+            // Expected refusal.
+        }
+        guard mixedMissingLog.contextUsageCleared == 0,
+              !mixedMissingSession.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("mixed missing guard still branched: \(mixedMissingSession.requests)")
+        }
+
+        // An active turn is refused before any request.
+        let busy = try await expectFailure(
+            "turn active",
+            messages: branchMessages,
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: true
+        )
+        guard busy.requests.isEmpty else {
+            throw CheckFailure("turnActive rollback sent requests: \(busy.requests)")
+        }
+    }
+
+    @MainActor
+    static func todoHiddenEmitsTodos() throws {
+        let session = TivanoCodeSession(configuration: makeConfig())
+        let channel = FixtureChannel()
+        session.started = true
+        session.process = channel
+        let log = EventLog()
+        session.onEvent = { log.receive($0) }
+
+        let items: JSONValue = [
+            ["text": .string("Plan the change"), "content": .string("Plan the change"), "status": .string("pending")],
+            ["text": .string("Edit the files"), "content": .string("Edit the files"), "status": .string("in_progress")],
+            ["text": .string("Run the checks"), "content": .string("Run the checks"), "status": .string("done")],
+        ]
+        session.handle([
+            "type": .string("tool_execution_start"),
+            "toolCallId": .string("todo-1"),
+            "toolName": .string("todo"),
+            "args": .object(["items": items]),
+        ])
+        guard log.toolsStarted.isEmpty else {
+            throw CheckFailure("todo started a tool row: \(log.toolsStarted)")
+        }
+        session.handle([
+            "type": .string("tool_execution_end"),
+            "toolCallId": .string("todo-1"),
+            "toolName": .string("todo"),
+            "result": .object([
+                "content": .array([.object(["type": .string("text"), "text": .string("Todo list updated")])]),
+                "details": .object(["items": items]),
+            ]),
+            "isError": .bool(false),
+        ])
+        guard log.toolsUpdated.isEmpty else {
+            throw CheckFailure("todo updated a tool row: \(log.toolsUpdated)")
+        }
+        guard log.todos.count == 1, let steps = log.todos.last else {
+            throw CheckFailure("todo emitted \(log.todos.count) todo lists; expected 1")
+        }
+        guard steps.count == 3,
+              steps[0].text == "Plan the change", steps[0].status == .pending,
+              steps[1].text == "Edit the files", steps[1].status == .active,
+              steps[2].text == "Run the checks", steps[2].status == .done else {
+            throw CheckFailure("todo steps were \(steps.map { "\($0.text)=\($0.status.rawValue)" })")
+        }
+
+        // A failed todo leaves the list as it was: no .todos and no tool row.
+        session.handle([
+            "type": .string("tool_execution_start"),
+            "toolCallId": .string("todo-2"),
+            "toolName": .string("todo"),
+            "args": .object(["items": .array([])]),
+        ])
+        session.handle([
+            "type": .string("tool_execution_end"),
+            "toolCallId": .string("todo-2"),
+            "toolName": .string("todo"),
+            "result": .object([
+                "content": .array([.object(["type": .string("text"), "text": .string("error")])]),
+                "details": .object(["items": items]),
+            ]),
+            "isError": .bool(true),
+        ])
+        guard log.todos.count == 1 else {
+            throw CheckFailure("failed todo emitted another todo list: \(log.todos.count)")
+        }
+        guard log.toolsStarted.isEmpty, log.toolsUpdated.isEmpty else {
+            throw CheckFailure("failed todo emitted a tool row: started=\(log.toolsStarted) updated=\(log.toolsUpdated)")
+        }
+    }
+
+    @MainActor
+    static func askUserStructuredQuestion() throws {
+        let session = TivanoCodeSession(configuration: makeConfig())
+        let channel = FixtureChannel()
+        session.started = true
+        session.process = channel
+        let log = EventLog()
+        session.onEvent = { log.receive($0) }
+
+        let questions: JSONValue = [
+            [
+                "id": .string("q1"),
+                "header": .string("Frameworks"),
+                "prompt": .string("Which frameworks should the plan use?"),
+                "choices": [["label": "A", "detail": "Fast"], ["label": "B"]],
+                "allowsMultiple": .bool(true),
+                "allowsOther": .bool(false),
+                "isSecret": .bool(false),
+            ],
+            [
+                "id": .string("q2"),
+                "header": .string("Token"),
+                "prompt": .string("Paste the token to use"),
+                "choices": .array([]),
+                "allowsMultiple": .bool(false),
+                "allowsOther": .bool(true),
+                "isSecret": .bool(true),
+            ],
+        ]
+        session.handle([
+            "type": .string("tool_execution_start"),
+            "toolCallId": .string("call-ask"),
+            "toolName": .string("ask_user"),
+            "args": .object(["questions": questions]),
+        ])
+        guard log.toolsStarted.isEmpty else {
+            throw CheckFailure("ask_user started a tool row: \(log.toolsStarted)")
+        }
+        session.handle([
+            "type": .string("extension_ui_request"),
+            "id": .string("ask-1"),
+            "method": .string("ask_user"),
+            "questions": questions,
+        ])
+        guard log.questions.count == 1, let request = log.questions.last else {
+            throw CheckFailure("ask_user emitted \(log.questions.count) questions requests; expected 1")
+        }
+        guard request.id == "ask-1", request.questions.count == 2 else {
+            throw CheckFailure("ask_user request \(request.id) had \(request.questions.count) questions; expected ask-1 with 2")
+        }
+        let first = request.questions[0]
+        guard first.id == "q1",
+              first.prompt == "Which frameworks should the plan use?",
+              first.choices.map(\.label) == ["A", "B"],
+              first.choices.first?.detail == "Fast",
+              first.allowsMultiple, !first.allowsOther, !first.isSecret else {
+            throw CheckFailure("ask_user first question was \(first)")
+        }
+        let second = request.questions[1]
+        guard second.id == "q2",
+              second.prompt == "Paste the token to use",
+              second.choices.isEmpty,
+              !second.allowsMultiple, second.allowsOther, second.isSecret else {
+            throw CheckFailure("ask_user second question was \(second)")
+        }
+
+        let deliveredLog = BoolLog()
+        session.answerQuestion(
+            "ask-1",
+            answers: ["q1": ["A", "B"]],
+            written: ["q2": "custom-val"],
+            delivered: { deliveredLog.values.append($0) }
+        )
+        guard channel.written.count == 1, let response = channel.written.last else {
+            throw CheckFailure("answerQuestion wrote \(channel.written.count) messages; expected 1")
+        }
+        guard response["type"]?.string == "extension_ui_response",
+              response["id"]?.string == "ask-1",
+              response["cancelled"]?.bool != true,
+              response["answers"]?["q1"]?.array?.compactMap(\.string) == ["A", "B"],
+              response["written"]?["q2"]?.string == "custom-val" else {
+            throw CheckFailure("answerQuestion wrote \(response); expected answers+written for ask-1")
+        }
+        guard log.resolved == ["ask-1"] else {
+            throw CheckFailure("answerQuestion resolved \(log.resolved); expected [ask-1]")
+        }
+
+        // The tool's own end is hidden too: ask_user has no timeline row.
+        session.handle([
+            "type": .string("tool_execution_end"),
+            "toolCallId": .string("call-ask"),
+            "toolName": .string("ask_user"),
+            "result": .object([
+                "content": .array([.object(["type": .string("text"), "text": .string("Answered")])]),
+                "details": .object([
+                    "cancelled": .bool(false),
+                    "answers": .object(["q1": .array([.string("A"), .string("B")])]),
+                    "written": .object(["q2": .string("custom-val")]),
+                ]),
+            ]),
+            "isError": .bool(false),
+        ])
+        guard log.toolsUpdated.isEmpty else {
+            throw CheckFailure("ask_user end updated a tool row: \(log.toolsUpdated)")
+        }
+
+        // An empty answer is a dismiss: the response is cancelled and the request is resolved.
+        log.reset()
+        session.handle([
+            "type": .string("extension_ui_request"),
+            "id": .string("ask-2"),
+            "method": .string("ask_user"),
+            "questions": .array([questions[1]!]),
+        ])
+        guard log.questions.count == 1, log.questions[0].id == "ask-2" else {
+            throw CheckFailure("second ask_user request was \(log.questions)")
+        }
+        let writtenBefore = channel.written.count
+        session.answerQuestion("ask-2", answers: [:], written: [:], delivered: { _ in })
+        let sent = Array(channel.written.dropFirst(writtenBefore))
+        guard sent.count == 1, let cancelled = sent.last else {
+            throw CheckFailure("cancelled answerQuestion wrote \(sent.count) messages; expected 1")
+        }
+        guard cancelled["type"]?.string == "extension_ui_response",
+              cancelled["id"]?.string == "ask-2",
+              cancelled["cancelled"]?.bool == true else {
+            throw CheckFailure("cancelled answerQuestion wrote \(cancelled); expected cancelled ask-2")
+        }
+        guard log.resolved == ["ask-2"] else {
+            throw CheckFailure("cancelled answerQuestion resolved \(log.resolved); expected [ask-2]")
+        }
+    }
+
+    @MainActor
     static func reportFailure(_ name: String, _ error: Error) {
         if let failure = error as? CheckFailure {
             print("FAIL \(name): \(failure.reason)")
@@ -1668,7 +2241,11 @@ struct Checks {
         }
 
         run("codemode_row", codemodeRow)
+        run("web_tool_rows", webToolRows)
+        run("todo_hidden_emits_todos", todoHiddenEmitsTodos)
+        run("ask_user_structured_question", askUserStructuredQuestion)
         run("edit_diff_multi_edit", editDiffMultiEdit)
+        run("hashline_edit_diff", hashlineEditDiff)
         run("usage_once_per_message", usageOncePerMessage)
         await runAsync("channel_overflow_isolated", channelOverflowIsolated)
         run("model_config_headers", modelConfigHeaders)
@@ -1678,6 +2255,7 @@ struct Checks {
         await runAsync("video_turn", videoTurn)
         await runAsync("non_vision_images", nonVisionImages)
         run("usage_limit_event", usageLimitEvent)
+        await runAsync("rollback_branch", rollbackBranch)
 
         if !passed {
             print("FAIL tivano_code_session_checks: one or more cases failed")

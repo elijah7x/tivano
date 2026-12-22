@@ -278,6 +278,13 @@ final class ThreadRuntime {
         didSet { turnsStructureRevision &+= 1 }
     }
     private(set) var usage: ContextUsage?
+    private(set) var piUsage: PiUsageSnapshot?
+    private(set) var sessionCostUSD: Double = 0
+    private(set) var sessionTokenSpendTotal: Int = 0
+
+    func refreshPiUsage() {
+        (session as? ExternalPiSession)?.requestUsageRefresh()
+    }
     /// Forwarded context from another thread, kept with the thread's history rather than
     /// as a message: the source's prompt goes out ahead of the first ordinary message
     /// (see `startTurn`), and never becomes part of the user's own message or draft.
@@ -1215,24 +1222,6 @@ final class ThreadRuntime {
             draft.text = message.text
             draft.attachments = message.attachments
         }
-    }
-
-    var sentPrompts: [String] {
-        entries.compactMap { entry in
-            if case .user(let message) = entry.item.content, !message.isFromHydra, !message.isHydraBrief { return message.text }
-            return nil
-        }
-    }
-
-    var hasSentPrompts: Bool {
-        entries.contains { entry in
-            if case .user(let message) = entry.item.content { return !message.isFromHydra }
-            return false
-        }
-    }
-
-    var pendingPlanApproval: ApprovalRequest? {
-        approvals.first { $0.kind == .plan }
     }
 
     // MARK: - External submission (never consumes or repopulates the UI draft)
@@ -2399,7 +2388,7 @@ final class ThreadRuntime {
         }
     }
 
-    private func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
+    func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
         guard !Task.isCancelled, let app, let thread = app.thread(threadID) else { throw ProviderError.notRunning }
         let directory = try app.ensureExecutionDirectory(for: thread)
         if !thread.provider.isAPIKeyBased {
@@ -2559,7 +2548,7 @@ final class ThreadRuntime {
             case .codex: CodexSession(configuration: configuration)
             case .claude: ClaudeSession(configuration: configuration)
             case .copilot: CopilotSession(configuration: configuration)
-            case .pi: PiSession(configuration: configuration)
+            case .pi: ExternalPiSession(configuration: configuration)
             case .omp: OmpSession(configuration: configuration)
             case .zcode: ZCodeSession(configuration: configuration)
             case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode: ACPSession(configuration: configuration)
@@ -3224,12 +3213,12 @@ final class ThreadRuntime {
                     app.updateThread(threadID) { $0.providerSessionID = file }
                     stopSession()
                 }
+            case .tivanoCode: try await revertTivanoCodeSession(index: index, turns: turns, thread: thread, app: app, removed: removed)
             default:
                 // A provider that cannot rewind its own conversation starts a new one: the files,
                 // timeline and draft go back all the same, and the next turn opens from the
                 // shortened history rather than the one that was reverted away.
                 releaseSession(stop: true)
-                if thread.provider == .tivanoCode { TivanoCodeSession.deleteSessionFiles(threadIDs: [thread.id], sessionIDs: Set([thread.providerSessionID].compactMap { $0 })) }
                 app.updateThread(threadID) {
                     $0.providerSessionID = nil
                     $0.providerResumeAt = nil
@@ -3480,7 +3469,7 @@ final class ThreadRuntime {
     /// Lets a session go: from here on it drives nothing, whatever it still has to say as
     /// it closes. Its handler is cleared a turn of the loop later, because a session that
     /// is ending usually says so from inside that very handler.
-    private func releaseSession(stop: Bool) {
+    func releaseSession(stop: Bool) {
         let hadBackgroundTasks = !backgroundTasks.isEmpty
         // Stopping the session kills its background tasks: a failure, as when it exits on its own.
         let stoppedTasks = stop && hadBackgroundTasks && persistenceEnabled
@@ -3505,6 +3494,9 @@ final class ThreadRuntime {
         sessionEpoch += 1
         sessionSignature = nil
         unsentSessionID = nil
+        if piUsage != nil { piUsage = nil }
+        if sessionTokenSpendTotal != 0 { sessionTokenSpendTotal = 0 }
+        if sessionCostUSD != 0 { sessionCostUSD = 0 }
         // A new session has a new history, so a forwarded context needs a new session to
         // land in. Reset before any early return, so a session that was never made still
         // leaves the next one to deliver it.
@@ -3870,7 +3862,16 @@ final class ThreadRuntime {
         case .tokenSpend(let spend):
             // A provider sub-agent's spend is not this thread's own, as before. Hydra heads
             // never come from there: every head is a thread of its own, with its own spend.
-            if spend.agentID == nil { recordTokenSpend(spend) }
+            if spend.agentID == nil {
+                recordTokenSpend(spend)
+                if spend.provider == .pi, spend.totalTokens > 0 {
+                    sessionTokenSpendTotal += spend.totalTokens
+                }
+            }
+        case .piUsage(let snapshot):
+            if piUsage != snapshot { piUsage = snapshot }
+        case .sessionCost(let delta):
+            if delta.isFinite, delta > 0 { sessionCostUSD += delta }
         case .agentStarted, .agentEvent, .agentProgress, .agentFinished:
             // A provider's own sub-agent stays a tool row of its spawning call, Hydra on or
             // off: heads are Tivano-run threads, never mirrored from inside a session.

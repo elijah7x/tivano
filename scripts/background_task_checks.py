@@ -304,7 +304,7 @@ def main():
         if '.claude' not in wake_body:
             failures.append('wakeAfterLostBackgroundTasks(_:) must restrict auto-wake to .claude')
 
-    release_body = function_body(runtime, 'private func releaseSession(stop: Bool)')
+    release_body = function_body(runtime, 'func releaseSession(stop: Bool)')
     if release_body is None:
         failures.append('could not extract releaseSession(stop:); update the extraction marker')
     else:

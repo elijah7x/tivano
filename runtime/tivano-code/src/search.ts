@@ -18,7 +18,8 @@ import {
 	truncateHead,
 	truncateLine,
 } from "@earendil-works/pi-coding-agent";
-import { resolveToolPath } from "./gate.ts";
+import { canonical, resolveToolPath } from "./gate.ts";
+import { computeLineHash32, HASH_DICT, type ObservedHashStore } from "./hashline.ts";
 
 /** Bun's glob matcher; this package has no Bun type definitions. */
 declare const Bun: { Glob: new (pattern: string) => { match(path: string): boolean } };
@@ -116,6 +117,14 @@ function searchDeadline(signal: AbortSignal | undefined) {
 interface GrepLine {
 	file: string;
 	line: number;
+	hash: string;
+	text: string;
+	isMatch: boolean;
+}
+
+interface RawGrepLine {
+	file: string;
+	line: number;
 	text: string;
 	isMatch: boolean;
 }
@@ -127,7 +136,7 @@ function runGrep(
 	cwd: string,
 	signal: AbortSignal,
 	children: Set<ChildProcess>,
-	onLine: (line: GrepLine) => void,
+	onLine: (line: RawGrepLine) => void,
 ): Promise<void> {
 	return new Promise((done, reject) => {
 		const child = spawn(GREP, [...args, "--", ...files], {
@@ -166,7 +175,12 @@ function runGrep(
 	});
 }
 
-async function grep(input: GrepToolInput, cwd: string, signal: AbortSignal | undefined) {
+async function grep(
+	input: GrepToolInput,
+	cwd: string,
+	signal: AbortSignal | undefined,
+	observedHashes?: ObservedHashStore,
+) {
 	const target = resolveToolPath(input.path || ".", cwd);
 	if (!existsSync(target)) throw new Error(`Path not found: ${target}`);
 	const isDirectory = statSync(target).isDirectory();
@@ -209,7 +223,15 @@ async function grep(input: GrepToolInput, cwd: string, signal: AbortSignal | und
 					// One match past the limit proves there are more; the rest is never shown.
 					if (matches > limit) return;
 					if (line.isMatch) matches++;
-					lines.push({ ...line, text: line.text.length > MAX_LINE_LENGTH * 4 ? line.text.slice(0, MAX_LINE_LENGTH * 4) : line.text });
+					const rawLine = line.text.replace(/\r$/, "");
+					const hash32 = computeLineHash32(line.line, rawLine);
+					const hash = HASH_DICT[hash32 & 0xff]!;
+					if (observedHashes) {
+						const fullPath = isDirectory ? join(target, line.file.replace(/^\.\//, "")) : target;
+						observedHashes.recordLines(canonical(fullPath), [[line.line, hash32]]);
+					}
+					const storedText = rawLine.length > MAX_LINE_LENGTH * 4 ? rawLine.slice(0, MAX_LINE_LENGTH * 4) : rawLine;
+					lines.push({ ...line, hash, text: storedText });
 				});
 				// Enough matches in the batches already started: later ones could only follow them.
 				if (matches > limit) next = batches.length;
@@ -228,7 +250,7 @@ async function grep(input: GrepToolInput, cwd: string, signal: AbortSignal | und
 	}
 }
 
-/** Pi's `grep` output: `file:line: text`, context as `file-line- text`, then what was cut off. */
+/** Hashline `grep` output: `file:line#HASH| text`, context as `file-line#HASH| text`, then what was cut off. */
 function grepResult(lines: GrepLine[], limit: number, context: number, filesTruncated: boolean, display: (file: string) => string) {
 	const output: string[] = [];
 	let matches = 0;
@@ -250,7 +272,7 @@ function grepResult(lines: GrepLine[], limit: number, context: number, filesTrun
 		const { text, wasTruncated } = truncateLine(line.text.replace(/\r$/, ""), MAX_LINE_LENGTH);
 		linesTruncated ||= wasTruncated;
 		const file = display(line.file);
-		output.push(line.isMatch ? `${file}:${line.line}: ${text}` : `${file}-${line.line}- ${text}`);
+		output.push(line.isMatch ? `${file}:${line.line}#${line.hash}| ${text}` : `${file}-${line.line}#${line.hash}| ${text}`);
 	}
 	const notices: string[] = [];
 	if (limitReached) notices.push(`${limit} matches limit reached. Use limit=${limit * 2} for more, or refine pattern`);
@@ -283,10 +305,10 @@ async function findPaths(pattern: string, directory: string, limit: number, sign
 }
 
 /** Registers `grep` and `find` in place of Pi's built-ins of the same names. */
-export function registerSearchTools(pi: ExtensionAPI, cwd: string): void {
+export function registerSearchTools(pi: ExtensionAPI, cwd: string, observedHashes?: ObservedHashStore): void {
 	pi.registerTool({
 		...createGrepToolDefinition(cwd),
-		execute: async (_id, input, signal) => grep(input, cwd, signal),
+		execute: async (_id, input, signal) => grep(input, cwd, signal, observedHashes),
 	});
 
 	const definition = createFindToolDefinition(cwd);

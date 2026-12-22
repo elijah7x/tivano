@@ -17,7 +17,9 @@ enum TivanoCodePiModels {
         let messages = wireProtocol == .anthropicMessages
         let adaptive = messages && usesAdaptiveThinking(id)
         let gateway = messages && host != "api.anthropic.com"
-        let bearer = compat.useBearerAuth || (messages && WireURL.isOpenCodeHost(endpoint.baseURL))
+        // OpenCode Go/Zen `/v1/messages` requires `x-api-key` and rejects Bearer-only auth,
+        // even when an older saved endpoint persisted `useBearerAuth = true` on a Claude model.
+        let bearer = (messages && WireURL.isOpenCodeHost(endpoint.baseURL)) ? false : compat.useBearerAuth
         let meta = wireProtocol == .openAIResponses && (host == "meta.ai" || host.hasSuffix(".meta.ai"))
         let format = compat.thinkingFormat
         // Images go to the model only where the catalogue says it can see them.

@@ -539,6 +539,7 @@ struct ComposerView: View {
     }
 
     private func send() {
+        controller.commitPendingText()
         guard !headNeedsLead, !runtime.draft.isEmpty else { return }
         runtime.promptPrediction = nil
         historyIndex = nil
@@ -1180,7 +1181,10 @@ private struct ContextMeter: View {
         let hasCredits = CreditsReader.exposesCredits(provider, model: activeModel, endpoints: endpoints)
             && hasCreditsKey(for: provider, model: activeModel, endpoints: endpoints)
         let exposesLimits = PlanLimitsReader.exposesLimits(provider, model: activeModel, endpoints: endpoints)
-        if fraction != nil || exposesLimits || hasCredits {
+        let piUsage = provider == .pi ? runtime.piUsage : nil
+        let hasPiUsage = piUsage?.hasDisplayableData == true
+        let hasPiSessionSpend = provider == .pi && runtime.sessionTokenSpendTotal > 0
+        if fraction != nil || exposesLimits || hasCredits || (provider == .pi && (runtime.piUsage?.hasDisplayableData == true || runtime.sessionTokenSpendTotal > 0)) {
             Button {
                 isPresented.toggle()
             } label: {
@@ -1199,8 +1203,8 @@ private struct ContextMeter: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help(Text(verbatim: helpText(fraction: fraction, hasCredits: hasCredits)))
-            .accessibilityLabel(Text(verbatim: label(fraction: fraction, hasCredits: hasCredits)))
+            .help(Text(verbatim: helpText(fraction: fraction, hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)))
+            .accessibilityLabel(Text(verbatim: label(fraction: fraction, hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)))
             // The ring is the only reading of the context window on screen, so the number
             // behind it is spoken rather than left to the tooltip.
             .accessibilityValue(Text(verbatim: fraction.map { String(format: Chrome.localized("%d%% of the context window used"), Int($0 * 100)) } ?? ""))
@@ -1214,7 +1218,7 @@ private struct ContextMeter: View {
                     }
                     .padding(.top, 10)
                     .padding(.horizontal, 16)
-                    UsagePanel(usage: usage, provider: provider, modelID: activeModel, headsProvider: headsProvider, threadID: runtime.thread?.id)
+                    UsagePanel(usage: usage, provider: provider, modelID: activeModel, headsProvider: headsProvider, threadID: runtime.thread?.id, runtime: runtime)
                 }
                 .presentedChrome()
             }
@@ -1228,14 +1232,25 @@ private struct ContextMeter: View {
         return model.settings.hasAPIKey(for: provider)
     }
 
-    private func helpText(fraction: Double?, hasCredits: Bool) -> String {
-        if let fraction { return String(format: Chrome.localized("%d%% of the context window used"), Int(fraction * 100)) }
-        return hasCredits ? Chrome.localized("Remaining credits") : Chrome.localized("Usage limits")
+    private func fallbackLabel(hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
+        if hasPiUsage, let piUsage {
+            let hasLimits = piUsage.limits.map { !$0.windows.isEmpty || $0.problem != nil } ?? false
+            if hasLimits { return Chrome.localized("Usage limits") }
+            if piUsage.credits != nil { return Chrome.localized("Remaining credits") }
+        }
+        if hasCredits { return Chrome.localized("Remaining credits") }
+        if hasPiSessionSpend { return Chrome.localized("Session usage") }
+        return Chrome.localized("Usage limits")
     }
 
-    private func label(fraction: Double?, hasCredits: Bool) -> String {
+    private func helpText(fraction: Double?, hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
+        if let fraction { return String(format: Chrome.localized("%d%% of the context window used"), Int(fraction * 100)) }
+        return fallbackLabel(hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)
+    }
+
+    private func label(fraction: Double?, hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
         if fraction != nil { return Chrome.localized("Context window") }
-        return hasCredits ? Chrome.localized("Remaining credits") : Chrome.localized("Usage limits")
+        return fallbackLabel(hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)
     }
 }
 

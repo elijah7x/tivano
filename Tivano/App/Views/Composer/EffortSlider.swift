@@ -178,6 +178,10 @@ struct ModelEffortButton: View {
         }
         #endif
         .task(id: thread.provider) { await registry.loadCatalog(thread.provider) }
+        .onChange(of: isPresented) { _, presented in
+            // A chat can stay on screen across a CLI update; opening its list asks again.
+            if presented { Task { await registry.loadCatalog(thread.provider) } }
+        }
         .onChange(of: current, initial: true) { _, current in
             guard thread.provider == .minimaxCode || thread.provider == .tivanoCode, let current,
                   let effort = model.thread(thread.id)?.effort,

@@ -139,6 +139,8 @@ enum ProviderEvent: Sendable {
     /// report for run metrics.
 
     case tokenSpend(TokenSpend)
+    case piUsage(PiUsageSnapshot?)
+    case sessionCost(Double)
     case diff(String)
     case notice(Notice)
     /// The account's usage limit is spent; the turn stops until it resets, at the time given when known.
@@ -158,6 +160,46 @@ enum ProviderEvent: Sendable {
     case agentProgress(agentID: String, summary: String?, lastTool: String?, tokens: Int?, toolCalls: Int?)
     /// A head finished, with the provider's summary of its result when it has one.
     case agentFinished(agentID: String, status: TurnStatus, summary: String?)
+}
+
+struct PiUsageSnapshot: Sendable, Equatable {
+    struct Window: Sendable, Equatable {
+        var id: String
+        var title: String
+        var percent: Double
+        var resetsAt: Date?
+        var detail: String?
+    }
+
+    struct Credits: Sendable, Equatable {
+        var total: Double
+        var currency: String
+        var toppedUp: Double?
+        var granted: Double?
+        var monthly: Double?
+        var isUsable: Bool
+    }
+
+    enum ProblemKind: String, Sendable, Equatable {
+        case authentication, unavailable, noWindows
+    }
+
+    static let statusKey = "tivano-usage.v1"
+
+    var providerID: String
+    var providerName: String?
+    var source: String?
+    var planName: String?
+    var windows: [Window] = []
+    var problem: String? = nil
+    var problemKind: ProblemKind? = nil
+    var creditsInfo: Credits? = nil
+    var fetchedAt: Date? = nil
+    var refreshable: Bool = false
+
+    var hasDisplayableData: Bool {
+        !windows.isEmpty || problem != nil || creditsInfo != nil
+    }
 }
 
 struct ToolUpdate: Sendable {

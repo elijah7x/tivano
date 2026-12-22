@@ -3,7 +3,7 @@
 // (set by `open_session` / `set_gate`) instead of a gate file. On top of it, file tools that leave
 // the project ask first (`outsideAccess`).
 
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,25 @@ export function resolveToolPath(raw: string, cwd: string): string {
 	else if (path.startsWith("~/")) path = join(home, path.slice(2));
 	else if (/^file:\/\//.test(path)) path = fileURLToPath(path);
 	return isAbsolute(path) ? resolve(path) : resolve(cwd, path);
+}
+
+/**
+ * Resolve a `read` path including Pi's macOS screenshot filename fallbacks
+ * (narrow NBSP before AM/PM, NFD normalization, curly apostrophe) so the gate
+ * checks the exact file `read` will open.
+ */
+export function resolveReadPathSync(raw: string, cwd: string): string {
+	const resolved = resolveToolPath(raw, cwd);
+	if (existsSync(resolved)) return resolved;
+	const amPm = resolved.replace(/ (AM|PM)\./gi, "\u202F$1.");
+	if (amPm !== resolved && existsSync(amPm)) return amPm;
+	const nfd = resolved.normalize("NFD");
+	if (nfd !== resolved && existsSync(nfd)) return nfd;
+	const curly = resolved.replace(/'/g, "\u2019");
+	if (curly !== resolved && existsSync(curly)) return curly;
+	const nfdCurly = nfd.replace(/'/g, "\u2019");
+	if (nfdCurly !== resolved && existsSync(nfdCurly)) return nfdCurly;
+	return resolved;
 }
 
 /**
@@ -62,18 +81,22 @@ export function readOnlyFileKeys(files: string[], cwd: string): Set<string> {
 	return keys;
 }
 
-function isReadOnlyFile(input: Record<string, unknown> | undefined, ctx: SessionContext): boolean {
+function matchesReadOnlyPath(resolved: string, target: string, ctx: SessionContext): boolean {
 	if (ctx.readOnlyFiles.size === 0) return false;
-	const raw = input?.path;
-	if (typeof raw !== "string" || raw.length === 0) return false;
-	const resolved = resolveToolPath(raw, ctx.cwd);
-	const target = canonical(resolved);
 	if (ctx.readOnlyFiles.has(resolved) || ctx.readOnlyFiles.has(target)) return true;
 	// Symlinks may have changed since the session opened: compare against the keys' real paths now.
 	for (const key of ctx.readOnlyFiles) {
 		if (canonical(key) === target) return true;
 	}
 	return false;
+}
+
+function isReadOnlyFile(input: Record<string, unknown> | undefined, ctx: SessionContext): boolean {
+	if (ctx.readOnlyFiles.size === 0) return false;
+	const raw = input?.path;
+	if (typeof raw !== "string" || raw.length === 0) return false;
+	const resolved = resolveToolPath(raw, ctx.cwd);
+	return matchesReadOnlyPath(resolved, canonical(resolved), ctx);
 }
 
 const FILE_CHANGE_TOOLS = new Set(["edit", "write"]);
@@ -86,9 +109,9 @@ function isWithin(root: string, path: string): boolean {
 }
 
 /**
- * Whether a file tool's path really lies outside the project (the session's folder and its additional
- * directories), and if so, for reading or for changing, with the real path to show. Pi's own output
- * files and the thread's read-only files may be read. Symlinks count as what they point to.
+ * Whether a file tool's path really lies outside what the session may access without asking:
+ * `cwd` for reads and changes, plus `additionalDirectories`, `readOnlyFiles`, and Pi's own
+ * output files for reads only. Symlinks count as what they point to.
  */
 export function outsideAccess(
 	toolName: string,
@@ -101,16 +124,19 @@ export function outsideAccess(
 	const raw = input?.path;
 	// Without a path the listing and search tools use the session's folder; the others fail in Pi.
 	if (typeof raw !== "string" || raw.length === 0) return undefined;
+	let resolved: string;
 	let target: string;
 	try {
-		target = canonical(resolveToolPath(raw, ctx.cwd));
+		resolved = toolName === "read" ? resolveReadPathSync(raw, ctx.cwd) : resolveToolPath(raw, ctx.cwd);
+		target = canonical(resolved);
 	} catch {
 		return { kind, path: raw };
 	}
-	for (const directory of [ctx.cwd, ...ctx.additionalDirectories]) {
+	const allowedDirectories = changes ? [ctx.cwd] : [ctx.cwd, ...ctx.additionalDirectories];
+	for (const directory of allowedDirectories) {
 		if (directory.length > 0 && isWithin(canonical(resolveToolPath(directory, ctx.cwd)), target)) return undefined;
 	}
-	if (!changes && isReadOnlyFile(input, ctx)) return undefined;
+	if (!changes && matchesReadOnlyPath(resolved, target, ctx)) return undefined;
 	if (!changes && dirname(target) === canonical(tmpdir()) && PI_OUTPUT_FILE.test(basename(target))) return undefined;
 	return { kind, path: target };
 }

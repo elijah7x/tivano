@@ -1968,6 +1968,28 @@
         }
       }
     },
+    "%@ of %@ requests remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 次请求"
+          }
+        }
+      }
+    },
+    "%@ of %@ tokens remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ token"
+          }
+        }
+      }
+    },
     "%@ on %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2592,6 +2614,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 意外停止了。"
+          }
+        }
+      }
+    },
+    "%@ tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ token"
           }
         }
       }
@@ -4784,6 +4817,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "%d 個子代理"
+          }
+        }
+      }
+    },
+    "%d sub-agents finished working": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d sous-agents ont terminé"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 個のサブエージェントが作業を完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 %d개 작업 완료"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 个子代理已完成工作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 個子代理已完成工作"
+          }
+        }
+      }
+    },
+    "%d sub-agents finished, %d failed or stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d sous-agents ont terminé, %2$d en échec ou arrêtés"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 個のサブエージェントが完了、%2$d 個が失敗または停止"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 %1$d개 완료, %2$d개 실패 또는 중지"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 个子代理已结束，%2$d 个失败或被停止"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 個子代理已結束，%2$d 個失敗或被停止"
           }
         }
       }
@@ -7575,6 +7678,17 @@
         }
       }
     },
+    "24-hour limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 小时额度"
+          }
+        }
+      }
+    },
     "3 days": {
       "extractionState": "manual",
       "localizations": {
@@ -7606,6 +7720,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "3 天"
+          }
+        }
+      }
+    },
+    "3-hour limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 小时额度"
+          }
+        }
+      }
+    },
+    "30-day limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 天额度"
           }
         }
       }
@@ -7722,6 +7858,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "7 天"
+          }
+        }
+      }
+    },
+    "7-day limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 天额度"
           }
         }
       }
@@ -28842,6 +28989,17 @@
         }
       }
     },
+    "Daily limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日额度"
+          }
+        }
+      }
+    },
     "Daily token consumption, cost breakdowns, and provider statistics.": {
       "extractionState": "manual",
       "localizations": {
@@ -40397,6 +40555,41 @@
         }
       }
     },
+    "Hide each sub-agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer chaque sous-agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各サブエージェントを隠す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "각 하위 에이전트 숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起子代理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起子代理"
+          }
+        }
+      }
+    },
     "Hide earlier versions": {
       "extractionState": "manual",
       "localizations": {
@@ -41056,6 +41249,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "托管选项"
+          }
+        }
+      }
+    },
+    "Hourly": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每小时"
+          }
+        }
+      }
+    },
+    "Hourly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每小时额度"
           }
         }
       }
@@ -49554,6 +49769,17 @@
         }
       }
     },
+    "Monthly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每月额度"
+          }
+        }
+      }
+    },
     "Monthly · MCP tools": {
       "extractionState": "manual",
       "localizations": {
@@ -53662,6 +53888,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有可用更新"
+          }
+        }
+      }
+    },
+    "No usage windows were reported for this account.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No usage windows were reported for this account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该账号未返回可用额度窗口。"
           }
         }
       }
@@ -70100,6 +70342,28 @@
         }
       }
     },
+    "Session limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话额度"
+          }
+        }
+      }
+    },
+    "Session usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话用量"
+          }
+        }
+      }
+    },
     "Set up %@ to add this combo.": {
       "extractionState": "manual",
       "localizations": {
@@ -71483,6 +71747,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "顯示各 CLI 的可執行檔路徑及自訂路徑輸入框。"
+          }
+        }
+      }
+    },
+    "Show each sub-agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher chaque sous-agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各サブエージェントを表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "각 하위 에이전트 표시"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开每个子代理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開每個子代理"
           }
         }
       }
@@ -83598,6 +83897,17 @@
         }
       }
     },
+    "The original Tivano Code conversation is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原来的 Tivano Code 对话不可用。"
+          }
+        }
+      }
+    },
     "The original omp conversation is unavailable.": {
       "extractionState": "manual",
       "localizations": {
@@ -89049,6 +89359,17 @@
         }
       }
     },
+    "Tivano Code cannot rewind while busy or without a removed prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 正忙或没有要移除的消息，无法回退。"
+          }
+        }
+      }
+    },
     "Tivano Code could not apply the permission mode.": {
       "extractionState": "manual",
       "localizations": {
@@ -89067,6 +89388,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code 无法更改思考级别。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not rewind the conversation. It was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法回退对话。对话已保留。"
           }
         }
       }
@@ -89111,6 +89443,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code 已退出，状态码为 %d%@"
+          }
+        }
+      }
+    },
+    "Tivano Code has no message matching the one to rewind to. The conversation was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中没有与回退目标匹配的消息。对话已保留。"
+          }
+        }
+      }
+    },
+    "Tivano Code holds fewer messages than the conversation shows, so the point to rewind to is unclear. The conversation was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中的消息比界面显示的少，无法确定回退位置。对话已保留。"
           }
         }
       }
@@ -93643,6 +93997,54 @@
         }
       }
     },
+    "Usage authentication failed. Re-sign in or run a turn to refresh credentials.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage authentication failed. Re-sign in or run a turn to refresh credentials."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度认证失败，请重新登录或发送一轮对话以刷新凭据。"
+          }
+        }
+      }
+    },
+    "Usage check is temporarily rate-limited.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage check is temporarily rate-limited."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度查询暂时受到频率限制。"
+          }
+        }
+      }
+    },
+    "Usage is temporarily unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage is temporarily unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度暂时不可用。"
+          }
+        }
+      }
+    },
     "Usage limit": {
       "extractionState": "manual",
       "localizations": {
@@ -96628,6 +97030,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "每週"
+          }
+        }
+      }
+    },
+    "Weekly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周额度"
+          }
+        }
+      }
+    },
+    "Weekly · Opus": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · Opus"
+          }
+        }
+      }
+    },
+    "Weekly · Sonnet": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · Sonnet"
+          }
+        }
+      }
+    },
+    "Weekly · Sonnet only": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · 仅 Sonnet"
           }
         }
       }

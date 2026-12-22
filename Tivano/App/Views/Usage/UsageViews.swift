@@ -178,6 +178,151 @@ struct CreditsView: View {
     }
 }
 
+/// Plan limits and prepaid credits reported by Pi's usage extension for the active session,
+/// reusing the same limit bars and credit balance row as native providers.
+struct PiUsageSectionView: View {
+    let snapshot: PiUsageSnapshot
+    var onRefresh: (() -> Void)? = nil
+
+    private var displayableLimits: PlanLimits? {
+        guard let limits = snapshot.limits, !limits.windows.isEmpty || limits.problem != nil else {
+            return nil
+        }
+        return limits
+    }
+
+    private var providerDisplayName: String {
+        snapshot.providerName?.trimmed.nilIfEmpty
+            ?? snapshot.providerID.trimmed.nilIfEmpty
+            ?? ProviderKind.pi.displayName
+    }
+
+    var body: some View {
+        let limits = displayableLimits
+        let showsLimits = limits != nil
+        VStack(alignment: .leading, spacing: 0) {
+            if let limits {
+                HStack(spacing: 8) {
+                    Text(verbatim: limitsHeaderTitle(for: limits))
+                        .font(.ui(.body))
+                        .foregroundStyle(Chrome.secondaryText)
+                    Spacer(minLength: 8)
+                    if snapshot.refreshable, onRefresh != nil {
+                        Button("Refresh") {
+                            onRefresh?()
+                        }
+                        .chromePillButton()
+                    }
+                }
+                ForEach(limits.windows) { window in
+                    LimitRow(window: window)
+                        .padding(.top, 14)
+                }
+                if let problem = limits.problem {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: Chrome.localized(problem))
+                            .font(.ui(.subheadline))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if snapshot.refreshable, onRefresh != nil {
+                            Button("Retry") {
+                                onRefresh?()
+                            }
+                            .chromePillButton(.compact)
+                        }
+                    }
+                    .padding(.top, 14)
+                }
+            }
+
+            if let credits = snapshot.credits {
+                if showsLimits {
+                    Divider().padding(.vertical, 14)
+                }
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remaining credits")
+                            .font(.ui(.body))
+                            .foregroundStyle(Chrome.primaryText)
+                        if let note = creditsNote(for: credits) {
+                            Text(verbatim: Chrome.localized(note))
+                                .font(.ui(.subheadline))
+                                .foregroundStyle(Chrome.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    HStack(spacing: 10) {
+                        Text(verbatim: credits.amountText)
+                            .font(.ui(.body, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(credits.isDepleted ? Chrome.danger : Chrome.primaryText)
+                            .lineLimit(1)
+                        if !showsLimits, snapshot.refreshable, onRefresh != nil {
+                            Button("Refresh") {
+                                onRefresh?()
+                            }
+                            .chromePillButton()
+                        }
+                    }
+                }
+            }
+        }
+        .animation(Chrome.panelSlide, value: snapshot.limits)
+        .animation(.easeOut(duration: 0.15), value: snapshot.credits)
+    }
+
+    private func limitsHeaderTitle(for limits: PlanLimits) -> String {
+        let qualifier = limits.planName?.trimmed.nilIfEmpty ?? snapshot.providerName?.trimmed.nilIfEmpty
+        if let qualifier {
+            return String(format: Chrome.localized("Remaining plan limits · %@"), qualifier)
+        }
+        return Chrome.localized("Remaining plan limits")
+    }
+
+    private func creditsNote(for credits: ProviderCredits) -> String? {
+        if credits.isDepleted {
+            return String(format: Chrome.localized("%@ declines turns until the balance is topped up."), providerDisplayName)
+        }
+        return credits.breakdownText
+    }
+}
+
+/// Compact single-line summary of tokens (and reported USD spend, when positive) used in the session.
+struct SessionSpendRow: View {
+    let totalTokens: Int
+    let costUSD: Double
+
+    var body: some View {
+        HStack {
+            Text("Session usage")
+                .foregroundStyle(Chrome.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 12)
+            Text(verbatim: Self.summaryText(totalTokens: totalTokens, costUSD: costUSD))
+                .foregroundStyle(Chrome.primaryText)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+        }
+        .font(.ui(.body))
+        .accessibilityElement(children: .combine)
+    }
+
+    static func summaryText(totalTokens: Int, costUSD: Double) -> String {
+        let tokensText = String(format: Chrome.localized("%@ tokens"), UsagePanel.tokens(totalTokens))
+        guard costUSD.isFinite, costUSD > 0 else { return tokensText }
+        let costText: String
+        if costUSD < 0.005 {
+            costText = "<$0.01"
+        } else {
+            let formatted = ProviderCredits.money(costUSD, currency: "USD")
+            costText = formatted == "$0.00" ? "<$0.01" : formatted
+        }
+        return "\(tokensText) · \(costText)"
+    }
+}
+
 private struct LimitRow: View {
     let window: PlanLimits.Window
 

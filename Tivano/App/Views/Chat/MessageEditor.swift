@@ -23,6 +23,7 @@ struct MessageEditor: View {
         }
     }
 
+    @State private var composerController = ComposerController()
     @State private var changes: Changes
     @State private var restoresFiles = true
     @State private var error: String?
@@ -41,6 +42,7 @@ struct MessageEditor: View {
             title: "Edit message",
             text: $edit.text,
             attachments: $edit.attachments,
+            controller: composerController,
             onSubmit: send,
             onCancel: cancel
         ) {
@@ -154,6 +156,7 @@ struct MessageEditor: View {
     }
 
     private func send() {
+        composerController.commitPendingText()
         guard canSend else { return }
         var restore = false
         if case .found(let preview) = changes { restore = restoresFiles && !preview.files.isEmpty }

@@ -232,14 +232,52 @@ class PiRPCSession: ProviderSession {
     }
 
     func answerQuestion(_ requestID: String, answers: [String: [String]]) {
-        guard let method = pendingQuestions.removeValue(forKey: requestID) else { return }
-        let texts = answers.values.flatMap { $0 }
-        if texts.isEmpty {
-            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true], completion: nil)
-        } else if method == "confirm" {
-            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "confirmed": .bool(texts.first == config.confirmYesLabel())], completion: nil)
+        answerQuestion(requestID, answers: answers, written: [:], delivered: { _ in })
+    }
+
+    func answerQuestion(_ requestID: String, answers: [String: [String]], delivered: @escaping @MainActor (Bool) -> Void) {
+        answerQuestion(requestID, answers: answers, written: [:], delivered: delivered)
+    }
+
+    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String], delivered: @escaping @MainActor (Bool) -> Void) {
+        guard let method = pendingQuestions.removeValue(forKey: requestID) else {
+            delivered(false)
+            return
+        }
+        let completion: (Bool) -> Void = { succeeded in
+            Task { @MainActor in
+                delivered(succeeded)
+            }
+        }
+        guard let process else {
+            onEvent?(.requestResolved(id: requestID))
+            delivered(false)
+            return
+        }
+        if method == "ask_user" {
+            let hasSelection = answers.values.contains { !$0.isEmpty }
+            let hasWritten = written.values.contains { !$0.trimmed.isEmpty }
+            if !hasSelection && !hasWritten {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true], completion: completion)
+            } else {
+                let answersJSON = JSONValue.object(answers.mapValues { .array($0.map(JSONValue.string)) })
+                let writtenJSON = JSONValue.object(written.mapValues(JSONValue.string))
+                process.send([
+                    "type": .string("extension_ui_response"),
+                    "id": .string(requestID),
+                    "answers": answersJSON,
+                    "written": writtenJSON,
+                ], completion: completion)
+            }
         } else {
-            sendUIResponse(requestID, value: texts.first ?? "")
+            let texts = answers.values.flatMap { $0 }
+            if texts.isEmpty {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true], completion: completion)
+            } else if method == "confirm" {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "confirmed": .bool(texts.first == config.confirmYesLabel())], completion: completion)
+            } else {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "value": .string(texts.first ?? "")], completion: completion)
+            }
         }
         onEvent?(.requestResolved(id: requestID))
     }
@@ -467,9 +505,15 @@ class PiRPCSession: ProviderSession {
     // MARK: - Extension UI
 
     private func handleExtensionUI(_ message: JSONValue) {
-        guard let id = message["id"]?.string ?? message["requestId"]?.string,
-              let method = message["method"]?.string else { return }
+        guard let method = message["method"]?.string else { return }
         let params = message["params"] ?? message
+        if method == "setStatus" {
+            if let key = params["statusKey"]?.string ?? params["key"]?.string, !key.isEmpty {
+                handleStatus(key: key, text: params["statusText"]?.string ?? params["text"]?.string)
+            }
+            return
+        }
+        guard let id = message["id"]?.string ?? message["requestId"]?.string else { return }
         switch method {
         case "select":
             handleSelect(id: id, params: params)
@@ -504,6 +548,37 @@ class PiRPCSession: ProviderSession {
                     isSecret: false
                 ),
             ])))
+        case "ask_user":
+            let rawQuestions = params["questions"]?.array ?? []
+            var questions: [QuestionRequest.Question] = []
+            for (idx, item) in rawQuestions.enumerated() {
+                guard let prompt = item["prompt"]?.string?.trimmed, !prompt.isEmpty else { continue }
+                let questionID = item["id"]?.string?.trimmed.nilIfEmpty ?? "q\(idx + 1)"
+                let header = item["header"]?.string?.trimmed.nilIfEmpty ?? config.displayName
+                let choices: [QuestionRequest.Choice] = (item["choices"]?.array ?? []).compactMap { choice in
+                    guard let label = choice["label"]?.string?.trimmed, !label.isEmpty else { return nil }
+                    let detail = choice["detail"]?.string?.trimmed.nilIfEmpty
+                    return QuestionRequest.Choice(label: label, detail: detail)
+                }
+                let allowsMultiple = item["allowsMultiple"]?.bool ?? false
+                let allowsOther = item["allowsOther"]?.bool ?? choices.isEmpty
+                let isSecret = item["isSecret"]?.bool ?? false
+                questions.append(QuestionRequest.Question(
+                    id: questionID,
+                    header: header,
+                    prompt: prompt,
+                    choices: choices,
+                    allowsMultiple: allowsMultiple,
+                    allowsOther: allowsOther,
+                    isSecret: isSecret
+                ))
+            }
+            guard !questions.isEmpty else {
+                process?.send(["type": .string("extension_ui_response"), "id": .string(id), "cancelled": true], completion: nil)
+                return
+            }
+            pendingQuestions[id] = "ask_user"
+            onEvent?(.question(QuestionRequest(id: id, questions: questions)))
         case "cancel":
             // Withdrawn dialog (timeout or abort): the question or approval is moot.
             guard let target = params["targetId"]?.string ?? message["id"]?.string else { return }
@@ -635,6 +710,8 @@ class PiRPCSession: ProviderSession {
     func didCancelRequest(_ target: String) {}
 
     func handleCustomNotification(_ params: JSONValue) -> Bool { false }
+
+    func handleStatus(key: String, text: String?) {}
 
     func handleSelect(id: String, params: JSONValue) {
         emitSelectQuestion(id: id, title: params["title"]?.string ?? "", params: params)

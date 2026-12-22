@@ -2,13 +2,27 @@
 // Gate (tool_call), prompt additions (before_agent_start), MCP and search tools, and the Hydra budget.
 
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { registerAskUserTool } from "./askUser.ts";
 import { CODEMODE_TOOL } from "./codemode.ts";
-import { createGateHandler } from "./gate.ts";
+import { canonical, createGateHandler, resolveToolPath } from "./gate.ts";
+import { ObservedHashStore } from "./hashline.ts";
+import { registerHashlineTools } from "./hashlineTools.ts";
 import type { HydraTracker } from "./hydra.ts";
 import { type McpBridge, registerMcpTools } from "./mcp.ts";
 import { registerSearchTools } from "./search.ts";
+import { registerTodoTool } from "./todo.ts";
+import { registerWebTools } from "./webTools.ts";
 import { patchHeaders, patchRequest } from "./wire.ts";
-import type { Gate, McpTool, ModelConfig, ThinkingLevelName, WireVideo } from "./protocol.ts";
+import type {
+	AskUserQuestion,
+	AskUserResponse,
+	Gate,
+	McpTool,
+	ModelConfig,
+	ThinkingLevelName,
+	TodoItem,
+	WireVideo,
+} from "./protocol.ts";
 
 /** Per-session state the extension reads; owned and updated by the session host. */
 export interface SessionContext {
@@ -29,6 +43,10 @@ export interface SessionContext {
 	keyless: boolean;
 	/** Uploaded Gemini videos for the active prompt turn; cleared when the run settles. */
 	turnVideos: { prompt: string; videos: WireVideo[] } | null;
+	/** Persists the thread's structured todo list into the session file. */
+	persistTodos: (items: TodoItem[]) => void;
+	/** Sends structured questions through the `ask_user` extension UI dialog. */
+	askUser: (questions: AskUserQuestion[], opts?: { signal?: AbortSignal }) => Promise<AskUserResponse>;
 }
 
 const FINAL_REPORT_PROMPT = "Reply with your final report now: no tools, one message.";
@@ -98,8 +116,13 @@ function attachTurnVideos(
 
 export function createTivanoExtension(ctx: SessionContext): ExtensionFactory {
 	return (pi: ExtensionAPI) => {
+		const observedHashes = new ObservedHashStore();
 		registerMcpTools(pi, ctx);
-		registerSearchTools(pi, ctx.cwd);
+		registerHashlineTools(pi, ctx.cwd, observedHashes);
+		registerSearchTools(pi, ctx.cwd, observedHashes);
+		registerWebTools(pi);
+		registerTodoTool(pi, ctx);
+		if (!ctx.hydra) registerAskUserTool(pi, ctx);
 
 		pi.on("before_agent_start", async (event) => {
 			return { systemPrompt: [tivanoSystemPrompt(event.systemPrompt), ...promptAdditions(ctx)].join("\n\n") };
@@ -120,6 +143,15 @@ export function createTivanoExtension(ctx: SessionContext): ExtensionFactory {
 			const changed = patchRequest(body, ctx.model, ctx.thinkingLevel);
 			if (ctx.turnVideos) return attachTurnVideos(body, ctx.turnVideos) ?? (changed ? body : undefined);
 			return changed ? body : undefined;
+		});
+
+		pi.on("tool_result", async (event) => {
+			if (event.toolName === "write" && !event.isError) {
+				const rawPath = event.input?.path;
+				if (typeof rawPath === "string" && rawPath.length > 0) {
+					observedHashes.invalidate(canonical(resolveToolPath(rawPath, ctx.cwd)));
+				}
+			}
 		});
 
 		if (ctx.hydra) {

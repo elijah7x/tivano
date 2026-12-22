@@ -107,6 +107,37 @@ export interface State {
 	messageCount: number;
 }
 
+export interface BranchMessage {
+	entryId: string;
+	text: string;
+}
+
+export type TodoStatus = "pending" | "in_progress" | "done";
+
+export interface TodoItem {
+	text: string;
+	status: TodoStatus;
+}
+
+export interface AskUserChoice {
+	label: string;
+	detail?: string;
+}
+
+export interface AskUserQuestion {
+	id: string;
+	header: string;
+	prompt: string;
+	choices: AskUserChoice[];
+	allowsMultiple: boolean;
+	allowsOther: boolean;
+	isSecret: boolean;
+}
+
+export type AskUserResponse =
+	| { cancelled: true }
+	| { cancelled: false; answers: Record<string, string[]>; written: Record<string, string> };
+
 export type McpContentItem =
 	| { type: "text"; text: string }
 	| { type: "image"; data: string; mimeType: string };
@@ -201,6 +232,17 @@ export interface GetStateCommand extends CommandBase {
 	session: string;
 }
 
+export interface GetBranchMessagesCommand extends CommandBase {
+	type: "get_branch_messages";
+	session: string;
+}
+
+export interface BranchCommand extends CommandBase {
+	type: "branch";
+	session: string;
+	entryId: string;
+}
+
 export interface ExtensionUIResponseCommand extends CommandBase {
 	type: "extension_ui_response";
 	session: string;
@@ -208,6 +250,8 @@ export interface ExtensionUIResponseCommand extends CommandBase {
 	value?: string;
 	confirmed?: boolean;
 	cancelled?: boolean;
+	answers?: Record<string, string[]>;
+	written?: Record<string, string>;
 }
 
 export interface McpResultCommand extends CommandBase {
@@ -231,6 +275,8 @@ export type Command =
 	| SetThinkingLevelCommand
 	| SetGateCommand
 	| GetStateCommand
+	| GetBranchMessagesCommand
+	| BranchCommand
 	| ExtensionUIResponseCommand
 	| McpResultCommand;
 
@@ -267,9 +313,10 @@ export interface ExtensionUIRequestLine {
 	type: "extension_ui_request";
 	session: string;
 	id: string;
-	method: "select" | "confirm" | "input" | "editor" | "notify" | "cancel" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text";
+	method: "select" | "confirm" | "input" | "editor" | "ask_user" | "notify" | "cancel" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text";
 	title?: string;
 	options?: string[];
+	questions?: AskUserQuestion[];
 	message?: string;
 	placeholder?: string;
 	prefill?: string;

@@ -177,6 +177,7 @@ private struct QuickChatInput: View {
                 }
 
                 ChromeCircleButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open in Tivano") {
+                    composerController.commitPendingText()
                     controller.expand(model: model)
                 }
 
@@ -334,6 +335,7 @@ private struct QuickChatInput: View {
     // MARK: - Actions
 
     private func send(openAfter: Bool) {
+        composerController.commitPendingText()
         guard !state.isEmpty else { return }
         composerController.suggestionRefresh?.cancel()
         suggestions = QuickChatSuggestionState()
