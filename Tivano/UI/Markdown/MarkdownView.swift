@@ -2233,7 +2233,7 @@ enum RichLink {
         let parsed = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
         return autolinkedBareDomains(
             MarkdownLinkTarget.autolinkedLocalPaths(
-                MarkdownLinkTarget.endingBareLinksAtPunctuation(parsed),
+                MarkdownLinkTarget.endingBareLinksAtPunctuation(parsed, source: source),
                 base: linkBase,
                 requireExistingCodeSpans: true,
                 contextDirectories: &contextDirectories,

@@ -728,14 +728,14 @@ extension MarkdownLinkTarget {
 
     /// Ends each bare web link at the first full-width punctuation mark and gives the words
     /// after it back to the prose. Further full URLs in those words become links of their own.
-    /// Links whose label is not their own address are the author's and stay as they are.
-    /// The text itself never changes.
-    static func endingBareLinksAtPunctuation(_ parsed: AttributedString) -> AttributedString {
-        guard parsed.runs.contains(where: { bareLinkNeedsSplit(parsed, run: $0) }) else { return parsed }
+    /// Links the author wrote out in `source`, `[label](address)` or `<address>`, stay as
+    /// they are, even when the label is the address. The text itself never changes.
+    static func endingBareLinksAtPunctuation(_ parsed: AttributedString, source: String) -> AttributedString {
+        guard parsed.runs.contains(where: { bareLinkNeedsSplit(parsed, run: $0, source: source) }) else { return parsed }
         var out = AttributedString()
         for run in parsed.runs {
             let slice = parsed[run.range]
-            guard bareLinkNeedsSplit(parsed, run: run) else {
+            guard bareLinkNeedsSplit(parsed, run: run, source: source) else {
                 out.append(AttributedString(slice))
                 continue
             }
@@ -760,11 +760,13 @@ extension MarkdownLinkTarget {
         display.utf8.allSatisfy { $0 < 128 }
     }
 
-    private static func bareLinkNeedsSplit(_ parsed: AttributedString, run: AttributedString.Runs.Run) -> Bool {
+    private static func bareLinkNeedsSplit(_ parsed: AttributedString, run: AttributedString.Runs.Run, source: String) -> Bool {
         guard let link = run.link, !(run.inlinePresentationIntent ?? []).contains(.code) else { return false }
         let characters = parsed[run.range].characters
         guard characters.contains(where: { urlEndingPunctuation.contains($0) }) else { return false }
-        return bareWebURL(String(characters)) == link
+        let text = String(characters)
+        guard bareWebURL(text) == link else { return false }
+        return !source.contains("[" + text + "](") && !source.contains("<" + text + ">")
     }
 
     private static func bareWebURL(_ text: String) -> URL? {

@@ -309,7 +309,7 @@ struct Checks {
         var bareLinkRows: [[BareLinkRow]] = []
         for source in input.bareLinkSources {
             let parsed = parseInlineMarkdown(source)
-            let linked = MarkdownLinkTarget.endingBareLinksAtPunctuation(parsed)
+            let linked = MarkdownLinkTarget.endingBareLinksAtPunctuation(parsed, source: source)
             if String(linked.characters) != String(parsed.characters) {
                 fputs("FAIL: endingBareLinksAtPunctuation mutated text for \(source)\n", stderr)
                 exit(1)
@@ -500,7 +500,7 @@ def check_source_guards() -> None:
     markdown_view = strip_swift_comments(read_source(MARKDOWN_VIEW))
 
     if not re.search(
-            r'autolinkedLocalPaths\(\s*MarkdownLinkTarget\.endingBareLinksAtPunctuation\(parsed\)', markdown_view):
+            r'autolinkedLocalPaths\(\s*MarkdownLinkTarget\.endingBareLinksAtPunctuation\(parsed,\s*source:\s*source\)', markdown_view):
         fail('MarkdownView.swift baseAttributed must end bare links at full-width punctuation')
 
     if not re.search(r'\bLinkPopover\.shared\.showMissing\s*\(', link_paragraph):
@@ -1051,6 +1051,10 @@ def main() -> None:
              [('https://a.com/x然后继续', 'https://a.com/x' + quote('然后继续'), False)]),
             ('[说明，在此](https://a.com/x)', [('说明，在此', 'https://a.com/x', False)]),
             ('[https://a.com/x，y](https://b.com)', [('https://a.com/x，y', 'https://b.com', False)]),
+            # Written out by the author, so the whole address stays the link.
+            ('[https://a.com/x，y](https://a.com/x，y)',
+             [('https://a.com/x，y', 'https://a.com/x' + quote('，y'), False)]),
+            ('<https://a.com/x，y>', [('https://a.com/x，y', 'https://a.com/x' + quote('，y'), False)]),
             ('see https://a.com/x, then go', [('https://a.com/x', 'https://a.com/x', True)]),
         ]
 
