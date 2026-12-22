@@ -181,7 +181,7 @@ final class ClaudeSession: ProviderSession {
         return sessionID ?? id
     }
 
-    private static func models(in initialization: JSONValue) -> [ModelOption] {
+    static func models(in initialization: JSONValue) -> [ModelOption] {
         (initialization["models"]?.array ?? []).compactMap { entry -> ModelOption? in
             guard let value = entry["value"]?.string else { return nil }
             return ModelOption(

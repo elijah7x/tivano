@@ -248,6 +248,9 @@ final class ProviderRegistry {
     /// Every provider tries its live catalog at most once per launch unless forced, success or not,
     /// so views that ask on appear never re-spawn a CLI or re-hit an API while scrolling.
     @ObservationIgnored private var attemptedCatalogs: Set<ProviderKind> = []
+    /// The CLI binary the Claude list was last read from, see `claudeCatalogIsOutdated`.
+    @ObservationIgnored private var claudeCatalogBinary: String?
+    @ObservationIgnored private var claudeCatalogGeneration = UUID()
     @ObservationIgnored private var sharedCatalogProbeCycles: Set<ProviderKind> = []
 
     /// The full opencode ACP catalogue, probed once per launch.
@@ -662,7 +665,6 @@ final class ProviderRegistry {
 
     /// The Providers page's refresh button: checks every provider again, re-reads usage limits
     /// for each signed-in account only while the page shows them and reloads the live catalogs.
-    /// Claude keeps its seed catalog until a user-started session reports live models.
     func refreshEverything() async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -940,8 +942,8 @@ final class ProviderRegistry {
         catalogs[provider] ?? []
     }
 
-    /// Claude's live catalog comes only from real sessions, so `loadCatalog` never stamps its
-    /// `catalogFetchedAt`; a non-empty seeded or merged list is all a reload can mean there.
+    /// Claude always has its seed and sessions refine it too, so a list read that failed after
+    /// a CLI update does not make the update itself a failure; the next ask reads it again.
     func catalogReloaded(_ provider: ProviderKind, since before: Date?) -> Bool {
         if provider == .claude { return !models(for: .claude).isEmpty }
         return catalogFetchedAt[provider] != before && !models(for: provider).isEmpty
@@ -1013,22 +1015,29 @@ final class ProviderRegistry {
             || text.contains("update codex")
     }
 
+    /// New Claude models arrive with a CLI update, which often happens outside the app while
+    /// it stays open for days, so once-per-launch is not enough: a replaced binary or a list
+    /// past `catalogFreshness` is read again on the next ask.
+    private func claudeCatalogIsOutdated() -> Bool {
+        guard let fetched = catalogFetchedAt[.claude], Date.now.timeIntervalSince(fetched) <= Self.catalogFreshness else { return true }
+        guard let executable = executable(for: .claude) else { return false }
+        return ClaudeSession.binaryIdentity(executable) != claudeCatalogBinary
+    }
+
     func loadCatalog(_ provider: ProviderKind, force: Bool = false) async {
         if CaptureRun.isEnabled {
             if provider == .tivanoCode { syncTivanoCodeCatalogLocally() }
             return
         }
         if provider == .claude {
-            // Real sessions deliver their catalog; discovery must not run user hooks or MCP.
             if models(for: .claude).isEmpty { updateCatalog(Self.claudeSeed, for: .claude) }
-            return
         }
         if provider == .dsh {
             await loadDshCatalog(force: force)
             return
         }
         guard !loadingCatalogs.contains(provider) else { return }
-        guard force || !attemptedCatalogs.contains(provider) else { return }
+        guard force || !attemptedCatalogs.contains(provider) || (provider == .claude && claudeCatalogIsOutdated()) else { return }
         if provider == .tivanoCode {
             await loadTivanoCodeCatalog(force: force)
             return
@@ -1050,8 +1059,11 @@ final class ProviderRegistry {
         let environment = environment(for: provider, includesMCP: false)
         let sharesCatalogProbe = sharedCatalogProbeCycles.remove(provider) != nil
         let forceCatalogProbe = force && !sharesCatalogProbe
+        let claudeGeneration = claudeCatalogGeneration
+        // Read before the probe: a CLI replaced while it runs is asked again next time.
+        let claudeBinary = provider == .claude ? ClaudeSession.binaryIdentity(executable) : nil
         let raw: [ModelOption]? = switch provider {
-        case .claude: Self.claudeSeed
+        case .claude: try? await ClaudeSession.listModels(executable: executable, environment: environment)
         case .codex: try? await CodexSession.listModels(executable: executable, environment: environment)
         case .antigravity: try? await AntigravitySession.listModels(executable: executable, environment: environment, force: forceCatalogProbe)
         case .copilot: try? await CopilotSession.listModels(executable: executable, environment: environment)
@@ -1064,8 +1076,11 @@ final class ProviderRegistry {
         case .opencode: await openCodeCatalog(force: force, executable: executable, environment: environment)
         case .tivanoCode: nil
         }
+        // A list read under the previous Claude account must not land on the new one.
+        if provider == .claude, claudeGeneration != claudeCatalogGeneration { return }
         if let list = raw, !list.isEmpty {
             updateCatalog(list, for: provider)
+            if provider == .claude { claudeCatalogBinary = claudeBinary }
             catalogFetchedAt[provider] = .now
             storeCatalogDates()
             // Only a delivered catalog closes the attempt: a probe that came back with
@@ -1315,6 +1330,7 @@ final class ProviderRegistry {
         catalogs[.claude] = Self.claudeSeed
         catalogFetchedAt[.claude] = nil
         attemptedCatalogs.remove(.claude)
+        claudeCatalogGeneration = UUID()
         commandsFetchedAt = commandsFetchedAt.filter { !$0.key.hasPrefix("claude") }
         commands = commands.filter { !$0.key.hasPrefix("claude") }
         commandErrors = commandErrors.filter { !$0.key.hasPrefix("claude") }
