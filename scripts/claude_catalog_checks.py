@@ -122,6 +122,11 @@ func check(_ ok: Bool, _ label: String) {
         check(!registry.outdated, "re-reading settles it")
         registry.catalogFetchedAt[.claude] = Date(timeIntervalSinceNow: -7 * 3600)
         check(registry.outdated, "an old list is outdated")
+        // Termination is asynchronous, SIGTERM and then SIGKILL after three seconds, and needs
+        // this process alive: give it well past that before the caller looks for leftovers.
+        let pids = try ["ok", "error", "silent"].map { try pid_t(String(contentsOf: root.appendingPathComponent("pid-\($0)"), encoding: .utf8)) ?? 0 }
+        let grace = Date(timeIntervalSinceNow: 15)
+        while pids.contains(where: { kill($0, 0) == 0 }), Date() < grace { try await Task.sleep(for: .milliseconds(50)) }
         print("PASS")
     }
 }
@@ -185,7 +190,7 @@ def main():
              '-o', str(temp / 'probe')], capture_output=True, text=True, timeout=100)
         if built.returncode:
             fail(f'harness did not compile:\n{built.stderr[-6000:]}')
-        ran = subprocess.run([str(temp / 'probe'), str(temp)], capture_output=True, text=True, timeout=40)
+        ran = subprocess.run([str(temp / 'probe'), str(temp)], capture_output=True, text=True, timeout=60)
         if ran.returncode or 'PASS' not in ran.stdout:
             fail(f'harness: {ran.stdout}{ran.stderr}')
         for marker in ('hook-ran', 'mcp-ran', 'user-settings-skipped', 'session-saved', 'prompt-sent'):
