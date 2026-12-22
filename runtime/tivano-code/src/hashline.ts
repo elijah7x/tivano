@@ -400,12 +400,24 @@ export function applyHashlineEdits(
 		}
 	}
 
-	// Verify ALL explicit anchor hashes plus interior lines of multiline replace/delete ranges.
+	// Verify ALL explicit anchor hashes (displayed 8-bit tag plus full observed 32-bit hash when available)
+	// plus interior lines of multiline replace/delete ranges.
 	const mismatches = new Map<number, { expected: string; actual: string }>();
 	for (const anchor of anchorsToCheck) {
-		const actual = computeLineHash(anchor.line, lines[anchor.line - 1]!);
-		if (actual !== anchor.hash && !mismatches.has(anchor.line)) {
-			mismatches.set(anchor.line, { expected: anchor.hash, actual });
+		const actual32 = computeLineHash32(anchor.line, lines[anchor.line - 1]!);
+		const actual = HASH_DICT[actual32 & 0xff]!;
+		if (actual !== anchor.hash) {
+			if (!mismatches.has(anchor.line)) {
+				mismatches.set(anchor.line, { expected: anchor.hash, actual });
+			}
+			continue;
+		}
+		const expected32 = observedLines?.get(anchor.line);
+		if (expected32 !== undefined && expected32 !== actual32 && !mismatches.has(anchor.line)) {
+			mismatches.set(anchor.line, {
+				expected: `${HASH_DICT[expected32 & 0xff]!} (observed content)`,
+				actual: `${actual} (modified)`,
+			});
 		}
 	}
 	if (observedLines !== undefined) {

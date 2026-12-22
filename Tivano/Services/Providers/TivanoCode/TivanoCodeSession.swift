@@ -344,9 +344,10 @@ final class TivanoCodeSession: PiSession {
 
     /// Drops the conversation from the first of the removed prompts on by rewinding Pi's
     /// session tree in place, keeping the same `pi-` session file and id. Used when older
-    /// turns predate persisted Pi entry IDs; `keptCount` bounds the search so kept turns
-    /// are never removed even if a failed prompt never reached the runtime.
-    func rollback(removing prompts: [String], keptCount: Int? = nil) async throws -> String {
+    /// turns predate persisted Pi entry IDs; `keptCount` bounds the lower index so kept turns
+    /// are never removed, and `beforeEntryID` (when a later removed turn has a known Pi ID)
+    /// bounds the upper index so earlier removed turns are never skipped.
+    func rollback(removing prompts: [String], keptCount: Int? = nil, beforeEntryID: String? = nil) async throws -> String {
         guard isRunning else { throw ProviderError.notRunning }
         guard !turnActive, !prompts.isEmpty else {
             throw ProviderError.failed(String(localized: "Tivano Code cannot rewind while busy or without a removed prompt."))
@@ -360,6 +361,15 @@ final class TivanoCodeSession: PiSession {
             return (id, entry["text"]?.string ?? "")
         }
         let minStart = max(0, keptCount ?? 0)
+        let maxStartExclusive: Int
+        if let beforeEntryID = beforeEntryID?.trimmed.nilIfEmpty {
+            guard let bound = messages.firstIndex(where: { $0.id == beforeEntryID }), bound > minStart else {
+                throw ProviderError.failed(String(localized: "Tivano Code has no message matching the one to rewind to. The conversation was kept."))
+            }
+            maxStartExclusive = bound
+        } else {
+            maxStartExclusive = messages.count
+        }
         let expected = messages.count - prompts.count
         guard expected >= minStart, messages.count > minStart else {
             throw ProviderError.failed(String(localized: "Tivano Code holds fewer messages than the conversation shows, so the point to rewind to is unclear. The conversation was kept."))
@@ -374,7 +384,7 @@ final class TivanoCodeSession: PiSession {
             return nil
         }
         func evaluateCandidate(at start: Int) -> (fullSuffix: Bool, score: Int, distance: Int)? {
-            guard start >= minStart, messages.indices.contains(start), abs(start - expected) <= 3 else { return nil }
+            guard start >= minStart, start < maxStartExclusive, messages.indices.contains(start), abs(start - expected) <= 3 else { return nil }
             guard let firstRank = promptMatchRank(message: messages[start].text, prompt: trimmedPrompts[0]) else {
                 return nil
             }

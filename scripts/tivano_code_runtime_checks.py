@@ -3090,6 +3090,41 @@ def scenario_hashline_edit(runtime, fake, root):
         require(interior_path.read_text(encoding="utf-8") == "keep-1\nreplaced-block\nkeep-5\n",
                 "multiline retry wrote %r" % interior_path.read_text(encoding="utf-8"))
 
+        # Explicit anchors must also compare the full observed 32-bit hash even on an 8-bit tag collision.
+        collision_path = work / "collision.txt"
+        candidates_lines = ["collision-candidate-%d" % i for i in range(600)]
+        collision_path.write_text("\n".join(candidates_lines) + "\n", encoding="utf-8")
+        cand_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_COLLIDE_SCAN", collision_path)))
+        seen_tag = {}
+        line_a = line_b = colliding_tag = None
+        for idx in range(1, len(candidates_lines) + 1):
+            tag, content = cand_anchors[idx]
+            if tag in seen_tag and seen_tag[tag] != content:
+                line_a, line_b, colliding_tag = seen_tag[tag], content, tag
+                break
+            seen_tag[tag] = content
+        require(line_a is not None and line_b is not None, "could not find two lines sharing an 8-bit hash tag")
+        collision_path.write_text(line_a + "\n", encoding="utf-8")
+        c1_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_COLLIDE1", collision_path)))
+        require(c1_anchors[1][0] == colliding_tag, "expected tag %s for line_a, got %s" % (colliding_tag, c1_anchors[1][0]))
+        collision_path.write_text(line_b + "\n", encoding="utf-8")
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_COLLIDE_STALE", {
+            "path": str(collision_path),
+            "edits": [{"op": "replace", "pos": "1#" + colliding_tag, "lines": ["must-not-overwrite-collision"]}],
+        })
+        require(end.get("isError") is True,
+                "edit silently overwrote a different line sharing the same 8-bit hash %s" % colliding_tag)
+        require(collision_path.read_text(encoding="utf-8") == line_b + "\n",
+                "rejected 8-bit collision edit mutated disk")
+        # Retry succeeds after mismatch context revealed line_b's full 32-bit hash.
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_COLLIDE_RETRY", {
+            "path": str(collision_path),
+            "edits": [{"op": "replace", "pos": "1#" + colliding_tag, "lines": ["after-collision-reveal"]}],
+        })
+        require(end.get("isError") is not True, "collision retry failed: %s" % result_text(end)[:400])
+        require(collision_path.read_text(encoding="utf-8") == "after-collision-reveal\n",
+                "collision retry wrote %r" % collision_path.read_text(encoding="utf-8"))
+
         # d) Backwards-compatible oldText/newText edits still work.
         end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_FALLBACK", {
             "path": str(fallback_path),

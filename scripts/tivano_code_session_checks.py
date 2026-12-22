@@ -1942,6 +1942,55 @@ struct Checks {
             throw CheckFailure("keptCount guard still branched or cleared context: \(keptGuardSession.requests)")
         }
 
+        // Mixed legacy + tracked range: beforeEntryID bounds the match strictly before the later tracked turn.
+        let (mixedSession, mixedLog) = makeSession(
+            messages: [
+                ["entryId": "entry-0", "text": "first prompt"],
+                ["entryId": "entry-1", "text": "legacy second prompt"],
+                ["entryId": "entry-2", "text": "tracked third prompt"],
+            ],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        let mixedReturned = try await mixedSession.rollback(
+            removing: ["legacy second prompt", "tracked third prompt"],
+            keptCount: 1,
+            beforeEntryID: "entry-2"
+        )
+        guard mixedReturned == mixedSession.runtimeSessionID, mixedLog.contextUsageCleared == 1 else {
+            throw CheckFailure("mixed rollback returned \(mixedReturned), cleared=\(mixedLog.contextUsageCleared)")
+        }
+        guard mixedSession.requests.last?["type"]?.string == "branch",
+              mixedSession.requests.last?["entryId"]?.string == "entry-1" else {
+            throw CheckFailure("mixed rollback requests were \(mixedSession.requests); expected branch to entry-1")
+        }
+
+        // Mixed range fails closed when no entry between keptCount and beforeEntryID matches the first removed prompt.
+        let (mixedMissingSession, mixedMissingLog) = makeSession(
+            messages: [
+                ["entryId": "entry-0", "text": "first prompt"],
+                ["entryId": "entry-2", "text": "tracked third prompt"],
+            ],
+            branchData: ["cancelled": false, "state": ["messageCount": 1]],
+            turnActive: false
+        )
+        do {
+            _ = try await mixedMissingSession.rollback(
+                removing: ["legacy second prompt", "tracked third prompt"],
+                keptCount: 1,
+                beforeEntryID: "entry-2"
+            )
+            throw CheckFailure("mixed missing guard: rollback unexpectedly rewound only to later tracked turn")
+        } catch let failure as CheckFailure {
+            throw failure
+        } catch is ProviderError {
+            // Expected refusal.
+        }
+        guard mixedMissingLog.contextUsageCleared == 0,
+              !mixedMissingSession.requests.contains(where: { $0["type"]?.string == "branch" }) else {
+            throw CheckFailure("mixed missing guard still branched: \(mixedMissingSession.requests)")
+        }
+
         // An active turn is refused before any request.
         let busy = try await expectFailure(
             "turn active",

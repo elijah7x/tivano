@@ -93,7 +93,12 @@ extension ThreadRuntime {
             }
             return
         }
-        if let targetID = removed.lazy.compactMap(\.providerTurnID).first {
+        let firstWithIDIndex = removed.firstIndex(where: { $0.providerTurnID != nil })
+        let hasTrackedIDsBefore = turns[..<index].contains(where: { $0.providerTurnID != nil })
+        if let firstWithIDIndex,
+           let targetID = removed[firstWithIDIndex].providerTurnID,
+           firstWithIDIndex == 0
+            || (hasTrackedIDsBefore && removed[..<firstWithIDIndex].allSatisfy({ $0.status == .failed })) {
             guard let tivanoCode = try await ensureSession(allowNewSession: false) as? TivanoCodeSession else {
                 throw ProviderError.failed(Chrome.localized("The original Tivano Code conversation is unavailable."))
             }
@@ -104,7 +109,7 @@ extension ThreadRuntime {
                 $0.providerForkPending = false
             }
             stopSession()
-        } else if removed.allSatisfy({ $0.status == .failed }) && turns[..<index].contains(where: { $0.providerTurnID != nil }) {
+        } else if firstWithIDIndex == nil && removed.allSatisfy({ $0.status == .failed }) && hasTrackedIDsBefore {
             // Every removed turn failed before the runtime persisted a user entry; the active branch
             // still ends at the kept turns, so there is nothing to rewind on the provider side.
             stopSession()
@@ -112,7 +117,12 @@ extension ThreadRuntime {
             guard let tivanoCode = try await ensureSession(allowNewSession: false) as? TivanoCodeSession else {
                 throw ProviderError.failed(Chrome.localized("The original Tivano Code conversation is unavailable."))
             }
-            let keptID = try await tivanoCode.rollback(removing: removed.map(userText(of:)), keptCount: index)
+            let laterKnownID = firstWithIDIndex.flatMap { removed[$0].providerTurnID }
+            let keptID = try await tivanoCode.rollback(
+                removing: removed.map(userText(of:)),
+                keptCount: index,
+                beforeEntryID: laterKnownID
+            )
             app.updateThread(threadID) {
                 $0.providerSessionID = keptID
                 $0.providerResumeAt = nil
