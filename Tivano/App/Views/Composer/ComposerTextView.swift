@@ -49,6 +49,20 @@ final class ComposerController {
         textView.window?.makeFirstResponder(textView)
     }
 
+    @discardableResult
+    func commitPendingText() -> String? {
+        textView?.commitPendingText()
+    }
+
+    static func commitPendingTextInActiveWindow() {
+        for window in [NSApp.keyWindow, NSApp.mainWindow] {
+            if let textView = window?.firstResponder as? ComposerNSTextView {
+                _ = textView.commitPendingText()
+                return
+            }
+        }
+    }
+
     func mentionScan(upToModelOffset offset: Int) -> FileMentionText.MentionScanResult {
         guard let textView else {
             return FileMentionText.MentionScanResult(endsAtCursor: false, lastMentionEnd: 0)
@@ -365,6 +379,7 @@ final class ComposerNSTextView: NSTextView {
     var onAttach: (([AttachmentSource]) -> Void)?
     var onWidthChange: (() -> Void)?
     var onResign: (@MainActor () -> Void)?
+    var onSyncText: (@MainActor () -> Void)?
     var mentionResolver: ((String) -> Bool?)?
     var mentionRoot: String?
     var resolveThreadTitle: ((UUID) -> String?)?
@@ -539,6 +554,16 @@ final class ComposerNSTextView: NSTextView {
 
     fileprivate var modelCursorLocation: Int {
         FileMentionText.modelOffset(selectedRange().location, in: attributedString())
+    }
+
+    @discardableResult
+    func commitPendingText() -> String {
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
+        onSyncText?()
+        return modelText
     }
 
     private static func attachmentCount(in storage: NSTextStorage) -> Int {
@@ -980,6 +1005,9 @@ struct ComposerTextView: NSViewRepresentable {
             coordinator?.cancelPendingCursorChange()
             Task { @MainActor in coordinator?.parent.onBlur() }
         }
+        textView.onSyncText = { [weak coordinator] in
+            coordinator?.syncTextIfNeeded()
+        }
         Task { @MainActor in
             coordinator.updateHeight()
             guard takesFocusOnAppear else { return }
@@ -1091,6 +1119,14 @@ struct ComposerTextView: NSViewRepresentable {
             scheduleCursorChange()
         }
 
+        func syncTextIfNeeded() {
+            if let textView, parent.text != textView.modelText {
+                parent.text = textView.modelText
+                textView.relabelMentionsIfNeeded()
+                updateHeight()
+            }
+        }
+
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView else { return }
             textView.stripMentionTypingAttributes()
@@ -1106,6 +1142,7 @@ struct ComposerTextView: NSViewRepresentable {
                     textView.insertNewlineIgnoringFieldEditor(nil)
                     return true
                 }
+                syncTextIfNeeded()
                 if flags.contains(.command) {
                     return parent.onKey(.steer)
                 }

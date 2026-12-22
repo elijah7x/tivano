@@ -548,6 +548,8 @@ private struct FloatingOrbEmptyPodBody: View {
                 .clipped()
 
                 Button {
+                    composerController.commitPendingText()
+                    guard canSend else { return }
                     controller.sendFromEmptyState()
                 } label: {
                     Image(systemName: "arrow.up")
@@ -573,6 +575,7 @@ private struct FloatingOrbEmptyPodBody: View {
     private func handleKey(_ key: ComposerKey) -> Bool {
         switch key {
         case .submit:
+            composerController.commitPendingText()
             guard canSend else { return true }
             controller.sendFromEmptyState()
             return true

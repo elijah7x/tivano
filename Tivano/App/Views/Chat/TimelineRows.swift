@@ -108,16 +108,27 @@ struct UserMessageRow: View {
         }
     }
 
-    private func promptPreview(_ text: String) -> String {
-        if let cached = revealBox?.presentation.previews[entry.id] { return cached }
-        let lines = text.split(separator: "\n", maxSplits: 8, omittingEmptySubsequences: false)
-        let firstLines = lines.prefix(8).joined(separator: "\n")
-        var preview = String(firstLines.prefix(600))
-        if preview.count < firstLines.count, let boundary = preview.lastIndex(where: { $0.isWhitespace }) {
+    static func makePromptPreview(_ text: String, lineLimit: Int = 8, characterLimit: Int = 600) -> String {
+        let lines = text.split(separator: "\n", maxSplits: lineLimit, omittingEmptySubsequences: false)
+        let firstLines = lines.prefix(lineLimit).joined(separator: "\n")
+        var preview = String(firstLines.prefix(characterLimit))
+        if preview.count < firstLines.count,
+           let boundary = preview.lastIndex(where: { $0.isWhitespace }),
+           boundary >= preview.index(preview.startIndex, offsetBy: (characterLimit * 2) / 3) {
             preview = String(preview[..<boundary])
         }
-        if preview != text { preview = preview.trimmingCharacters(in: .whitespacesAndNewlines) + "…" }
-        revealBox?.presentation.previews[entry.id] = preview
+        if preview != text {
+            preview = preview.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+        }
+        return preview
+    }
+
+    private func promptPreview(_ text: String) -> String {
+        if let cached = revealBox?.presentation.previews[entry.id], cached.source == text {
+            return cached.preview
+        }
+        let preview = Self.makePromptPreview(text)
+        revealBox?.presentation.previews[entry.id] = CachedPromptPreview(source: text, preview: preview)
         return preview
     }
 

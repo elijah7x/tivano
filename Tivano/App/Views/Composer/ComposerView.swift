@@ -534,6 +534,7 @@ struct ComposerView: View {
     }
 
     private func send() {
+        controller.commitPendingText()
         guard !headNeedsLead, !runtime.draft.isEmpty else { return }
         runtime.promptPrediction = nil
         historyIndex = nil
