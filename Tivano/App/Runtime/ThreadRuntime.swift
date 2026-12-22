@@ -2453,7 +2453,7 @@ final class ThreadRuntime {
         }
     }
 
-    private func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
+    func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
         guard !Task.isCancelled, let app, let thread = app.thread(threadID) else { throw ProviderError.notRunning }
         let directory = try app.ensureExecutionDirectory(for: thread)
         if !thread.provider.isAPIKeyBased {
@@ -3278,12 +3278,12 @@ final class ThreadRuntime {
                     app.updateThread(threadID) { $0.providerSessionID = file }
                     stopSession()
                 }
+            case .tivanoCode: try await revertTivanoCodeSession(index: index, turns: turns, thread: thread, app: app, removed: removed)
             default:
                 // A provider that cannot rewind its own conversation starts a new one: the files,
                 // timeline and draft go back all the same, and the next turn opens from the
                 // shortened history rather than the one that was reverted away.
                 releaseSession(stop: true)
-                if thread.provider == .tivanoCode { TivanoCodeSession.deleteSessionFiles(threadIDs: [thread.id], sessionIDs: Set([thread.providerSessionID].compactMap { $0 })) }
                 app.updateThread(threadID) {
                     $0.providerSessionID = nil
                     $0.providerResumeAt = nil
@@ -3516,7 +3516,7 @@ final class ThreadRuntime {
     /// Lets a session go: from here on it drives nothing, whatever it still has to say as
     /// it closes. Its handler is cleared a turn of the loop later, because a session that
     /// is ending usually says so from inside that very handler.
-    private func releaseSession(stop: Bool) {
+    func releaseSession(stop: Bool) {
         let hadBackgroundTasks = !backgroundTasks.isEmpty
         // Stopping the session kills its background tasks: a failure, as when it exits on its own.
         let stoppedTasks = stop && hadBackgroundTasks && persistenceEnabled

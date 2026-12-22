@@ -267,6 +267,17 @@ export class Host {
 					this.respondSuccess(sessionId, id, type, session.state());
 					return;
 				}
+				case "get_branch_messages": {
+					await session.settled();
+					this.respondSuccess(sessionId, id, type, { messages: session.getBranchMessages() });
+					return;
+				}
+				case "branch": {
+					await session.settled();
+					const result = await session.branch(command.entryId);
+					this.respondSuccess(sessionId, id, type, result);
+					return;
+				}
 			}
 		} catch (error) {
 			this.respondError(sessionId, id, type, errorMessage(error));
@@ -379,4 +390,6 @@ const KNOWN_SESSION_COMMANDS = new Set([
 	"set_thinking_level",
 	"set_gate",
 	"get_state",
+	"get_branch_messages",
+	"branch",
 ]);

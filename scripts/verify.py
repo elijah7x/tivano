@@ -707,8 +707,9 @@ CHECKS = (
            'runtime/tivano-code/bun.lock',
            *paths('runtime/tivano-code/src/',
                   'main.ts protocol.ts host.ts session.ts models.ts extension.ts gate.ts '
+                  'hashline.ts hashlineTools.ts '
                   'readOnlyCommands.ts search.ts guidance.ts wire.ts retry.ts mcp.ts hydra.ts jsonEvent.ts '
-                  'codemode.ts assets.d.ts extensions/codemode/worker.ts'),
+                  'todo.ts askUser.ts webSafety.ts webTools.ts codemode.ts assets.d.ts extensions/codemode/worker.ts'),
            'scripts/build_tivano_code_runtime.sh',
            'config/tivano-code-runtime.entitlements',
            'scripts/fixtures/tivano_code_runtime/fake_providers.py')),

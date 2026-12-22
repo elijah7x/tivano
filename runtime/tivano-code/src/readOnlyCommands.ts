@@ -2,8 +2,8 @@
 // Ported verbatim in logic from the `tivano-gate` extension source in
 // Tivano/Services/Providers/PiCLI.swift (`PiCLI.extensionSource`); keep both in step.
 
-/** Pi tools that only read and always pass the gate. */
-export const readOnly = new Set(["read", "grep", "find", "ls"]);
+/** Pi tools that only read (or manage session checklist / user questions / web queries) and always pass the gate. */
+export const readOnly = new Set(["read", "grep", "find", "ls", "todo", "ask_user", "web_fetch", "web_search"]);
 
 type ValueCheck = (value: string) => boolean;
 

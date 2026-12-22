@@ -28,6 +28,9 @@ import { toJsonEvent } from "./jsonEvent.ts";
 import { McpBridge } from "./mcp.ts";
 import { isKeyless, type PiModel, registerModel } from "./models.ts";
 import type {
+	AskUserQuestion,
+	AskUserResponse,
+	BranchMessage,
 	ExtensionUIResponseCommand,
 	Gate,
 	McpResultCommand,
@@ -37,6 +40,7 @@ import type {
 	SetModelCommand,
 	State,
 	ThinkingLevelName,
+	TodoItem,
 	WireImage,
 	WireVideo,
 } from "./protocol.ts";
@@ -149,6 +153,31 @@ function openSessionManager(sessionFile: string | null, cwd: string): SessionMan
 	return SessionManager.open(sessionFile, dirname(sessionFile), cwd);
 }
 
+function parseAskUserResponse(response: ExtensionUIResponseCommand, questions: AskUserQuestion[]): AskUserResponse {
+	if (response.cancelled === true) return { cancelled: true };
+	const answers: Record<string, string[]> = {};
+	if (response.answers && typeof response.answers === "object" && !Array.isArray(response.answers)) {
+		for (const [key, value] of Object.entries(response.answers)) {
+			if (Array.isArray(value)) {
+				answers[key] = value.filter((item): item is string => typeof item === "string");
+			}
+		}
+	}
+	const written: Record<string, string> = {};
+	if (response.written && typeof response.written === "object" && !Array.isArray(response.written)) {
+		for (const [key, value] of Object.entries(response.written)) {
+			if (typeof value === "string") written[key] = value;
+		}
+	}
+	const hasAnswers = Object.values(answers).some((items) => items.length > 0);
+	const hasWritten = Object.values(written).some((text) => text.trim().length > 0);
+	if (hasAnswers || hasWritten) return { cancelled: false, answers, written };
+	if (typeof response.value === "string" && response.value.trim().length > 0 && questions.length > 0) {
+		return { cancelled: false, answers: { [questions[0]!.id]: [response.value] }, written: {} };
+	}
+	return { cancelled: true };
+}
+
 interface PendingDialog {
 	resolve: (response: ExtensionUIResponseCommand) => void;
 	/** Resolve with the dialog's default value and announce the withdrawal. */
@@ -210,6 +239,8 @@ export class RuntimeSession {
 			thinkingLevel: command.thinkingLevel ?? "off",
 			keyless: isKeyless(command.apiKey),
 			turnVideos: null,
+			persistTodos: (items) => host?.persistTodos(items),
+			askUser: (questions, opts) => (host ? host.askUser(questions, opts) : Promise.resolve({ cancelled: true })),
 		};
 		host = new RuntimeSession(id, services, ctx);
 
@@ -287,6 +318,21 @@ export class RuntimeSession {
 					return;
 				}
 				this.emitCoalescing(line as Record<string, unknown> & { type: string });
+				if (event.type === "message_end" && event.message.role === "user") {
+					const userMessage = event.message;
+					// Pi persists the user message synchronously right after emitting `message_end`.
+					queueMicrotask(() => {
+						if (this.closed || this.muted || !this.session) return;
+						const branch = this.session.sessionManager.getBranch();
+						for (let i = branch.length - 1; i >= 0; i--) {
+							const entry = branch[i];
+							if (entry && entry.type === "message" && entry.message === userMessage) {
+								this.emitCoalescing({ type: "user_entry", entryId: entry.id });
+								return;
+							}
+						}
+					});
+				}
 			}),
 		);
 		const agent = (session as unknown as { agent?: { subscribe?: (listener: () => Promise<void>) => () => void } }).agent;
@@ -502,6 +548,20 @@ export class RuntimeSession {
 		this.ctx.mcp.resolve(command.id, command.content, command.isError);
 	}
 
+	persistTodos(items: TodoItem[]): void {
+		if (this.closed || !this.session) return;
+		this.session.sessionManager.appendCustomEntry("tivano-todo", { items });
+	}
+
+	askUser(questions: AskUserQuestion[], opts?: { signal?: AbortSignal }): Promise<AskUserResponse> {
+		return this.createDialogPromise<AskUserResponse>(
+			opts,
+			{ cancelled: true },
+			{ method: "ask_user", questions },
+			(response) => parseAskUserResponse(response, questions),
+		);
+	}
+
 	// -----------------------------------------------------------------------------------------
 	// Commands
 	// -----------------------------------------------------------------------------------------
@@ -602,6 +662,46 @@ export class RuntimeSession {
 	async compact(): Promise<void> {
 		this.ctx.turnVideos = null;
 		await this.session.compact();
+	}
+
+	getBranchMessages(): BranchMessage[] {
+		const messages: BranchMessage[] = [];
+		for (const entry of this.session.sessionManager.getBranch()) {
+			if (entry.type !== "message" || entry.message.role !== "user") continue;
+			const content = entry.message.content;
+			let text = "";
+			if (typeof content === "string") {
+				text = content;
+			} else if (Array.isArray(content)) {
+				const parts: string[] = [];
+				for (const block of content) {
+					if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
+						parts.push(block.text);
+					}
+				}
+				text = parts.join("");
+			}
+			messages.push({ entryId: entry.id, text });
+		}
+		return messages;
+	}
+
+	async branch(entryId: unknown): Promise<{ cancelled: boolean; state: State }> {
+		if (typeof entryId !== "string" || entryId.length === 0) {
+			throw new Error("entryId must be a non-empty string");
+		}
+		if (this.session.isStreaming) {
+			throw new Error("Cannot rewind while streaming");
+		}
+		if (!this.session.sessionManager.getBranch().some((entry) => entry.id === entryId)) {
+			throw new Error(`Entry is not on the active branch: ${entryId}`);
+		}
+		this.ctx.turnVideos = null;
+		const result = await this.session.navigateTree(entryId);
+		if (!result.cancelled && this.session.sessionManager.getEntries().length > 0) {
+			this.session.sessionManager.appendCustomEntry("tivano-rewind", { rewoundFrom: entryId });
+		}
+		return { cancelled: result.cancelled, state: this.state() };
 	}
 
 	async setModel(command: SetModelCommand): Promise<State> {

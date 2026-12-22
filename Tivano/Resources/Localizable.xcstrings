@@ -84387,6 +84387,17 @@
         }
       }
     },
+    "The original Tivano Code conversation is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原来的 Tivano Code 对话不可用。"
+          }
+        }
+      }
+    },
     "The original omp conversation is unavailable.": {
       "extractionState": "manual",
       "localizations": {
@@ -89838,6 +89849,17 @@
         }
       }
     },
+    "Tivano Code cannot rewind while busy or without a removed prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 正忙或没有要移除的消息，无法回退。"
+          }
+        }
+      }
+    },
     "Tivano Code could not apply the permission mode.": {
       "extractionState": "manual",
       "localizations": {
@@ -89856,6 +89878,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code 无法更改思考级别。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not rewind the conversation. It was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法回退对话。对话已保留。"
           }
         }
       }
@@ -89900,6 +89933,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code 已退出，状态码为 %d%@"
+          }
+        }
+      }
+    },
+    "Tivano Code has no message matching the one to rewind to. The conversation was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中没有与回退目标匹配的消息。对话已保留。"
+          }
+        }
+      }
+    },
+    "Tivano Code holds fewer messages than the conversation shows, so the point to rewind to is unclear. The conversation was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中的消息比界面显示的少，无法确定回退位置。对话已保留。"
           }
         }
       }

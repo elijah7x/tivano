@@ -182,6 +182,7 @@ class PiSession: PiRPCSession {
         case "read": .read
         case "edit", "write": .edit
         case "grep", "find", "ls": .search
+        case "web_fetch", "web_search": .web
         case _ where name.hasPrefix("mcp__"): .mcp
         default: .other
         }
@@ -199,6 +200,12 @@ class PiSession: PiRPCSession {
             detail = nil
         case "ls":
             title = args["path"]?.string ?? "."
+            detail = nil
+        case "web_fetch":
+            title = args["url"]?.string ?? "Fetch page"
+            detail = nil
+        case "web_search":
+            title = args["query"]?.string ?? "Search the web"
             detail = nil
         case _ where name.hasPrefix("mcp__"):
             let parts = name.split(separator: "__", omittingEmptySubsequences: true)
@@ -237,13 +244,19 @@ class PiSession: PiRPCSession {
             // Vendor fix (Pi 1.x): `edit` takes `{path, edits: [{oldText, newText}]}`, several
             // replacements in one call. The row shows one diff for the file with every
             // replacement in order; the older top-level `oldText`/`newText` form still reads.
-            if let entries = args["edits"]?.array, !entries.isEmpty {
+            if let entries = args["edits"]?.array, !entries.isEmpty,
+               entries.contains(where: { $0["oldText"] != nil || $0["newText"] != nil }) {
                 let replacements = entries.map { (old: $0["oldText"]?.string ?? "", new: $0["newText"]?.string ?? "") }
                 return [Self.combinedDiff(path: path, replacements: replacements)]
             }
-            let old = args["oldText"]?.string ?? ""
-            let new = args["newText"]?.string ?? ""
-            return [Self.unifiedDiff(path: path, old: old, new: new, omitEmptyLines: true)]
+            if args["oldText"] != nil || args["newText"] != nil {
+                let old = args["oldText"]?.string ?? ""
+                let new = args["newText"]?.string ?? ""
+                return [Self.unifiedDiff(path: path, old: old, new: new, omitEmptyLines: true)]
+            }
+            guard !isError, let patch = details["patch"]?.string?.trimmed, !patch.isEmpty else { return nil }
+            let stats = ToolTitles.diffStats(patch)
+            return [FileEdit(path: path, diff: patch, additions: stats.additions, deletions: stats.deletions)]
         case "write":
             guard let path = args["path"]?.string, let content = args["content"]?.string else { return nil }
             let before = editSnapshots.text(id)

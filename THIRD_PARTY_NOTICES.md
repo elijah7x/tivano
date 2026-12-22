@@ -593,9 +593,13 @@ MIT-licensed packages (full MIT License text reproduced once below):
 - `get-east-asian-width` 1.6.0 (via `@earendil-works/pi-tui`) — MIT — Copyright (c) Sindre Sorhus `<sindresorhus@gmail.com>` (https://sindresorhus.com)
 - `marked` 18.0.11 (via `@earendil-works/pi-tui`) — MIT — Copyright (c) 2018+, MarkedJS; Copyright (c) 2011-2018, Christopher Jeffrey (includes Markdown notice, BSD-3-Clause, Copyright © 2004, John Gruber)
 - `marked-cjk-friendly` 0.1.2 (via `@earendil-works/pi-tui`) — MIT — Copyright (c) 2024 Tatsunori Uchino, and authors and contributors of original packages
+- `node-html-markdown` 2.0.0 — MIT — author in `package.json`: Ron S. (https://github.com/crosstype/node-html-markdown)
+- `node-html-parser` 6.1.13 (via `node-html-markdown`) — MIT — Copyright 2019 Tao Qiufeng
+- `unpdf` 3.1.0 — MIT — Copyright (c) 2023-PRESENT Johann Schopplich (bundles serverless Mozilla PDF.js, Apache-2.0)
 
 Apache-2.0-licensed packages (full Apache License, Version 2.0 text reproduced above under "Codex native voice protocol"):
 
+- `Mozilla PDF.js` (bundled in `unpdf` 3.1.0) — Apache-2.0 — Copyright Mozilla Foundation
 - `@silvia-odwyer/photon-node` 0.3.4 — Apache-2.0 — Copyright 2023, Silvia O'Dwyer
 - `lovely-mermaid` 0.3.3 — Apache-2.0 — Copyright 2023-2026 SpaceXAI; Copyright 2026 Alexey Zaytsev
 - `@aws-sdk/client-bedrock-runtime` 3.1127.0 (via `@earendil-works/pi-ai`) — Apache-2.0 — Copyright 2018-2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -82,6 +82,8 @@ final class TivanoCodeSession: PiSession {
     /// The runtime's model talks to Gemini's own API (a turn with videos), not to the
     /// endpoint's configured protocol.
     private var usesGeminiAPI = false
+    /// Tool calls handled outside timeline tool rows (`todo` checklist updates and `ask_user` prompts).
+    private var hiddenToolCalls: [String: String] = [:]
 
     override init(configuration: SessionConfiguration) {
         let resumeID = configuration.resumeID?.trimmed.nilIfEmpty
@@ -304,12 +306,14 @@ final class TivanoCodeSession: PiSession {
     override func stop() {
         for task in mcpCalls.values { task.cancel() }
         mcpCalls.removeAll()
+        hiddenToolCalls.removeAll()
         removeTurnVideos()
         super.stop()
     }
 
     override func willFinishTurn() {
         super.willFinishTurn()
+        hiddenToolCalls.removeAll()
         removeTurnVideos()
     }
 
@@ -317,6 +321,120 @@ final class TivanoCodeSession: PiSession {
         if UsageLimitSignal.matches(error) {
             onEvent?(.usageLimit(resetsAt: UsageLimitSignal.resetTime(in: error)))
         }
+    }
+
+    /// Rewinds Pi's session tree in place to right before the persisted user message `entryID`,
+    /// keeping the same `pi-` session file and id.
+    func rollback(to entryID: String) async throws -> String {
+        guard isRunning else { throw ProviderError.notRunning }
+        let trimmedID = entryID.trimmed
+        guard !turnActive, !trimmedID.isEmpty else {
+            throw ProviderError.failed(String(localized: "Tivano Code cannot rewind while busy or without a removed prompt."))
+        }
+        let branch = await request(["type": .string("branch"), "entryId": .string(trimmedID)])
+        guard branch["success"]?.bool == true, branch["data"]?["cancelled"]?.bool != true else {
+            throw ProviderError.failed(branch["error"]?.string ?? String(localized: "Tivano Code could not rewind the conversation. It was kept."))
+        }
+        if let state = branch["data"]?["state"] {
+            applyRuntimeState(state)
+        }
+        onEvent?(.contextUsageCleared)
+        return runtimeSessionID
+    }
+
+    /// Drops the conversation from the first of the removed prompts on by rewinding Pi's
+    /// session tree in place, keeping the same `pi-` session file and id. Used when older
+    /// turns predate persisted Pi entry IDs; `keptCount` bounds the search so kept turns
+    /// are never removed even if a failed prompt never reached the runtime.
+    func rollback(removing prompts: [String], keptCount: Int? = nil) async throws -> String {
+        guard isRunning else { throw ProviderError.notRunning }
+        guard !turnActive, !prompts.isEmpty else {
+            throw ProviderError.failed(String(localized: "Tivano Code cannot rewind while busy or without a removed prompt."))
+        }
+        let listing = await request(["type": .string("get_branch_messages")])
+        guard listing["success"]?.bool == true else {
+            throw ProviderError.failed(listing["error"]?.string ?? String(localized: "Tivano Code could not rewind the conversation. It was kept."))
+        }
+        let messages = ((listing["data"] ?? listing)["messages"]?.array ?? []).compactMap { entry -> (id: String, text: String)? in
+            guard let id = entry["entryId"]?.string else { return nil }
+            return (id, entry["text"]?.string ?? "")
+        }
+        let minStart = max(0, keptCount ?? 0)
+        let expected = messages.count - prompts.count
+        guard expected >= minStart, messages.count > minStart else {
+            throw ProviderError.failed(String(localized: "Tivano Code holds fewer messages than the conversation shows, so the point to rewind to is unclear. The conversation was kept."))
+        }
+        let trimmedPrompts = prompts.map(\.trimmed)
+        func promptMatchRank(message: String, prompt: String) -> Int? {
+            guard !prompt.isEmpty else { return 0 }
+            let trimmedMessage = message.trimmed
+            if trimmedMessage == prompt || trimmedMessage.contains(prompt) { return 2 }
+            let probe = String(prompt.prefix(40))
+            if prompt.count > 40, trimmedMessage.contains(probe) { return 1 }
+            return nil
+        }
+        func evaluateCandidate(at start: Int) -> (fullSuffix: Bool, score: Int, distance: Int)? {
+            guard start >= minStart, messages.indices.contains(start), abs(start - expected) <= 3 else { return nil }
+            guard let firstRank = promptMatchRank(message: messages[start].text, prompt: trimmedPrompts[0]) else {
+                return nil
+            }
+            var totalScore = firstRank
+            var fullSuffix = start + trimmedPrompts.count <= messages.count
+            if fullSuffix {
+                for offset in 1..<trimmedPrompts.count {
+                    guard let rank = promptMatchRank(message: messages[start + offset].text, prompt: trimmedPrompts[offset]) else {
+                        fullSuffix = false
+                        break
+                    }
+                    totalScore += rank
+                }
+            }
+            if !fullSuffix, trimmedPrompts.count > 1 {
+                // Reject candidates where another prompt in the removed suffix contradicts this start.
+                var searchFrom = start + 1
+                for offset in 1..<trimmedPrompts.count {
+                    let nextPrompt = trimmedPrompts[offset]
+                    guard !nextPrompt.isEmpty else { continue }
+                    if let matched = (searchFrom..<messages.count).first(where: { promptMatchRank(message: messages[$0].text, prompt: nextPrompt) != nil }) {
+                        totalScore += promptMatchRank(message: messages[matched].text, prompt: nextPrompt) ?? 0
+                        searchFrom = matched + 1
+                    } else if start + offset < messages.count {
+                        return nil
+                    }
+                }
+            }
+            return (fullSuffix, totalScore, abs(start - expected))
+        }
+        let candidates = messages.indices.compactMap { index -> (index: Int, fullSuffix: Bool, score: Int, distance: Int)? in
+            guard let eval = evaluateCandidate(at: index) else { return nil }
+            return (index, eval.fullSuffix, eval.score, eval.distance)
+        }
+        let ordered = candidates.sorted { lhs, rhs in
+            if lhs.fullSuffix != rhs.fullSuffix { return lhs.fullSuffix }
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.distance < rhs.distance
+        }
+        let target: Int?
+        if let best = ordered.first {
+            let tied = ordered.dropFirst().first {
+                $0.fullSuffix == best.fullSuffix && $0.score == best.score && $0.distance == best.distance
+            }
+            target = tied == nil ? best.index : nil
+        } else {
+            target = nil
+        }
+        guard let target else {
+            throw ProviderError.failed(String(localized: "Tivano Code has no message matching the one to rewind to. The conversation was kept."))
+        }
+        let branch = await request(["type": .string("branch"), "entryId": .string(messages[target].id)])
+        guard branch["success"]?.bool == true, branch["data"]?["cancelled"]?.bool != true else {
+            throw ProviderError.failed(branch["error"]?.string ?? String(localized: "Tivano Code could not rewind the conversation. It was kept."))
+        }
+        if let state = branch["data"]?["state"] {
+            applyRuntimeState(state)
+        }
+        onEvent?(.contextUsageCleared)
+        return runtimeSessionID
     }
 
     // MARK: - Videos
@@ -411,6 +529,10 @@ final class TivanoCodeSession: PiSession {
             super.handleProviderEvent(type: type, message: withFriendlyError(message, key: "finalError"))
         case "mcp_call":
             handleMCPCall(message)
+        case "user_entry":
+            if turnActive, let entryID = message["entryId"]?.string?.trimmed, !entryID.isEmpty {
+                onEvent?(.turnStarted(providerTurnID: entryID))
+            }
         case "runtime_error":
             onEvent?(.notice(Notice(level: .error, message: message["message"]?.string ?? String(localized: "The Tivano Code runtime reported an error."))))
         default:
@@ -421,6 +543,35 @@ final class TivanoCodeSession: PiSession {
     /// Context usage is reported once per assistant message (below): a `.usage` per streamed
     /// delta redraws the context meter and drops the cached balance at token rate.
     override func reportUpdateUsage(message: JSONValue, event: JSONValue) {}
+
+    override func isHiddenToolCall(_ id: String) -> Bool {
+        hiddenToolCalls[id] != nil
+    }
+
+    override func willStartTool(id: String, name: String, args: JSONValue) -> Bool {
+        if name == "todo" || name == "ask_user" {
+            hiddenToolCalls[id] = name
+            return false
+        }
+        return super.willStartTool(id: id, name: name, args: args)
+    }
+
+    override func consumeHiddenToolEnd(id: String, details: JSONValue, isError: Bool) -> Bool {
+        guard let name = hiddenToolCalls.removeValue(forKey: id) else { return false }
+        if name == "todo", !isError, let items = details["items"]?.array {
+            let steps: [TodoStep] = items.compactMap { item in
+                guard let text = item["text"]?.string?.trimmed, !text.isEmpty else { return nil }
+                let status: TodoStep.Status = switch item["status"]?.string {
+                case "in_progress", "active": .active
+                case "done", "completed": .done
+                default: .pending
+                }
+                return TodoStep(text: text, status: status)
+            }
+            onEvent?(.todos(steps))
+        }
+        return true
+    }
 
     override func didFinishAssistantMessage(_ message: JSONValue) {
         super.didFinishAssistantMessage(message["stopReason"]?.string == "error"

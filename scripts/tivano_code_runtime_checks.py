@@ -13,7 +13,9 @@ scripts/build_tivano_code_runtime.sh builds one and its last stdout line names i
 """
 from __future__ import annotations
 
+import base64
 import contextlib
+import http.server
 import json
 import os
 from pathlib import Path
@@ -28,6 +30,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 import uuid
 
 sys.dont_write_bytecode = True
@@ -94,7 +97,7 @@ def resolve_runtime():
 class RuntimeClient:
     """Launches one runtime process and speaks the v1 JSONL protocol to it."""
 
-    def __init__(self, runtime, root, timeout=DEFAULT_TIMEOUT):
+    def __init__(self, runtime, root, timeout=DEFAULT_TIMEOUT, env_extra=None):
         self.runtime = Path(runtime)
         self.root = Path(root)
         self.timeout = timeout
@@ -135,6 +138,8 @@ class RuntimeClient:
             "LANG": "en_US.UTF-8",
             "SHELL": "/bin/bash",
         }
+        for key, value in (env_extra or {}).items():
+            environment[str(key)] = str(value)
         self.process = subprocess.Popen(
             [str(self.runtime)],
             cwd=str(self.root),
@@ -430,13 +435,142 @@ class RuntimeClient:
 
 
 @contextlib.contextmanager
-def running(runtime, root):
-    client = RuntimeClient(runtime, root)
+def running(runtime, root, env_extra=None):
+    client = RuntimeClient(runtime, root, env_extra=env_extra)
     try:
         yield client
         client.check_protocol()
     finally:
         client.close()
+
+
+class LoopbackHTTPServer:
+    """Loopback HTTP fixture for web_fetch/web_search; records every request it sees."""
+
+    def __init__(self, respond):
+        self._respond = respond
+        self._lock = threading.Lock()
+        self.requests = []
+        fixture = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_args):
+                pass
+
+            def _serve(self, include_body):
+                try:
+                    length = int(self.headers.get("Content-Length", "0") or 0)
+                except ValueError:
+                    length = 0
+                raw = self.rfile.read(length) if length > 0 else b""
+                route, _sep, query = self.path.partition("?")
+                headers = {key.lower(): value for key, value in self.headers.items()}
+                with fixture._lock:
+                    fixture.requests.append({
+                        "method": self.command,
+                        "path": route,
+                        "raw_path": self.path,
+                        "query": query,
+                        "headers": headers,
+                        "body": raw,
+                    })
+                status, response_headers, payload = fixture._respond(
+                    self.command, route, query, headers, raw
+                )
+                if isinstance(payload, str):
+                    payload = payload.encode("utf-8")
+                self.send_response(status)
+                for name, value in response_headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                if include_body and payload:
+                    try:
+                        self.wfile.write(payload)
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+
+            def do_GET(self):
+                self._serve(True)
+
+            def do_POST(self):
+                self._serve(True)
+
+            def do_HEAD(self):
+                self._serve(False)
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self._server.block_on_close = False
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
+        self._thread.start()
+        self.host = "127.0.0.1"
+        self.port = self._server.server_port
+
+    def requests_for(self, path=None):
+        with self._lock:
+            if path is None:
+                return list(self.requests)
+            return [request for request in self.requests if request["path"] == path]
+
+    def stop(self):
+        try:
+            self._server.shutdown()
+        finally:
+            self._server.server_close()
+            self._thread.join(timeout=2.0)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.stop()
+
+
+def minimal_pdf(text):
+    """A one-page PDF with `text` in Helvetica and correct xref offsets."""
+    escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream = ("BT\n/F1 18 Tf\n72 720 Td\n(%s) Tj\nET\n" % escaped).encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    data = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref_offset = len(data)
+    data += b"xref\n0 %d\n" % (len(objects) + 1)
+    data += b"0000000000 65535 f \n"
+    for offset in offsets:
+        data += b"%010d 00000 n \n" % offset
+    data += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1,
+        xref_offset,
+    )
+    return bytes(data)
+
+
+def tool_details(event):
+    result = event.get("result")
+    if not isinstance(result, dict):
+        return {}
+    details = result.get("details")
+    return details if isinstance(details, dict) else {}
 
 
 # MARK: Fixtures and extraction helpers
@@ -569,6 +703,43 @@ def assistant_message_ends(events):
 
 def tool_ends(events):
     return [event for event in events if event.get("type") == "tool_execution_end"]
+
+
+HASH_CHARS = "ZPMQVRWSNKTXJBYH"
+HASH_PAIR = r"[%s]{2}" % HASH_CHARS
+HASHLINE_RE = re.compile(r"^(\d+)#(%s)\| (.*)$" % HASH_PAIR)
+GREP_MATCH_RE = re.compile(r"^(.+?):(\d+)#(%s)\| (.*)$" % HASH_PAIR)
+GREP_CONTEXT_RE = re.compile(r"^(.+?)-(\d+)#(%s)\| (.*)$" % HASH_PAIR)
+
+
+def parse_hashlines(text, notices=False):
+    """`<line>#<hash>| <content>` lines as {line: (hash, content)}."""
+    lines = {}
+    raw_lines = text.rstrip("\n").split("\n")
+    if notices:
+        raw_lines = [raw for raw in raw_lines if raw and not raw.startswith("[")]
+    for raw in raw_lines:
+        match = HASHLINE_RE.match(raw)
+        require(match is not None, "line is not `<line>#<hash>| <text>`: %r" % (raw[:160],))
+        number = int(match.group(1))
+        require(number not in lines, "read output repeated line %d" % number)
+        lines[number] = (match.group(2), match.group(3))
+    require(lines, "no hashline in %r" % (text[:160],))
+    return lines
+
+
+def parse_grep_lines(text):
+    """`file:line#HASH| text` (match) and `file-line#HASH| text` (context) lines."""
+    parsed = []
+    for raw in text.split("\n"):
+        match = GREP_MATCH_RE.match(raw)
+        if match:
+            parsed.append((match.group(1), int(match.group(2)), match.group(3), match.group(4), True))
+            continue
+        match = GREP_CONTEXT_RE.match(raw)
+        require(match is not None, "grep line is not `file:line#HASH| text` or `file-line#HASH| text`: %r" % (raw[:160],))
+        parsed.append((match.group(1), int(match.group(2)), match.group(3), match.group(4), False))
+    return parsed
 
 
 def result_text(event):
@@ -1154,6 +1325,8 @@ def scenario_no_pi_builtins(runtime, fake, root):
         require(len(requests) == 1, "expected 1 fake request, saw %d" % len(requests))
         names = set(requests[0]["tools"])
         require({"read", "bash", "edit", "write"} <= names, "Pi built-in tools missing: %s" % sorted(names))
+        require({"todo", "ask_user"} <= names, "Tivano tools missing: %s" % sorted(names))
+        require({"web_fetch", "web_search"} <= names, "Tivano web tools missing: %s" % sorted(names))
         require("codemode" in names, "codemode is on by default but was not offered: %s" % sorted(names))
         forbidden = sorted(
             name for name in names
@@ -1164,7 +1337,249 @@ def scenario_no_pi_builtins(runtime, fake, root):
         for leftover in ("running inside pi", "Pi documentation", "codemode.md"):
             require(leftover not in body, "the request still says %r" % leftover)
         require("You are Tivano Code" in body, "the system prompt does not name Tivano Code")
-        return "%d tools offered with codemode; no tool_search/mcp; the prompt is Tivano Code's" % len(names)
+        return "%d tools offered with codemode and todo/ask_user; no tool_search/mcp; the prompt is Tivano Code's" % len(names)
+
+
+@scenario("todo_tool")
+def scenario_todo_tool(runtime, fake, root):
+    marker = "TIVANO_FAKE_TODO_MIXED"
+    empty_marker = "TIVANO_FAKE_TODO_EMPTY"
+    plan_marker = "TIVANO_FAKE_TODO_PLAN"
+    final_marker = "TIVANO_FAKE_TODO_FINAL"
+    sessions = root / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    session_file = sessions / "todo.jsonl"
+    texts = ["Draft the plan", "Edit the runtime", "Run the checks", "Write the notes", "Review the diff"]
+    statuses = ["pending", "active", "in_progress", "completed", "done"]
+    items = [{"text": text, "content": text, "status": status} for text, status in zip(texts, statuses)]
+    normalized = ["pending", "in_progress", "in_progress", "done", "done"]
+
+    with running(runtime, root) as client:
+        sid = "todo-tool"
+        client.set_ui_policy(sid, lambda _request: {"value": "Deny"})
+        open_session(client, fake, sid, api_key=new_key(), gate=gate_config("supervised"),
+                     session_file=session_file)
+        fake.register(marker, [[{"name": "todo", "arguments": {"items": items}}], "To-dos recorded."])
+        mark = client.mark(sid)
+        send_prompt(client, sid, marker)
+        wait_agent_end(client, sid, mark)
+        requests = [request for request in fake.requests() if request["marker"] == marker]
+        require(len(requests) >= 1, "todo prompt reached no fake request")
+        require("todo" in requests[0]["tools"], "todo was not offered to the model: %s" % sorted(requests[0]["tools"]))
+        asks = client.ui_requests(sid)
+        require(not asks, "supervised todo asked for approval: %s" % [request.get("title") for request in asks])
+        ends = tool_ends(client.events(sid, mark))
+        require(len(ends) == 1 and ends[0].get("toolName") == "todo",
+                "expected 1 todo tool_execution_end, saw %r" % [event.get("toolName") for event in ends])
+        require(ends[0].get("isError") is not True, "todo failed: %s" % result_text(ends[0])[:300])
+        details = (ends[0].get("result") or {}).get("details") or {}
+        got = details.get("items")
+        require(isinstance(got, list) and len(got) == len(items), "todo details.items %r" % (got,))
+        got_statuses = [item.get("status") if isinstance(item, dict) else None for item in got]
+        require(got_statuses == normalized, "todo statuses %r != %r" % (got_statuses, normalized))
+        for item, expected in zip(got, texts):
+            require(isinstance(item, dict) and expected in json.dumps(item, ensure_ascii=False),
+                    "todo item %r lost its text %r" % (item, expected))
+
+        fake.register(empty_marker, [[{"name": "todo", "arguments": {"items": []}}], "To-dos cleared."])
+        mark = client.mark(sid)
+        send_prompt(client, sid, empty_marker)
+        wait_agent_end(client, sid, mark)
+        ends = tool_ends(client.events(sid, mark))
+        require(len(ends) == 1 and ends[0].get("toolName") == "todo",
+                "empty todo expected 1 tool_execution_end, saw %r" % [event.get("toolName") for event in ends])
+        require(ends[0].get("isError") is not True, "empty todo failed: %s" % result_text(ends[0])[:300])
+        empty_details = (ends[0].get("result") or {}).get("details") or {}
+        require(empty_details.get("items") == [],
+                "empty todo details.items %r != []" % (empty_details.get("items"),))
+        require(not client.ui_requests(sid), "todo turn asked for approval")
+        client.request({"type": "close_session", "session": sid}, expect_success=True)
+
+        plan_sid, plan_mark = run_gate_case(
+            client, fake, root, "todo-plan",
+            gate=gate_config("supervised", interaction="plan"),
+            steps=[[{"name": "todo", "arguments": {"items": items}}], "Planned to-dos."],
+            marker=plan_marker, answer="Deny",
+        )
+        require(not client.ui_requests(plan_sid), "plan-mode todo asked for approval")
+        plan_ends = tool_ends(client.events(plan_sid, plan_mark))
+        require(len(plan_ends) == 1 and plan_ends[0].get("toolName") == "todo",
+                "plan-mode todo expected 1 tool_execution_end, saw %r"
+                % [event.get("toolName") for event in plan_ends])
+        require(plan_ends[0].get("isError") is not True,
+                "plan-mode todo failed: %s" % result_text(plan_ends[0])[:300])
+        plan_items = ((plan_ends[0].get("result") or {}).get("details") or {}).get("items")
+        require(isinstance(plan_items, list)
+                and [item.get("status") for item in plan_items] == normalized,
+                "plan-mode todo statuses %r" % (plan_items,))
+        client.request({"type": "close_session", "session": plan_sid}, expect_success=True)
+
+        final_sid, final_mark = run_gate_case(
+            client, fake, root, "todo-final-report",
+            gate=gate_config("fullAccess", final=True),
+            steps=[[{"name": "todo", "arguments": {"items": items}}], "Final report."],
+            marker=final_marker, answer="Deny",
+        )
+        require(not client.ui_requests(final_sid), "finalReport todo asked for approval")
+        final_ends = tool_ends(client.events(final_sid, final_mark))
+        require(len(final_ends) == 1 and final_ends[0].get("toolName") == "todo",
+                "finalReport todo expected 1 tool_execution_end, saw %r"
+                % [event.get("toolName") for event in final_ends])
+        blocked_text = result_text(final_ends[0])
+        require(
+            final_ends[0].get("isError") is True
+            and any(word in blocked_text.lower() for word in ("final report", "no tools", "blocked")),
+            "finalReport todo was not blocked by the gate: %s" % blocked_text[:300],
+        )
+        client.request({"type": "close_session", "session": final_sid}, expect_success=True)
+
+    require(session_file.is_file(), "todo session file was not written: %s" % session_file)
+    custom = []
+    for line in session_file.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict) and entry.get("customType") == "tivano-todo":
+            custom.append(entry)
+    require(custom, "session file has no tivano-todo custom entry: %s"
+            % json.dumps([line for line in session_file.read_text(encoding="utf-8").splitlines()
+                          if "tivano-todo" in line][:2], ensure_ascii=False)[:400])
+    return "supervised todo normalized pending/in_progress/done; empty clears; plan passes; finalReport blocks; tivano-todo persisted"
+
+
+@scenario("ask_user_tool")
+def scenario_ask_user_tool(runtime, fake, root):
+    marker = "TIVANO_FAKE_ASK_USER"
+    cancel_marker = "TIVANO_FAKE_ASK_USER_CANCEL"
+    hydra_marker = "TIVANO_FAKE_ASK_USER_HYDRA"
+    questions = [
+        {
+            "id": "q1",
+            "header": "Frameworks",
+            "prompt": "Which frameworks should the plan use?",
+            "choices": [{"label": "A", "detail": "Fast"}, {"label": "B"}],
+            "allowsMultiple": True,
+            "allowsOther": False,
+            "isSecret": False,
+        },
+        {
+            "id": "q2",
+            "header": "Token",
+            "prompt": "Paste the token to use",
+            "choices": [],
+            "allowsMultiple": False,
+            "allowsOther": True,
+            "isSecret": True,
+        },
+    ]
+    fake.register(marker, [[{"name": "ask_user", "arguments": {"questions": questions}}], "Thanks for answering."])
+    fake.register(cancel_marker, [
+        [{"name": "ask_user", "arguments": {"questions": questions}}],
+        "Unattended turn finished.",
+    ])
+    hydra = {
+        "maxTools": 8, "maxSeconds": 600, "wrapUpTools": 20, "wrapUpSeconds": 600,
+        "pacingTools": 0, "finalNote": "FINAL", "wrapUpNote": "WRAP", "pacingNote": "PACE",
+        "reportTrailer": "TRAILER",
+    }
+
+    with running(runtime, root) as client:
+        sid = "ask-user"
+        client.set_ui_policy(sid, lambda _request: {"value": "Deny"})
+        open_session(client, fake, sid, api_key=new_key(), gate=gate_config("supervised"))
+        mark = client.mark(sid)
+        send_prompt(client, sid, marker)
+        request = client.wait_event(
+            sid,
+            lambda event: event.get("type") == "extension_ui_request"
+            and event.get("method") in ("ask_user", "select", "confirm", "input", "editor"),
+            since=mark,
+            description="extension_ui_request method=ask_user",
+        )
+        require(request.get("method") == "ask_user",
+                "ask_user asked through %r instead of method=ask_user" % (request.get("method"),))
+        require(isinstance(request.get("id"), str) and request["id"],
+                "ask_user request has no id: %r" % (request,))
+        asks = client.ui_requests(sid)
+        require(not asks, "ask_user asked through the gate: %s" % [r.get("title") for r in asks])
+        ui_methods = [event.get("method") for event in client.events(sid, mark)
+                      if event.get("type") == "extension_ui_request"]
+        require(ui_methods == ["ask_user"],
+                "ask_user emitted other UI requests: %r" % (ui_methods,))
+        fake_request = [r for r in fake.requests() if r["marker"] == marker][0]
+        require({"todo", "ask_user"} <= set(fake_request["tools"]),
+                "supervised tools missing ask_user/todo: %s" % sorted(fake_request["tools"]))
+        client.send({
+            "type": "extension_ui_response",
+            "session": sid,
+            "id": request["id"],
+            "answers": {"q1": ["A", "B"]},
+            "written": {"q2": "custom-val"},
+        }, assign_id=False)
+        wait_agent_end(client, sid, mark)
+        ends = tool_ends(client.events(sid, mark))
+        require(len(ends) == 1 and ends[0].get("toolName") == "ask_user",
+                "expected 1 ask_user tool_execution_end, saw %r" % [event.get("toolName") for event in ends])
+        require(ends[0].get("isError") is not True, "ask_user failed: %s" % result_text(ends[0])[:300])
+        details = (ends[0].get("result") or {}).get("details") or {}
+        require(details.get("cancelled") is False,
+                "ask_user details.cancelled %r != false" % (details.get("cancelled"),))
+        require(details.get("answers") == {"q1": ["A", "B"]},
+                "ask_user details.answers %r" % (details.get("answers"),))
+        require(details.get("written") == {"q2": "custom-val"},
+                "ask_user details.written %r" % (details.get("written"),))
+        text = result_text(ends[0])
+        for answer in ("A", "B", "custom-val"):
+            require(answer in text, "ask_user result text is missing %r: %s" % (answer, text[:300]))
+        require(not client.ui_requests(sid), "ask_user turn also asked the gate")
+
+        mark = client.mark(sid)
+        send_prompt(client, sid, cancel_marker)
+        cancel_request = client.wait_event(
+            sid,
+            lambda event: event.get("type") == "extension_ui_request"
+            and event.get("method") == "ask_user",
+            since=mark,
+            description="second extension_ui_request method=ask_user",
+        )
+        client.send({
+            "type": "extension_ui_response",
+            "session": sid,
+            "id": cancel_request["id"],
+            "cancelled": True,
+        }, assign_id=False)
+        wait_agent_end(client, sid, mark)
+        ends = tool_ends(client.events(sid, mark))
+        require(len(ends) == 1 and ends[0].get("toolName") == "ask_user",
+                "cancelled ask_user expected 1 tool_execution_end, saw %r"
+                % [event.get("toolName") for event in ends])
+        require(ends[0].get("isError") is not True,
+                "cancelled ask_user failed: %s" % result_text(ends[0])[:300])
+        cancel_details = (ends[0].get("result") or {}).get("details") or {}
+        require(cancel_details.get("cancelled") is True,
+                "cancelled ask_user details.cancelled %r != true" % (cancel_details.get("cancelled"),))
+        replies = [event_message_text(event) for event in assistant_message_ends(client.events(sid, mark))]
+        require("Unattended turn finished." in replies,
+                "turn after cancelled ask_user did not finish: %r" % (replies,))
+        require(not client.ui_requests(sid), "cancelled ask_user turn also asked the gate")
+        client.request({"type": "close_session", "session": sid}, expect_success=True)
+
+        hydra_sid, hydra_mark = run_gate_case(
+            client, fake, root, "ask-user-hydra",
+            gate=gate_config("fullAccess"), steps=["Hydra tools checked."],
+            marker=hydra_marker, answer="Deny", hydra=hydra,
+        )
+        hydra_requests = [r for r in fake.requests() if r["marker"] == hydra_marker]
+        require(len(hydra_requests) == 1, "expected 1 hydra fake request, saw %d" % len(hydra_requests))
+        names = set(hydra_requests[0]["tools"])
+        require("ask_user" not in names, "hydra session still offered ask_user: %s" % sorted(names))
+        require("todo" in names, "hydra session dropped todo: %s" % sorted(names))
+        client.request({"type": "close_session", "session": hydra_sid}, expect_success=True)
+
+    return "ask_user asked only its own UI request; answers/written and cancelled detail; hydra omits ask_user but keeps todo"
 
 
 @scenario("mcp_round_trip")
@@ -1930,6 +2345,9 @@ def scenario_search_tools(runtime, fake, root):
         {"name": "find", "arguments": {"pattern": "*.ts"}},
         {"name": "find", "arguments": {"pattern": "src/**"}},
         {"name": "ls", "arguments": {}},
+        {"name": "read", "arguments": {"path": "src/a.ts"}},
+        {"name": "read", "arguments": {"path": "src/deep/b.md"}},
+        {"name": "read", "arguments": {"path": "ignored/c.ts"}},
     ]
     marker = "TIVANO_FAKE_SEARCH_TOOLS"
     with running(runtime, root) as client:
@@ -1939,19 +2357,905 @@ def scenario_search_tools(runtime, fake, root):
         ends = tool_ends(client.events(sid, mark))
         require(len(ends) == len(calls), "expected %d tool ends, saw %d" % (len(calls), len(ends)))
         results = [result_text(end).strip() for end in ends]
-        expected = [
-            "src/a.ts:2: needle 12\nsrc/deep/b.md:1: needle deep",
-            "src/a.ts-1- one\nsrc/a.ts:2: needle 12\nsrc/a.ts-3- three",
-            "c.ts:1: needle ignored",
-            None,
-            "src/a.ts",
-            "src/a.ts\nsrc/deep/\nsrc/deep/b.md",
-        ]
-        for call, result, wanted in zip(calls, results, expected):
-            require(wanted is None or result == wanted, "%s returned %r" % (call, result))
+        greps = [parse_grep_lines(results[index]) for index in (0, 1, 2)]
+        require(
+            [(file, line, text, match) for file, line, _hash, text, match in greps[0]]
+            == [("src/a.ts", 2, "needle 12", True), ("src/deep/b.md", 1, "needle deep", True)],
+            "grep needle \\w+ returned %r" % results[0],
+        )
+        require(
+            [(file, line, text, match) for file, line, _hash, text, match in greps[1]]
+            == [
+                ("src/a.ts", 1, "one", False),
+                ("src/a.ts", 2, "needle 12", True),
+                ("src/a.ts", 3, "three", False),
+            ],
+            "grep needle \\d+ with context returned %r" % results[1],
+        )
+        require(
+            [(file, line, text, match) for file, line, _hash, text, match in greps[2]]
+            == [("c.ts", 1, "needle ignored", True)],
+            "grep needle in ignored returned %r" % results[2],
+        )
         require(ends[3].get("isError") is True and "Invalid search" in results[3], "a broken pattern: %r" % results[3])
+        require(results[4] == "src/a.ts", "find *.ts returned %r" % results[4])
+        require(results[5] == "src/a.ts\nsrc/deep/\nsrc/deep/b.md", "find src/** returned %r" % results[5])
         require("src/" in results[6] and ".gitignore" in results[6], "ls returned %r" % results[6])
-    return "grep, find and ls work without a shell, ripgrep or fd, follow .gitignore and never a link out"
+        reads = []
+        for index in (7, 8, 9):
+            require(ends[index].get("isError") is not True, "read failed: %s" % results[index][:300])
+            reads.append(parse_hashlines(results[index]))
+        require(
+            {number: content for number, (_hash, content) in reads[0].items()}
+            == {1: "one", 2: "needle 12", 3: "three"},
+            "read src/a.ts returned %r" % results[7],
+        )
+        require(
+            {number: content for number, (_hash, content) in reads[1].items()} == {1: "needle deep"},
+            "read src/deep/b.md returned %r" % results[8],
+        )
+        require(
+            {number: content for number, (_hash, content) in reads[2].items()} == {1: "needle ignored"},
+            "read ignored/c.ts returned %r" % results[9],
+        )
+        read_index = {"src/a.ts": 0, "src/deep/b.md": 1, "c.ts": 2}
+        for batch in greps:
+            for file, line, grep_hash, _text, _match in batch:
+                read_hash = reads[read_index[file]][line][0]
+                require(
+                    grep_hash == read_hash,
+                    "grep %s:%d hash %s != read hash %s" % (file, line, grep_hash, read_hash),
+                )
+    return "grep, find and ls work without a shell, ripgrep or fd, follow .gitignore and never a link out; grep hashes match read"
+
+
+@scenario("web_fetch_ssrf_and_content")
+def scenario_web_fetch_ssrf_and_content(runtime, fake, root):
+    secret_html = "<html><body><p>LOOPBACK_SECRET_NEVER_LEAK</p></body></html>"
+
+    def secret_response(_method, _route, _query, _headers, _body):
+        return 200, {"Content-Type": "text/html; charset=utf-8"}, secret_html
+
+    article_html = (
+        "<!doctype html>\n<html>\n<head>\n"
+        "<title>Doc Title</title>\n"
+        "<style>.x{}</style>\n"
+        "<script>SECRET_JS()</script>\n"
+        "</head>\n<body>\n"
+        "<main><h1>Heading</h1><p>Hello <b>world</b></p></main>\n"
+        "</body>\n</html>\n"
+    )
+    json_body = '{"alpha": 1, "beta": "json-body-token"}'
+    pdf_bytes = minimal_pdf("PDF_MAGIC_TOKEN_42")
+    huge_html = "<!doctype html><html><body><p>" + ("A" * 2_200_000) + "</p></body></html>"
+
+    forbidden = LoopbackHTTPServer(secret_response)
+    allowed = None
+    try:
+        # Part 1: production SSRF defaults, with no loopback opt-in environment.
+        urls = [
+            "http://127.0.0.1:%d/secret" % forbidden.port,
+            "http://localhost:%d/secret" % forbidden.port,
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]:%d/secret" % forbidden.port,
+            "http://[::ffff:127.0.0.1]:%d/secret" % forbidden.port,
+            "http://user:pass@example.com/",
+            "file:///etc/passwd",
+        ]
+        ssrf_steps = [[{"name": "web_fetch", "arguments": {"url": url}}] for url in urls] + ["Done."]
+        with running(runtime, root / "ssrf") as client:
+            sid, mark = run_gate_case(
+                client, fake, root / "ssrf", "web-fetch-ssrf",
+                gate=gate_config("fullAccess"), steps=ssrf_steps,
+                marker="TIVANO_FAKE_WEB_FETCH_SSRF", answer="Deny",
+            )
+            ends = tool_ends(client.events(sid, mark))
+            require(
+                len(ends) == len(urls),
+                "web_fetch SSRF: expected %d tool ends, saw %d" % (len(urls), len(ends)),
+            )
+            for url, end in zip(urls, ends):
+                require(
+                    end.get("toolName") == "web_fetch",
+                    "web_fetch SSRF %s: toolName %r" % (url, end.get("toolName")),
+                )
+                text = result_text(end)
+                require(
+                    end.get("isError") is True,
+                    "web_fetch %s succeeded under production SSRF defaults: %s" % (url, text[:400]),
+                )
+                require(
+                    "LOOPBACK_SECRET_NEVER_LEAK" not in json.dumps(end, ensure_ascii=False),
+                    "web_fetch %s leaked the loopback secret" % url,
+                )
+            require(
+                not forbidden.requests_for(),
+                "SSRF attempt reached the loopback server: %s"
+                % [request["raw_path"] for request in forbidden.requests_for()],
+            )
+            dumped = json.dumps(client.events(sid, mark), ensure_ascii=False) + json.dumps(
+                fake.requests(), ensure_ascii=False
+            )
+            require(
+                "LOOPBACK_SECRET_NEVER_LEAK" not in dumped,
+                "the loopback secret appeared in events or model requests",
+            )
+
+        # Part 2: content extraction, redirect safety and gate behavior.
+        def web_response(_method, route, _query, _headers, _body):
+            if route == "/article":
+                return 200, {"Content-Type": "text/html; charset=utf-8"}, article_html
+            if route == "/data.json":
+                return 200, {"Content-Type": "application/json"}, json_body
+            if route == "/sample.pdf":
+                return 200, {"Content-Type": "application/pdf"}, pdf_bytes
+            if route == "/redir":
+                return 302, {"Location": "/article"}, ""
+            if route == "/evil-redir":
+                return 302, {"Location": "http://127.0.0.1:%d/secret" % forbidden.port}, ""
+            if route == "/huge":
+                return 200, {"Content-Type": "text/html; charset=utf-8"}, huge_html
+            return 404, {"Content-Type": "text/plain"}, "not found"
+
+        allowed = LoopbackHTTPServer(web_response)
+        base = "http://127.0.0.1:%d" % allowed.port
+        calls = [
+            ("/article", "%s/article" % base),
+            ("/data.json", "%s/data.json" % base),
+            ("/sample.pdf", "%s/sample.pdf" % base),
+            ("/redir", "%s/redir" % base),
+            ("/evil-redir", "%s/evil-redir" % base),
+            ("/huge", "%s/huge" % base),
+        ]
+        content_steps = [[{"name": "web_fetch", "arguments": {"url": url}}] for _label, url in calls] + ["Done."]
+        env = {"TIVANO_WEB_ALLOW_LOOPBACK_PORT": str(allowed.port)}
+        with running(runtime, root / "content", env_extra=env) as client:
+            sid, mark = run_gate_case(
+                client, fake, root / "content", "web-fetch-content",
+                gate=gate_config("fullAccess"), steps=content_steps,
+                marker="TIVANO_FAKE_WEB_FETCH_CONTENT", answer="Deny",
+            )
+            require(not client.ui_requests(sid), "fullAccess web_fetch asked for approval")
+            ends = tool_ends(client.events(sid, mark))
+            require(
+                len(ends) == len(calls),
+                "web_fetch content: expected %d tool ends, saw %d" % (len(calls), len(ends)),
+            )
+            for (_label, url), end in zip(calls, ends):
+                require(
+                    end.get("toolName") == "web_fetch",
+                    "web_fetch content %s: toolName %r" % (url, end.get("toolName")),
+                )
+            article_end, json_end, pdf_end, redir_end, evil_end, huge_end = ends
+
+            article_text = result_text(article_end)
+            require(
+                article_end.get("isError") is not True,
+                "web_fetch article failed: %s" % article_text[:400],
+            )
+            for needle in ("Doc Title", "Heading", "Hello **world**"):
+                require(
+                    needle in article_text,
+                    "web_fetch article Markdown missing %r: %s" % (needle, article_text[:500]),
+                )
+            require(
+                "SECRET_JS" not in article_text,
+                "web_fetch article kept script text: %s" % article_text[:500],
+            )
+            require(
+                ".x{}" not in article_text,
+                "web_fetch article kept style text: %s" % article_text[:500],
+            )
+            require(
+                tool_details(article_end).get("kind") == "html",
+                "web_fetch article details.kind %r != 'html'" % (tool_details(article_end).get("kind"),),
+            )
+
+            json_text = result_text(json_end)
+            require(json_end.get("isError") is not True, "web_fetch JSON failed: %s" % json_text[:400])
+            require(
+                "json-body-token" in json_text and '"alpha"' in json_text,
+                "web_fetch JSON output missing the body: %s" % json_text[:400],
+            )
+            require(
+                tool_details(json_end).get("kind") == "text",
+                "web_fetch JSON details.kind %r != 'text'" % (tool_details(json_end).get("kind"),),
+            )
+
+            pdf_text = result_text(pdf_end)
+            require(pdf_end.get("isError") is not True, "web_fetch PDF failed: %s" % pdf_text[:400])
+            require(
+                "PDF_MAGIC_TOKEN_42" in pdf_text,
+                "web_fetch PDF output missing the page text: %s" % pdf_text[:500],
+            )
+            require(
+                tool_details(pdf_end).get("kind") == "pdf",
+                "web_fetch PDF details.kind %r != 'pdf'" % (tool_details(pdf_end).get("kind"),),
+            )
+
+            redir_text = result_text(redir_end)
+            require(
+                redir_end.get("isError") is not True,
+                "web_fetch relative redirect failed: %s" % redir_text[:400],
+            )
+            for needle in ("Doc Title", "Heading", "Hello **world**"):
+                require(
+                    needle in redir_text,
+                    "web_fetch relative redirect did not return the article (%r missing): %s"
+                    % (needle, redir_text[:500]),
+                )
+            require(
+                "SECRET_JS" not in redir_text,
+                "web_fetch relative redirect kept script text: %s" % redir_text[:500],
+            )
+            require(
+                tool_details(redir_end).get("kind") == "html",
+                "web_fetch relative redirect details.kind %r != 'html'"
+                % (tool_details(redir_end).get("kind"),),
+            )
+
+            evil_text = result_text(evil_end)
+            require(
+                evil_end.get("isError") is True,
+                "web_fetch followed a redirect to a forbidden loopback port: %s" % evil_text[:400],
+            )
+            require(
+                not forbidden.requests_for(),
+                "forbidden redirect reached the loopback server: %s"
+                % [request["raw_path"] for request in forbidden.requests_for()],
+            )
+            require(
+                "LOOPBACK_SECRET_NEVER_LEAK" not in evil_text,
+                "forbidden redirect leaked the loopback secret",
+            )
+
+            huge_text = result_text(huge_end)
+            require(
+                huge_end.get("isError") is True,
+                "web_fetch did not reject an oversized HTML response: %s" % huge_text[:400],
+            )
+            require(
+                any(word in huge_text.lower() for word in ("size", "limit", "large", "big", "exceed", "max")),
+                "oversized response error does not mention a size limit: %s" % huge_text[:400],
+            )
+
+            data_url = "%s/data.json" % base
+            gate_cases = [
+                ("web-fetch-gate-supervised", gate_config("supervised"), False),
+                ("web-fetch-gate-plan", gate_config("supervised", interaction="plan"), False),
+                ("web-fetch-gate-final", gate_config("fullAccess", final=True), True),
+            ]
+            for name, gate, blocked in gate_cases:
+                marker = "TIVANO_FAKE_" + name.upper().replace("-", "_")
+                gate_steps = [[{"name": "web_fetch", "arguments": {"url": data_url}}], "Done."]
+                gate_sid, gate_mark = run_gate_case(
+                    client, fake, root / "content", name,
+                    gate=gate, steps=gate_steps, marker=marker, answer="Deny",
+                )
+                asks = client.ui_requests(gate_sid)
+                require(
+                    not asks,
+                    "%s asked for approval: %s" % (name, [request.get("title") for request in asks]),
+                )
+                gate_ends = tool_ends(client.events(gate_sid, gate_mark))
+                require(
+                    len(gate_ends) == 1 and gate_ends[0].get("toolName") == "web_fetch",
+                    "%s expected 1 web_fetch tool end, saw %r"
+                    % (name, [event.get("toolName") for event in gate_ends]),
+                )
+                gate_text = result_text(gate_ends[0])
+                if blocked:
+                    require(
+                        gate_ends[0].get("isError") is True
+                        and any(word in gate_text.lower() for word in ("final report", "no tools", "blocked")),
+                        "finalReport web_fetch was not blocked: %s" % gate_text[:300],
+                    )
+                else:
+                    require(
+                        gate_ends[0].get("isError") is not True,
+                        "%s web_fetch failed: %s" % (name, gate_text[:300]),
+                    )
+                    require(
+                        tool_details(gate_ends[0]).get("kind") == "text",
+                        "%s web_fetch details.kind %r != 'text'"
+                        % (name, tool_details(gate_ends[0]).get("kind")),
+                    )
+        return (
+            "7 SSRF URLs blocked without touching loopback; HTML/JSON/PDF/redirect extraction, "
+            "forbidden redirect, oversized response, and supervised/plan/finalReport gates pass"
+        )
+    finally:
+        if allowed is not None:
+            allowed.stop()
+        forbidden.stop()
+
+
+@scenario("web_search_tool")
+def scenario_web_search_tool(runtime, fake, root):
+    ddg_html = """<!doctype html>
+<html><body>
+<div class="result result--ad">
+  <h2 class="result__title"><a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad_provider=fixture">AD_SHOULD_SKIP</a></h2>
+  <a class="result__snippet" href="https://duckduckgo.com/y.js?ad_provider=fixture">AD_SHOULD_SKIP snippet</a>
+</div>
+<div class="result">
+  <h2 class="result__title"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fdocs%3Fa%3D1">Example Docs Title</a></h2>
+  <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fdocs%3Fa%3D1">First organic snippet</a>
+</div>
+<div class="result">
+  <h2 class="result__title"><a rel="nofollow" class="result__a" href="https://example.com/second">Second Result Title</a></h2>
+  <a class="result__snippet" href="https://example.com/second">Second organic snippet</a>
+</div>
+<div class="result">
+  <h2 class="result__title"><a rel="nofollow" class="result__a" href="https://example.net/third">Third Result Title</a></h2>
+  <a class="result__snippet" href="https://example.net/third">Third organic snippet</a>
+</div>
+</body></html>
+"""
+
+    def search_response(method, route, query, _headers, raw):
+        if route != "/html/" or method != "POST":
+            return 405, {"Content-Type": "text/plain"}, "method not allowed"
+        params = urllib.parse.parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+        if not params:
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+        term = (params.get("q") or [""])[0]
+        if "TRIGGER_429" in term:
+            return 429, {"Content-Type": "text/html; charset=utf-8"}, "<html><body>Too Many Requests</body></html>"
+        if "TRIGGER_202" in term:
+            return 202, {"Content-Type": "text/html; charset=utf-8"}, "<html><body>Anomaly detected</body></html>"
+        return 200, {"Content-Type": "text/html; charset=utf-8"}, ddg_html
+
+    server = LoopbackHTTPServer(search_response)
+    try:
+        query = "tivano web fixture"
+        env = {
+            "TIVANO_WEB_ALLOW_LOOPBACK_PORT": str(server.port),
+            "TIVANO_WEB_SEARCH_URL": "http://127.0.0.1:%d/html/" % server.port,
+        }
+        with running(runtime, root, env_extra=env) as client:
+            sid, mark = run_gate_case(
+                client, fake, root, "web-search-supervised",
+                gate=gate_config("supervised"),
+                steps=[[{"name": "web_search", "arguments": {"query": query, "maxResults": 2}}], "Done."],
+                marker="TIVANO_FAKE_WEB_SEARCH", answer="Deny",
+            )
+            asks = client.ui_requests(sid)
+            require(
+                not asks,
+                "supervised web_search asked for approval: %s" % [request.get("title") for request in asks],
+            )
+            ends = tool_ends(client.events(sid, mark))
+            require(
+                len(ends) == 1 and ends[0].get("toolName") == "web_search",
+                "web_search expected 1 tool end, saw %r" % [event.get("toolName") for event in ends],
+            )
+            end = ends[0]
+            text = result_text(end)
+            require(end.get("isError") is not True, "web_search failed: %s" % text[:400])
+            results = tool_details(end).get("results")
+            require(
+                isinstance(results, list) and len(results) == 2,
+                "web_search details.results is not exactly 2 results: %r" % (results,),
+            )
+            serialized = json.dumps(results, ensure_ascii=False)
+            require(
+                "https://example.org/docs?a=1" in serialized,
+                "web_search did not unwrap the DuckDuckGo redirect: %s" % serialized[:600],
+            )
+            require(
+                "AD_SHOULD_SKIP" not in serialized,
+                "web_search returned the ad entry in details.results: %s" % serialized[:600],
+            )
+            require(
+                "AD_SHOULD_SKIP" not in text,
+                "web_search formatted text included the ad: %s" % text[:600],
+            )
+            require(
+                "Third Result Title" not in serialized and "Third Result Title" not in text,
+                "web_search returned more than maxResults=2: %s" % text[:600],
+            )
+            require(
+                "Example Docs Title" in serialized and "Second Result Title" in serialized,
+                "web_search results missing fixture titles: %s" % serialized[:600],
+            )
+            require(
+                "https://example.org/docs?a=1" in text,
+                "web_search formatted text missing the unwrapped URL: %s" % text[:600],
+            )
+            require(
+                "Example Docs Title" in text and "Second Result Title" in text,
+                "web_search formatted text missing the result titles: %s" % text[:600],
+            )
+
+            search_requests = server.requests_for("/html/")
+            require(
+                len(search_requests) == 1,
+                "expected 1 DuckDuckGo POST /html/, saw %d: %r"
+                % (len(search_requests), [request["raw_path"] for request in server.requests_for()]),
+            )
+            posted = search_requests[0]
+            require(
+                posted["method"] == "POST",
+                "web_search used %s instead of POST" % posted["method"],
+            )
+            posted_params = urllib.parse.parse_qs(
+                posted["body"].decode("utf-8", "replace"), keep_blank_values=True
+            )
+            require(
+                posted_params.get("q") == [query],
+                "web_search POST q=%r != %r" % (posted_params.get("q"), [query]),
+            )
+
+            for label, marker in (
+                ("429", "TIVANO_FAKE_WEB_SEARCH_429"),
+                ("202", "TIVANO_FAKE_WEB_SEARCH_202"),
+            ):
+                trigger = "TRIGGER_%s" % label
+                fake.register(
+                    marker,
+                    [[{"name": "web_search", "arguments": {"query": trigger, "maxResults": 2}}], "Done."],
+                )
+                retry_mark = client.mark(sid)
+                send_prompt(client, sid, marker)
+                wait_agent_end(client, sid, retry_mark)
+                retry_ends = tool_ends(client.events(sid, retry_mark))
+                require(
+                    len(retry_ends) == 1 and retry_ends[0].get("toolName") == "web_search",
+                    "web_search HTTP %s expected 1 tool end, saw %r"
+                    % (label, [event.get("toolName") for event in retry_ends]),
+                )
+                error_text = result_text(retry_ends[0])
+                require(
+                    retry_ends[0].get("isError") is True,
+                    "web_search HTTP %s did not fail: %s" % (label, error_text[:400]),
+                )
+                require(
+                    DECLINED_TEXT not in error_text,
+                    "web_search HTTP %s failed by gate decline, not an HTTP error: %s"
+                    % (label, error_text[:400]),
+                )
+                require(
+                    error_text.strip() != "",
+                    "web_search HTTP %s returned no error text" % label,
+                )
+            require(
+                not client.ui_requests(sid),
+                "web_search rate-limit/bot-challenge turns asked for approval",
+            )
+        return "web_search skips ads, unwraps DuckDuckGo redirects, limits to maxResults, and errors cleanly on 429/202"
+    finally:
+        server.stop()
+
+
+@scenario("hashline_edit")
+def scenario_hashline_edit(runtime, fake, root):
+    # Hashline read/grep/edit end to end: anchors match between read and grep, edits check
+    # hashes and preserve CRLF, stale anchors are refused with the live anchor, and the
+    # existing oldText/newText fallback, gate boundaries, codemode and image reads hold.
+    work = root / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    long_line = "longline-" + "a" * 660 + "-needle_long"
+    require(len(long_line) > 600, "fixture long line is not over 600 characters")
+    main_lines = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", long_line, "omega"]
+    main_path = work / "main.txt"
+    main_path.write_text("\n".join(main_lines) + "\n", encoding="utf-8")
+    crlf_path = work / "crlf.txt"
+    crlf_path.write_bytes(b"crlf-one\r\ncrlf-two\r\ncrlf-three\r\n")
+    stale_path = work / "stale.txt"
+    stale_path.write_text("stale-one\nstale-two\nstale-three\n", encoding="utf-8")
+    fallback_path = work / "fallback.txt"
+    fallback_path.write_text("first\nold line\nlast\n", encoding="utf-8")
+    codemode_path = work / "codemode.txt"
+    codemode_path.write_text("codemode-original\ncodemode-second\n", encoding="utf-8")
+    png_path = work / "pixel.png"
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    png_path.write_bytes(png_bytes)
+    model = model_config(fake.port)
+    model["model"]["input"] = ["text", "image"]
+
+    with running(runtime, root) as client:
+        def tool_turn(session_id, marker, call):
+            fake.register(marker, [[call], "Done."])
+            mark = client.mark(session_id)
+            send_prompt(client, session_id, marker)
+            wait_agent_end(client, session_id, mark)
+            ends = tool_ends(client.events(session_id, mark))
+            require(len(ends) == 1, "%s: expected 1 tool end, saw %d" % (marker, len(ends)))
+            return ends[0]
+
+        def read_turn(session_id, marker, path, **extra):
+            arguments = {"path": str(path)}
+            arguments.update(extra)
+            end = tool_turn(session_id, marker, {"name": "read", "arguments": arguments})
+            require(end.get("isError") is not True, "%s: read failed: %s" % (marker, result_text(end)[:400]))
+            return end
+
+        def edit_turn(session_id, marker, arguments):
+            return tool_turn(session_id, marker, {"name": "edit", "arguments": arguments})
+
+        def require_edit_patch(end, label, removed=(), added=()):
+            require(end.get("isError") is not True, "%s: edit failed: %s" % (label, result_text(end)[:400]))
+            result = end.get("result")
+            details = result.get("details") if isinstance(result, dict) else None
+            require(isinstance(details, dict), "%s: edit result has no details: %r" % (label, result))
+            patch = details.get("patch")
+            require(isinstance(patch, str) and patch.strip(), "%s: details.patch is missing: %r" % (label, details))
+            require("@@" in patch, "%s: patch has no @@ hunk: %r" % (label, patch[:300]))
+            patch_lines = patch.splitlines()
+            if added:
+                require(
+                    any(line.startswith("+") and not line.startswith("+++") for line in patch_lines),
+                    "%s: patch has no + line: %r" % (label, patch[:300]),
+                )
+            if removed:
+                require(
+                    any(line.startswith("-") and not line.startswith("---") for line in patch_lines),
+                    "%s: patch has no - line: %r" % (label, patch[:300]),
+                )
+            for text in removed:
+                require("-" + text in patch_lines, "%s: patch lost removed line %r: %r" % (label, text, patch[:500]))
+            for text in added:
+                require("+" + text in patch_lines, "%s: patch lost added line %r: %r" % (label, text, patch[:500]))
+            diff = details.get("diff")
+            require(isinstance(diff, str) and diff.strip(), "%s: details.diff is missing: %r" % (label, details))
+            return patch
+
+        sid = "hashline-main"
+        open_session(client, fake, sid, api_key=new_key(), gate=gate_config("fullAccess"), cwd=work, model=model)
+
+        # a) Full and sliced reads carry true line numbers and 2-char hashes; grep hashes agree.
+        anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_MAIN", main_path)))
+        require(sorted(anchors) == list(range(1, len(main_lines) + 1)),
+                "read main.txt returned lines %r" % sorted(anchors))
+        for number, expected_content in enumerate(main_lines, start=1):
+            require(
+                anchors[number][1] == expected_content,
+                "read main.txt line %d is %r, expected %r"
+                % (number, anchors[number][1][:80], expected_content[:80]),
+            )
+        sliced = parse_hashlines(result_text(read_turn(
+            sid, "TIVANO_FAKE_HASHLINE_READ_SLICE", main_path, offset=2, limit=2)), notices=True)
+        require(sorted(sliced) == [2, 3], "read offset=2 limit=2 returned lines %r" % sorted(sliced))
+        for number in (2, 3):
+            require(sliced[number] == anchors[number],
+                    "offset read line %d %r != full read %r" % (number, sliced[number], anchors[number]))
+
+        grep_end = tool_turn(sid, "TIVANO_FAKE_HASHLINE_GREP_LONG",
+                             {"name": "grep", "arguments": {"pattern": "needle_long", "path": str(main_path)}})
+        require(grep_end.get("isError") is not True, "grep failed: %s" % result_text(grep_end)[:300])
+        grep_text = result_text(grep_end).strip()
+        grep_lines = [line for line in grep_text.split("\n") if line and not line.startswith("[")]
+        require(len(grep_lines) == 1, "grep long line output %r" % grep_text[:300])
+        grep_match = re.fullmatch(r"main\.txt:7#(%s)\| (.+)" % HASH_PAIR, grep_lines[0])
+        require(grep_match is not None, "grep long line is not `main.txt:7#HASH| text`: %r" % grep_lines[0][:200])
+        require(grep_match.group(1) == anchors[7][0],
+                "grep hash %s != read hash %s on the >600-char line" % (grep_match.group(1), anchors[7][0]))
+        require(grep_match.group(2).startswith(long_line[:60]),
+                "grep long line text %r does not match the line" % grep_match.group(2)[:80])
+
+        # b) Hashline edit operations, patch/diff details, CRLF preservation.
+        expected = list(main_lines)
+
+        anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_E1", main_path)))
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_REPLACE", {
+            "path": str(main_path),
+            "edits": [{"op": "replace", "pos": "2#" + anchors[2][0], "lines": ["beta-replaced"]}],
+        })
+        require_edit_patch(end, "replace single line", removed=["beta"], added=["beta-replaced"])
+        expected[1] = "beta-replaced"
+        require(main_path.read_text(encoding="utf-8") == "\n".join(expected) + "\n",
+                "replace single line wrote %r" % main_path.read_text(encoding="utf-8"))
+
+        anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_E2", main_path)))
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_RANGE", {
+            "path": str(main_path),
+            "edits": [{
+                "op": "replace",
+                "pos": "3#%s..4#%s" % (anchors[3][0], anchors[4][0]),
+                "lines": ["gamma-delta"],
+            }],
+        })
+        require_edit_patch(end, "replace range", removed=["gamma", "delta"], added=["gamma-delta"])
+        expected[2:4] = ["gamma-delta"]
+        require(main_path.read_text(encoding="utf-8") == "\n".join(expected) + "\n",
+                "replace range wrote %r" % main_path.read_text(encoding="utf-8"))
+
+        anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_E3", main_path)))
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_INSERT_AFTER", {
+            "path": str(main_path),
+            "edits": [{"op": "insert_after", "pos": "1#" + anchors[1][0], "lines": ["after-alpha"]}],
+        })
+        require_edit_patch(end, "insert_after", added=["after-alpha"])
+        expected.insert(1, "after-alpha")
+        require(main_path.read_text(encoding="utf-8") == "\n".join(expected) + "\n",
+                "insert_after wrote %r" % main_path.read_text(encoding="utf-8"))
+
+        anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_E4", main_path)))
+        require(anchors[5][1] == "epsilon", "expected epsilon at line 5, got %r" % (anchors[5],))
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_INSERT_BEFORE", {
+            "path": str(main_path),
+            "edits": [{"op": "insert_before", "pos": "5#" + anchors[5][0], "lines": ["before-epsilon"]}],
+        })
+        require_edit_patch(end, "insert_before", added=["before-epsilon"])
+        expected.insert(4, "before-epsilon")
+        require(main_path.read_text(encoding="utf-8") == "\n".join(expected) + "\n",
+                "insert_before wrote %r" % main_path.read_text(encoding="utf-8"))
+
+        anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_E5", main_path)))
+        require(anchors[6][1] == "epsilon", "expected epsilon at line 6, got %r" % (anchors[6],))
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_DELETE", {
+            "path": str(main_path),
+            "edits": [{"op": "delete", "pos": "6#" + anchors[6][0], "lines": []}],
+        })
+        require_edit_patch(end, "delete", removed=["epsilon"])
+        del expected[5]
+        require(main_path.read_text(encoding="utf-8") == "\n".join(expected) + "\n",
+                "delete wrote %r" % main_path.read_text(encoding="utf-8"))
+
+        crlf_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_CRLF", crlf_path)))
+        require(sorted(crlf_anchors) == [1, 2, 3], "crlf read lines %r" % sorted(crlf_anchors))
+        require([crlf_anchors[n][1] for n in (1, 2, 3)] == ["crlf-one", "crlf-two", "crlf-three"],
+                "crlf read contents %r" % [crlf_anchors[n][1] for n in (1, 2, 3)])
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_CRLF", {
+            "path": str(crlf_path),
+            "edits": [
+                {"op": "replace", "pos": "2#" + crlf_anchors[2][0], "lines": ["crlf-two-new"]},
+                {"op": "insert_after", "pos": "3#" + crlf_anchors[3][0], "lines": ["crlf-after"]},
+            ],
+        })
+        require_edit_patch(end, "crlf edit", removed=["crlf-two"], added=["crlf-two-new", "crlf-after"])
+        require(crlf_path.read_bytes() == b"crlf-one\r\ncrlf-two-new\r\ncrlf-three\r\ncrlf-after\r\n",
+                "CRLF edit wrote %r" % crlf_path.read_bytes())
+
+        mixed_path = work / "mixed.txt"
+        mixed_path.write_bytes(b"keep-crlf\r\nedit-lf\nkeep-crlf-end\r\n")
+        mixed_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_MIXED", mixed_path)))
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_MIXED", {
+            "path": str(mixed_path),
+            "edits": [{"op": "replace", "pos": "2#" + mixed_anchors[2][0], "lines": ["edited-lf"]}],
+        })
+        require_edit_patch(end, "mixed eol edit", removed=["edit-lf"], added=["edited-lf"])
+        require(mixed_path.read_bytes() == b"keep-crlf\r\nedited-lf\nkeep-crlf-end\r\n",
+                "mixed EOL edit rewrote untouched line endings: %r" % mixed_path.read_bytes())
+
+        # c) Stale hash: mutate the line on disk, edit with the stale anchor, expect refusal + live anchor.
+        stale_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_STALE", stale_path)))
+        stale_hash = stale_anchors[2][0]
+        mutated_text = "stale-two-mutated"
+        fresh = None
+        for attempt in range(4):
+            stale_path.write_text("stale-one\n%s\nstale-three\n" % mutated_text, encoding="utf-8")
+            fresh = parse_hashlines(result_text(read_turn(
+                sid, "TIVANO_FAKE_HASHLINE_READ_STALE_FRESH_%d" % attempt, stale_path)))
+            if fresh[2][0] != stale_hash:
+                break
+            mutated_text += "-again"
+        require(fresh is not None and fresh[2][0] != stale_hash,
+                "could not mutate stale.txt to a hash different from %s" % stale_hash)
+        mutated_disk = "stale-one\n%s\nstale-three\n" % mutated_text
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_STALE", {
+            "path": str(stale_path),
+            "edits": [{"op": "replace", "pos": "2#" + stale_hash, "lines": ["must-not-write"]}],
+        })
+        require(end.get("isError") is True, "stale hash edit did not fail: %s" % result_text(end)[:300])
+        require(stale_path.read_text(encoding="utf-8") == mutated_disk,
+                "stale hash edit changed the file on disk: %r" % stale_path.read_text(encoding="utf-8"))
+        stale_error = result_text(end)
+        require(">>> " in stale_error, "stale hash error has no `>>> ` marker: %r" % stale_error[:400])
+        fresh_anchor = "2#%s" % fresh[2][0]
+        require(fresh_anchor + "| " in stale_error,
+                "stale hash error does not show the live anchor %r: %r" % (fresh_anchor, stale_error[:400]))
+
+        # Whitespace / indentation change must also invalidate the hash and refuse stale edits.
+        indent_path = work / "indent.py"
+        indent_path.write_text("def f():\n    return 1\n", encoding="utf-8")
+        indent_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_INDENT", indent_path)))
+        old_indent_hash = indent_anchors[2][0]
+        indent_path.write_text("def f():\n        return 1\n", encoding="utf-8")
+        new_indent_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_INDENT2", indent_path)))
+        require(new_indent_anchors[2][0] != old_indent_hash,
+                "indentation change kept identical line hash %s" % old_indent_hash)
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_INDENT_STALE", {
+            "path": str(indent_path),
+            "edits": [{"op": "replace", "pos": "2#" + old_indent_hash, "lines": ["    return 2"]}],
+        })
+        require(end.get("isError") is True, "stale indentation edit succeeded unexpectedly")
+        require(indent_path.read_text(encoding="utf-8") == "def f():\n        return 1\n",
+                "stale indentation edit mutated disk")
+
+        # Multiline replace/delete must also validate interior lines observed on read.
+        interior_path = work / "interior.txt"
+        interior_path.write_text("keep-1\nstart-2\nmid-3\nend-4\nkeep-5\n", encoding="utf-8")
+        int_anchors = parse_hashlines(result_text(read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_INT", interior_path)))
+        interior_path.write_text("keep-1\nstart-2\nmid-3-changed\nend-4\nkeep-5\n", encoding="utf-8")
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_INT_STALE", {
+            "path": str(interior_path),
+            "edits": [{"op": "replace", "pos": "2#" + int_anchors[2][0], "end": "4#" + int_anchors[4][0], "lines": ["replaced-block"]}],
+        })
+        require(end.get("isError") is True, "multiline edit overwrote mutated interior line")
+        require(interior_path.read_text(encoding="utf-8") == "keep-1\nstart-2\nmid-3-changed\nend-4\nkeep-5\n",
+                "rejected interior-line edit mutated disk")
+        int_err = result_text(end)
+        require(">>> 3#" in int_err and "mid-3-changed" in int_err,
+                "interior mismatch error missing live anchor for line 3: %r" % int_err[:400])
+        # Retry succeeds once the mismatch context revealed the live interior line.
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_INT_RETRY", {
+            "path": str(interior_path),
+            "edits": [{"op": "replace", "pos": "2#" + int_anchors[2][0], "end": "4#" + int_anchors[4][0], "lines": ["replaced-block"]}],
+        })
+        require(end.get("isError") is not True, "multiline retry after reveal failed: %s" % result_text(end)[:400])
+        require(interior_path.read_text(encoding="utf-8") == "keep-1\nreplaced-block\nkeep-5\n",
+                "multiline retry wrote %r" % interior_path.read_text(encoding="utf-8"))
+
+        # d) Backwards-compatible oldText/newText edits still work.
+        end = edit_turn(sid, "TIVANO_FAKE_HASHLINE_EDIT_FALLBACK", {
+            "path": str(fallback_path),
+            "edits": [{"oldText": "old line", "newText": "new line"}],
+        })
+        require(end.get("isError") is not True, "oldText/newText fallback failed: %s" % result_text(end)[:400])
+        require(fallback_path.read_text(encoding="utf-8") == "first\nnew line\nlast\n",
+                "oldText/newText fallback wrote %r" % fallback_path.read_text(encoding="utf-8"))
+
+        # f) Image reads stay image content blocks, not UTF-8 hashlines.
+        image_end = read_turn(sid, "TIVANO_FAKE_HASHLINE_READ_IMAGE", png_path)
+        result = image_end.get("result")
+        blocks = result.get("content") if isinstance(result, dict) else None
+        require(isinstance(blocks, list) and blocks, "image read result content %r" % (blocks,))
+        images = [block for block in blocks if isinstance(block, dict) and block.get("type") == "image"]
+        require(len(images) == 1, "image read did not return one image block: %r" % (blocks,))
+        image = images[0]
+        source = image.get("source") if isinstance(image.get("source"), dict) else {}
+        mime = image.get("mimeType") or source.get("media_type")
+        require(mime == "image/png", "image mimeType %r" % (mime,))
+        data = image.get("data") or source.get("data")
+        require(isinstance(data, str), "image data is not base64 text: %r" % (type(data),))
+        try:
+            decoded = base64.b64decode(data, validate=True)
+        except ValueError as error:
+            raise CheckError("image data is not valid base64: %s" % error)
+        require(decoded == png_bytes, "image read did not return the original PNG bytes")
+        for block in blocks:
+            if isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text") or ""
+                require(not re.search(r"^\d+#%s\| " % HASH_PAIR, text, re.M),
+                        "image read was rendered as hashlines: %r" % text[:200])
+                require("\ufffd" not in text, "image read decoded the PNG as UTF-8: %r" % text[:200])
+        client.request({"type": "close_session", "session": sid}, expect_success=True)
+
+        # e) Gate integration: readOnlyFiles blocks, outside cwd and additionalDirectories ask outsideChange.
+        protected = work / "protected.txt"
+        protected.write_text("protected-one\nprotected-two\n", encoding="utf-8")
+        ro_sid = "hashline-readonly"
+        open_session(client, fake, ro_sid, api_key=new_key(), gate=gate_config("fullAccess"),
+                     cwd=work, read_only_files=[protected])
+        ro_anchors = parse_hashlines(result_text(read_turn(ro_sid, "TIVANO_FAKE_HASHLINE_READ_RO", protected)))
+        end = edit_turn(ro_sid, "TIVANO_FAKE_HASHLINE_EDIT_RO", {
+            "path": str(protected),
+            "edits": [{"op": "replace", "pos": "1#" + ro_anchors[1][0], "lines": ["changed"]}],
+        })
+        require(end.get("isError") is True, "readOnlyFiles hashline edit was not blocked: %s" % result_text(end)[:300])
+        ro_error = result_text(end).lower()
+        require("read-only" in ro_error or "read only" in ro_error,
+                "readOnlyFiles hashline edit error %r" % result_text(end)[:300])
+        require(protected.read_text(encoding="utf-8") == "protected-one\nprotected-two\n",
+                "readOnlyFiles hashline edit changed the file")
+        require(not client.ui_requests(ro_sid), "readOnlyFiles hashline edit asked for approval")
+        client.request({"type": "close_session", "session": ro_sid}, expect_success=True)
+
+        outside = root / "outside"
+        extra = root / "extra"
+        outside.mkdir(parents=True, exist_ok=True)
+        extra.mkdir(parents=True, exist_ok=True)
+        secret = outside / "secret.txt"
+        secret.write_text("outside-one\noutside-two\n", encoding="utf-8")
+        shared = extra / "shared.txt"
+        shared.write_text("shared-one\nshared-two\n", encoding="utf-8")
+        out_sid = "hashline-outside"
+        asked = []
+
+        def outside_policy(request):
+            payload = gate_payload(request)
+            asked.append((payload.get("kind"), payload.get("outsidePath")))
+            return {"value": "Allow" if payload.get("kind") == "outsideRead" else "Deny"}
+
+        client.set_ui_policy(out_sid, outside_policy)
+        open_session(client, fake, out_sid, api_key=new_key(), gate=gate_config("autoAcceptEdits"),
+                     cwd=work, additional_directories=[extra])
+        shared_anchors = parse_hashlines(result_text(read_turn(out_sid, "TIVANO_FAKE_HASHLINE_READ_SHARED", shared)))
+        secret_anchors = parse_hashlines(result_text(read_turn(out_sid, "TIVANO_FAKE_HASHLINE_READ_SECRET", secret)))
+        end = edit_turn(out_sid, "TIVANO_FAKE_HASHLINE_EDIT_SHARED", {
+            "path": str(shared),
+            "edits": [{"op": "replace", "pos": "1#" + shared_anchors[1][0], "lines": ["changed"]}],
+        })
+        require(end.get("isError") is True and DECLINED_TEXT in result_text(end),
+                "outsideChange in additionalDirectories was not declined: %s" % result_text(end)[:300])
+        end = edit_turn(out_sid, "TIVANO_FAKE_HASHLINE_EDIT_SECRET", {
+            "path": str(secret),
+            "edits": [{"op": "replace", "pos": "1#" + secret_anchors[1][0], "lines": ["changed"]}],
+        })
+        require(end.get("isError") is True and DECLINED_TEXT in result_text(end),
+                "outsideChange outside cwd was not declined: %s" % result_text(end)[:300])
+        require(
+            asked == [
+                ("outsideRead", os.path.realpath(secret)),
+                ("outsideChange", os.path.realpath(shared)),
+                ("outsideChange", os.path.realpath(secret)),
+            ],
+            "hashline outside approvals %r" % (asked,),
+        )
+        require(shared.read_text(encoding="utf-8") == "shared-one\nshared-two\n",
+                "declined outsideChange edit in additionalDirectories changed the file")
+        require(secret.read_text(encoding="utf-8") == "outside-one\noutside-two\n",
+                "declined outsideChange edit outside cwd changed the file")
+        client.request({"type": "close_session", "session": out_sid}, expect_success=True)
+
+        # macOS screenshot filename fallback symlink pointing outside cwd must still trigger outsideRead.
+        fallback_link = work / "Shot 10\u202FAM.txt"
+        if fallback_link.exists() or fallback_link.is_symlink():
+            fallback_link.unlink()
+        fallback_link.symlink_to(secret)
+        fb_sid = "hashline-fallback-symlink"
+        fb_asked = []
+
+        def fb_policy(request):
+            payload = gate_payload(request)
+            fb_asked.append((payload.get("kind"), payload.get("outsidePath")))
+            return {"value": "Deny"}
+
+        client.set_ui_policy(fb_sid, fb_policy)
+        open_session(client, fake, fb_sid, api_key=new_key(), gate=gate_config("supervised"), cwd=work)
+        fb_end = tool_turn(fb_sid, "TIVANO_FAKE_HASHLINE_FALLBACK_OUTSIDE",
+                           {"name": "read", "arguments": {"path": "Shot 10 AM.txt"}})
+        require(fb_end.get("isError") is True and DECLINED_TEXT in result_text(fb_end),
+                "fallback symlink outside read was not declined: %s" % result_text(fb_end)[:300])
+        require("outside-one" not in result_text(fb_end),
+                "fallback symlink outside read leaked secret contents")
+        require(fb_asked == [("outsideRead", os.path.realpath(secret))],
+                "fallback symlink outside approvals %r" % (fb_asked,))
+        client.request({"type": "close_session", "session": fb_sid}, expect_success=True)
+
+        # e) Codemode: read returns text with anchors, edit mutates and passes the gate.
+        code = (
+            "const readResult = await tools.read({ path: 'codemode.txt' });\n"
+            "let body = typeof readResult === 'string' ? readResult : (readResult.output || readResult.text || '');\n"
+            "if (!body && Array.isArray(readResult.content)) {\n"
+            "  body = readResult.content.map((block) => (block && block.text) || '').join('');\n"
+            "}\n"
+            "if (!body) body = JSON.stringify(readResult);\n"
+            "text(body);\n"
+            "const match = body.match(/^1#([A-Z]{2})[|] /m);\n"
+            "if (!match) throw new Error('read returned no hashline anchor: ' + body);\n"
+            "const edited = await tools.edit({ path: 'codemode.txt', edits: [{ op: 'replace', pos: '1#' + match[1], lines: ['codemode-edited'] }] });\n"
+            "return 'codemode-edit:' + JSON.stringify(edited).slice(0, 120);\n"
+        )
+        code_sid, code_mark = run_gate_case(
+            client, fake, root, "hashline-codemode",
+            gate=gate_config("autoAcceptEdits"),
+            steps=[codemode_step(code), "Done."],
+            marker="TIVANO_FAKE_HASHLINE_CODEMODE", answer="Deny")
+        scripts, nested = split_script_ends(client.events(code_sid, code_mark))
+        require(len(scripts) == 1, "codemode expected 1 script, saw %d" % len(scripts))
+        require(scripts[0].get("isError") is not True, "codemode script failed: %s" % result_text(scripts[0])[:600])
+        script_text = result_text(scripts[0])
+        require(re.search(r"^1#%s\| codemode-original$" % HASH_PAIR, script_text, re.M),
+                "codemode read returned no hashline: %r" % script_text[:400])
+        require(sorted(event.get("toolName") for event in nested) == ["edit", "read"],
+                "codemode nested calls %r" % [event.get("toolName") for event in nested])
+        for event in nested:
+            require(event.get("isError") is not True,
+                    "codemode nested %s failed: %s" % (event.get("toolName"), result_text(event)[:300]))
+        require(not client.ui_requests(code_sid), "codemode hashline edit asked for approval under autoAcceptEdits")
+        require(codemode_path.read_text(encoding="utf-8") == "codemode-edited\ncodemode-second\n",
+                "codemode hashline edit wrote %r" % codemode_path.read_text(encoding="utf-8"))
+
+    return (
+        "read/grep hashes agree (incl. >600-char line); replace/range/insert/delete with patch+diff "
+        "and CRLF kept; stale hash refused with live anchor; oldText fallback; readOnlyFiles/outsideChange/"
+        "codemode gates; image read preserved"
+    )
 
 
 def wire_model(fake, sid, model_id, *, api="openai-completions", off="omit", fmt="openai"):
@@ -2590,6 +3894,203 @@ def scenario_stdin_eof(runtime, fake, root):
         return "exited 0 in %.2fs after stdin EOF" % elapsed
     finally:
         client.close()
+
+
+@scenario("branch_rewind")
+def scenario_branch_rewind(runtime, fake, root):
+    marker_1 = "TIVANO_FAKE_BRANCH_T1"
+    marker_2 = "TIVANO_FAKE_BRANCH_T2"
+    marker_3 = "TIVANO_FAKE_BRANCH_T3"
+    marker_2p = "TIVANO_FAKE_BRANCH_T2R"
+    prompt_1 = "USER_PROMPT_ONE " + marker_1
+    prompt_2 = "USER_PROMPT_TWO " + marker_2
+    prompt_3 = "USER_PROMPT_THREE " + marker_3
+    prompt_2p = "USER_PROMPT_REPLACEMENT " + marker_2p
+    reply_1 = "FACT_TURN_ONE"
+    reply_2 = "FACT_TURN_TWO"
+    reply_3 = "FACT_TURN_THREE"
+    reply_2p = "FACT_TURN_REPLACEMENT"
+    tool_fact = "TOOL_RESULT_FACT_ONE"
+    work = root / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    read_path = work / "branch-fact.txt"
+    read_path.write_text(tool_fact, encoding="utf-8")
+    fake.register(marker_1, [
+        [{"name": "read", "arguments": {"path": str(read_path)}}],
+        reply_1,
+    ])
+    fake.register(marker_2, [reply_2])
+    fake.register(marker_3, [reply_3])
+    fake.register(marker_2p, [reply_2p])
+    sessions = root / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    session_file = sessions / "branch-rewind.jsonl"
+
+    def branch_messages(client, sid):
+        response = client.request({"type": "get_branch_messages", "session": sid}, expect_success=True)
+        data = response.get("data")
+        messages = data.get("messages") if isinstance(data, dict) else None
+        require(isinstance(messages, list), "get_branch_messages data.messages is not a list: %r" % (data,))
+        for index, entry in enumerate(messages):
+            require(isinstance(entry, dict), "branch message %d is not an object: %r" % (index, entry))
+            require(
+                isinstance(entry.get("entryId"), str) and entry["entryId"],
+                "branch message %d has no entryId: %r" % (index, entry),
+            )
+            require(isinstance(entry.get("text"), str), "branch message %d has no text: %r" % (index, entry))
+        return messages
+
+    def prompt_turn(client, sid, prompt, expected_reply):
+        mark = client.mark(sid)
+        send_prompt(client, sid, prompt)
+        wait_agent_end(client, sid, mark)
+        ends = assistant_message_ends(client.events(sid, mark))
+        require(
+            ends and expected_reply in event_message_text(ends[-1]),
+            "turn %r reply was %r; expected %r"
+            % (prompt[:40], event_message_text(ends[-1]) if ends else None, expected_reply),
+        )
+        return mark
+
+    with running(runtime, root) as client:
+        sid = "branch-rewind"
+        open_session(client, fake, sid, api_key=new_key(), gate=gate_config("fullAccess"),
+                     cwd=work, session_file=session_file)
+
+        # Turn 1 makes a real read tool call and ends with a unique fact.
+        mark_1 = prompt_turn(client, sid, prompt_1, reply_1)
+        ends = tool_ends(client.events(sid, mark_1))
+        require(len(ends) == 1, "Turn 1 expected 1 tool_execution_end, saw %d" % len(ends))
+        require(ends[0].get("isError") is not True, "Turn 1 read failed: %s" % result_text(ends[0])[:300])
+        require(
+            tool_fact in result_text(ends[0]),
+            "Turn 1 read output missing %r: %s" % (tool_fact, result_text(ends[0])[:300]),
+        )
+        state_1 = client.request({"type": "get_state", "session": sid}, expect_success=True).get("data") or {}
+        turn_1_count = state_1.get("messageCount")
+        require(
+            isinstance(turn_1_count, int) and turn_1_count >= 4,
+            "Turn 1 messageCount %r does not cover prompt, tool call, tool result, and reply" % (turn_1_count,),
+        )
+
+        mark_2 = prompt_turn(client, sid, prompt_2, reply_2)
+        mark_3 = prompt_turn(client, sid, prompt_3, reply_3)
+        state_3 = client.request({"type": "get_state", "session": sid}, expect_success=True).get("data") or {}
+        require(
+            isinstance(state_3.get("messageCount"), int)
+            and state_3["messageCount"] >= turn_1_count + 4,
+            "Turn 3 messageCount %r did not grow past Turn 1's %r" % (state_3.get("messageCount"), turn_1_count),
+        )
+
+        messages = branch_messages(client, sid)
+        require(len(messages) == 3, "expected 3 branch messages, saw %d: %r" % (len(messages), messages))
+        emitted_entries = [
+            event.get("entryId")
+            for event in client.events(sid, mark_1)
+            if event.get("type") == "user_entry" and isinstance(event.get("entryId"), str)
+        ]
+        require(
+            emitted_entries == [entry["entryId"] for entry in messages],
+            "user_entry events %r != branch entryIds %r" % (emitted_entries, [entry["entryId"] for entry in messages]),
+        )
+        for entry, expected in zip(messages, (prompt_1, prompt_2, prompt_3)):
+            require(
+                expected in entry["text"],
+                "branch message text %r does not match %r" % (entry["text"][:80], expected[:40]),
+            )
+        entry_2 = messages[1]["entryId"]
+        entry_3 = messages[2]["entryId"]
+
+        # Unknown entry ids are rejected without touching the active branch.
+        client.request(
+            {"type": "branch", "session": sid, "entryId": "entry-that-does-not-exist"},
+            expect_success=False,
+        )
+        require(len(branch_messages(client, sid)) == 3, "a rejected branch changed the active branch")
+
+        # Branch to Turn 2's prompt: only Turn 1's messages remain.
+        branch = client.request({"type": "branch", "session": sid, "entryId": entry_2}, expect_success=True)
+        branch_data = branch.get("data")
+        require(isinstance(branch_data, dict), "branch response data is not an object: %r" % (branch_data,))
+        require(
+            branch_data.get("cancelled") is False,
+            "branch data.cancelled is %r, expected false" % (branch_data.get("cancelled"),),
+        )
+        branch_state = branch_data.get("state")
+        require(isinstance(branch_state, dict), "branch data.state is not an object: %r" % (branch_state,))
+        require(
+            branch_state.get("messageCount") == turn_1_count,
+            "branch messageCount %r != Turn 1 messageCount %r"
+            % (branch_state.get("messageCount"), turn_1_count),
+        )
+
+        remaining = branch_messages(client, sid)
+        require(
+            len(remaining) == 1,
+            "after branch expected 1 branch message, saw %d: %r" % (len(remaining), remaining),
+        )
+        require(
+            prompt_1 in remaining[0]["text"] and remaining[0]["entryId"] not in (entry_2, entry_3),
+            "after branch remaining message is not Turn 1: %r" % (remaining[0],),
+        )
+        combined = "\n".join(entry["text"] for entry in remaining)
+        for dead in (prompt_2, prompt_3, reply_2, reply_3):
+            require(dead not in combined, "after branch dead-branch text %r was still returned" % (dead,))
+
+        # A dead-branch entry id is rejected and leaves Turn 1 active.
+        client.request({"type": "branch", "session": sid, "entryId": entry_3}, expect_success=False)
+        require(len(branch_messages(client, sid)) == 1, "a rejected dead-branch branch changed the active branch")
+
+        # Close without another prompt: the rewind must already be in the session file.
+        client.request({"type": "close_session", "session": sid}, expect_success=True)
+        require(session_file.is_file(), "session file missing after close: %s" % session_file)
+
+        reopened = "branch-rewind-reopened"
+        open_session(client, fake, reopened, api_key=new_key(), gate=gate_config("fullAccess"),
+                     cwd=work, session_file=session_file)
+        reopened_messages = branch_messages(client, reopened)
+        require(
+            len(reopened_messages) == 1 and prompt_1 in reopened_messages[0]["text"],
+            "reopened branch messages %r do not contain only Turn 1" % (reopened_messages,),
+        )
+
+        prompt_turn(client, reopened, prompt_2p, reply_2p)
+        requests = [request for request in fake.requests() if request["marker"] == marker_2p]
+        require(len(requests) == 1, "expected 1 request for the replacement turn, saw %d" % len(requests))
+        body = requests[0]["body"]
+        provider_messages = body.get("messages") if isinstance(body, dict) else None
+        require(isinstance(provider_messages, list), "replacement request has no messages: %r" % (body,))
+        body_text = json.dumps(body, ensure_ascii=False)
+        for needed in (prompt_1, tool_fact, reply_1):
+            require(
+                needed in body_text,
+                "replacement request is missing %r: %s" % (needed, body_text[:800]),
+            )
+        for gone in (prompt_2, prompt_3, reply_2, reply_3):
+            require(gone not in body_text, "replacement request still contains rewound %r" % (gone,))
+        tool_call_seen = any(
+            isinstance(message, dict)
+            and message.get("role") == "assistant"
+            and any(
+                isinstance(call, dict)
+                and isinstance(call.get("function"), dict)
+                and call["function"].get("name") == "read"
+                for call in (message.get("tool_calls") or [])
+            )
+            for message in provider_messages
+        )
+        require(tool_call_seen, "replacement request lost Turn 1's tool call: %s" % body_text[:800])
+        tool_result_seen = any(
+            isinstance(message, dict)
+            and message.get("role") == "tool"
+            and tool_fact in content_text(message.get("content"))
+            for message in provider_messages
+        )
+        require(tool_result_seen, "replacement request lost Turn 1's tool result: %s" % body_text[:800])
+        return (
+            "3 branch messages; branch to Turn 2 kept %d messages; "
+            "reopened file kept Turn 1 with tool call/result" % turn_1_count
+        )
 
 
 def main():

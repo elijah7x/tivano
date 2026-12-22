@@ -17,12 +17,14 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Tivano Code is now built on Pi, the open-source agent harness, and ships with it inside the app. Your endpoints, Keychain keys, approvals, plan mode, and MCP servers work as before, and existing chats continue with their recent exchanges.
 - Models in Tivano Code can now write a short script that runs several tool calls at once, with each call still asking for approval as usual.
 - Tivano Code can now work with files outside the project folder. It asks before changing one unless Full access is on, and before reading one except in Auto and Full access.
+- Reverting a turn in Tivano Code now rewinds the session in place instead of starting over, keeping earlier conversation history and tool context intact.
+- Tivano Code can now track progress with a live checklist and pause to ask structured multi-choice questions when your input is needed.
+- Tivano Code now reads public web pages and PDFs directly and searches the web without needing an API key or browser, while blocking local and private network addresses.
 - Pi conversations now display remaining plan limits and prepaid balances in the usage popover across supported providers, alongside current-session token and cost totals.
 
 ### Bug fixes
 
 - Claude models on OpenCode Go and OpenCode Zen endpoints in Tivano Code now authenticate reliably, including existing saved endpoints.
-
 - Sending, saving, or queueing a message while a Chinese or other input method still has uncommitted text now commits that text first so trailing words are not dropped. Very long non-English messages with few spaces also keep a full preview before folding instead of cutting back to an early space.
 - Claude Code conversations in Full access mode no longer pause for permission prompts on shell commands or tool calls that fall back to host approval. Interactive questions, plan approvals, and tools requiring explicit user input still prompt as before.
 - New Claude models now show up in the model list soon after Claude Code is updated, and refreshing Claude in Settings reads the latest list. Previously the list changed only after a new Claude chat started.
@@ -32,6 +34,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - The experimental decision model no longer chooses which older tool output to keep in long Tivano Code chats. It still helps with large reviews and visual checks.
 - Tivano Code now also follows AGENTS.md or CLAUDE.md in folders above the project, as other coding agents do. Very long rule files are pointed to rather than included whole.
+- File edits in Tivano Code now anchor each change to a short content tag per line, avoiding stray replacements in long or repetitive files and refusing stale edits if the file changed underneath.
 - Codex and Claude Code now use your default CLI sign-in directly instead of managing separate in-app account lists or automatic account switching, avoiding credential conflicts with external account switchers. Switching accounts outside Tivano refreshes limits and picks up the new account automatically on the next turn.
 - Settings › About (formerly Version) adopts a cleaner layout that brings live update status together with full-width, filterable release notes and collapsible trays for update preferences and credits.
 - A Hushwood studio page pinned to the bottom of the Settings sidebar collects studio details, contact actions, and direct links to all Hushwood tools.
@@ -46,12 +49,14 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Tivano Code 改为基于开源智能体框架 Pi 构建，随应用内置，无需另外安装。端点、钥匙串密钥、审批、计划模式与 MCP 服务器照常可用，已有对话会带着最近的往来内容继续。
 - Tivano Code 的模型现在可以写一小段脚本，一次完成多步工具调用，其中每一步仍照常请求审批。
 - Tivano Code 现在可以读写项目文件夹之外的文件。除「完全访问」模式外，修改前都会先征求你的同意；读取也会先询问，「自动」模式除外。
+- 在 Tivano Code 中回退到早先轮次现会直接在原会话内回卷，完整保留此前的对话脉络与工具上下文，无需重开会话。
+- Tivano Code 现可在任务进行中维护实时待办清单，并在需要你做选择时弹出结构化的多选提问。
+- Tivano Code 现内置网页搜索，并可直接读取公开网页与 PDF 文档，无需额外配置密钥或打开浏览器，同时自动拦截本机与内网地址。
 - Pi 对话现支持在用量浮层中查看受支持服务商的套餐剩余额度与预付余额，并同步展示当前会话的 Token 与费用汇总。
 
 ### 问题修复
 
 - 修复 Tivano Code 中 OpenCode Go 与 OpenCode Zen 端点下 Claude 模型的鉴权失败问题，此前已保存的端点也会自动生效。
-
 - 中文等输入法在文字尚未上屏时直接点击发送、保存或加入队列，现在会先自动上屏再提交，末尾内容不再被截断。空格较少的超长中文消息在预览折叠时也会保留完整长度，不再误截回前面的空格处。
 - Claude Code 在「完全访问」模式下不再因个别命令或工具回退到宿主审批而弹出权限确认框。提问、计划确认以及需要明确人工交互的工具仍会照常提示。
 - Claude Code 更新后，新推出的 Claude 模型很快就会出现在模型列表里，在设置中刷新 Claude 也会读取最新列表。此前要新开一个 Claude 对话，列表才会更新。
@@ -61,6 +66,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 实验性的决策模型不再为 Tivano Code 长对话挑选要保留的旧工具输出，仍会协助大型审查与界面检查。
 - Tivano Code 现在也会遵循项目上层文件夹中的 AGENTS.md 或 CLAUDE.md，与其他编程智能体一致；过长的规则文件只给出位置，不整篇放入。
+- Tivano Code 编辑文件时现会按每行内容锚点定位修改，长文件或重复代码段中更不易改错，文件在读取后若已变化也会及时拦下过时编辑。
 - Codex 与 Claude Code 现直接使用默认 CLI 登录，移除内置多账号管理与自动切号，避免与外部切号工具发生登录态冲突。在外部切换账号后，下次发送消息或刷新用量会自动切换到新账号并更新额度。
 - 「设置 › 关于」（原「版本」）现采用更轻盈的无框版式，将实时更新状态、可按分类筛选的通栏更新说明，以及更新偏好与致谢许可托盘收拢在同一阅读流中。
 - 设置侧栏底部新增 Hushwood 工作室专页入口，集中展示工作室简介、联系方式与家族各款工具页面链接。
