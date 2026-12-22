@@ -17,6 +17,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Tivano Code is now built on Pi, the open-source agent harness, and ships with it inside the app. Your endpoints, Keychain keys, approvals, plan mode, and MCP servers work as before, and existing chats continue with their recent exchanges.
 - Models in Tivano Code can now write a short script that runs several tool calls at once, with each call still asking for approval as usual.
 - Tivano Code can now work with files outside the project folder. It asks before changing one unless Full access is on, and before reading one except in Auto and Full access.
+- Pi conversations now display remaining plan limits and prepaid balances in the usage popover across supported providers, alongside current-session token and cost totals.
 
 ### Bug fixes
 
@@ -42,6 +43,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Tivano Code 改为基于开源智能体框架 Pi 构建，随应用内置，无需另外安装。端点、钥匙串密钥、审批、计划模式与 MCP 服务器照常可用，已有对话会带着最近的往来内容继续。
 - Tivano Code 的模型现在可以写一小段脚本，一次完成多步工具调用，其中每一步仍照常请求审批。
 - Tivano Code 现在可以读写项目文件夹之外的文件。除「完全访问」模式外，修改前都会先征求你的同意；读取也会先询问，「自动」模式除外。
+- Pi 对话现支持在用量浮层中查看受支持服务商的套餐剩余额度与预付余额，并同步展示当前会话的 Token 与费用汇总。
 
 ### 问题修复
 

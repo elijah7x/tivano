@@ -467,9 +467,15 @@ class PiRPCSession: ProviderSession {
     // MARK: - Extension UI
 
     private func handleExtensionUI(_ message: JSONValue) {
-        guard let id = message["id"]?.string ?? message["requestId"]?.string,
-              let method = message["method"]?.string else { return }
+        guard let method = message["method"]?.string else { return }
         let params = message["params"] ?? message
+        if method == "setStatus" {
+            if let key = params["statusKey"]?.string ?? params["key"]?.string, !key.isEmpty {
+                handleStatus(key: key, text: params["statusText"]?.string ?? params["text"]?.string)
+            }
+            return
+        }
+        guard let id = message["id"]?.string ?? message["requestId"]?.string else { return }
         switch method {
         case "select":
             handleSelect(id: id, params: params)
@@ -635,6 +641,8 @@ class PiRPCSession: ProviderSession {
     func didCancelRequest(_ target: String) {}
 
     func handleCustomNotification(_ params: JSONValue) -> Bool { false }
+
+    func handleStatus(key: String, text: String?) {}
 
     func handleSelect(id: String, params: JSONValue) {
         emitSelectQuestion(id: id, title: params["title"]?.string ?? "", params: params)

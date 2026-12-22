@@ -290,7 +290,7 @@ import Foundation
 
             case .sessionReady, .turnStarted, .backgroundTasks,
                  .planDelta, .planCompleted, .todos, .requestResolved,
-                 .usage, .contextUsageCleared, .tokenSpend, .notice,
+                 .usage, .contextUsageCleared, .tokenSpend, .piUsage, .sessionCost, .notice,
                  .usageLimit, .modeChanged, .models, .commands, .title,
                  .assistantMessageID, .agentStarted, .agentEvent,
                  .agentProgress, .agentFinished:

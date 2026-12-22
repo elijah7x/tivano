@@ -333,6 +333,13 @@ final class ThreadRuntime {
         didSet { turnsStructureRevision &+= 1 }
     }
     private(set) var usage: ContextUsage?
+    private(set) var piUsage: PiUsageSnapshot?
+    private(set) var sessionCostUSD: Double = 0
+    private(set) var sessionTokenSpendTotal: Int = 0
+
+    func refreshPiUsage() {
+        (session as? ExternalPiSession)?.requestUsageRefresh()
+    }
     /// Forwarded context from another thread, kept with the thread's history rather than
     /// as a message: the source's prompt goes out ahead of the first ordinary message
     /// (see `startTurn`), and never becomes part of the user's own message or draft.
@@ -2606,7 +2613,7 @@ final class ThreadRuntime {
             case .codex: CodexSession(configuration: configuration)
             case .claude: ClaudeSession(configuration: configuration)
             case .copilot: CopilotSession(configuration: configuration)
-            case .pi: PiSession(configuration: configuration)
+            case .pi: ExternalPiSession(configuration: configuration)
             case .omp: OmpSession(configuration: configuration)
             case .zcode: ZCodeSession(configuration: configuration)
             case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode: ACPSession(configuration: configuration)
@@ -3534,6 +3541,9 @@ final class ThreadRuntime {
         sessionEpoch += 1
         sessionSignature = nil
         unsentSessionID = nil
+        if piUsage != nil { piUsage = nil }
+        if sessionTokenSpendTotal != 0 { sessionTokenSpendTotal = 0 }
+        if sessionCostUSD != 0 { sessionCostUSD = 0 }
         // A new session has a new history, so a forwarded context needs a new session to
         // land in. Reset before any early return, so a session that was never made still
         // leaves the next one to deliver it.
@@ -3890,7 +3900,16 @@ final class ThreadRuntime {
         case .tokenSpend(let spend):
             // A provider sub-agent's spend is not this thread's own, as before. Hydra heads
             // never come from there: every head is a thread of its own, with its own spend.
-            if spend.agentID == nil { recordTokenSpend(spend) }
+            if spend.agentID == nil {
+                recordTokenSpend(spend)
+                if spend.provider == .pi, spend.totalTokens > 0 {
+                    sessionTokenSpendTotal += spend.totalTokens
+                }
+            }
+        case .piUsage(let snapshot):
+            if piUsage != snapshot { piUsage = snapshot }
+        case .sessionCost(let delta):
+            if delta.isFinite, delta > 0 { sessionCostUSD += delta }
         case .agentStarted, .agentEvent, .agentProgress, .agentFinished:
             // A provider's own sub-agent stays a tool row of its spawning call, Hydra on or
             // off: heads are Tivano-run threads, never mirrored from inside a session.

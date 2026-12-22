@@ -1968,6 +1968,28 @@
         }
       }
     },
+    "%@ of %@ requests remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 次请求"
+          }
+        }
+      }
+    },
+    "%@ of %@ tokens remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ token"
+          }
+        }
+      }
+    },
     "%@ on %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2592,6 +2614,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 意外停止了。"
+          }
+        }
+      }
+    },
+    "%@ tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ token"
           }
         }
       }
@@ -7925,6 +7958,17 @@
         }
       }
     },
+    "24-hour limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 小时额度"
+          }
+        }
+      }
+    },
     "3 days": {
       "extractionState": "manual",
       "localizations": {
@@ -7956,6 +8000,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "3 天"
+          }
+        }
+      }
+    },
+    "3-hour limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 小时额度"
+          }
+        }
+      }
+    },
+    "30-day limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 天额度"
           }
         }
       }
@@ -8072,6 +8138,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "7 天"
+          }
+        }
+      }
+    },
+    "7-day limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 天额度"
           }
         }
       }
@@ -29192,6 +29269,17 @@
         }
       }
     },
+    "Daily limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日额度"
+          }
+        }
+      }
+    },
     "Daily token consumption, cost breakdowns, and provider statistics.": {
       "extractionState": "manual",
       "localizations": {
@@ -41410,6 +41498,28 @@
         }
       }
     },
+    "Hourly": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每小时"
+          }
+        }
+      }
+    },
+    "Hourly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每小时额度"
+          }
+        }
+      }
+    },
     "How Hydra works": {
       "extractionState": "manual",
       "localizations": {
@@ -49904,6 +50014,17 @@
         }
       }
     },
+    "Monthly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每月额度"
+          }
+        }
+      }
+    },
     "Monthly · MCP tools": {
       "extractionState": "manual",
       "localizations": {
@@ -54012,6 +54133,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有可用更新"
+          }
+        }
+      }
+    },
+    "No usage windows were reported for this account.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No usage windows were reported for this account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该账号未返回可用额度窗口。"
           }
         }
       }
@@ -70446,6 +70583,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "伺服器選項"
+          }
+        }
+      }
+    },
+    "Session limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话额度"
+          }
+        }
+      }
+    },
+    "Session usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话用量"
           }
         }
       }
@@ -94133,6 +94292,54 @@
         }
       }
     },
+    "Usage authentication failed. Re-sign in or run a turn to refresh credentials.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage authentication failed. Re-sign in or run a turn to refresh credentials."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度认证失败，请重新登录或发送一轮对话以刷新凭据。"
+          }
+        }
+      }
+    },
+    "Usage check is temporarily rate-limited.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage check is temporarily rate-limited."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度查询暂时受到频率限制。"
+          }
+        }
+      }
+    },
+    "Usage is temporarily unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage is temporarily unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度暂时不可用。"
+          }
+        }
+      }
+    },
     "Usage limit": {
       "extractionState": "manual",
       "localizations": {
@@ -97118,6 +97325,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "每週"
+          }
+        }
+      }
+    },
+    "Weekly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周额度"
+          }
+        }
+      }
+    },
+    "Weekly · Opus": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · Opus"
+          }
+        }
+      }
+    },
+    "Weekly · Sonnet": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · Sonnet"
+          }
+        }
+      }
+    },
+    "Weekly · Sonnet only": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · 仅 Sonnet"
           }
         }
       }
