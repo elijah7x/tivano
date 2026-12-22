@@ -1818,7 +1818,6 @@ final class ThreadRuntime {
     }
 
     private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false, outgoing: OutgoingMessage? = nil) async {
-        // A prompt that does not start here is back in the draft or the queue: its bubble goes with it.
         defer { retireOutgoing(outgoing) }
         clearPromptPrediction()
         cancelPendingThreadCue()
@@ -4908,7 +4907,6 @@ final class ThreadRuntime {
 
     private func append(_ item: TimelineItem, endsStreaming: Bool = true) {
         if endsStreaming { for entry in entries.suffix(6) { endStreaming(entry) } }
-        // The bubble shown since the click becomes the turn's own row, the same object.
         let entry = takeOutgoing(item.id) ?? TimelineEntry(item)
         bindEntry(entry)
         entries.append(entry)

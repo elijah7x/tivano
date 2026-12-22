@@ -102,11 +102,13 @@ extension ThreadRuntime {
         return message
     }
 
+    /// A prompt whose turn did not open is back in the draft or the queue: its bubble goes with it.
     func retireOutgoing(_ message: OutgoingMessage?) {
         guard let message else { return }
         _ = takeOutgoing(message.id)
     }
 
+    /// The bubble shown since the click, handed over to become the turn's own row.
     func takeOutgoing(_ id: String) -> TimelineEntry? {
         guard let index = outgoing.firstIndex(where: { $0.id == id }) else { return nil }
         return outgoing.remove(at: index).entry

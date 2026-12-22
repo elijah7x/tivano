@@ -7,6 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SUBMISSION = 'Tivano/App/Runtime/ThreadRuntime+Submission.swift'
 TIMELINE = 'Tivano/App/Views/Chat/ThreadTimeline.swift'
+COMPOSER = 'Tivano/App/Views/Composer/ComposerView.swift'
 RUNTIME = 'Tivano/App/Runtime/ThreadRuntime.swift'
 APP_MODEL = 'Tivano/App/AppModel.swift'
 
@@ -36,6 +37,7 @@ def main():
         runtime = (ROOT / RUNTIME).read_text(encoding='utf-8')
         submission = (ROOT / SUBMISSION).read_text(encoding='utf-8')
         timeline = (ROOT / TIMELINE).read_text(encoding='utf-8')
+        composer = (ROOT / COMPOSER).read_text(encoding='utf-8')
         app_model = (ROOT / APP_MODEL).read_text(encoding='utf-8')
     except OSError as error:
         print(f'FAIL: {error}', file=sys.stderr)
@@ -50,6 +52,7 @@ def main():
         append = block(runtime, '    private func append(_ item: TimelineItem, endsStreaming: Bool = true) {', RUNTIME)
         begin = block(submission, '    func beginSubmission(', SUBMISSION)
         transition = block(timeline, '    private static func transition(for block: DisplayBlock) -> AnyTransition {', TIMELINE)
+        send_button = block(composer, 'private struct SendDraftState: View {', COMPOSER)
         begin_guard = block(start_turn, 'guard await app.beginThreadTurnAsync(threadID) else {', RUNTIME)
         runtime_init = block(runtime, '    init(threadID: UUID, app: AppModel) {', RUNTIME)
         new_thread = block(app_model, '    func newThread(affiliation choice: NewThreadAffiliation,', APP_MODEL)
@@ -106,6 +109,8 @@ def main():
         failures.append(f'{RUNTIME}: a chat with a message on its way in must not be dropped from memory')
     if 'outgoing: runtime.outgoing.map(\\.entry)' not in timeline or 'DisplayBlock.turnBlockID(turnID, firstRow: entry.id)' not in timeline:
         failures.append(f'{TIMELINE}: the timeline must draw every sent message, loading or not, under the id its turn will have')
+    if 'symbolEffect' in send_button or 'glyph("stop.fill", isShown: isRunning)' not in send_button:
+        failures.append(f'{COMPOSER}: the send button must not redraw its symbol every frame; each redraw stalls the main thread')
     if 'first.kind == .user' not in transition:
         failures.append(f"{TIMELINE}: the user's own message must not fade in")
 

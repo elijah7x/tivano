@@ -1292,10 +1292,14 @@ private struct SendDraftState: View {
         Button {
             if isRunning { runtime.interrupt() } else { send() }
         } label: {
-            Image.themed(isRunning ? "stop.fill" : "arrow.up")
-                .font(Chrome.iconFont)
-                .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
+            // Two still symbols trading places. The symbol-replace effect redraws one at a new
+            // size every frame, and each redraw made the main thread wait for the window server:
+            // whole frames of it, right as a message is sent.
+            ZStack {
+                glyph("arrow.up", isShown: !isRunning)
+                glyph("stop.fill", isShown: isRunning)
+            }
+                .animation(.smooth(duration: 0.25), value: isRunning)
                 .frame(width: 28, height: 28)
                 .background(isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .circle)
         }
@@ -1305,6 +1309,14 @@ private struct SendDraftState: View {
         .padding(.leading, 4)
         .help(Text(verbatim: helpText(isRunning: isRunning, headsWorking: headsWorking)))
         .accessibilityLabel(Text(verbatim: isRunning ? Chrome.localized("Stop") : Chrome.localized("Send")))
+    }
+
+    private func glyph(_ name: String, isShown: Bool) -> some View {
+        Image.themed(name)
+            .font(Chrome.iconFont)
+            .foregroundStyle(.white)
+            .scaleEffect(isShown ? 1 : 0.5)
+            .opacity(isShown ? 1 : 0)
     }
 
     private func helpText(isRunning: Bool, headsWorking: Bool) -> String {

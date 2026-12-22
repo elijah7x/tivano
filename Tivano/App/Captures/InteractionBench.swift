@@ -665,6 +665,7 @@ enum InteractionBench {
             openedThreadIDs.insert(selected)
         }
 
+        LayerWaitProbe.installIfAsked()
         startRunLoopObserver()
         await waitForQuiet(model: model, minSeconds: launchQuietMinSeconds, maxSeconds: launchQuietMaxSeconds)
 
