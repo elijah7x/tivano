@@ -26,6 +26,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - Claude models on OpenCode Go and OpenCode Zen endpoints in Tivano Code now authenticate reliably, including existing saved endpoints.
 - Sending, saving, or queueing a message while a Chinese or other input method still has uncommitted text now commits that text first so trailing words are not dropped. Very long non-English messages with few spaces also keep a full preview before folding instead of cutting back to an early space.
+- Text typed right after a web address and Chinese punctuation no longer disappears from the message. The link now ends at the punctuation and the rest of the sentence stays visible.
 - Claude Code conversations in Full access mode no longer pause for permission prompts on shell commands or tool calls that fall back to host approval. Interactive questions, plan approvals, and tools requiring explicit user input still prompt as before.
 - New Claude models now show up in the model list soon after Claude Code is updated, and refreshing Claude in Settings reads the latest list. Previously the list changed only after a new Claude chat started.
 - Switching sub-agents off mid-conversation now tells the model to work directly instead of delegating. If a reply still outputs a sub-agent dispatch block while sub-agents are off, Tivano strips the stale "Starting sub-agents" card and automatically prompts the model to finish the task itself rather than stalling.
@@ -62,6 +63,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 修复 Tivano Code 中 OpenCode Go 与 OpenCode Zen 端点下 Claude 模型的鉴权失败问题，此前已保存的端点也会自动生效。
 - 中文等输入法在文字尚未上屏时直接点击发送、保存或加入队列，现在会先自动上屏再提交，末尾内容不再被截断。空格较少的超长中文消息在预览折叠时也会保留完整长度，不再误截回前面的空格处。
+- 网址后面紧跟中文标点时，后半句不再从消息里消失。链接会在标点处结束，后面的内容照常显示。
 - Claude Code 在「完全访问」模式下不再因个别命令或工具回退到宿主审批而弹出权限确认框。提问、计划确认以及需要明确人工交互的工具仍会照常提示。
 - Claude Code 更新后，新推出的 Claude 模型很快就会出现在模型列表里，在设置中刷新 Claude 也会读取最新列表。此前要新开一个 Claude 对话，列表才会更新。
 - 对话中途关闭子代理后，下一轮会自动提醒模型改由自己直接完成，不再沿用之前的派发指令。若回复在关闭状态下仍输出子代理派发块，Tivano 会清除残留的「正在派出子代理」卡片并自动让主模型接手完成，不再直接卡住中断。

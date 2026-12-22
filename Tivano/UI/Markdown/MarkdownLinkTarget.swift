@@ -718,3 +718,66 @@ enum MarkdownLinkTarget: Equatable {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
     }
 }
+
+// MARK: - Bare web links in CJK prose
+
+extension MarkdownLinkTarget {
+    /// Full-width punctuation that ends a typed URL. Chinese and Japanese put no space after
+    /// one, so Foundation's autolinker runs on and takes the rest of the sentence into the link.
+    private static let urlEndingPunctuation: Set<Character> = Set("，。；：！？、（）【】《》〈〉「」『』〔〕“”‘’…")
+
+    /// Ends each bare web link at the first full-width punctuation mark and gives the words
+    /// after it back to the prose. Further full URLs in those words become links of their own.
+    /// Links whose label is not their own address are the author's and stay as they are.
+    /// The text itself never changes.
+    static func endingBareLinksAtPunctuation(_ parsed: AttributedString) -> AttributedString {
+        guard parsed.runs.contains(where: { bareLinkNeedsSplit(parsed, run: $0) }) else { return parsed }
+        var out = AttributedString()
+        for run in parsed.runs {
+            let slice = parsed[run.range]
+            guard bareLinkNeedsSplit(parsed, run: run) else {
+                out.append(AttributedString(slice))
+                continue
+            }
+            let characters = slice.characters
+            var cursor = characters.startIndex
+            while cursor < characters.endIndex {
+                let rest = characters[cursor...]
+                let isPunctuation = urlEndingPunctuation.contains(rest[cursor])
+                let end = rest.firstIndex { urlEndingPunctuation.contains($0) != isPunctuation } ?? characters.endIndex
+                var piece = AttributedString(slice[cursor..<end])
+                piece.link = isPunctuation ? nil : bareWebURL(String(characters[cursor..<end]))
+                out.append(piece)
+                cursor = end
+            }
+        }
+        return out
+    }
+
+    /// Whether a bare link's text can be swapped for a short title. Raw non-ASCII text may be
+    /// a sentence typed straight after the address, which a title would hide.
+    static func canShortenBareLink(_ display: String) -> Bool {
+        display.utf8.allSatisfy { $0 < 128 }
+    }
+
+    private static func bareLinkNeedsSplit(_ parsed: AttributedString, run: AttributedString.Runs.Run) -> Bool {
+        guard let link = run.link, !(run.inlinePresentationIntent ?? []).contains(.code) else { return false }
+        let characters = parsed[run.range].characters
+        guard characters.contains(where: { urlEndingPunctuation.contains($0) }) else { return false }
+        return bareWebURL(String(characters)) == link
+    }
+
+    private static func bareWebURL(_ text: String) -> URL? {
+        let lowered = text.lowercased()
+        let address: String
+        if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
+            address = text
+        } else if lowered.hasPrefix("www.") {
+            address = "http://" + text
+        } else {
+            return nil
+        }
+        guard let url = URL(string: address), url.host?.isEmpty == false else { return nil }
+        return url
+    }
+}

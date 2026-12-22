@@ -26,6 +26,7 @@ private struct CheckInput: Decodable {
     let worktreeResolveCases: [LinkCase]
     let existenceCases: [ExistenceCase]
     let contextCases: [ContextCase]
+    let bareLinkSources: [String]
 }
 
 private struct LinkCase: Decodable {
@@ -67,6 +68,21 @@ private struct CheckOutput: Encodable {
     let worktreeResolve: [ResolvedRow]
     let existence: [[AutolinkRunRow]]
     let context: [[[AutolinkRunRow]]]
+    let bareLinks: [[BareLinkRow]]
+}
+
+private struct BareLinkRow: Encodable {
+    let text: String
+    let url: String
+    let shortened: Bool
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+private enum RichLinkProduction {
+    __IS_BARE_DISPLAY__
 }
 
 private func makeURL(_ raw: String) -> URL {
@@ -290,6 +306,22 @@ struct Checks {
             exit(1)
         }
 
+        var bareLinkRows: [[BareLinkRow]] = []
+        for source in input.bareLinkSources {
+            let parsed = parseInlineMarkdown(source)
+            let linked = MarkdownLinkTarget.endingBareLinksAtPunctuation(parsed)
+            if String(linked.characters) != String(parsed.characters) {
+                fputs("FAIL: endingBareLinksAtPunctuation mutated text for \(source)\n", stderr)
+                exit(1)
+            }
+            bareLinkRows.append(linked.runs.compactMap { run in
+                guard let url = run.link else { return nil }
+                let text = String(linked[run.range].characters)
+                return BareLinkRow(text: text, url: url.absoluteString,
+                                   shortened: RichLinkProduction.isBareDisplay(text, url: url))
+            })
+        }
+
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let encoded = try encoder.encode(CheckOutput(
@@ -297,7 +329,8 @@ struct Checks {
             autolink: autolinkRows,
             worktreeResolve: worktreeResolveRows,
             existence: existenceRows,
-            context: contextRows
+            context: contextRows,
+            bareLinks: bareLinkRows
         ))
         print(String(decoding: encoded, as: UTF8.self))
     }
@@ -447,11 +480,28 @@ def clicked_on_link_bodies(source: str, label: str) -> list[str]:
     return [swift_block(source, match.end() - 1, f'{label} clickedOnLink') for match in matches]
 
 
+def production_is_bare_display() -> str:
+    source = read_source(MARKDOWN_VIEW)
+    masked = strip_swift_comments(source)
+    matches = list(re.finditer(r'\bstatic\s+func\s+isBareDisplay\s*\([^)]*\)\s*->\s*Bool\s*\{', masked))
+    if len(matches) != 1:
+        fail(f'MarkdownView.swift: expected one isBareDisplay, found {len(matches)}')
+    # The body holds a brace inside a string, so it ends at the member's own closing indent.
+    end = masked.find('\n    }\n', matches[0].end())
+    if end < 0:
+        fail('MarkdownView.swift: isBareDisplay has no closing brace')
+    return masked[matches[0].start():end] + '\n    }'
+
+
 def check_source_guards() -> None:
     link_paragraph = strip_swift_comments(read_source(LINK_PARAGRAPH))
     prose_run = strip_swift_comments(read_source(PROSE_RUN))
     link_popover = strip_swift_comments(read_source(LINK_POPOVER))
     markdown_view = strip_swift_comments(read_source(MARKDOWN_VIEW))
+
+    if not re.search(
+            r'autolinkedLocalPaths\(\s*MarkdownLinkTarget\.endingBareLinksAtPunctuation\(parsed\)', markdown_view):
+        fail('MarkdownView.swift baseAttributed must end bare links at full-width punctuation')
 
     if not re.search(r'\bLinkPopover\.shared\.showMissing\s*\(', link_paragraph):
         fail('LinkParagraphView.swift must call LinkPopover.shared.showMissing')
@@ -986,10 +1036,29 @@ def main() -> None:
             },
         ]
 
+        # Issue #74: the words after a URL and a full-width comma went into the link, and the
+        # link's short title then hid them. Each link is (text, url, shortened).
+        bare_link_cases = [
+            ('需要去他们的网站 https://gaming.scyrox.net/#settings/performance，能不能做一个菜单栏应用，可以直接显示电量',
+             [('https://gaming.scyrox.net/#settings/performance',
+               'https://gaming.scyrox.net/#settings/performance', True)]),
+            ('看 https://a.com，再说', [('https://a.com', 'https://a.com', True)]),
+            ('https://a.com/x，https://b.com/y。好',
+             [('https://a.com/x', 'https://a.com/x', True), ('https://b.com/y', 'https://b.com/y', True)]),
+            ('看 www.a.com/x、继续', [('www.a.com/x', 'http://www.a.com/x', False)]),
+            # No punctuation to end at: the link keeps every word on screen.
+            ('看 https://a.com/x然后继续',
+             [('https://a.com/x然后继续', 'https://a.com/x' + quote('然后继续'), False)]),
+            ('[说明，在此](https://a.com/x)', [('说明，在此', 'https://a.com/x', False)]),
+            ('[https://a.com/x，y](https://b.com)', [('https://a.com/x，y', 'https://b.com', False)]),
+            ('see https://a.com/x, then go', [('https://a.com/x', 'https://a.com/x', True)]),
+        ]
+
         checks_swift = directory / 'Checks.swift'
         cases_json = directory / 'cases.json'
         binary = directory / 'checks'
-        checks_swift.write_text(SWIFT_MAIN, encoding='utf-8')
+        checks_swift.write_text(
+            SWIFT_MAIN.replace('__IS_BARE_DISPLAY__', production_is_bare_display()), encoding='utf-8')
         cases_json.write_text(
             json.dumps({
                 'resolveCases': [{'url': c['url'], 'base': c['base']} for c in cases],
@@ -1007,6 +1076,7 @@ def main() -> None:
                     {'paragraphs': c['paragraphs'], 'base': c['base']}
                     for c in existence_context_cases
                 ],
+                'bareLinkSources': [source for source, _ in bare_link_cases],
             }),
             encoding='utf-8',
         )
@@ -1165,12 +1235,21 @@ def main() -> None:
                     actual_runs,
                 )
 
+        bare_link_rows = payload.get('bareLinks')
+        if not isinstance(bare_link_rows, list) or len(bare_link_rows) != len(bare_link_cases):
+            fail(f'expected {len(bare_link_cases)} bare link results, got {bare_link_rows!r}')
+        for (source, expected_links), rows in zip(bare_link_cases, bare_link_rows):
+            actual_links = [(row['text'], row['url'], row['shortened']) for row in rows]
+            if actual_links != expected_links:
+                fail(f'bare link case {source!r}: expected {expected_links!r}, got {actual_links!r}')
+
     print(
         f'PASS: MarkdownLinkTarget resolved {len(cases)} link cases, '
         f'{len(worktree_resolve_cases)} worktree/sibling cases, '
         f'autolinked {len(autolink_cases)} prose/code cases, '
         f'{len(existence_autolink_cases)} existence-gated cases, '
-        f'{len(existence_context_cases)} context cases, and passed source guards.'
+        f'{len(existence_context_cases)} context cases, '
+        f'{len(bare_link_cases)} bare link cases, and passed source guards.'
     )
 
 

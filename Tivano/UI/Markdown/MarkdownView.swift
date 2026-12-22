@@ -2097,6 +2097,7 @@ enum RichLink {
 
     static func isBareDisplay(_ display: String, url: URL) -> Bool {
         if url.isFileURL || url.host == nil { return false }
+        guard MarkdownLinkTarget.canShortenBareLink(display) else { return false }
         var d = display.trimmed
         if d.hasPrefix("<"), d.hasSuffix(">"), d.count >= 2 {
             d = String(d.dropFirst().dropLast())
@@ -2113,7 +2114,7 @@ enum RichLink {
     /// The lookbehind is not supported by Swift's `Regex`, so this stays on
     /// `NSRegularExpression`.
     private static let bareDomainPattern = try? NSRegularExpression(
-        pattern: "(?<![A-Za-z0-9@._/-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,24})(/[^\\s<>()]*)?",
+        pattern: "(?<![A-Za-z0-9@._/-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,24})(/[^\\s<>()，。；：！？、（）【】《》〈〉「」『』〔〕“”‘’…]*)?",
         options: [.caseInsensitive])
 
     /// TLDs a chat linkifier is sure of. Curated, not every TLD: a file name
@@ -2232,7 +2233,7 @@ enum RichLink {
         let parsed = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
         return autolinkedBareDomains(
             MarkdownLinkTarget.autolinkedLocalPaths(
-                parsed,
+                MarkdownLinkTarget.endingBareLinksAtPunctuation(parsed),
                 base: linkBase,
                 requireExistingCodeSpans: true,
                 contextDirectories: &contextDirectories,
