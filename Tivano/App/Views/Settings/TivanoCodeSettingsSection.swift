@@ -639,7 +639,7 @@ private struct BYOKEndpointDrawer: View {
                                     updated.compat.supportsPromptCache = true
                                     updated.compat.thinkingFormat = .anthropic
                                     updated.compat.reasoningReplay = .anthropicSignature
-                                    updated.compat.useBearerAuth = supportsMultiProtocolRouting
+                                    updated.compat.useBearerAuth = (updated.presetKind == .commandCode)
                                 case .openAIResponses:
                                     updated.compat.thinkingFormat = .openAIReasoningEffort
                                     updated.compat.reasoningReplay = .openAIEncrypted

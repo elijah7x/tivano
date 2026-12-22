@@ -94,10 +94,27 @@ for endpoint in [anthropic, Catalog.opencodeGoTemplate(), Catalog.opencodeZenTem
         precondition(c["wire"]?["thinkingBudgets"] == nil)
         precondition(c["wire"]?["reasoningOff"]?.string == mode, id)
         precondition(c["compat"]?["supportsEagerToolInputStreaming"]?.bool == (endpoint.id == anthropic.id))
-        let openCode = endpoint.id.hasPrefix("opencode-")
-        precondition(c["authHeader"]?.bool == openCode)
-        precondition((c["wire"]?["bearerOnly"] == true) == openCode)
+        precondition(c["authHeader"] == false)
+        precondition(c["wire"]?["bearerOnly"] == nil)
     }
+}
+// Even if an older saved OpenCode Go/Zen endpoint persisted `useBearerAuth = true` on a Claude model,
+// OpenCode `/v1/messages` requires `x-api-key` (never Bearer-only), while Command Code GOAT keeps Bearer.
+for var endpoint in [Catalog.opencodeGoTemplate(), Catalog.opencodeZenTemplate(), Catalog.commandCodeTemplate()] {
+    var spec = model("claude-haiku-5-5")
+    spec.wireProtocolOverride = .anthropicMessages
+    var staleCompat = WireCompat()
+    staleCompat.useBearerAuth = true
+    spec.compatOverride = staleCompat
+    let c = config(endpoint, spec)
+    let isCommandCode = endpoint.presetKind == .commandCode
+    precondition(c["authHeader"]?.bool == isCommandCode, endpoint.id)
+    precondition((c["wire"]?["bearerOnly"] == true) == isCommandCode, endpoint.id)
+    endpoint.wireProtocol = .anthropicMessages
+    endpoint.compat.useBearerAuth = true
+    let fixed = config(endpoint, model("claude-haiku-5-5"))
+    precondition(fixed["authHeader"]?.bool == isCommandCode, endpoint.id + "-fixed")
+    precondition((fixed["wire"]?["bearerOnly"] == true) == isCommandCode, endpoint.id + "-fixed")
 }
 var gateway = Catalog.kimiCodeTemplate()
 gateway.compat.useBearerAuth = true

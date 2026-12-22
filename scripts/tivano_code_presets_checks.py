@@ -429,9 +429,9 @@ func testOpenCodeGoDiscoveryRouting() throws {
     )
     let claudeCompat = claude.endpoint.effectiveCompat(for: claude.spec)
     try require(
-        claudeCompat.useBearerAuth && claudeCompat.thinkingFormat == .anthropic
+        !claudeCompat.useBearerAuth && claudeCompat.thinkingFormat == .anthropic
             && claudeCompat.reasoningReplay == .anthropicSignature && claudeCompat.supportsPromptCache,
-        "OpenCode Go claude-sonnet-4-6 must use bearer auth with Anthropic thinking/signature replay and prompt caching, got \(claudeCompat)"
+        "OpenCode Go claude-sonnet-4-6 must use x-api-key with Anthropic thinking/signature replay and prompt caching, got \(claudeCompat)"
     )
 
     let gpt4oOption = try catalogOption("opencode-go/gpt-4o", in: catalog)
@@ -474,10 +474,11 @@ func testZenAndCommandCodeRouting() throws {
             "\(endpoint.id) claude-opus-4-7 must route to .anthropicMessages, got \(claude.endpoint.effectiveWireProtocol(for: claude.spec))"
         )
         let claudeCompat = claude.endpoint.effectiveCompat(for: claude.spec)
+        let expectsBearer = endpoint.presetKind == .commandCode
         try require(
-            claudeCompat.useBearerAuth && claudeCompat.thinkingFormat == .anthropic
+            claudeCompat.useBearerAuth == expectsBearer && claudeCompat.thinkingFormat == .anthropic
                 && claudeCompat.reasoningReplay == .anthropicSignature,
-            "\(endpoint.id) claude-opus-4-7 must use bearer auth with Anthropic thinking/signature replay, got \(claudeCompat)"
+            "\(endpoint.id) claude-opus-4-7 must use \(expectsBearer ? "bearer" : "x-api-key") auth with Anthropic thinking/signature replay, got \(claudeCompat)"
         )
         try require(claude.spec.reasoningEfforts == claudeEfforts, "\(endpoint.id) claude-opus-4-7 efforts must be \(claudeEfforts), got \(claude.spec.reasoningEfforts)")
         let claudeOption = try catalogOption("\(endpoint.id)/claude-opus-4-7", in: catalog)

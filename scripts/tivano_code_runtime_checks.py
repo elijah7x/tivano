@@ -2056,6 +2056,17 @@ def scenario_wire_messages(runtime, fake, root):
                         sid + ": wrong adaptive effort")
             else:
                 require("thinking" not in body and "output_config" not in body, sid + ": expected omission")
+        # OpenCode Go/Zen `/v1/messages` gateway: `authHeader: false` and no `bearerOnly` -> sends `x-api-key`, not Bearer.
+        api_key_model = wire_model(fake, "opencode-xapikey", "claude-haiku-5-5", api="anthropic-messages", off="omit")
+        api_key_model["authHeader"] = False
+        api_key_model["headers"] = {"x-opencode-session": "tivano-check-1"}
+        api_key_val = new_key()
+        api_key_req = wire_turn(client, fake, "opencode-xapikey", api_key_model, "low", key=api_key_val)
+        require(api_key_req["headers"].get("x-api-key") == api_key_val
+                and "authorization" not in api_key_req["headers"]
+                and api_key_req["headers"].get("x-opencode-session") == "tivano-check-1"
+                and "anthropic-beta" not in api_key_req["headers"],
+                "opencode-xapikey: expected x-api-key + x-opencode-session without Bearer or beta")
         for cap in (2048, 1024, 40000):
             sid = "budget-%d" % cap
             model = wire_model(fake, sid, "claude-opus-4-6", api="anthropic-messages")

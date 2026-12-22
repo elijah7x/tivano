@@ -196,7 +196,7 @@ enum WireModelList {
         to request: inout URLRequest
     ) {
         let key = apiKey.trimmed
-        let usesAnthropicKey = wireProtocol == .anthropicMessages && !compat.useBearerAuth && !WireURL.isOpenCodeHost(baseURL)
+        let usesAnthropicKey = wireProtocol == .anthropicMessages && (WireURL.isOpenCodeHost(baseURL) || !compat.useBearerAuth)
         if wireProtocol == .anthropicMessages {
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         }

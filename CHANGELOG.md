@@ -21,6 +21,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
+- Claude models on OpenCode Go and OpenCode Zen endpoints in Tivano Code now authenticate reliably, including existing saved endpoints.
+
 - Sending, saving, or queueing a message while a Chinese or other input method still has uncommitted text now commits that text first so trailing words are not dropped. Very long non-English messages with few spaces also keep a full preview before folding instead of cutting back to an early space.
 - Claude Code conversations in Full access mode no longer pause for permission prompts on shell commands or tool calls that fall back to host approval. Interactive questions, plan approvals, and tools requiring explicit user input still prompt as before.
 - New Claude models now show up in the model list soon after Claude Code is updated, and refreshing Claude in Settings reads the latest list. Previously the list changed only after a new Claude chat started.
@@ -47,6 +49,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Pi 对话现支持在用量浮层中查看受支持服务商的套餐剩余额度与预付余额，并同步展示当前会话的 Token 与费用汇总。
 
 ### 问题修复
+
+- 修复 Tivano Code 中 OpenCode Go 与 OpenCode Zen 端点下 Claude 模型的鉴权失败问题，此前已保存的端点也会自动生效。
 
 - 中文等输入法在文字尚未上屏时直接点击发送、保存或加入队列，现在会先自动上屏再提交，末尾内容不再被截断。空格较少的超长中文消息在预览折叠时也会保留完整长度，不再误截回前面的空格处。
 - Claude Code 在「完全访问」模式下不再因个别命令或工具回退到宿主审批而弹出权限确认框。提问、计划确认以及需要明确人工交互的工具仍会照常提示。
