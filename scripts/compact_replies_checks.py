@@ -126,6 +126,15 @@ NEGATIVE_CONTROLS = (
      "let foldedIndices = compactReplies ? TurnReplyPartition", "finished fold gated by compactReplies"),
     (TIMELINE_ROWS, None, "let foldedIndices = TurnReplyPartition",
      "let foldedIndices = enabled ? TurnReplyPartition", "conditional finished partition"),
+    (TIMELINE_ROWS, None, "if hasResponse { imageEntries.removeAll { !$0.deliversPicture } }", "",
+     "tool screenshots left outside the finished fold"),
+    (TIMELINE_ROWS, None, "if call.kind == .agent {\n                        headEntries.append(entry)",
+     "if call.kind == .agent, call.images == nil {\n                        headEntries.append(entry)",
+     "heads with images dropped from the heads list"),
+    (THREAD_RUNTIME, None, "(call.images, call.deliversImages) = (images, update.deliversImages)",
+     "call.images = images", "the picture's source dropped"),
+    (THREAD_TIMELINE, None, "if deliversPicture(entry) {", "if entry.hasImages {",
+     "tool screenshots splitting the work group"),
     (
         TIMELINE_ROWS, r"\bstruct\s+TurnStepGroupRow\b[^{]*\{",
         "ActivityNarrationStep(entry: entry, runtime: runtime, turnID: turnID)",
@@ -539,6 +548,13 @@ def check_structure(sources: dict, catalog) -> list:
           "superseded narration rows joining the working card "
           "(`case .single(let entry) where supersededNarration.contains(ObjectIdentifier(entry)): liveWork.append(entry)`)")
 
+    guard(strip_comments(sources[THREAD_RUNTIME]), THREAD_RUNTIME,
+          r"\(call\.images,\s*call\.deliversImages\)\s*=\s*\(images,\s*update\.deliversImages\)",
+          "the picture's source recorded with the picture")
+    group = block(code, THREAD_TIMELINE, r"\benum\s+TimelineGroup\b[^{]*\{", "enum TimelineGroup")
+    guard(group, THREAD_TIMELINE, r"\bif\s+deliversPicture\(entry\)\s*\{\s*flushWork\(\)",
+          "only delivered pictures splitting the work group")
+
     # --- TimelineRows.swift: TurnFinishedBlock, DerivedCache, Derived, TurnStepGroupRow, WorkSteps ---
     code = strip_comments(sources[TIMELINE_ROWS])
     finished = block(code, TIMELINE_ROWS, r"\bstruct\s+TurnFinishedBlock\b[^{]*\{", "struct TurnFinishedBlock")
@@ -557,6 +573,12 @@ def check_structure(sources: dict, catalog) -> list:
           r"entry\s*\.\s*kind\s*!=\s*\.assistant\s*\|\|\s*foldedNarration\s*\.\s*contains\s*\(\s*ObjectIdentifier\s*\(\s*entry\s*\)\s*\)",
           "folded narration kept reachable among the expanded steps "
           "(`entry.kind != .assistant || foldedNarration.contains(ObjectIdentifier(entry))`)")
+    guard(derived, TIMELINE_ROWS,
+          r"\bif\s+hasResponse\s*\{\s*imageEntries\s*\.\s*removeAll\s*\{\s*!\$0\s*\.\s*deliversPicture\s*\}\s*\}",
+          "tool screenshots folding with their steps once the turn has a response")
+    guard(derived, TIMELINE_ROWS,
+          r"\bif\s+call\.kind\s*==\s*\.agent\s*\{\s*headEntries\.append\(entry\)",
+          "heads with images staying in the heads list")
     guard(derived, TIMELINE_ROWS, r"\bvar\s+hiddenStepCount\s*=\s*0\b",
           "`var hiddenStepCount = 0` on `TurnFinishedBlock.Derived`")
     guard(derived, TIMELINE_ROWS,
@@ -1116,6 +1138,22 @@ func testRealToolsWithImages() throws {
     print("PASS (9) tools that ran and returned pictures count as work boundaries")
 }
 
+func testDeliveredPictures() throws {
+    let shot = picture()
+    try require(TurnReplyPartition.deliversPicture(inlineImage(0)), "an inline picture is a result")
+    try require(TurnReplyPartition.deliversPicture(work(0, .other, title: "Generate image", detail: "a lighthouse", output: "", images: [shot])), "a generated picture is a result")
+    try require(!TurnReplyPartition.deliversPicture(work(0, .mcp, title: "browser · run", output: "", images: [shot])), "an MCP screenshot is a step")
+    try require(!TurnReplyPartition.deliversPicture(work(0, .other, title: "run", output: "saved", images: [shot])), "a picture beside tool output is a step")
+    try require(!TurnReplyPartition.deliversPicture(work(0, .command, title: "render", output: "", images: [shot])), "a command's picture is a step")
+    try require(!TurnReplyPartition.deliversPicture(work(0, .other, title: "Image", output: "", images: [])), "no picture, nothing delivered")
+    var acpShot = ToolCall(kind: .other, title: "screenshot", images: [shot])
+    acpShot.deliversImages = false
+    try require(!TurnReplyPartition.deliversPicture(item(0, .tool(acpShot))), "an image-only tool result is a step")
+    acpShot.deliversImages = true
+    try require(TurnReplyPartition.deliversPicture(item(0, .tool(acpShot))), "a picture the provider marks as sent is a result")
+    print("PASS (9b) screenshots fold with their steps; inline and generated pictures stay out")
+}
+
 // MARK: - (10) Sub-agent calls
 
 func testSubAgentTools() throws {
@@ -1572,6 +1610,7 @@ do {
     try testPlanAfterWork()
     try testInlineImagePseudoTool()
     try testRealToolsWithImages()
+    try testDeliveredPictures()
     try testSubAgentTools()
     try testLiveSupersededNarration()
     try testDelegationBlockDetection()

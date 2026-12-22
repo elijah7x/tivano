@@ -19,6 +19,24 @@ enum TurnReplyPartition {
         return !isInlineImagePseudoTool
     }
 
+    /// Returns true for tool calls that carry at least one picture.
+    static func carriesImages(_ item: TimelineItem) -> Bool {
+        guard case .tool(let call) = item.content else { return false }
+        return call.images?.isEmpty == false
+    }
+
+    /// Returns true when the row's picture is itself the result: one the agent sent inline or
+    /// generated. A picture beside a tool's own output (a browser screenshot) is a step of the
+    /// work and folds with it. The provider says which; older rows are told by their shape.
+    static func deliversPicture(_ item: TimelineItem) -> Bool {
+        guard case .tool(let call) = item.content, call.images?.isEmpty == false else { return false }
+        if let delivers = call.deliversImages { return delivers }
+        return call.kind == .other
+            && call.output.isEmpty
+            && call.edits.isEmpty
+            && call.exitCode == nil
+    }
+
     /// Returns true for assistant messages containing at least one non-whitespace character.
     static func isSubstantiveAssistant(_ item: TimelineItem) -> Bool {
         guard case .assistant(let message) = item.content else { return false }

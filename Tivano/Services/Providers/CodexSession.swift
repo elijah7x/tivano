@@ -1321,6 +1321,7 @@ final class CodexSession: ProviderSession {
             update.status = .completed
         case "imageGeneration":
             update.status = Self.toolStatus(rawStatus, exitCode: nil)
+            update.deliversImages = true
             if let path = item["savedPath"]?.string, !path.isEmpty,
                let attachment = await ToolImages.file(at: path) {
                 update.images = [attachment]

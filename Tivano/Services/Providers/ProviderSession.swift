@@ -212,6 +212,8 @@ struct ToolUpdate: Sendable {
     /// The pictures the call made or returned; the latest non-empty set replaces the row's.
     var images: [Attachment]?
     var kind: ToolCall.Kind?
+    /// Set when the agent sent or generated the pictures itself, rather than a tool returning them.
+    var deliversImages = false
 }
 
 @MainActor

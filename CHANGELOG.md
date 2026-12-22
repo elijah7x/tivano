@@ -10,6 +10,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Refinements
+
+- Screenshots that tools take along the way now fold with the turn's steps, so a finished chat shows the reply first. Pictures the agent generates or sends you stay in view.
+
+### 简体中文
+
+### 优化改进
+
+- 工具执行过程中的截图现在会随步骤一起折叠，回合结束后直接看到回复；智能体生成或发给你的图片仍会直接显示。
+
 ## [3.5.1] - 2026-12-22
 
 ### English
