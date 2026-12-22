@@ -34,61 +34,6 @@ final class QuestionDraft {
     }
 }
 
-/// Completion notifications let a stopped turn stop waiting without cancelling its diffs.
-@MainActor
-private final class CommandDiffCompletion {
-    var isFinished = false
-    var observers: [UUID: () -> Void] = [:]
-
-    func finish() {
-        guard !isFinished else { return }
-        isFinished = true
-        let callbacks = Array(observers.values)
-        observers.removeAll()
-        for callback in callbacks { callback() }
-    }
-}
-
-@MainActor
-private final class CommandDiffWait {
-    private let id = UUID()
-    private var pending: [CommandDiffCompletion] = []
-    private var remaining = 0
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var timer: Task<Void, Never>?
-
-    func wait(for completions: [CommandDiffCompletion]) async {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            pending = completions.filter { !$0.isFinished }
-            remaining = pending.count
-            guard remaining > 0 else { finish(); return }
-            for completion in pending {
-                completion.observers[id] = { [weak self] in
-                    guard let self, self.continuation != nil else { return }
-                    self.remaining -= 1
-                    if self.remaining == 0 { self.finish() }
-                }
-            }
-            timer = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(3)) }
-                catch { return }
-                self?.finish()
-            }
-        }
-    }
-
-    private func finish() {
-        guard let continuation else { return }
-        self.continuation = nil
-        for completion in pending { completion.observers.removeValue(forKey: id) }
-        pending.removeAll()
-        timer?.cancel()
-        timer = nil
-        continuation.resume()
-    }
-}
-
 /// One timeline row. A class, so a streaming row redraws without re-diffing the whole thread.
 @MainActor
 @Observable
@@ -750,6 +695,7 @@ final class ThreadRuntime {
     @ObservationIgnored var turnItemIDResolver = TurnItemIDResolver()
     @ObservationIgnored private var pendingDeltas: [String: PendingDelta] = [:]
     @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredRevealFlushPending = false
     /// How many timelines show this runtime's rows right now (see `noteTimeline`).
     @ObservationIgnored private var shownTimelines = 0
     @ObservationIgnored private var streamByteLengths: [String: Int] = [:]
@@ -796,6 +742,8 @@ final class ThreadRuntime {
     @ObservationIgnored var promptPredictionTask: Task<Void, Never>?
     @ObservationIgnored var titleRefreshTask: Task<Void, Never>?
     var cueState = ThreadCueState()
+    /// Messages sent but not yet in `entries` (see `ThreadRuntime+Submission.swift`).
+    var outgoing: [OutgoingMessage] = []
     @ObservationIgnored let cueTasks = ThreadCueTasks()
     @ObservationIgnored var cueGenerationTask: Task<Void, Never>?
     @ObservationIgnored private(set) var persistenceEnabled = true
@@ -1458,7 +1406,8 @@ final class ThreadRuntime {
             app?.unshelveForWork(thread.projectID)
         }
         draft = ComposerDraft()
-        beginSubmission { await self.startTurn(text: outgoing, attachments: attachments, preservesHeadTiming: preservesHeadTiming, userInitiated: true) }
+        let sent = showOutgoing(text: outgoing, attachments: attachments)
+        beginSubmission { await self.startTurn(text: outgoing, attachments: attachments, preservesHeadTiming: preservesHeadTiming, userInitiated: true, outgoing: sent) }
     }
 
     func sendHydraBrief(_ text: String, attachments: [Attachment]) {
@@ -1507,6 +1456,7 @@ final class ThreadRuntime {
     private struct PendingSend {
         var text: String
         var attachments: [Attachment]
+        var outgoing: OutgoingMessage?
     }
 
     /// Interrupts the running turn and sends the draft as soon as the stop
@@ -1529,9 +1479,9 @@ final class ThreadRuntime {
             draft = ComposerDraft()
             return
         }
-        pendingSend = PendingSend(text: draft.outgoingText, attachments: draft.attachments)
+        pendingSend = PendingSend(text: draft.outgoingText, attachments: draft.attachments, outgoing: showOutgoing(text: draft.outgoingText, attachments: draft.attachments))
         draft = ComposerDraft()
-        interrupt()
+        interruptOnceShown()
     }
 
     /// Pairs the dragged follow-up onto another so they go out as one message: both
@@ -1640,10 +1590,11 @@ final class ThreadRuntime {
         guard !prompt.isEmpty else { return }
         if phase == .idle {
             if handleLocalCommand(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)) { return }
-            Task { await ensureLoaded(); await startTurn(text: prompt.text, attachments: prompt.attachments, userInitiated: true) }
+            let sent = showOutgoing(text: prompt.text, attachments: prompt.attachments)
+            beginSubmission { await self.startTurn(text: prompt.text, attachments: prompt.attachments, userInitiated: true, outgoing: sent) }
         } else if pendingSend == nil {
-            pendingSend = PendingSend(text: prompt.text, attachments: prompt.attachments)
-            interrupt()
+            pendingSend = PendingSend(text: prompt.text, attachments: prompt.attachments, outgoing: showOutgoing(text: prompt.text, attachments: prompt.attachments))
+            interruptOnceShown()
         } else {
             // Return already has a message going out the moment the turn stops; this one
             // goes right behind it.
@@ -1877,7 +1828,9 @@ final class ThreadRuntime {
         }
     }
 
-    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
+    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false, outgoing: OutgoingMessage? = nil) async {
+        // A prompt that does not start here is back in the draft or the queue: its bubble goes with it.
+        defer { retireOutgoing(outgoing) }
         clearPromptPrediction()
         cancelPendingThreadCue()
         #if DEBUG
@@ -1998,10 +1951,10 @@ final class ThreadRuntime {
         }
         let turnIndex = (turns.map(\.index).max() ?? -1) + 1
         var turn = TurnRecord(index: turnIndex)
-        if let externalTurnID { turn.id = externalTurnID }
+        if let turnID = externalTurnID ?? outgoing?.turnID { turn.id = turnID }
         controlSendingTurns.insert(turn.id)
         defer { completeControlSubmission(turn.id) }
-        let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraHeadModels: hydraHeadModels, hydraHeadIDs: hydraHeadIDs, hydraBrief: hydraBrief ? true : nil)))
+        let userItem = outgoing?.startedItem() ?? TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraHeadModels: hydraHeadModels, hydraHeadIDs: hydraHeadIDs, hydraBrief: hydraBrief ? true : nil)))
         turn.userItemID = userItem.id
         turns.append(turn)
         markTurnDirty(turn.id)
@@ -3371,10 +3324,21 @@ final class ThreadRuntime {
     /// kept by turn for the runtime's life (a revert takes the turn, and its entry, away);
     /// the whole thread's and a running turn's move with the revision and go with it.
     /// Concurrent callers share one run.
-    @ObservationIgnored private var turnDiffs = RecentCache<UUID, Task<[DiffFile], Never>>(limit: 64)
+    private nonisolated static let turnDiffsCostLimit = 8 * 1024 * 1024
+    @ObservationIgnored private var turnDiffs = RecentCache<UUID, Task<[DiffFile], Never>>(limit: 64, costLimit: ThreadRuntime.turnDiffsCostLimit)
+    @ObservationIgnored nonisolated(unsafe) private var memoryPressureObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var legacyTurnChanges: [UUID: FileChangeSummary] = [:]
     @ObservationIgnored private var revisionDiffs = RecentCache<String, Task<[DiffFile], Never>>(limit: 4)
     @ObservationIgnored private var repositoryRootLookup: (directory: URL, id: UUID, task: Task<URL, Never>)?
+
+    deinit { memoryPressureObserver.map(NotificationCenter.default.removeObserver) }
+
+    private nonisolated static func diffCost(_ files: [DiffFile]) -> Int {
+        max(1, files.reduce(0) { total, file in
+            total + file.path.utf8.count + (file.oldPath?.utf8.count ?? 0) + (file.deferredPatch?.utf8.count ?? 0) + 64
+                + file.hunks.reduce(0) { $0 + $1.header.utf8.count + $1.lines.reduce(0) { $0 + $1.text.utf8.count + 32 } }
+        })
+    }
 
     private func repositoryRoot(for git: Git) -> Task<URL, Never> {
         if let lookup = repositoryRootLookup, lookup.directory == git.directory { return lookup.task }
@@ -3405,11 +3369,16 @@ final class ThreadRuntime {
     }
 
     private func cacheDiff(_ task: Task<[DiffFile], Never>, selection: UUID?) {
-        if let turn = fixedTurn(selection) {
-            turnDiffs.insert(task, for: turn)
-        } else {
-            revisionDiffs.insert(task, for: selection?.uuidString ?? "all")
+        if memoryPressureObserver == nil {
+            memoryPressureObserver = NotificationCenter.default.addObserver(forName: .memoryPressure, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.turnDiffs = RecentCache(limit: 64, costLimit: Self.turnDiffsCostLimit)
+                    self.revisionDiffs = RecentCache(limit: 4)
+                }
+            }
         }
+        if let turn = fixedTurn(selection) { turnDiffs.insert(task, for: turn) } else { revisionDiffs.insert(task, for: selection?.uuidString ?? "all") }
     }
 
     func hasCachedDiff(selection: UUID?) -> Bool {
@@ -3476,7 +3445,9 @@ final class ThreadRuntime {
             return await Self.resolveDiff(repositoryRoot: repository.value.path, snapshot: snapshot, providerPatch: providerPatch, providerFiles: providerFiles, edits: edits, touched: touched, root: root)
         }
         cacheDiff(task, selection: selection)
-        return await task.value
+        let files = await task.value
+        if let turn = fixedTurn(selection), turnDiffs.value(for: turn) == task { turnDiffs.insert(task, for: turn, cost: Self.diffCost(files)) }
+        return files
     }
 
     /// Whether a path an agent reported editing lies in the chat's checkout or in another
@@ -3545,7 +3516,16 @@ final class ThreadRuntime {
         if stop {
             sessionsAwaitingReplacement.append(old)
             old.stop()
+            // Kept only while it closes, for a new session to wait on. Without this it stayed
+            // until the next session started, which for a finished head is never.
+            Task { [weak self] in
+                await old.stopAndWait(timeout: 5)
+                self?.sessionsAwaitingReplacement.removeAll { $0 === old }
+            }
         }
+        // No tool update can arrive any more, and with no turn open no finalizer comes for the
+        // commands still watched: their diffs settle now, or they would hold the runtime for good.
+        if currentTurnID == nil { settleWatchedCommands() }
         Task { old.onEvent = nil }
     }
 
@@ -4008,7 +3988,7 @@ final class ThreadRuntime {
         // Command diffs land before the turn's own summary counts them, and
         // while the turn is still current so the snapshots can be compared, including a
         // command's edits in another checkout it cd'd into.
-        for id in Array(commandTrees.keys) + Array(foreignCommandBases.keys) { settleCommand(id) }
+        settleWatchedCommands()
         guard ownsTurnFinalization(turnID, generation: generation, runtimeGeneration: runtimeGeneration) else { return }
         // A finished turn waits for its diffs; a stopped or failed one gives them three
         // seconds and lets the rest land on their own, so Stop never hangs on git.
@@ -4025,6 +4005,9 @@ final class ThreadRuntime {
             await CommandDiffWait().wait(for: completions)
         }
         guard ownsTurnFinalization(turnID, generation: generation, runtimeGeneration: runtimeGeneration) else { return }
+        // A command that started while the diffs above landed is closed with the turn's rows
+        // below; its own diff lands when it is ready.
+        settleWatchedCommands()
         currentTurnID = nil
         flushDeltas()
         streamByteLengths.removeAll(keepingCapacity: true)
@@ -4139,6 +4122,7 @@ final class ThreadRuntime {
             if let pending = pendingSend {
                 followUps.insert(FollowUpPrompt(text: pending.text, attachments: pending.attachments), at: 0)
                 pendingSend = nil
+                retireOutgoing(pending.outgoing)
                 saveRevision += 1
                 saveNow()
             }
@@ -4246,11 +4230,12 @@ final class ThreadRuntime {
         pendingSend = nil
         let text = pending.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !pending.attachments.isEmpty else {
+            retireOutgoing(pending.outgoing)
             scheduleSave()
             return false
         }
         if handleLocalCommand(text) { return false }
-        Task { await ensureLoaded(); await startTurn(text: text, attachments: pending.attachments, userInitiated: true) }
+        Task { await ensureLoaded(); await startTurn(text: text, attachments: pending.attachments, userInitiated: true, outgoing: pending.outgoing) }
         return true
     }
 
@@ -4922,7 +4907,8 @@ final class ThreadRuntime {
 
     private func append(_ item: TimelineItem, endsStreaming: Bool = true) {
         if endsStreaming { for entry in entries.suffix(6) { endStreaming(entry) } }
-        let entry = TimelineEntry(item)
+        // The bubble shown since the click becomes the turn's own row, the same object.
+        let entry = takeOutgoing(item.id) ?? TimelineEntry(item)
         bindEntry(entry)
         entries.append(entry)
         entryIndex[item.id] = entry
@@ -5008,6 +4994,9 @@ final class ThreadRuntime {
             flushDeltas()
             return
         }
+        // The save's clock starts with the text, not with the flush that merges it: `saveNow`
+        // takes what is still pending, so a crash costs no more than the save interval.
+        if offscreen, saveTask == nil { scheduleSave() }
         guard flushTask == nil else { return }
         flushTask = Task { [weak self] in
             try? await Task.sleep(for: remaining)
@@ -5017,22 +5006,32 @@ final class ThreadRuntime {
     }
 
     /// How long a runtime with no timeline on screen waits between flushes, in milliseconds.
-    /// Nobody reads the text of a timeline that is not shown, so once a second is enough to
+    /// Nobody reads the text of a timeline that is not shown, so every five seconds is enough to
     /// keep it merged; the first timeline to show it again flushes what is pending at once.
-    private nonisolated static let offscreenFlushMilliseconds = 1000
+    private nonisolated static let offscreenFlushMilliseconds = 5000
+    private nonisolated static let deferredRevealFlushThresholdBytes = 2048
 
     /// A timeline starts or stops showing this runtime's rows, reported by the timeline's
-    /// scroll tracking. While none does, deltas are flushed once a second rather than per
-    /// frame. The first one to show catches the text up before its first frame.
+    /// scroll tracking. While none does, deltas are flushed every five seconds rather than per
+    /// frame. Small backlogs catch up on reveal; larger ones flush one main-queue turn later.
     func noteTimeline(shown: Bool) {
         if shown {
             shownTimelines += 1
             guard shownTimelines == 1, !pendingDeltas.isEmpty else { return }
-            flushDeltas()
+            let pendingBytes = pendingDeltas.values.reduce(0) { $0 + $1.text.utf8.count }
+            guard pendingBytes > Self.deferredRevealFlushThresholdBytes else { flushDeltas(); return }
+            guard !deferredRevealFlushPending else { return }
+            deferredRevealFlushPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.deferredRevealFlushPending else { return }
+                self.deferredRevealFlushPending = false
+                self.flushDeltas()
+            }
         } else {
             shownTimelines = max(0, shownTimelines - 1)
             if shownTimelines == 0 {
                 StreamLoad.shared.forget(self)
+                if deferredRevealFlushPending { flushDeltas() }
             }
         }
     }
@@ -5057,6 +5056,7 @@ final class ThreadRuntime {
     private func flushDeltas(scheduleSave: Bool = true) {
         flushTask?.cancel()
         flushTask = nil
+        deferredRevealFlushPending = false
         guard !pendingDeltas.isEmpty else { return }
         lastFlushAt = .now
         let deltas = pendingDeltas
@@ -5260,6 +5260,19 @@ final class ThreadRuntime {
         return !PathIdentity.isInside(directory, root) && !PathIdentity.isInside(root, directory)
     }
 
+    private func settleWatchedCommands() {
+        for id in Array(commandTrees.keys) + Array(foreignCommandBases.keys) { settleCommand(id) }
+    }
+
+    /// A settle that is done takes its own entries out: one stored after `finalizeTurn` cleared
+    /// them would otherwise keep the runtime from ever being released. The completion, stored
+    /// and cleared together with the task, tells whether the entries are still this settle's.
+    private func finishSettle(_ id: String, _ completion: CommandDiffCompletion) {
+        guard commandDiffCompletions[id] === completion else { return }
+        commandDiffCompletions[id] = nil
+        commandSettles[id] = nil
+    }
+
     private func settleCommand(_ id: String) {
         if foreignCommandBases[id] != nil { return settleForeignCommand(id) }
         let commandStart = commandStarts.removeValue(forKey: id)
@@ -5271,7 +5284,10 @@ final class ThreadRuntime {
         let completion = CommandDiffCompletion()
         commandDiffCompletions[id] = completion
         commandSettles[id] = Task { [weak self] in
-            defer { completion.finish() }
+            defer {
+                completion.finish()
+                self?.finishSettle(id, completion)
+            }
             guard let self else { return }
             guard let after = await currentTree(git).value else { return }
             // Timed-out diffs may still update their old rows, but not a newer turn's baseline.
@@ -5378,7 +5394,10 @@ final class ThreadRuntime {
         let completion = CommandDiffCompletion()
         commandDiffCompletions[id] = completion
         commandSettles[id] = Task { [weak self] in
-            defer { completion.finish() }
+            defer {
+                completion.finish()
+                self?.finishSettle(id, completion)
+            }
             guard let base = await pending.value, let self else { return }
             let git = Git(base.root.path)
             let capture = currentTree(git)
@@ -5621,6 +5640,9 @@ final class ThreadRuntime {
         saveTask = nil
         // A save before the history is installed would write an empty thread over the file.
         guard persistenceEnabled, !isLoadingHistory, saveRetryTask == nil else { return }
+        // Text still waiting for its flush counts as a change, so it goes in before the test
+        // below; flushed without scheduling a save, since this is the save.
+        flushDeltas(scheduleSave: false)
         // The periodic save fires every few seconds while a turn runs, even when the
         // turn's events changed nothing since the last write: skip the snapshot then.
         // `finishTurn` and friends still land on disk, as their mutations bump the
@@ -5669,7 +5691,9 @@ final class ThreadRuntime {
     /// The current document, or nil when the last save already holds it: quit writes
     /// only the threads that changed.
     func unsavedSnapshot() -> ThreadSave? {
-        guard !isLoadingHistory, saveRevision != lastSavedRevision else { return nil }
+        guard !isLoadingHistory else { return nil }
+        flushDeltas(scheduleSave: false)
+        guard saveRevision != lastSavedRevision else { return nil }
         return snapshotForSave()
     }
 
@@ -5678,7 +5702,7 @@ final class ThreadRuntime {
     /// no landing under way. Panel geometry and the head links of old tool rows are UI
     /// conveniences a fresh runtime starts without, as it does after a relaunch.
     var holdsOnlyPersistedState: Bool {
-        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && session == nil && providerHistoryOperation == nil && !isReverting && pendingSend == nil && !isLoadingHistory
+        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && session == nil && providerHistoryOperation == nil && !isReverting && pendingSend == nil && outgoing.isEmpty && !isLoadingHistory
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
@@ -5690,7 +5714,7 @@ final class ThreadRuntime {
     /// `holdsOnlyPersistedState` without the live session: whether stopping the session
     /// alone would leave nothing but the saved document. Keep the two in step.
     var holdsOnlyPersistedStateBesidesSession: Bool {
-        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil && !isReverting && pendingSend == nil && !isLoadingHistory
+        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil && !isReverting && pendingSend == nil && outgoing.isEmpty && !isLoadingHistory
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
@@ -5709,6 +5733,7 @@ final class ThreadRuntime {
         saveTask = nil
         flushTask?.cancel()
         flushTask = nil
+        deferredRevealFlushPending = false
         warmupGeneration = UUID()
         warmup?.cancel()
         warmup = nil
@@ -5863,7 +5888,8 @@ extension ThreadRuntime {
         turn.touchedPaths = touchedPaths.isEmpty ? nil : touchedPaths
         turn.providerDiff = providerDiff
         if let text {
-            let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text)))
+            if let sent = outgoing.first { turn.id = sent.turnID }
+            let userItem = outgoing.first?.startedItem() ?? TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text)))
             turn.userItemID = userItem.id
             turns.append(turn)
             markTurnDirty(turn.id)
@@ -5895,17 +5921,6 @@ extension ThreadRuntime {
     func rehearse(_ event: ProviderEvent) {
         handle(event)
     }
-
-    #if DEBUG
-    /// Sets an untitled thread's title from the user's message during a capture rehearsal.
-    func rehearseTitle(_ text: String) {
-        guard let app, let thread = app.thread(threadID), !thread.hasCustomTitle,
-              turns.count <= 1 || thread.title == ChatThread.untitled else { return }
-        let title = TextCleanup.singleLine(text, limit: 20)
-        guard !title.isEmpty else { return }
-        app.updateThread(threadID) { $0.title = title }
-    }
-    #endif
 
     /// Tells the changes tab and the diff panel that the turn's diff changed.
     func noteDiffChanged() {

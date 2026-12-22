@@ -105,13 +105,16 @@ enum SimpleDiff {
     /// Past this much text a reported edit keeps its line counts and drops the hunk: the diff
     /// of a whole generated file would otherwise sit in the thread document forever and be
     /// encoded with every save. The same cap bounds command diffs (`ThreadRuntime.fileEdits`).
-    static let diffLimit = 200_000
+    nonisolated static let diffLimit = 200_000
 
     /// Unchanged lines kept on each side of a change; hunks closer than twice that merge.
-    private static let contextLines = 3
+    private nonisolated static let contextLines = 3
 
     /// A compact unified diff between two texts, one hunk per run of changes with context.
-    static func unified(old: String, new: String) -> FileEdit.Stats {
+    nonisolated static func unified(old: String, new: String) -> FileEdit.Stats {
+        guard old != new else {
+            return FileEdit.Stats(diff: nil, additions: 0, deletions: 0)
+        }
         let oldLines = old.isEmpty ? [] : old.components(separatedBy: "\n")
         let newLines = new.isEmpty ? [] : new.components(separatedBy: "\n")
 
@@ -129,37 +132,123 @@ enum SimpleDiff {
             return FileEdit.Stats(diff: nil, additions: newLines.count - prefix - suffix, deletions: oldLines.count - prefix - suffix)
         }
 
-        var removed = Set<Int>()
-        var inserted = Set<Int>()
-        for change in newLines.difference(from: oldLines) {
-            switch change {
-            case .remove(let offset, _, _): removed.insert(offset)
-            case .insert(let offset, _, _): inserted.insert(offset)
+        if oldLines.isEmpty {
+            var diff = "@@ -0,0 +1,\(newLines.count) @@"
+            diff.reserveCapacity(diff.utf8.count + new.utf8.count + newLines.count * 2)
+            for line in newLines {
+                diff.append("\n+")
+                diff.append(line)
             }
+            return FileEdit.Stats(diff: diff, additions: newLines.count, deletions: 0)
         }
-        guard !removed.isEmpty || !inserted.isEmpty else {
+        if newLines.isEmpty {
+            var diff = "@@ -1,\(oldLines.count) +0,0 @@"
+            diff.reserveCapacity(diff.utf8.count + old.utf8.count + oldLines.count * 2)
+            for line in oldLines {
+                diff.append("\n-")
+                diff.append(line)
+            }
+            return FileEdit.Stats(diff: diff, additions: 0, deletions: oldLines.count)
+        }
+
+        var prefix = 0
+        while prefix < oldLines.count, prefix < newLines.count, oldLines[prefix] == newLines[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < oldLines.count - prefix, suffix < newLines.count - prefix,
+              oldLines[oldLines.count - 1 - suffix] == newLines[newLines.count - 1 - suffix] {
+            suffix += 1
+        }
+
+        let oldMidEnd = oldLines.count - suffix
+        let newMidEnd = newLines.count - suffix
+        let oldMidCount = oldMidEnd - prefix
+        let newMidCount = newMidEnd - prefix
+        guard oldMidCount > 0 || newMidCount > 0 else {
             return FileEdit.Stats(diff: nil, additions: 0, deletions: 0)
         }
 
-        // Walk both texts together, emitting the merged line stream a unified diff is cut from.
+        let leadingStart = max(0, prefix - contextLines)
+        let trailingCount = min(suffix, contextLines)
+
+        if oldMidCount == 0 {
+            let leadingCount = prefix - leadingStart
+            let oldCount = leadingCount + trailingCount
+            let newCount = leadingCount + newMidCount + trailingCount
+            let oldStart = oldCount > 0 ? leadingStart + 1 : 0
+            let newStart = leadingStart + 1
+            var lines: [String] = []
+            lines.reserveCapacity(1 + newCount)
+            lines.append("@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@")
+            for k in leadingStart..<prefix { lines.append(" " + oldLines[k]) }
+            for k in prefix..<newMidEnd { lines.append("+" + newLines[k]) }
+            for t in 0..<trailingCount { lines.append(" " + oldLines[oldMidEnd + t]) }
+            return FileEdit.Stats(diff: lines.joined(separator: "\n"), additions: newMidCount, deletions: 0)
+        }
+        if newMidCount == 0 {
+            let leadingCount = prefix - leadingStart
+            let oldCount = leadingCount + oldMidCount + trailingCount
+            let newCount = leadingCount + trailingCount
+            let oldStart = leadingStart + 1
+            let newStart = newCount > 0 ? leadingStart + 1 : 0
+            var lines: [String] = []
+            lines.reserveCapacity(1 + oldCount)
+            lines.append("@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@")
+            for k in leadingStart..<prefix { lines.append(" " + oldLines[k]) }
+            for k in prefix..<oldMidEnd { lines.append("-" + oldLines[k]) }
+            for t in 0..<trailingCount { lines.append(" " + oldLines[oldMidEnd + t]) }
+            return FileEdit.Stats(diff: lines.joined(separator: "\n"), additions: 0, deletions: oldMidCount)
+        }
+
+        var removed = [Bool](repeating: false, count: oldMidCount)
+        var inserted = [Bool](repeating: false, count: newMidCount)
+        var deletions = 0
+        var additions = 0
+        for change in newLines[prefix..<newMidEnd].difference(from: oldLines[prefix..<oldMidEnd]) {
+            switch change {
+            case .remove(let offset, _, _):
+                if !removed[offset] {
+                    removed[offset] = true
+                    deletions += 1
+                }
+            case .insert(let offset, _, _):
+                if !inserted[offset] {
+                    inserted[offset] = true
+                    additions += 1
+                }
+            }
+        }
+        guard deletions > 0 || additions > 0 else {
+            return FileEdit.Stats(diff: nil, additions: 0, deletions: 0)
+        }
+
+        // Walk the trimmed window (at most contextLines of unchanged head/tail around the middle),
+        // emitting the merged line stream a unified diff is cut from.
         var ops: [DiffOp] = []
-        ops.reserveCapacity(oldLines.count + newLines.count)
-        var i = 0
-        var j = 0
-        while i < oldLines.count || j < newLines.count {
-            if i < oldLines.count, removed.contains(i) {
+        ops.reserveCapacity((prefix - leadingStart) + oldMidCount + newMidCount + trailingCount)
+        for k in leadingStart..<prefix {
+            ops.append(.context(text: oldLines[k], old: k + 1, new: k + 1))
+        }
+        var i = prefix
+        var j = prefix
+        while i < oldMidEnd || j < newMidEnd {
+            if i < oldMidEnd, removed[i - prefix] {
                 ops.append(.deletion(text: oldLines[i], old: i + 1))
                 i += 1
-            } else if j < newLines.count, inserted.contains(j) {
+            } else if j < newMidEnd, inserted[j - prefix] {
                 ops.append(.addition(text: newLines[j], new: j + 1))
                 j += 1
-            } else if i < oldLines.count, j < newLines.count {
+            } else if i < oldMidEnd, j < newMidEnd {
                 ops.append(.context(text: oldLines[i], old: i + 1, new: j + 1))
                 i += 1
                 j += 1
             } else {
                 break
             }
+        }
+        for t in 0..<trailingCount {
+            ops.append(.context(text: oldLines[oldMidEnd + t], old: oldMidEnd + t + 1, new: newMidEnd + t + 1))
         }
 
         let changes = ops.indices.filter { ops[$0].isChange }
@@ -188,7 +277,7 @@ enum SimpleDiff {
             }
         }
         appendHunk()
-        return FileEdit.Stats(diff: hunks.joined(separator: "\n"), additions: inserted.count, deletions: removed.count)
+        return FileEdit.Stats(diff: hunks.joined(separator: "\n"), additions: additions, deletions: deletions)
     }
 }
 
@@ -198,7 +287,7 @@ private enum DiffOp {
     case deletion(text: String, old: Int)
     case addition(text: String, new: Int)
 
-    var oldNumber: Int? {
+    nonisolated var oldNumber: Int? {
         switch self {
         case .context(_, let old, _): old
         case .deletion(_, let old): old
@@ -206,7 +295,7 @@ private enum DiffOp {
         }
     }
 
-    var newNumber: Int? {
+    nonisolated var newNumber: Int? {
         switch self {
         case .context(_, _, let new): new
         case .addition(_, let new): new
@@ -214,14 +303,14 @@ private enum DiffOp {
         }
     }
 
-    var isChange: Bool {
+    nonisolated var isChange: Bool {
         switch self {
         case .context: false
         case .deletion, .addition: true
         }
     }
 
-    var line: String {
+    nonisolated var line: String {
         switch self {
         case .context(let text, _, _): " " + text
         case .deletion(let text, _): "-" + text
@@ -231,13 +320,13 @@ private enum DiffOp {
 }
 
 extension FileEdit {
-    struct Stats {
+    struct Stats: Sendable {
         var diff: String?
         var additions: Int
         var deletions: Int
     }
 
-    init(path: String, old: String, new: String) {
+    nonisolated init(path: String, old: String, new: String) {
         let stats = SimpleDiff.unified(old: old, new: new)
         self.init(path: path, diff: stats.diff, additions: stats.additions, deletions: stats.deletions)
     }

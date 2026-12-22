@@ -453,10 +453,12 @@ final class ClaudeSession: ProviderSession {
         case "assistant":
             if let parent {
                 var stream = agentStreams[parent] ?? StreamState()
-                handleAssistant(message, stream: &stream, sink: agentSink(parent))
+                await handleAssistant(message, stream: &stream, sink: agentSink(parent))
                 agentStreams[parent] = stream
             } else {
-                handleAssistant(message, stream: &mainStream, sink: leadSink)
+                var stream = mainStream
+                await handleAssistant(message, stream: &stream, sink: leadSink)
+                mainStream = stream
             }
         case "user":
             await handleToolResults(message, sink: parent.map(agentSink) ?? leadSink)
@@ -675,7 +677,7 @@ final class ClaudeSession: ProviderSession {
     private static let syntheticModel = "<synthetic>"
     private static let syntheticPlaceholders: Set<String> = ["No response requested.", "(no content)"]
 
-    private func handleAssistant(_ message: JSONValue, stream: inout StreamState, sink: (ProviderEvent) -> Void) {
+    private func handleAssistant(_ message: JSONValue, stream: inout StreamState, sink: (ProviderEvent) -> Void) async {
         guard let body = message["message"], let content = body["content"]?.array else { return }
         // Claude Code's own bookkeeping is never the model's words: a resumed session whose
         // transcript ended on a user message (a turn stopped or rewound here) gets a
@@ -708,7 +710,10 @@ final class ClaudeSession: ProviderSession {
                 toolNames[toolID] = name
                 if name == "TodoWrite" {
                     sink(.todos(ACPSession.parseTodoItems(input["todos"])))
-                } else if let call = toolCall(name: name, input: input) {
+                } else if var call = toolCall(name: name, input: input, withEdits: false) {
+                    let edits = await toolEdits(name: name, input: input)
+                    guard !isStopping, !hasClosed else { return }
+                    call.edits = edits
                     sink(.toolStarted(id: toolID, call: call))
                     sink(.toolUpdated(id: toolID, update: ToolUpdate(title: call.title, detail: call.detail, edits: call.edits, kind: call.kind)))
                 }
@@ -877,6 +882,41 @@ final class ClaudeSession: ProviderSession {
 
     /// Tools whose results are shown by the app itself, never as a tool row.
     private static let hiddenResultTools: Set<String> = ["AskUserQuestion", "ExitPlanMode", "EnterPlanMode", "TodoWrite", "ToolSearch"]
+
+    private struct PendingDiff: Sendable {
+        let path: String
+        let old: String
+        let new: String
+    }
+
+    private static let offMainDiffThreshold = 8_192
+
+    private func toolEdits(name: String, input: JSONValue) async -> [FileEdit] {
+        guard let rawPath = input["file_path"]?.string else { return [] }
+        let file = ToolTitles.relativePath(rawPath, to: workingDirectory)
+        let entries: [PendingDiff]
+        switch name {
+        case "Write":
+            guard let content = input["content"]?.string else { return [] }
+            entries = [PendingDiff(path: file, old: "", new: content)]
+        case "Edit":
+            entries = [PendingDiff(path: file, old: input["old_string"]?.string ?? "", new: input["new_string"]?.string ?? "")]
+        case "MultiEdit":
+            entries = (input["edits"]?.array ?? []).map {
+                PendingDiff(path: file, old: $0["old_string"]?.string ?? "", new: $0["new_string"]?.string ?? "")
+            }
+        default:
+            return []
+        }
+        guard !entries.isEmpty else { return [] }
+        let totalBytes = entries.reduce(0) { $0 + $1.old.utf8.count + $1.new.utf8.count }
+        if totalBytes > Self.offMainDiffThreshold {
+            return await Task.detached(priority: .userInitiated) {
+                entries.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+            }.value
+        }
+        return entries.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+    }
 
     private func toolCall(name: String, input: JSONValue, withEdits: Bool = true) -> ToolCall? {
         func path(_ key: String) -> String? {

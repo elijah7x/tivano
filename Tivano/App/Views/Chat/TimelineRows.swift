@@ -307,6 +307,9 @@ struct UserMessageRow: View {
             }
             .onChange(of: isEditing) { _, editing in syncEditor(editing) }
             .onDisappear { editor.close() }
+            #if DEBUG
+            .onAppear { SendProbe.appeared(message.text) }
+            #endif
         }
     }
 
@@ -376,8 +379,8 @@ struct HydraReportRow: View {
         }
 
         private static let cacheLimit = 128
-        private static let cacheCostLimit = 32 * 1_024 * 1_024
-        private static let cacheEntryCostLimit = 8 * 1_024 * 1_024
+        private static let cacheCostLimit = 3 * 1_024 * 1_024
+        private static let cacheEntryCostLimit = 1 * 1_024 * 1_024
         private static var sharedCache = RecentCache<String, Parsed>(
             limit: cacheLimit, costLimit: cacheCostLimit, entryCostLimit: cacheEntryCostLimit
         )
@@ -411,7 +414,7 @@ struct HydraReportRow: View {
                 digest: HydraReportDigest.parse(text),
                 outcomes: HydraReportRow.reportOutcomes(in: text)
             )
-            Self.sharedCache.insert(built, for: text, cost: max(64, text.utf8.count))
+            Self.sharedCache.insert(built, for: text, cost: max(64, text.utf8.count * 3))
             lastText = text
             lastParsed = built
             return built
@@ -1168,16 +1171,41 @@ struct HydraDelegationBlock: View {
     /// The block read as far as it has streamed, by source: the reader is a single linear
     /// pass over the body and reads partial blocks on purpose, so every flush is cached
     /// and a finished block is the same card on every evaluation.
-    @MainActor private static var readingCache = RecentCache<String, HydraPrompts.StreamedDelegations>(limit: 200)
+    private static let readingCacheLimit = 200
+    private static let readingCacheCostLimit = 2 * 1_024 * 1_024
+    private static let readingCacheEntryCostLimit = 512 * 1_024
+    @MainActor private static var readingCache = RecentCache<String, HydraPrompts.StreamedDelegations>(
+        limit: readingCacheLimit,
+        costLimit: readingCacheCostLimit,
+        entryCostLimit: readingCacheEntryCostLimit
+    )
+    @MainActor private static var readingMemoryPressureObserver: (any NSObjectProtocol)?
+
+    @MainActor
+    private static func armReadingMemoryPressureIfNeeded() {
+        guard readingMemoryPressureObserver == nil else { return }
+        readingMemoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                readingCache = RecentCache(
+                    limit: readingCacheLimit,
+                    costLimit: readingCacheCostLimit,
+                    entryCostLimit: readingCacheEntryCostLimit
+                )
+            }
+        }
+    }
 
     /// The entries whose briefs have closed so far, in the block's order, and whether the
     /// block itself has closed. The card reads the block as it streams and lists each
     /// head as its brief closes; nothing until the first entry's brace has closed.
     @MainActor
     private static func reading(of json: String) -> HydraPrompts.StreamedDelegations {
+        armReadingMemoryPressureIfNeeded()
         if let cached = readingCache.value(for: json) { return cached }
         let reading = HydraPrompts.streamedDelegations(inBody: json[...])
-        readingCache.insert(reading, for: json)
+        readingCache.insert(reading, for: json, cost: max(64, json.utf8.count * 3))
         return reading
     }
 }
@@ -2132,14 +2160,39 @@ private struct ToolDetailView: View {
 /// Parsed per-file diffs for expanded tool rows. Parsing runs once per distinct diff,
 /// so opening and closing a row is instant no matter how large the patch is.
 private enum DiffDetailCache {
-    @MainActor private static var cache = RecentCache<String, DiffFile>(limit: 60)
+    private static let cacheLimit = 60
+    private static let cacheCostLimit = 4 * 1_024 * 1_024
+    private static let cacheEntryCostLimit = 1 * 1_024 * 1_024
+    @MainActor private static var cache = RecentCache<String, DiffFile>(
+        limit: cacheLimit,
+        costLimit: cacheCostLimit,
+        entryCostLimit: cacheEntryCostLimit
+    )
+    @MainActor private static var memoryPressureObserver: (any NSObjectProtocol)?
+
+    @MainActor
+    private static func armMemoryPressureIfNeeded() {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                cache = RecentCache(
+                    limit: cacheLimit,
+                    costLimit: cacheCostLimit,
+                    entryCostLimit: cacheEntryCostLimit
+                )
+            }
+        }
+    }
 
     @MainActor
     static func file(diff: String, path: String) -> DiffFile {
+        armMemoryPressureIfNeeded()
         let key = path + "\n" + diff
         if let hit = cache.value(for: key) { return hit }
         let parsed = DiffParser.parseHunks(diff, path: path)
-        cache.insert(parsed, for: key)
+        cache.insert(parsed, for: key, cost: max(64, (path.utf8.count + diff.utf8.count) * 4))
         return parsed
     }
 }
@@ -2926,11 +2979,18 @@ private struct TurnStepGroupRow: View {
 
 @MainActor
 private enum HydraReviewCache {
+    private static let itemsCacheLimit = 64
+    private static let itemsCacheCostLimit = 1 * 1_024 * 1_024
+    private static let itemsCacheEntryCostLimit = 512 * 1_024
+    private static let inlineCacheLimit = 256
+    private static let inlineCacheCostLimit = 2 * 1_024 * 1_024
+    private static let inlineCacheEntryCostLimit = 256 * 1_024
+
     private static var itemsCache = RecentCache<String, [HydraReviewVerdicts.Item]>(
-        limit: 64, costLimit: 4_194_304, entryCostLimit: 1_048_576
+        limit: itemsCacheLimit, costLimit: itemsCacheCostLimit, entryCostLimit: itemsCacheEntryCostLimit
     )
     private static var inlineCache = RecentCache<String, AttributedString>(
-        limit: 256, costLimit: 2_097_152, entryCostLimit: 131_072
+        limit: inlineCacheLimit, costLimit: inlineCacheCostLimit, entryCostLimit: inlineCacheEntryCostLimit
     )
     private static var memoryPressureObserver: (any NSObjectProtocol)?
 
@@ -2940,8 +3000,8 @@ private enum HydraReviewCache {
             forName: .memoryPressure, object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                itemsCache = RecentCache(limit: 64, costLimit: 4_194_304, entryCostLimit: 1_048_576)
-                inlineCache = RecentCache(limit: 256, costLimit: 2_097_152, entryCostLimit: 131_072)
+                itemsCache = RecentCache(limit: itemsCacheLimit, costLimit: itemsCacheCostLimit, entryCostLimit: itemsCacheEntryCostLimit)
+                inlineCache = RecentCache(limit: inlineCacheLimit, costLimit: inlineCacheCostLimit, entryCostLimit: inlineCacheEntryCostLimit)
             }
         }
     }
@@ -2950,7 +3010,7 @@ private enum HydraReviewCache {
         armMemoryPressureIfNeeded()
         if let cached = itemsCache.value(for: reply) { return cached }
         let parsed = HydraReviewVerdicts.items(reply)
-        itemsCache.insert(parsed, for: reply, cost: max(64, reply.utf8.count))
+        itemsCache.insert(parsed, for: reply, cost: max(64, reply.utf8.count * 3))
         return parsed
     }
 
@@ -2959,7 +3019,7 @@ private enum HydraReviewCache {
         if let cached = inlineCache.value(for: text) { return cached }
         let built = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-        inlineCache.insert(built, for: text, cost: max(64, text.utf8.count * 2))
+        inlineCache.insert(built, for: text, cost: max(64, text.utf8.count * 12))
         return built
     }
 }

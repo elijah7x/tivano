@@ -239,6 +239,8 @@ final class PromptEditorPopover<Content: View>: NSObject, NSPopoverDelegate {
     /// Closes the popover without touching the thread's edit.
     func close() {
         stopMonitors()
+        // It captures the row or the queue tab whose state this popover is.
+        dismiss = {}
         if isShown { shownPopover?.performClose(nil) }
     }
 
@@ -246,6 +248,7 @@ final class PromptEditorPopover<Content: View>: NSObject, NSPopoverDelegate {
         stopMonitors()
         if let shownPopover, !shownPopover.isShown {
             shownPopover.contentViewController = nil
+            dismiss = {}
         }
     }
 

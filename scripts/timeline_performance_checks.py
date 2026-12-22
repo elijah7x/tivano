@@ -436,6 +436,53 @@ require_source(
 )
 print("PASS: return-to-front routes per window without observing a global FrontMonitor revision")
 
+# Viewport height seeds from initialPaneHeight in resizeStep increments and skips equal writes;
+# ColumnShownReaction drops duplicate armViewportRefresh; reattach restores tracking closures
+# and top fade; TimelinePresentationStore exposes internal remove(_:).
+viewport_geom_handler = declaration("        .onGeometryChange(for: CGFloat.self, of: Self.visibleHeight) {")
+column_shown_reaction = declaration("        .modifier(ColumnShownReaction(visibility: columnVisibility, initial: true) {")
+timeline_on_appear = declaration("        .onAppear {\n            // A column taken out of the window")
+probe_did_move = declaration("        override func viewDidMoveToWindow() {")
+presentation_store = declaration("enum TimelinePresentationStore {")
+initial_cold_window = declaration("    private func initialColdWindow(")
+initial_frame_reaction = declaration("    private struct InitialFrameReaction: ViewModifier {")
+
+require_source(
+    "measuredViewportHeight ?? Self.steppedHeight(initialPaneHeight)" in SOURCE
+    and "let stepped = Self.steppedHeight(height)" in viewport_geom_handler
+    and "if stepped != viewportHeight { measuredViewportHeight = stepped }" in viewport_geom_handler,
+    "ThreadTimeline must seed viewportHeight from initialPaneHeight in resizeStep steps and skip equal writes",
+)
+require_source(
+    "armViewportRefresh" not in column_shown_reaction,
+    "ColumnShownReaction must not duplicate armViewportRefresh already gated in setColumnShown/noteReturnToFront",
+)
+for marker in (
+    "bindReveal()",
+    "tracking.navigationAction = cancelHistoryRequest",
+    "tracking.layoutAction = { settleMeasurements(in: blocks) }",
+):
+    require_source(
+        marker in timeline_on_appear,
+        f"ThreadTimeline.onAppear must rebind closures cleared in onDisappear ({marker!r})",
+    )
+require_source(
+    "syncTopFade()" in probe_did_move,
+    "ProbeView.viewDidMoveToWindow must reattach top fade via syncTopFade()",
+)
+require_source(
+    "private enum TimelinePresentationStore" not in SOURCE
+    and "static func remove(_ id: UUID)" in presentation_store
+    and "entries.removeValue(forKey: id)" in presentation_store
+    and "order.removeAll { $0 == id }" in presentation_store,
+    "TimelinePresentationStore must expose internal static func remove(_ id: UUID)",
+)
+require_source(
+    "initialFrame.isActive" in initial_cold_window and "initialFrame.isActive" in initial_frame_reaction,
+    "ThreadTimeline must observe initialFrame via the constant ChatColumnInitialFrame object",
+)
+print("PASS: viewport height seeding, reattach closure restore, and TimelinePresentationStore.remove verified")
+
 
 # Only unrelated dependencies are stubbed. The measured-height implementation and
 # asynchronous visibility/repair methods below are the actual production code.
@@ -471,6 +518,9 @@ private final class TrackingHarness {
     var checkRequest = 0
     var refreshRequest = 0
     var showsNothing = true
+    var isPinnedToBottom = true
+    var endUnseen = false
+    var distanceFromBottom: CGFloat = 0
     var isNudging = false
     var endedActivity = 0
     func endActivity() { endedActivity += 1 }
@@ -772,6 +822,59 @@ struct Checks {
         u.setColumnShown(false, on: second)
         precondition(second.shownTimelines == 0, "hide must take the count back once, got \(second.shownTimelines)")
         print("PASS: visible-timeline count pairs show and hide across runtime swaps")
+
+        // Healthy cached reveal and return-to-front arm the blank watch but skip checkRequest
+        // and viewport refresh; each repair trigger still bumps both.
+        let healthy = TrackingHarness()
+        healthy.showsNothing = false
+        healthy.isPinnedToBottom = true
+        healthy.endUnseen = false
+        healthy.distanceFromBottom = 0
+        healthy.setColumnShown(true, on: first)
+        precondition(healthy.blankWatch != nil, "healthy reveal must still arm blankWatch")
+        precondition(healthy.checkRequest == 0 && healthy.viewportRefreshTask == nil,
+                     "healthy pinned reveal must not bump checkRequest or arm viewport refresh")
+        healthy.noteReturnToFront()
+        precondition(healthy.blankWatch != nil && healthy.checkRequest == 0 && healthy.viewportRefreshTask == nil,
+                     "healthy pinned return-to-front must not bump checkRequest or arm viewport refresh")
+
+        // Unpinned scrolled-up chat: last block is below fold (endUnseen = true), still healthy.
+        healthy.isPinnedToBottom = false
+        healthy.endUnseen = true
+        healthy.distanceFromBottom = 400
+        healthy.noteReturnToFront()
+        precondition(healthy.blankWatch != nil && healthy.checkRequest == 0 && healthy.viewportRefreshTask == nil,
+                     "healthy unpinned return-to-front must not bump checkRequest or arm viewport refresh")
+
+        // Each repair condition triggers checkRequest and viewport refresh.
+        healthy.isPinnedToBottom = true
+        healthy.endUnseen = true
+        healthy.distanceFromBottom = 0
+        healthy.noteReturnToFront()
+        precondition(healthy.checkRequest == 1 && healthy.viewportRefreshTask != nil,
+                     "pinned unseen end must trigger repair and viewport refresh")
+        healthy.viewportRefreshTask?.cancel()
+        healthy.viewportRefreshTask = nil
+        healthy.refreshPending = false
+
+        healthy.isPinnedToBottom = false
+        healthy.endUnseen = false
+        healthy.distanceFromBottom = -4
+        healthy.noteReturnToFront()
+        precondition(healthy.checkRequest == 2 && healthy.viewportRefreshTask != nil,
+                     "negative distance from bottom must trigger repair and viewport refresh")
+        healthy.viewportRefreshTask?.cancel()
+        healthy.viewportRefreshTask = nil
+        healthy.refreshPending = false
+
+        healthy.isPinnedToBottom = true
+        healthy.endUnseen = false
+        healthy.distanceFromBottom = 4
+        healthy.noteReturnToFront()
+        precondition(healthy.checkRequest == 3 && healthy.viewportRefreshTask != nil,
+                     "pinned with distance > 1 pt must trigger repair and viewport refresh")
+        healthy.setColumnShown(false, on: first)
+        print("PASS: healthy reveal skips repair while blankWatch and all repair triggers stay intact")
     }
 }
 '''

@@ -1240,10 +1240,12 @@ final class ACPSession: ProviderSession {
                 if !steps.isEmpty { onEvent?(.todos(steps)) }
                 return
             }
-            let call = makeToolCall(update)
+            let edits = await diffs(update["content"])
+            guard !isStopping else { return }
+            let call = makeToolCall(update, edits: edits)
             toolKinds[id] = call.kind
             onEvent?(.toolStarted(id: id, call: call))
-            let initial = await makeToolUpdate(update)
+            let initial = await makeToolUpdate(update, edits: edits)
             guard !isStopping else { return }
             if initial.output != nil || initial.status != nil || initial.images != nil { onEvent?(.toolUpdated(id: id, update: initial)) }
             if initial.status == .completed || initial.status == .failed { clearToolCache(for: id) }
@@ -1683,7 +1685,7 @@ final class ACPSession: ProviderSession {
     /// calls freely ("Fetched https://…", "Search for 'x'", a bare "read"), so
     /// the subject comes from `rawInput` and `locations` first and the title
     /// is the fallback, with its leading verb dropped.
-    private func makeToolCall(_ update: JSONValue) -> ToolCall {
+    private func makeToolCall(_ update: JSONValue, edits: [FileEdit] = []) -> ToolCall {
         let kind = toolKind(update)
         let raw = update["rawInput"] ?? .null
         let location = update["locations"]?.array?.first?["path"]?.string.map { ToolTitles.relativePath($0, to: workingDirectory) }
@@ -1706,12 +1708,12 @@ final class ACPSession: ProviderSession {
             if let path, path != workingDirectory, path != call.title { call.detail = path }
         }
         if call.title.isEmpty { call.title = path ?? Self.fallbackTitle(kind) }
-        call.edits = diffs(update["content"])
+        call.edits = edits
         if let status = update["status"]?.string { call.status = Self.status(status) }
         return call
     }
 
-    private func makeToolUpdate(_ update: JSONValue) async -> ToolUpdate {
+    private func makeToolUpdate(_ update: JSONValue, edits precomputedEdits: [FileEdit]? = nil) async -> ToolUpdate {
         var result = ToolUpdate()
         result.kind = toolKind(update)
         let kind = result.kind ?? toolKinds[update["toolCallId"]?.string ?? ""] ?? .other
@@ -1726,7 +1728,13 @@ final class ACPSession: ProviderSession {
             if relative != workingDirectory { result.title = relative }
         }
         if let status = update["status"]?.string { result.status = Self.status(status) }
-        let edits = diffs(update["content"])
+        let edits: [FileEdit]
+        if let precomputedEdits {
+            edits = precomputedEdits
+        } else {
+            edits = await diffs(update["content"])
+            guard !isStopping else { return result }
+        }
         if !edits.isEmpty { result.edits = edits }
         var output = (update["content"]?.array ?? [])
             .compactMap { block -> String? in
@@ -1838,15 +1846,33 @@ final class ACPSession: ProviderSession {
         return bare.contains(title.lowercased())
     }
 
-    private func diffs(_ content: JSONValue?) -> [FileEdit] {
-        (content?.array ?? []).compactMap { block -> FileEdit? in
-            guard block["type"]?.string == "diff", let path = block["path"]?.string else { return nil }
-            return FileEdit(
-                path: ToolTitles.relativePath(path, to: workingDirectory),
-                old: block["oldText"]?.string ?? "",
-                new: block["newText"]?.string ?? ""
-            )
+    private struct PendingDiff: Sendable {
+        let path: String
+        let old: String
+        let new: String
+    }
+
+    private static let offMainDiffThreshold = 8_192
+
+    private func diffs(_ content: JSONValue?) async -> [FileEdit] {
+        var entries: [PendingDiff] = []
+        var totalBytes = 0
+        for block in content?.array ?? [] {
+            guard block["type"]?.string == "diff", let path = block["path"]?.string else { continue }
+            let relativePath = ToolTitles.relativePath(path, to: workingDirectory)
+            let old = block["oldText"]?.string ?? ""
+            let new = block["newText"]?.string ?? ""
+            totalBytes += old.utf8.count + new.utf8.count
+            entries.append(PendingDiff(path: relativePath, old: old, new: new))
         }
+        guard !entries.isEmpty else { return [] }
+        if totalBytes > Self.offMainDiffThreshold {
+            let batch = entries
+            return await Task.detached(priority: .userInitiated) {
+                batch.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+            }.value
+        }
+        return entries.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
     }
 
     private func clearToolCache(for id: String) {

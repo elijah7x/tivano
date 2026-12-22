@@ -14,6 +14,7 @@ import SwiftUI
 struct HydraPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowLiveResize.self) private var liveResize
+    @Environment(\.chatColumnVisibility) private var columnVisibility
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.solidSurfaces) private var solid
     let runtime: ThreadRuntime
@@ -166,6 +167,7 @@ struct HydraPanel: View {
 
     private func handleStageChange(old: StageMark, new: StageMark) {
         // The head on stage just finished: it holds the stage for its wave.
+        guard columnVisibility.isShown else { return }
         guard let id = new.id, old.id == id, old.status == .running, new.status != .running else { return }
         // Faded in as it is faded out below, so the wave never pops onto the stage.
         withAnimation(Chrome.panelSlide) { hold = StageHold(id: id, startedAt: .now) }
@@ -660,8 +662,6 @@ private struct HydraHeadTranscript: View {
 
     @State private var scrollChrome = ChromeScrollModel()
     @State private var scrollState = TimelineScrollState()
-    @State private var settledHeadID: UUID?
-    @State private var settleTask: Task<Void, Never>?
 
     private func resolvedDirectory() -> String? {
         guard let path = try? model.executionDirectory(for: head), !path.isEmpty else { return nil }
@@ -679,12 +679,8 @@ private struct HydraHeadTranscript: View {
             footerInset(runtime: runtime, directory: directory)
         }
         .chromeEdgeFade(scrollChrome)
-        .onChange(of: head.id, initial: true) { (oldID: UUID, newID: UUID) in
+        .onChange(of: head.id) { (oldID: UUID, newID: UUID) in
             handleHeadChange(oldID: oldID, newID: newID)
-        }
-        .onDisappear {
-            settleTask?.cancel()
-            settleTask = nil
         }
     }
 
@@ -692,22 +688,14 @@ private struct HydraHeadTranscript: View {
     private func stageContent(runtime: ThreadRuntime, project: Project?, directory: String?) -> some View {
         if model.settings.hydraShowsHeadDetails {
             let resolvedProjectName: String? = project?.name ?? (head.affiliation == .standalone ? Chrome.localized("Task") : nil)
-            ThreadTimeline(
+            HydraHeadTimelineStage(
                 runtime: runtime,
                 scrollChrome: scrollChrome,
                 scrollState: scrollState,
                 projectName: resolvedProjectName,
-                workingDirectory: directory,
-                supportsRewind: false,
-                columnHeight: 0,
-                // A panel's transcript needs no rail, and the rail's hover tracking
-                // and geometry reader are per-frame work under the pointer.
-                showsMinimap: false
+                workingDirectory: directory
             )
-            .equatable()
             .id(head.id)
-            .environment(\.chatColumnInitialFrame, settledHeadID != head.id)
-            .environment(\.chatColumnInitialPaneHeight, 0)
         } else {
             // The task and the progress bar stand in for the steps, which the
             // sidebar shows; the chat box below still steers the head.
@@ -741,17 +729,46 @@ private struct HydraHeadTranscript: View {
         }
     }
 
-    private func handleHeadChange(oldID: UUID?, newID: UUID) {
-        if oldID != nil, oldID != newID {
+    private func handleHeadChange(oldID: UUID, newID: UUID) {
+        if oldID != newID {
             scrollChrome.update(travel: 0)
             scrollState.reset()
         }
-        settleTask?.cancel()
-        guard settledHeadID != newID else { return }
-        settleTask = Task { @MainActor in
+    }
+}
+
+/// Hosts one head's timeline with its own constant `ChatColumnInitialFrame` object so its
+/// 90 ms expansion never touches the lead column's initial-frame state or re-evaluates
+/// `HydraHeadTranscript`. Keyed by `.id(head.id)` so switching heads starts fresh.
+private struct HydraHeadTimelineStage: View {
+    let runtime: ThreadRuntime
+    let scrollChrome: ChromeScrollModel
+    let scrollState: TimelineScrollState
+    let projectName: String?
+    let workingDirectory: String?
+
+    @State private var initialFrame = ChatColumnInitialFrame(isActive: true)
+
+    var body: some View {
+        ThreadTimeline(
+            runtime: runtime,
+            scrollChrome: scrollChrome,
+            scrollState: scrollState,
+            projectName: projectName,
+            workingDirectory: workingDirectory,
+            supportsRewind: false,
+            columnHeight: 0,
+            // A panel's transcript needs no rail, and the rail's hover tracking
+            // and geometry reader are per-frame work under the pointer.
+            showsMinimap: false
+        )
+        .equatable()
+        .environment(\.chatColumnInitialFrame, initialFrame)
+        .environment(\.chatColumnInitialPaneHeight, 0)
+        .task {
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            settledHeadID = newID
+            if initialFrame.isActive { initialFrame.isActive = false }
         }
     }
 }

@@ -197,17 +197,19 @@ struct LinkParagraphView: NSViewRepresentable {
         let lineSpacing: CGFloat
         let paragraphSpacing: CGFloat
     }
-    @MainActor private static var paragraphStyles: [ParagraphStyleKey: NSParagraphStyle] = [:]
+    @MainActor private static var paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 128)
 
     @MainActor
     static func sharedParagraphStyle(lineSpacing: CGFloat, paragraphSpacing: CGFloat = 0) -> NSParagraphStyle {
-        let key = ParagraphStyleKey(lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing)
-        if let cached = paragraphStyles[key] { return cached }
+        let normalizedLine = lineSpacing == 0 ? 0 : lineSpacing
+        let normalizedParagraph = paragraphSpacing == 0 ? 0 : paragraphSpacing
+        let key = ParagraphStyleKey(lineSpacing: normalizedLine, paragraphSpacing: normalizedParagraph)
+        if let cached = paragraphStyles.value(for: key) { return cached }
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = lineSpacing
-        style.paragraphSpacing = paragraphSpacing
+        style.lineSpacing = normalizedLine
+        style.paragraphSpacing = normalizedParagraph
         let frozen = style.copy() as! NSParagraphStyle
-        paragraphStyles[key] = frozen
+        paragraphStyles.insert(frozen, for: key)
         return frozen
     }
 
@@ -230,10 +232,14 @@ struct LinkParagraphView: NSViewRepresentable {
         let probes: [MarkdownLinkTarget.CodePathProbe]
     }
 
+    private static let attributedCacheLimit = 512
+    private static let attributedCacheCostLimit = 6 * 1024 * 1024
+    private static let attributedCacheEntryCostLimit = 2 * 1024 * 1024
+
     @MainActor private static var attributedCache = RecentCache<AttributedCacheKey, CachedAttributed>(
-        limit: 512,
-        costLimit: 12 * 1024 * 1024,
-        entryCostLimit: 1 * 1024 * 1024
+        limit: attributedCacheLimit,
+        costLimit: attributedCacheCostLimit,
+        entryCostLimit: attributedCacheEntryCostLimit
     )
 
     @MainActor private static var activeProbeCollector: (([MarkdownLinkTarget.CodePathProbe]) -> Void)?
@@ -256,16 +262,24 @@ struct LinkParagraphView: NSViewRepresentable {
     @MainActor
     static func clearCache() {
         attributedCache = RecentCache<AttributedCacheKey, CachedAttributed>(
-            limit: 512,
-            costLimit: 12 * 1024 * 1024,
-            entryCostLimit: 1 * 1024 * 1024
+            limit: attributedCacheLimit,
+            costLimit: attributedCacheCostLimit,
+            entryCostLimit: attributedCacheEntryCostLimit
         )
         dragonCache = RecentCache<String, NSImage>(
             limit: 256,
             costLimit: 4 * 1024 * 1024,
             entryCostLimit: 256 * 1024
         )
+        paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 128)
         TextHeightMeasurer.clear()
+    }
+
+    @MainActor
+    static func trimOlderGeneration() {
+        attributedCache.dropOlderGeneration()
+        dragonCache.dropOlderGeneration()
+        paragraphStyles.dropOlderGeneration()
     }
 
     @MainActor
@@ -299,11 +313,10 @@ struct LinkParagraphView: NSViewRepresentable {
                 return mutableAttributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &dirs)
             }
             let frozen = NSAttributedString(attributedString: built)
-            attributedCache.insert(CachedAttributed(attributed: frozen, probes: probes), for: key, cost: max(64, frozen.length * 4))
+            attributedCache.insert(CachedAttributed(attributed: frozen, probes: probes), for: key, cost: max(64, frozen.length * 16))
             return (frozen, probes)
         }
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = resolvedLineSpacing
+        let style = sharedParagraphStyle(lineSpacing: resolvedLineSpacing)
         let (built, probes) = collectingCodePathProbes {
             var dirs = contextDirectories
             return mutableAttributed(source: source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: true, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &dirs)
@@ -320,9 +333,7 @@ struct LinkParagraphView: NSViewRepresentable {
 
     @MainActor
     static func mutableAttributed(source: String, pointSize: CGFloat, codePointSize: CGFloat = TypeScale.shared.code(12), dimmed: Bool, streaming: Bool = false, mentions: [HydraPersona] = [], targets: [String: HydraMentionTarget] = [:], paragraphStyle: NSParagraphStyle? = nil, linkBase: String? = nil, contextDirectories: inout [String]) -> NSMutableAttributedString {
-        let input = streaming ? StreamMend.mended(source) : source
-        var probes: [MarkdownLinkTarget.CodePathProbe] = []
-        let pretty = RichLink.build(input, linkBase: linkBase, contextDirectories: &contextDirectories, probes: &probes)
+        let (pretty, probes) = RichLink.prettyAttributedWithProbes(source, streaming: streaming, linkBase: linkBase, contextDirectories: &contextDirectories)
         if !probes.isEmpty { activeProbeCollector?(probes) }
         return buildMutableAttributed(from: pretty, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: paragraphStyle)
     }

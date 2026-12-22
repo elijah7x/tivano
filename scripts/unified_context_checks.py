@@ -3,7 +3,10 @@
 ThreadReferenceSnapshot rendering & budget truncation, slash-command index-0
 preservation, and Composer / QuickChat wiring invariants.
 """
+from __future__ import annotations
+
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -301,6 +304,107 @@ def extract_brace_block(source: str, anchor: str, label: str) -> str:
     return ''
 
 
+def extract_brace_block_optional(source: str, anchor: str) -> str | None:
+    start = source.find(anchor)
+    if start < 0:
+        return None
+    open_idx = source.find('{', start)
+    if open_idx < 0:
+        return None
+    depth = 0
+    i = open_idx
+    n = len(source)
+    in_string = False
+    in_line_comment = False
+    in_block_comment = False
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ''
+        if in_line_comment:
+            if ch == '\n':
+                in_line_comment = False
+        elif in_block_comment:
+            if ch == '*' and nxt == '/':
+                in_block_comment = False
+                i += 1
+        elif in_string:
+            if ch == '\\':
+                i += 1
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '/' and nxt == '/':
+                in_line_comment = True
+                i += 1
+            elif ch == '/' and nxt == '*':
+                in_block_comment = True
+                i += 1
+            elif ch == '"':
+                in_string = True
+            elif ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    return source[start:i + 1]
+        i += 1
+    return None
+
+
+def evaluate_context_popover_overview(popover: str) -> list[str]:
+    failures: list[str] = []
+    popover_struct = extract_brace_block_optional(popover, 'struct ComposerContextPopover: View')
+    if popover_struct is None:
+        return ['could not find struct ComposerContextPopover: View']
+
+    overview_fn = extract_brace_block_optional(popover_struct, 'static func unfilteredOverviewThreads(')
+    if overview_fn is None:
+        failures.append('ComposerContextPopover must define `unfilteredOverviewThreads` for single-pass empty overview collection')
+    else:
+        thread_scans = re.findall(r'\bmodel\s*\.\s*threads\b', overview_fn)
+        if len(thread_scans) != 1:
+            failures.append(f'ComposerContextPopover.unfilteredOverviewThreads must scan `model.threads` once, found {len(thread_scans)}')
+        if re.search(r'\.\s*sort(?:ed)?\b', overview_fn):
+            failures.append('ComposerContextPopover.unfilteredOverviewThreads must not sort the full thread list')
+        for required in ('insertBounded(', 'mergeEmptyQueryBuckets(', 'topPreferred', 'topStandalone', 'otherProjectTopThreads'):
+            if required not in overview_fn:
+                failures.append(f'ComposerContextPopover.unfilteredOverviewThreads must use `{required}`')
+
+    matching_fn = extract_brace_block_optional(popover_struct, 'static func matchingThreads(')
+    if matching_fn is None:
+        failures.append('could not find `matchingThreads` in ComposerContextPopover')
+    else:
+        empty_branch = extract_brace_block_optional(matching_fn, 'if trimmedQuery.isEmpty')
+        if empty_branch is None:
+            failures.append('could not find `if trimmedQuery.isEmpty` in ComposerContextPopover.matchingThreads')
+        else:
+            if re.search(r'\.\s*sort(?:ed)?\b', empty_branch):
+                failures.append('ComposerContextPopover.matchingThreads empty-query path must not sort all threads')
+            if 'insertBounded(' not in empty_branch or 'mergeEmptyQueryBuckets(' not in empty_branch:
+                failures.append('ComposerContextPopover.matchingThreads empty-query path must use bounded insertion and mergeEmptyQueryBuckets')
+
+    popover_body = extract_brace_block_optional(popover_struct, 'var body: some View')
+    if popover_body is None:
+        failures.append('could not find `var body: some View` in ComposerContextPopover')
+    else:
+        if not re.search(r'selectedTab\s*==\s*\.chats\s*\?\s*availableThreadScopes\s*\(', popover_body):
+            failures.append('ComposerContextPopover.body must compute `availableThreadScopes` only when `selectedTab == .chats`')
+        task_block = extract_brace_block_optional(popover_body, '.task(id: ThreadSearchKey(')
+        if task_block is None:
+            failures.append('could not find `.task(id: ThreadSearchKey(` in ComposerContextPopover.body')
+        else:
+            if 'Self.unfilteredOverviewThreads(' not in task_block:
+                failures.append('ComposerContextPopover ThreadSearchKey task must use `Self.unfilteredOverviewThreads(` for unfiltered empty overview')
+            matching_calls = re.findall(r'\bSelf\s*\.\s*matchingThreads\s*\(', task_block)
+            if len(matching_calls) > 1:
+                failures.append(f'ComposerContextPopover ThreadSearchKey task must call `Self.matchingThreads` at most once, found {len(matching_calls)}')
+            for forbidden_scope in ('scope: .currentProject', 'scope: .standalone', 'scope: .project('):
+                if forbidden_scope in task_block:
+                    failures.append(f'ComposerContextPopover ThreadSearchKey task must not rescan threads with `{forbidden_scope}`')
+
+    return failures
+
+
 def check_static_wiring() -> None:
     runtime = (ROOT / 'Tivano/App/Runtime/ThreadRuntime.swift').read_text(encoding='utf-8')
     if 'StoragePaths.threadRefsDirectory.path' in runtime:
@@ -387,6 +491,39 @@ def check_static_wiring() -> None:
         fail('ComposerContextPopover.swift must restrict standalone category matching to explicit category queries')
     if 'reservedForContent' not in popover or 'preferredQuota' not in popover:
         fail('ComposerContextPopover.swift must preserve FTS content matches and current-project empty-query quota')
+
+    overview_failures = evaluate_context_popover_overview(popover)
+    if overview_failures:
+        fail('; '.join(overview_failures))
+
+    overview_controls = (
+        (
+            'ThreadSearchKey task rescans standalone bucket',
+            'matched = Self.unfilteredOverviewThreads(',
+            'matched = await Self.matchingThreads(query: "", in: model, excluding: currentThreadID, preferredProjectID: preferredProjectID, limit: 1, scope: .standalone)\n                _ = Self.unfilteredOverviewThreads(',
+        ),
+        (
+            'unfilteredOverviewThreads sorts all threads',
+            '        for thread in model.threads {\n            guard isReferenceableThread(thread, excluding: currentThreadID) else { continue }',
+            '        for thread in model.threads.sorted(by: { $0.updatedAt > $1.updatedAt }) {\n            guard isReferenceableThread(thread, excluding: currentThreadID) else { continue }',
+        ),
+        (
+            'body computes availableThreadScopes unconditionally',
+            '        let scopes: [ThreadScope] = selectedTab == .chats\n            ? availableThreadScopes(projectsByID: projectsByID)\n            : [.all]',
+            '        let scopes = availableThreadScopes(projectsByID: projectsByID)',
+        ),
+        (
+            'matchingThreads empty-query path sorts all threads',
+            '            for thread in model.threads {\n                guard isReferenceableThread(thread, excluding: currentThreadID),\n                      matchesScope',
+            '            for thread in model.threads.sorted(by: { $0.updatedAt > $1.updatedAt }) {\n                guard isReferenceableThread(thread, excluding: currentThreadID),\n                      matchesScope',
+        ),
+    )
+    for label, old, new in overview_controls:
+        if old not in popover:
+            fail(f'negative control anchor missing ({label})')
+        mutated = popover.replace(old, new, 1)
+        if not evaluate_context_popover_overview(mutated):
+            fail(f'negative control not caught: {label}')
 
     print('PASS static runtime/composer/quickchat wiring invariants')
 

@@ -20,8 +20,7 @@ struct FloatingOrbPodView: View {
                 .modifier(
                     HostedEnvironment(
                         model: model,
-                        liveResize: controller.podLiveResize,
-                        isLayoutActive: controller.isPodVisible
+                        liveResize: controller.podLiveResize
                     )
                 )
                 .preferredColorScheme(model.settings.effectiveColorScheme)

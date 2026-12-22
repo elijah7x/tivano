@@ -28,10 +28,8 @@ struct RootView: View {
             GlobalWeatherLayer()
             standardLayout(settingsShown: settingsShown)
         }
-        // Initial library restoration must not dismiss an About deep link after relaunch.
-        .onChange(of: model.selectedThreadID) { (old: UUID?, _: UUID?) in
-            if old != nil { WindowManager.shared.hideSettings() }
-            model.voice.setStageOpen(false)
+        .background {
+            RootSelectionReaction(model: model)
         }
         .background {
             let _ = model.settings.themeStyle
@@ -150,6 +148,20 @@ struct RootView: View {
             Storage.attach(files.map(AttachmentSource.file), to: Bindable(model.runtime(for: threadID)).draft.attachments)
         }
         return !folders.isEmpty || !files.isEmpty
+    }
+}
+
+/// Reacts to thread selection changes without subscribing `RootView.body` to `selectedThreadID`.
+private struct RootSelectionReaction: View {
+    let model: AppModel
+
+    var body: some View {
+        // Initial library restoration must not dismiss an About deep link after relaunch.
+        Color.clear
+            .onChange(of: model.selectedThreadID) { (old: UUID?, _: UUID?) in
+                if old != nil { WindowManager.shared.hideSettings() }
+                model.voice.setStageOpen(false)
+            }
     }
 }
 
@@ -275,7 +287,7 @@ struct DetailView: View {
     @State private var prebuilt: [UUID] = []
     @State private var hasPrebuiltTopRows = false
     /// `kCGAnyInputEventType`, which Quartz leaves out of the Swift enum.
-    private static let anyInput = CGEventType(rawValue: ~0)!
+    fileprivate static let anyInput = CGEventType(rawValue: ~0)!
 
     private struct PrebuildTaskID: Equatable {
         let threadID: UUID
@@ -286,9 +298,16 @@ struct DetailView: View {
         SettingsNavigation.shared.isPresented || model.voice.stageOpen
     }
 
+    /// A listed column is spared from eviction, so the list stays short of the slots: with
+    /// none to give up, a build would evict itself.
+    private func listPrebuilt(_ id: UUID) {
+        if prebuilt.count >= ThreadColumns.prebuiltLimit { prebuilt.removeFirst() }
+        prebuilt.append(id)
+    }
+
     var body: some View {
         if let threadID = model.selectedThreadID, model.thread(threadID) != nil {
-            ThreadColumns(threadID: threadID, prebuilt: prebuilt, isCovered: isCovered, model: model, liveResize: liveResize)
+            ThreadColumns(threadID: threadID, prebuilt: prebuilt, isCovered: isCovered, effectiveColorScheme: model.settings.effectiveColorScheme, model: model, liveResize: liveResize)
                 .onChange(of: threadID) { _, _ in prebuilt = [] }
                 .task(id: PrebuildTaskID(threadID: threadID, isCovered: isCovered)) {
                     guard !isCovered else { return }
@@ -297,30 +316,52 @@ struct DetailView: View {
                     // frame's worth of building.
                     try? await Task.sleep(for: .milliseconds(1500))
                     guard !Task.isCancelled else { return }
-                    var candidates = model.neighbors(of: threadID)
+                    var candidates = model.prebuildCandidates(around: threadID)
                     if !hasPrebuiltTopRows {
                         hasPrebuiltTopRows = true
                         candidates += model.sidebarThreads.prefix(ThreadColumns.topRowsBuiltAtLaunch).map(\.id)
                     }
-                    for id in candidates where !Task.isCancelled {
-                        // Never under the reader's hands: a build holds the main thread for a
-                        // frame or a few, which a keystroke would wait on.
-                        while !Task.isCancelled, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInput) < 1 {
-                            try? await Task.sleep(for: .milliseconds(300))
-                        }
-                        guard !Task.isCancelled, !isCovered, !(model.existingRuntime(for: threadID)?.isRunning ?? false) else { return }
-                        // Built once its history is in: rows that arrive after a hidden
-                        // column's build leave its measurements stale, and showing it then
-                        // rebuilds and remeasures the whole stack on the switch's frame.
-                        if id != threadID, !prebuilt.contains(id) {
-                            let candidate = model.runtime(for: id)
-                            while !Task.isCancelled, candidate.isLoadingHistory {
-                                try? await Task.sleep(for: .milliseconds(50))
+                    while !Task.isCancelled {
+                        for id in candidates where !Task.isCancelled {
+                            // Never under the reader's hands: a build holds the main thread for a
+                            // frame or a few, which a keystroke would wait on.
+                            while !Task.isCancelled, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInput) < 1 {
+                                try? await Task.sleep(for: .milliseconds(300))
+                            }
+                            // Not while this chat streams either: the build would hold up its text.
+                            while !Task.isCancelled, model.existingRuntime(for: threadID)?.isRunning == true {
+                                try? await Task.sleep(for: .seconds(1))
                             }
                             guard !Task.isCancelled, !isCovered else { return }
-                            prebuilt.append(id)
+                            // Built once its history is in: rows that arrive after a hidden
+                            // column's build leave its measurements stale, and showing it then
+                            // rebuilds and remeasures the whole stack on the switch's frame.
+                            if id != threadID, !prebuilt.contains(id) {
+                                // Before the runtime is asked for: making one for a column that is
+                                // not going to be built pushes another chat's out.
+                                if model.columnThreadIDs.contains(id) {
+                                    // Listed all the same, so making room for the next one spares it.
+                                    listPrebuilt(id)
+                                    continue
+                                }
+                                // Asked again on a later round, once its turn is over.
+                                if model.existingRuntime(for: id)?.isRunning == true { continue }
+                                if model.isPrebuildCoolingDown(id) { continue }
+                                let candidate = model.runtime(for: id)
+                                while !Task.isCancelled, candidate.isLoadingHistory {
+                                    try? await Task.sleep(for: .milliseconds(50))
+                                }
+                                guard !Task.isCancelled, !isCovered else { return }
+                                listPrebuilt(id)
+                            }
+                            try? await Task.sleep(for: .milliseconds(400))
                         }
-                        try? await Task.sleep(for: .milliseconds(400))
+                        // While the reader stays here, chats finish elsewhere and the list reorders.
+                        repeat {
+                            try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
+                        } while !Task.isCancelled && (!FrontMonitor.shared.isVisible || model.existingRuntime(for: threadID)?.isRunning == true)
+                        guard !Task.isCancelled else { return }
+                        candidates = model.prebuildCandidates(around: threadID)
                     }
                 }
         } else {
@@ -377,10 +418,13 @@ struct DetailView: View {
 private struct ThreadColumns: NSViewRepresentable {
     /// How many of the sidebar's top rows are built behind the first thread shown.
     static let topRowsBuiltAtLaunch = 6
+    /// How many columns built ahead of a click are kept from eviction at once.
+    static let prebuiltLimit = 7
 
     let threadID: UUID
     let prebuilt: [UUID]
     let isCovered: Bool
+    let effectiveColorScheme: ColorScheme?
     let model: AppModel
     let liveResize: WindowLiveResize
 
@@ -390,6 +434,9 @@ private struct ThreadColumns: NSViewRepresentable {
 
     func updateNSView(_ pane: NSView, context: Context) {
         let columns = context.coordinator
+        columns.model = model
+        columns.followSidebar(model.sidebar, in: pane)
+        columns.noteColorScheme(effectiveColorScheme)
         columns.cover(pane, isCovered, model: model, liveResize: liveResize)
         let selectedRunning = model.existingRuntime(for: threadID)?.isRunning == true
         // Before showing: a hidden column whose runtime was released (idle or under memory
@@ -397,8 +444,8 @@ private struct ThreadColumns: NSViewRepresentable {
         // An archived thread's column is not coming back soon; its slot goes to a neighbour.
         columns.dropHidden(where: { model.thread($0)?.isArchived != false || model.existingRuntime(for: $0) == nil })
         columns.show(threadID, in: pane, model: model, liveResize: liveResize, rebuildsIfResized: selectedRunning)
-        // A running thread's hidden column is kept; a deleted or unloaded thread's goes.
-        columns.dropHidden(where: { model.thread($0) == nil || model.existingRuntime(for: $0) == nil })
+        // A running thread's hidden column is kept; a deleted, archived or unloaded thread's goes.
+        columns.dropHidden(where: { model.thread($0)?.isArchived != false || model.existingRuntime(for: $0) == nil })
         // Prebuild skips running threads: building ahead of a click is not spent on a thread that streams.
         let candidates = prebuilt.isEmpty ? [] : prebuilt.filter { model.thread($0) != nil && model.existingRuntime(for: $0)?.isRunning != true }
         columns.prebuild(candidates, in: pane, model: model, liveResize: liveResize)
@@ -430,11 +477,17 @@ private struct ThreadColumns: NSViewRepresentable {
     @MainActor final class Coordinator {
         nonisolated(unsafe) private var memoryPressureObserver: (any NSObjectProtocol)?
         nonisolated(unsafe) private var themeObserver: (any NSObjectProtocol)?
-        /// Hidden columns taken out of the window by a theme style switch. In the window,
-        /// every hidden column re-laid out its text on the switch's frame (Creation swaps
-        /// fonts and surfaces); out of it, each catches up only when it is next shown.
+        nonisolated(unsafe) private var systemColorsObserver: (any NSObjectProtocol)?
+        nonisolated(unsafe) private var appearanceObservation: NSKeyValueObservation?
+        /// Hidden columns taken out of the window by a theme style, accent, or appearance
+        /// switch. In the window, every hidden column re-laid out or repainted on the
+        /// switch's frame; out of it, each catches up only when it is next shown.
         private var detached: Set<UUID> = []
         private var lastThemeStyle = ThemeManager.style
+        private var lastTheme = ThemeManager.current
+        private var lastColorScheme: ColorScheme?
+        private var hasRecordedColorScheme = false
+        private var lastAppearanceName: NSAppearance.Name?
 
         init() {
             // No queue: the post comes from the settings setter on the main thread, and the
@@ -442,6 +495,26 @@ private struct ThreadColumns: NSViewRepresentable {
             themeObserver = NotificationCenter.default.addObserver(forName: ThemeManager.didChange, object: nil, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.themeDidChange()
+                }
+            }
+            systemColorsObserver = NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.detachHiddenColumns() }
+                } else {
+                    Task { @MainActor [weak self] in self?.detachHiddenColumns() }
+                }
+            }
+            lastAppearanceName = NSApp?.effectiveAppearance.name
+            if let app = NSApp {
+                appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] app, _ in
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated { self?.appearanceDidChange(app.effectiveAppearance.name) }
+                    } else {
+                        Task { @MainActor [weak self] in
+                            guard let self, let app = NSApp else { return }
+                            self.appearanceDidChange(app.effectiveAppearance.name)
+                        }
+                    }
                 }
             }
             memoryPressureObserver = NotificationCenter.default.addObserver(forName: .memoryPressure, object: nil, queue: .main) { [weak self] notification in
@@ -459,6 +532,10 @@ private struct ThreadColumns: NSViewRepresentable {
             if let themeObserver {
                 NotificationCenter.default.removeObserver(themeObserver)
             }
+            if let systemColorsObserver {
+                NotificationCenter.default.removeObserver(systemColorsObserver)
+            }
+            appearanceObservation?.invalidate()
         }
 
         func stopRendering() {
@@ -469,6 +546,10 @@ private struct ThreadColumns: NSViewRepresentable {
             initialExpansionTask?.cancel()
             initialExpansionTask = nil
             pendingInitialExpansionID = nil
+            cancelDeferredShow()
+            endGlide()
+            model?.sidebar.onSlideStart = nil
+            model?.sidebar.onSlideEnd = nil
             if let memoryPressureObserver {
                 NotificationCenter.default.removeObserver(memoryPressureObserver)
                 self.memoryPressureObserver = nil
@@ -477,9 +558,20 @@ private struct ThreadColumns: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(themeObserver)
                 self.themeObserver = nil
             }
+            if let systemColorsObserver {
+                NotificationCenter.default.removeObserver(systemColorsObserver)
+                self.systemColorsObserver = nil
+            }
+            appearanceObservation?.invalidate()
+            appearanceObservation = nil
             if let shown { resizeState?.releasePane(shown) }
+            resizeState?.setActiveColumnProxy(nil)
             for scope in scopes.values { scope.setVisible(false) }
+            model?.columnThreadIDs.subtract(columns.keys)
         }
+
+        /// Told which threads have a column, and since when one has not (`noteColumnRemoved`).
+        weak var model: AppModel?
 
         private weak var resizeState: WindowLiveResize?
 
@@ -509,15 +601,86 @@ private struct ThreadColumns: NSViewRepresentable {
         private var retired: [FrameHostingView] = []
         private var retirement: Task<Void, Never>?
         private var covering: Task<Void, Never>?
+        /// A chat with no column yet, asked for right behind another switch: built once the
+        /// clicks pause (see `defersBuild`).
+        private var deferredID: UUID?
+        private var deferredShow: Task<Void, Never>?
+        private var lastSwitch: ContinuousClock.Instant?
+        /// Switches closer together than this are a reader stepping through the list.
+        private static let rapidSwitchGap: Duration = .milliseconds(250)
+        private static let rapidSwitchPause: Duration = .milliseconds(140)
 
         private var isCovered = false
+        /// The column held at its final width for the sidebar's slide (see `ChatColumnGlide`).
+        private var glidingID: UUID?
+        private var glideEnd: Task<Void, Never>?
+
+        func followSidebar(_ sidebar: SidebarLayout, in pane: NSView) {
+            guard sidebar.onSlideStart == nil else { return }
+            sidebar.onSlideStart = { [weak self, weak pane] distance in
+                guard let self, let pane else { return }
+                self.beginGlide(by: distance, in: pane)
+            }
+            sidebar.onSlideEnd = { [weak self, weak pane] in
+                guard let self, let pane else { return }
+                self.settleGlide(in: pane)
+            }
+        }
+
+        private func beginGlide(by distance: CGFloat, in pane: NSView) {
+            endGlide(in: pane)
+            guard !isCovered, !pane.isHidden, deferredID == nil, abs(distance) > 1,
+                  pane.window?.inLiveResize != true,
+                  let shown, let column = columns[shown], let state = states[shown] else { return }
+            let size = pane.bounds.size
+            let target = size.width + distance
+            guard min(size.width, target) >= state.glide.requiredPaneWidth else { return }
+            glidingID = shown
+            column.autoresizingMask = [.minXMargin, .height]
+            column.frame = NSRect(x: size.width - target, y: 0, width: target, height: size.height)
+            state.glide.hold(at: distance)
+            // In the toggle's own turn, outside any view update.
+            column.layoutSubtreeIfNeeded()
+            state.glide.glide(Chrome.panelSlide)
+        }
+
+        /// The spring runs on a few frames past the slide's end: the column follows the pane
+        /// again once they agree, so those frames lay nothing out either.
+        private func settleGlide(in pane: NSView) {
+            guard let id = glidingID else { return }
+            glideEnd?.cancel()
+            glideEnd = Task { @MainActor [weak self, weak pane] in
+                for _ in 0..<6 {
+                    guard !Task.isCancelled, let self, let pane, self.glidingID == id, let column = self.columns[id] else { return }
+                    if self.model?.sidebar.isSliding == true || self.model?.sidebar.isDragging == true { break }
+                    if abs(column.frame.width - pane.bounds.width) < 0.01 { break }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard !Task.isCancelled, let self, let pane else { return }
+                self.endGlide(in: pane)
+            }
+        }
+
+        private func endGlide(in pane: NSView? = nil) {
+            glideEnd?.cancel()
+            glideEnd = nil
+            guard let id = glidingID else { return }
+            glidingID = nil
+            states[id]?.glide.hold(at: 0)
+            guard let pane, let column = columns[id] else { return }
+            column.autoresizingMask = isCovered ? [] : [.width, .height]
+            if column.frame != pane.bounds { column.frame = pane.bounds }
+        }
 
         // Block input now; delayed hiding only finishes the visible transition.
         func cover(_ pane: NSView, _ isCovered: Bool, model: AppModel, liveResize: WindowLiveResize) {
+            resizeState = liveResize
             let wasCovered = self.isCovered
             if wasCovered != isCovered {
+                endGlide(in: pane)
                 self.isCovered = isCovered
                 liveResize.setPaneOwner(isCovered ? nil : shown, resizing: paneIsResizing(shown, model: model))
+                liveResize.setActiveColumnProxy(isCovered ? nil : shown.flatMap { states[$0]?.liveResize })
                 if let id = shown, let column = columns[id] {
                     let isInteractive = !isCovered
                     column.acceptsInteraction = isInteractive
@@ -534,7 +697,9 @@ private struct ThreadColumns: NSViewRepresentable {
                 covering = nil
                 let shouldRestore = wasCovered || wasCovering || pane.isHidden
                 if shouldRestore, let shown {
-                    states[shown]?.paneSize = pane.bounds.size
+                    if let state = states[shown], state.paneSize != pane.bounds.size {
+                        state.paneSize = pane.bounds.size
+                    }
                     states[shown]?.isShown = true
                     // The column's veils resume — repainting at the real time — before the
                     // pane can show a stale frame.
@@ -571,13 +736,29 @@ private struct ThreadColumns: NSViewRepresentable {
         /// afresh. Its ChatView still holds the old pane size and would lay out its Hydra
         /// panels for it in the first frames shown; a new column measures before it shows them.
         func show(_ id: UUID, in pane: NSView, model: AppModel, liveResize: WindowLiveResize, rebuildsIfResized: Bool = false) {
-            guard id != shown else { return }
+            guard id != shown else {
+                // Back on the chat still in view before the one stepped to was built.
+                if deferredID != nil {
+                    cancelDeferredShow()
+                    if !isCovered {
+                        columns[id]?.acceptsInteraction = true
+                        DispatchQueue.main.async { NotificationCenter.default.post(name: .composerFocusRequest, object: id) }
+                    }
+                }
+                return
+            }
+            guard deferredID != id else { return }
+            if defersBuild(of: id, model: model) {
+                deferShow(id, in: pane, model: model, liveResize: liveResize)
+                return
+            }
+            cancelDeferredShow()
+            endGlide(in: pane)
             initialExpansionTask?.cancel()
             initialExpansionTask = nil
             pendingInitialExpansionID = nil
             let outgoingID = shown
             resizeState = liveResize
-            liveResize.setPaneOwner(isCovered ? nil : id, resizing: paneIsResizing(id, model: model))
             if let oldID = shown, let previous = columns[oldID] {
                 previous.acceptsInteraction = false
                 // Hiding a view holding the first responder makes AppKit search the whole
@@ -596,24 +777,36 @@ private struct ThreadColumns: NSViewRepresentable {
             if rebuildsIfResized, let kept = columns[id], kept.frame.size != pane.bounds.size {
                 drop(id)
             }
+            // After the drop above, which starts a cooldown of its own.
+            model.prebuildCooldowns[id] = nil
+            liveResize.setActiveColumnProxy(nil)
+            liveResize.setPaneOwner(isCovered ? nil : id, resizing: paneIsResizing(id, model: model))
             var columnBranch = ""
             var columnElapsed: Duration?
             if let kept = columns[id] {
                 let started: ContinuousClock.Instant? = SwitchLatency.isActive ? .now : nil
-                reattachIfNeeded(id, in: pane)
+                let reattached = reattachIfNeeded(id, in: pane)
+                let frameChanged = kept.frame != pane.bounds
                 kept.acceptsInteraction = !isCovered
-                kept.frame = pane.bounds
+                if frameChanged || reattached {
+                    kept.frame = pane.bounds
+                }
                 kept.autoresizingMask = isCovered ? [] : [.width, .height]
                 if let state = states[id] {
-                    state.paneSize = pane.bounds.size
-                    state.initialFrame = false
+                    if state.paneSize != pane.bounds.size { state.paneSize = pane.bounds.size }
+                    if state.initialFrame { state.initialFrame = false }
                     state.isShown = !isCovered
                 }
                 kept.isHidden = false
                 // In view once unhidden, so veil visibility reconciliation sees the live
                 // column; under a cover that has hidden the pane it stays paused.
                 scopes[id]?.setVisible(!isCovered && !pane.isHidden)
-                kept.needsLayout = true
+                if frameChanged || reattached {
+                    kept.needsLayout = true
+                }
+                if reattached {
+                    kept.needsDisplay = true
+                }
                 if let started {
                     columnBranch = "cached"
                     columnElapsed = started.duration(to: .now)
@@ -645,9 +838,50 @@ private struct ThreadColumns: NSViewRepresentable {
                 SwitchLatency.noteColumn(id, title: model.thread(id)?.title, branch: columnBranch, elapsed: columnElapsed)
             }
             shown = id
+            liveResize.setActiveColumnProxy(isCovered ? nil : shown.flatMap { states[$0]?.liveResize })
             order.removeAll { $0 == id }
             order.append(id)
             while order.count > Self.keptLimit + 1 { drop(order[0]) }
+        }
+
+        /// Building a column takes a few hundred milliseconds, and stepping quickly through the
+        /// list built one for every chat passed on the way, each thrown over by the next click.
+        /// A chat that has its column still shows at once, and so does the first click.
+        private func defersBuild(of id: UUID, model: AppModel) -> Bool {
+            let now = ContinuousClock.now
+            let isRapid = lastSwitch.map { $0.duration(to: now) < Self.rapidSwitchGap } ?? false
+            lastSwitch = now
+            guard isRapid, !isCovered, columns[id] == nil,
+                  let shown, columns[shown] != nil, model.thread(shown) != nil else { return false }
+            return true
+        }
+
+        /// The chat in view stays drawn until the pause, but takes no more clicks or keys: what
+        /// is typed now is meant for the chat just picked.
+        private func deferShow(_ id: UUID, in pane: NSView, model: AppModel, liveResize: WindowLiveResize) {
+            cancelDeferredShow()
+            deferredID = id
+            if let shown, let column = columns[shown] {
+                column.acceptsInteraction = false
+                if let window = column.window, let responder = window.firstResponder as? NSView,
+                   responder.isDescendant(of: column) {
+                    window.makeFirstResponder(nil)
+                }
+            }
+            deferredShow = Task { @MainActor [weak self, weak pane, weak model, weak liveResize] in
+                try? await Task.sleep(for: Self.rapidSwitchPause)
+                guard !Task.isCancelled, let self, self.deferredID == id else { return }
+                self.cancelDeferredShow()
+                guard let pane, let model, let liveResize, model.selectedThreadID == id, model.thread(id) != nil else { return }
+                self.lastSwitch = nil
+                self.show(id, in: pane, model: model, liveResize: liveResize)
+            }
+        }
+
+        private func cancelDeferredShow() {
+            deferredShow?.cancel()
+            deferredShow = nil
+            deferredID = nil
         }
 
         private func scheduleInitialExpansion(for id: UUID, column: FrameHostingView) {
@@ -664,8 +898,30 @@ private struct ThreadColumns: NSViewRepresentable {
         }
 
         private func themeDidChange() {
-            guard ThemeManager.style != lastThemeStyle else { return }
+            guard ThemeManager.style != lastThemeStyle || ThemeManager.current != lastTheme else { return }
             lastThemeStyle = ThemeManager.style
+            lastTheme = ThemeManager.current
+            detachHiddenColumns()
+        }
+
+        func noteColorScheme(_ scheme: ColorScheme?) {
+            if !hasRecordedColorScheme {
+                hasRecordedColorScheme = true
+                lastColorScheme = scheme
+                return
+            }
+            guard scheme != lastColorScheme else { return }
+            lastColorScheme = scheme
+            detachHiddenColumns()
+        }
+
+        private func appearanceDidChange(_ name: NSAppearance.Name) {
+            guard name != lastAppearanceName else { return }
+            lastAppearanceName = name
+            detachHiddenColumns()
+        }
+
+        private func detachHiddenColumns() {
             for (id, column) in columns where id != shown && !detached.contains(id) {
                 if let window = column.window,
                    let responder = window.firstResponder as? NSView,
@@ -677,9 +933,11 @@ private struct ThreadColumns: NSViewRepresentable {
             }
         }
 
-        private func reattachIfNeeded(_ id: UUID, in pane: NSView) {
-            guard detached.remove(id) != nil, let column = columns[id] else { return }
+        @discardableResult
+        private func reattachIfNeeded(_ id: UUID, in pane: NSView) -> Bool {
+            guard detached.remove(id) != nil, let column = columns[id] else { return false }
             pane.addSubview(column)
+            return true
         }
 
         private func handleMemoryPressure(critical: Bool) {
@@ -706,14 +964,15 @@ private struct ThreadColumns: NSViewRepresentable {
 
         /// Builds the columns asked for, hidden and laid out at the pane's size, so a click
         /// on one of the threads finds its rows made. Each is built once per request: one
-        /// dropped to make room for the columns visited since stays dropped.
+        /// dropped since stays dropped until its cooldown is over or the thread is opened.
         func prebuild(_ ids: [UUID], in pane: NSView, model: AppModel, liveResize: WindowLiveResize) {
             guard !isCovered,
                   !SettingsNavigation.shared.isPresented,
                   !model.voice.stageOpen,
                   pane.bounds.width > 0,
                   pane.bounds.height > 0 else { return }
-            for id in ids where !requested.contains(id) && columns[id] == nil {
+            model.prunePrebuildCooldowns()
+            for id in ids where !requested.contains(id) && !model.isPrebuildCoolingDown(id) && columns[id] == nil {
                 // Room first, from the oldest visited column: trimming the front after the
                 // insert would drop the column just built once all kept slots are full.
                 if order.count >= Self.keptLimit + 1, let victim = order.first(where: { $0 != shown && !ids.contains($0) }) {
@@ -721,10 +980,21 @@ private struct ThreadColumns: NSViewRepresentable {
                 }
                 let started = ContinuousClock.now
                 let column = make(id, isShown: false, initialFrame: false, in: pane, model: model, liveResize: liveResize)
+                let building = started.duration(to: .now)
                 DispatchQueue.main.async { [weak self, weak column, weak model] in
-                    guard let self, let column, self.columns[id] === column, self.shown != id, column.window != nil else { return }
-                    column.layoutSubtreeIfNeeded()
-                    SwitchLatency.notePrebuilt(id, title: model?.thread(id)?.title, elapsed: started.duration(to: .now))
+                    Task { @MainActor [weak self, weak column, weak model] in
+                        // The layout is the long part, so it waits until nobody is typing,
+                        // clicking or scrolling, and gives up once the column is no longer
+                        // the one built here or is on show.
+                        while Self.isReaderBusy {
+                            guard let self, let column, self.awaitsPrebuildLayout(id, column) else { return }
+                            try? await Task.sleep(for: .milliseconds(150))
+                        }
+                        guard let self, let column, self.awaitsPrebuildLayout(id, column) else { return }
+                        let layoutStarted = ContinuousClock.now
+                        column.layoutSubtreeIfNeeded()
+                        SwitchLatency.notePrebuilt(id, title: model?.thread(id)?.title, elapsed: building + layoutStarted.duration(to: .now))
+                    }
                 }
                 order.insert(id, at: 0)
                 while order.count > Self.keptLimit + 1 { drop(order[0]) }
@@ -732,9 +1002,19 @@ private struct ThreadColumns: NSViewRepresentable {
             requested = Set(ids)
         }
 
+        private func awaitsPrebuildLayout(_ id: UUID, _ column: FrameHostingView) -> Bool {
+            columns[id] === column && shown != id && column.window != nil
+        }
+
+        private static var isReaderBusy: Bool {
+            ScrollActivity.shared.isScrolling
+                || CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: DetailView.anyInput) < 0.5
+        }
+
         @discardableResult
         private func recycle(from victimID: UUID, to id: UUID, in pane: NSView, model: AppModel, liveResize: WindowLiveResize) -> FrameHostingView {
             order.removeAll { $0 == victimID }
+            model.noteColumnRemoved(victimID)
             reattachIfNeeded(victimID, in: pane)
             guard let column = columns.removeValue(forKey: victimID),
                   let state = states.removeValue(forKey: victimID),
@@ -742,12 +1022,13 @@ private struct ThreadColumns: NSViewRepresentable {
                 return make(id, isShown: true, initialFrame: true, in: pane, model: model, liveResize: liveResize)
             }
             state.runtime = model.runtime(for: id)
-            state.paneSize = pane.bounds.size
-            state.initialFrame = true
+            if state.paneSize != pane.bounds.size { state.paneSize = pane.bounds.size }
+            if !state.initialFrame { state.initialFrame = true }
             state.isShown = !isCovered
             states[id] = state
             scopes[id] = scope
             columns[id] = column
+            model.columnThreadIDs.insert(id)
             column.acceptsInteraction = !isCovered
             column.frame = pane.bounds
             column.autoresizingMask = isCovered ? [] : [.width, .height]
@@ -768,14 +1049,14 @@ private struct ThreadColumns: NSViewRepresentable {
                 runtime: model.runtime(for: id),
                 isShown: isShown && !isCovered,
                 initialFrame: initialFrame,
-                paneSize: pane.bounds.size
+                paneSize: pane.bounds.size,
+                liveResize: WindowLiveResize(forwardingTo: liveResize)
             )
             states[id] = state
             let column = FrameHostingView(rootView: AnyView(
                 HostedChatColumn(
                     state: state,
                     model: model,
-                    liveResize: liveResize,
                     scope: scope
                 )
             ))
@@ -786,6 +1067,7 @@ private struct ThreadColumns: NSViewRepresentable {
             column.autoresizingMask = isShown && !isCovered ? [.width, .height] : []
             pane.addSubview(column)
             columns[id] = column
+            model.columnThreadIDs.insert(id)
             return column
         }
 
@@ -799,10 +1081,12 @@ private struct ThreadColumns: NSViewRepresentable {
             order.removeAll { $0 == id }
             detached.remove(id)
             states.removeValue(forKey: id)
+            resizeState?.setActiveColumnProxy(isCovered ? nil : shown.flatMap { states[$0]?.liveResize })
             // The scope goes with the column: its clock stops, its veils are told, and
             // the retiring tree's environment is the last reference to it.
             if let scope = scopes.removeValue(forKey: id) { scope.setVisible(false) }
             guard let column = columns.removeValue(forKey: id) else { return }
+            model?.noteColumnRemoved(id)
             column.acceptsInteraction = false
             column.isHidden = true
             retired.append(column)
@@ -832,18 +1116,28 @@ private final class ColumnHostState {
     /// The column's views read this object, which stays the same for the column's life;
     /// `isShown` writes through to it only when it changes.
     let visibility: ChatColumnVisibility
+    /// Constant per-column initial-frame flag so flipping it 90 ms after a build only
+    /// invalidates the timeline observers that read it rather than the whole column.
+    let initialFrameState: ChatColumnInitialFrame
+    let glide = ChatColumnGlide()
+    /// Per-column proxy mirrored from the window's `WindowLiveResize` while active.
+    let liveResize: WindowLiveResize
     var isShown: Bool {
         get { visibility.isShown }
         set { if visibility.isShown != newValue { visibility.isShown = newValue } }
     }
-    var initialFrame: Bool
+    var initialFrame: Bool {
+        get { initialFrameState.isActive }
+        set { if initialFrameState.isActive != newValue { initialFrameState.isActive = newValue } }
+    }
     var paneSize: CGSize
     var paneHeight: CGFloat { paneSize.height }
 
-    init(runtime: ThreadRuntime, isShown: Bool, initialFrame: Bool, paneSize: CGSize) {
+    init(runtime: ThreadRuntime, isShown: Bool, initialFrame: Bool, paneSize: CGSize, liveResize: WindowLiveResize) {
         self.runtime = runtime
         self.visibility = ChatColumnVisibility(isShown: isShown)
-        self.initialFrame = initialFrame
+        self.initialFrameState = ChatColumnInitialFrame(isActive: initialFrame)
+        self.liveResize = liveResize
         self.paneSize = paneSize
     }
 }
@@ -851,20 +1145,19 @@ private final class ColumnHostState {
 private struct HostedChatColumn: View {
     let state: ColumnHostState
     let model: AppModel
-    let liveResize: WindowLiveResize
     let scope: VeilRenderScope
 
     var body: some View {
         let runtime: ThreadRuntime = state.runtime
         let visibility: ChatColumnVisibility = state.visibility
-        let initialFrame: Bool = state.initialFrame
+        let initialFrameState: ChatColumnInitialFrame = state.initialFrameState
         let paneSize: CGSize = state.paneSize
         let paneHeight: CGFloat = state.paneHeight
-        let isLayoutActive: Bool = state.isShown
-        let environmentModifier = HostedEnvironment(model: model, liveResize: liveResize, isLayoutActive: isLayoutActive)
+        let environmentModifier = HostedEnvironment(model: model, liveResize: state.liveResize)
         ChatView(runtime: runtime)
             .environment(\.chatColumnVisibility, visibility)
-            .environment(\.chatColumnInitialFrame, initialFrame)
+            .environment(\.chatColumnInitialFrame, initialFrameState)
+            .environment(\.chatColumnGlide, state.glide)
             .environment(\.chatColumnInitialPaneSize, paneSize)
             .environment(\.chatColumnInitialPaneHeight, paneHeight)
             .environment(\.veilRenderScope, scope)
@@ -1201,9 +1494,6 @@ struct NoThreadView: View {
 }
 
 extension EnvironmentValues {
-    /// True on the first frame of a cold-switched column, so the timeline mounts only
-    /// a screenful slice and expands to its resting window on the next runloop turn.
-    @Entry var chatColumnInitialFrame = false
     /// The hosting pane's size when a column is created or shown, before SwiftUI geometry settles.
     @Entry var chatColumnInitialPaneSize: CGSize = .zero
     /// The timeline's initial width after panel reserves, before geometry callbacks fire.

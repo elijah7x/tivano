@@ -524,6 +524,32 @@ enum CurrentFocusChecks {
             "sleepInterval when nextExpiry > now returns exact remaining + leeway (10 + 0.25)",
             count: &count
         )
+
+        // (k) Large input (> 64 eligible + expired) keeps exact ordering and nextExpiry with capped reserveCapacity.
+        let largeEligible: [MockThread] = (0..<80).map { offset in
+            MockThread(updatedAt: baseNow.addingTimeInterval(Double(-(offset + 1) * 60)))
+        }
+        let largeExpired: [MockThread] = (0..<80).map { offset in
+            MockThread(updatedAt: baseNow.addingTimeInterval(-90_000 - Double(offset * 60)))
+        }
+        let largeSelection = CurrentFocus.select(
+            from: largeExpired + largeEligible.reversed(),
+            now: baseNow,
+            retainedIDs: [],
+            entry: { $0.entry }
+        )
+        try expectEqual(
+            largeSelection.items.map(\.id),
+            largeEligible.map(\.id),
+            "large selection (> 64 eligible) preserves all eligible items in newest-first order",
+            count: &count
+        )
+        try expectEqual(
+            largeSelection.nextExpiry,
+            largeEligible.last!.updatedAt.addingTimeInterval(86_400),
+            "large selection (> 64 eligible) computes earliest nextExpiry accurately",
+            count: &count
+        )
     }
 }
 '''
@@ -999,6 +1025,31 @@ def check_localization(failures: list[str]) -> None:
             failures.append(f"{CATALOG_PATH}: obsolete key {forbidden!r} must be removed")
 
 
+def check_current_focus_reserve(src: str) -> list[str]:
+    failures: list[str] = []
+    code, _ = strip_comments_and_mask_strings(src)
+    if "matched.reserveCapacity(min(items.count, 64))" not in code:
+        failures.append(f"{CURRENT_FOCUS_PATH}: CurrentFocus.select must call matched.reserveCapacity(min(items.count, 64))")
+    if "matched.reserveCapacity(items.count)" in code:
+        failures.append(f"{CURRENT_FOCUS_PATH}: CurrentFocus.select must not call uncapped matched.reserveCapacity(items.count)")
+    return failures
+
+
+def check_dual_mode_focus_cache(src: str) -> list[str]:
+    failures: list[str] = []
+    code, masked = strip_comments_and_mask_strings(src)
+    cache_blocks = extract_blocks(src, code, masked, r"\bfinal\s+class\s+SidebarItemCache\b[^{]*\{")
+    if len(cache_blocks) != 1:
+        return [f"{SIDEBAR_VIEW_PATH}: expected 1 SidebarItemCache definition, found {len(cache_blocks)}"]
+    _, cache_code, cache_masked = cache_blocks[0]
+    for required in ("normalKey", "normalItems", "focusKey", "focusItems"):
+        if not re.search(rf"\bprivate var {required}\b", cache_masked):
+            failures.append(f"{SIDEBAR_VIEW_PATH}: SidebarItemCache missing dual-mode slot {required!r}")
+    if "CurrentFocus.hasExpired(nextFocusExpiry, at:" not in cache_code:
+        failures.append(f"{SIDEBAR_VIEW_PATH}: SidebarItemCache must rebuild cached focus list when CurrentFocus.hasExpired(nextFocusExpiry, at:) is true")
+    return failures
+
+
 def check_static_guards(failures: list[str]) -> None:
     before = len(failures)
     check_sidebar_view(failures)
@@ -1006,10 +1057,33 @@ def check_static_guards(failures: list[str]) -> None:
     check_app_model(failures)
     check_settings_shortcuts_commands(failures)
     check_localization(failures)
+
+    cf_src = read_required(CURRENT_FOCUS_PATH, failures)
+    if cf_src is not None:
+        cf_failures = check_current_focus_reserve(cf_src)
+        failures.extend(cf_failures)
+        if not cf_failures:
+            old = "matched.reserveCapacity(min(items.count, 64))"
+            if cf_src.count(old) != 1 or not check_current_focus_reserve(cf_src.replace(old, "matched.reserveCapacity(items.count)", 1)):
+                failures.append(f"{CURRENT_FOCUS_PATH}: negative control failed for reserveCapacity cap")
+
+    sv_src = read_required(SIDEBAR_VIEW_PATH, failures)
+    if sv_src is not None:
+        cache_failures = check_dual_mode_focus_cache(sv_src)
+        failures.extend(cache_failures)
+        if not cache_failures:
+            for label, old, new in (
+                ("missing focus expiry check", "if wanted == focusKey, !CurrentFocus.hasExpired(nextFocusExpiry, at: now) {", "if wanted == focusKey {"),
+                ("single-slot cache", "private var focusKey: Key?", "private var singleKey: Key?"),
+            ):
+                if sv_src.count(old) != 1 or not check_dual_mode_focus_cache(sv_src.replace(old, new, 1)):
+                    failures.append(f"{SIDEBAR_VIEW_PATH}: negative control failed for {label}")
+
     if len(failures) == before:
         print(
             f"PASS: static source & localization guards "
             f"(SidebarView, FocusExpiryScheduler, AppModel, AppSettings, AppCommands, "
+            f"CurrentFocus reserve cap, dual-mode focus cache, "
             f"{len(REQUIRED_LOCALIZATION_KEYS)} zh-Hans keys)"
         )
 

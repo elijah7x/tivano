@@ -100,8 +100,8 @@ struct HydraReportNotes: Codable, Hashable, Sendable {
 
         private let lock = NSLock()
         private let limit = 256
-        private let costLimit = 16 * 1_024 * 1_024
-        private let entryCostLimit = 4 * 1_024 * 1_024
+        private let costLimit = 3 * 1_024 * 1_024
+        private let entryCostLimit = 1 * 1_024 * 1_024
         private var current: [String: Entry] = [:]
         private var previous: [String: Entry] = [:]
         private var currentCost = 0
@@ -126,7 +126,7 @@ struct HydraReportNotes: Codable, Hashable, Sendable {
             lock.unlock()
 
             let parsed = HydraReportNotes.parseUncached(reply)
-            let cost = max(64, reply.utf8.count)
+            let cost = max(64, reply.utf8.count * 3)
             lock.lock()
             insertLocked(parsed, for: reply, cost: cost)
             lock.unlock()

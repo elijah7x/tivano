@@ -208,6 +208,7 @@ private struct QuickChatInput: View {
         }
         .onDisappear {
             composerController.tearDownSuggestions()
+            suggestionMenuBox.unbind()
         }
         .onChange(of: state.focusToken) { _, _ in
             editorHasFocus = true
@@ -884,6 +885,14 @@ private final class QuickChatSuggestionMenuBox {
     @ObservationIgnored var onPick: (QuickChatSuggestion) -> Void = { _ in }
     @ObservationIgnored var onChangeFilter: (QuickChatMentionFilter) -> Void = { _ in }
     @ObservationIgnored var onRetryCommands: () -> Void = {}
+
+    /// The closures capture the view, whose state this box is: dropped with it.
+    func unbind() {
+        onSelect = { _ in }
+        onPick = { _ in }
+        onChangeFilter = { _ in }
+        onRetryCommands = {}
+    }
 }
 
 private struct QuickChatSuggestionMenuView: View {

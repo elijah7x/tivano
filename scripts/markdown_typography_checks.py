@@ -541,6 +541,19 @@ def main() -> None:
         strip_access=True,
     )
 
+    style_key_decl = extract_unique_decl(
+        prose_run_body, r'(?m)^[ \t]*(?:(?:private|fileprivate|internal|public|nonisolated|@MainActor)\s+)*struct\s+ParagraphStyleKey\b', 'ProseRunView.swift', strip_access=True,
+    )
+    interned_style_decl = extract_unique_decl(
+        prose_run_body, r'(?m)^[ \t]*(?:(?:private|fileprivate|internal|public|nonisolated|@MainActor)\s+)*static\s+func\s+internedParagraphStyle\s*\(', 'ProseRunView.swift', strip_access=True,
+    )
+    append_decl = '\n\n'.join((
+        style_key_decl,
+        '@MainActor static var paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 256)',
+        '@MainActor ' + interned_style_decl.replace('@MainActor', '', 1).lstrip(),
+        append_decl,
+    ))
+
     harness_source = render_template(
         SWIFT_HARNESS_TEMPLATE,
         {

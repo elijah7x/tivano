@@ -403,6 +403,12 @@ final class SidebarLayout {
         return Self.occupiedWidth(for: current) - Self.occupiedWidth(for: slideTargetWidth)
     }
     @ObservationIgnored private var slideTask: Task<Void, Never>?
+    /// Told how much wider the pane gets, right before a toggle's slide starts from rest and
+    /// before anything here changes: views animate on those changes, and a width laid out in
+    /// the same update would be animated along with them.
+    @ObservationIgnored var onSlideStart: ((CGFloat) -> Void)?
+    /// Told when a slide is over, or is taken over by a drag or another toggle.
+    @ObservationIgnored var onSlideEnd: (() -> Void)?
 
     /// The width from which the buttons fit beside the sidebar's edge with their usual clearance.
     static var trafficLightsFitWidth: CGFloat {
@@ -446,11 +452,13 @@ final class SidebarLayout {
             try? await Task.sleep(for: .milliseconds(Self.slideRun))
             guard !Task.isCancelled, let self else { return }
             isSliding = false
+            onSlideEnd?()
         }
     }
 
     func beginDrag() {
         slideTask?.cancel()
+        if isSliding { onSlideEnd?() }
         isSliding = false
         isDragging = true
         if isVisible {
@@ -487,8 +495,15 @@ final class SidebarLayout {
 
     func toggle() {
         let opening = !isVisible
+        let fromRest = !isSliding && !isDragging
+        let target = opening ? restingWidth : 0
+        if fromRest {
+            onSlideStart?(Self.occupiedWidth(for: opening ? 0 : width) - Self.occupiedWidth(for: target))
+        } else {
+            onSlideEnd?()
+        }
         if opening { width = restingWidth }
-        beginSlide(targetWidth: opening ? restingWidth : 0)
+        beginSlide(targetWidth: target)
         withAnimation(Chrome.panelSlide) { isVisible.toggle() }
         persist()
     }

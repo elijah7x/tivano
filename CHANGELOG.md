@@ -21,6 +21,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Bug fixes
 
 - Switching sub-agents off mid-conversation now tells the model to work directly instead of delegating. If a reply still outputs a sub-agent dispatch block while sub-agents are off, Tivano strips the stale "Starting sub-agents" card and automatically prompts the model to finish the task itself rather than stalling.
+- Chats that are no longer open now release their memory instead of staying loaded until you quit.
+- Your message now appears the moment you send it, even while Tivano is still preparing a worktree, stopping the previous reply, or sharing the Mac with a heavy build.
 
 ### Refinements
 
@@ -31,6 +33,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - A Hushwood studio page pinned to the bottom of the Settings sidebar collects studio details, contact actions, and direct links to all Hushwood tools.
 - Compact sub-agent progress panels now keep long task titles on a single ellipsized line with a hover tooltip for the full text, leaving clear breathing room between the live status line and the message box.
 - Inline code paths in replies now resolve sibling artifact paths and highlight as links only when the target file exists. Clicking a missing local link opens a compact popover with the path and quick actions instead of failing silently.
+- Hiding or showing the sidebar, archiving the open chat, flicking quickly through chats, and switching between light and dark are noticeably smoother, especially with long conversations.
+- The sidebar no longer adds a status line under a chat while its sub-agents work. Hover the chat and click the triangle to see them, and click again to fold them away.
 
 ### 简体中文
 
@@ -43,6 +47,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 问题修复
 
 - 对话中途关闭子代理后，下一轮会自动提醒模型改由自己直接完成，不再沿用之前的派发指令。若回复在关闭状态下仍输出子代理派发块，Tivano 会清除残留的「正在派出子代理」卡片并自动让主模型接手完成，不再直接卡住中断。
+- 不再使用的对话现在会正常释放内存，不会一直占用到退出应用。
+- 点击发送后，消息会立刻显示。准备工作树、停止上一条回复，或 Mac 正忙于编译时也不用再等。
 
 ### 优化改进
 
@@ -53,6 +59,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 设置侧栏底部新增 Hushwood 工作室专页入口，集中展示工作室简介、联系方式与家族各款工具页面链接。
 - 子代理紧凑进度面板中的长任务标题现收敛为单行末尾省略，悬停可查看完整标题，为底部状态与输入框之间留出清晰间距。
 - 回复中的行内代码路径现可定位同级产物路径，且仅在目标文件存在时高亮为链接。点击找不到的本地链接会弹出紧凑浮层，显示路径并提供快捷操作，不再毫无反应。
+- 收起或展开侧栏、归档当前对话、连续快速切换对话以及切换深浅色时明显更流畅，长对话尤其如此。
+- 子代理工作时，侧栏不再自动在对话下方多出一行状态。悬停后点击三角即可查看，再点一次收回。
 
 ## [3.4.2] - 2026-12-18
 

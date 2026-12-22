@@ -259,13 +259,24 @@ def check_all(source: str) -> list[str]:
                 elif pos < head_guard.start():
                     failures.append(f"AppModel.placementChanged: {field} check must come after thread.isHydraHead early return")
 
-    # 4. updateDockBadge has no full scan
+    # 4. updateDockBadge has no full scan and coalesces badgeLabel writes one main-queue turn later
     dock_body = extract(r"^[ \t]*func[ \t]+updateDockBadge\(", "AppModel.updateDockBadge")
     if dock_body is not None:
         if "dockBadgeUnreadCount" not in dock_body:
             failures.append("AppModel.updateDockBadge: must read incremental dockBadgeUnreadCount")
         if "threadStorage" in dock_body or ".count {" in dock_body or re.search(r"\bfor\s+", dock_body):
             failures.append("AppModel.updateDockBadge: must not scan threadStorage")
+        if "dockBadgeUpdateScheduled" not in dock_body:
+            failures.append("AppModel.updateDockBadge: must coalesce updates via dockBadgeUpdateScheduled")
+        async_pos = dock_body.find("DispatchQueue.main.async")
+        badge_pos = dock_body.find("dockTile.badgeLabel =")
+        latest_pos = dock_body.find("self.dockBadgeUnreadCount")
+        if async_pos < 0:
+            failures.append("AppModel.updateDockBadge: must dispatch dockTile.badgeLabel write via DispatchQueue.main.async")
+        elif badge_pos < 0 or badge_pos < async_pos:
+            failures.append("AppModel.updateDockBadge: dockTile.badgeLabel write must occur inside DispatchQueue.main.async")
+        elif latest_pos < 0 or latest_pos < async_pos or latest_pos > badge_pos:
+            failures.append("AppModel.updateDockBadge: must re-read self.dockBadgeUnreadCount inside DispatchQueue.main.async before writing badgeLabel")
 
     # 5. updateTaskSleepPrevention makes a single pass over runtimes
     sleep_body = extract(r"^[ \t]*func[ \t]+updateTaskSleepPrevention\(", "AppModel.updateTaskSleepPrevention")
@@ -320,6 +331,8 @@ def check_all(source: str) -> list[str]:
     if memory_body is not None:
         if "TimelineBlockCache.removeAll()" not in memory_body:
             failures.append("AppModel.handleMemoryPressure: must call TimelineBlockCache.removeAll()")
+        if "if cueSnapshots.count > 1" not in memory_body or "else if !cueSnapshots.isEmpty" not in memory_body:
+            failures.append("AppModel.handleMemoryPressure: must guard cueSnapshots mutations so unchanged/empty dictionaries write nothing")
 
     # 8. applyPair respects settings.hydraDefaultEnabled
     apply_pair_body = extract(r"^[ \t]*private[ \t]+func[ \t]+applyPair\(", "AppModel.applyPair")
@@ -342,6 +355,70 @@ def check_all(source: str) -> list[str]:
             failures.append(f"AppModel.completeThreadDeletion: missing {unmark_marker!r}")
         elif remove_pos >= 0 and unmark_pos <= remove_pos:
             failures.append("AppModel.completeThreadDeletion: unmarkEphemeral must follow removeWorktree")
+        if "CheckoutClaims.deactivate(owners:" not in deletion_body or "CheckoutClaims.deactivate(owner:" in deletion_body:
+            failures.append("AppModel.completeThreadDeletion: must batch-deactivate owners via CheckoutClaims.deactivate(owners:)")
+
+    # 9b. threads(in:) tests cheap fields on threadStorage in place instead of copying every project thread
+    threads_in_body = extract(r"^[ \t]*func[ \t]+threads\(\s*in\s+affiliation\s*:\s*ThreadAffiliation\s*\)", "AppModel.threads(in:)")
+    if threads_in_body is not None:
+        if "_ = threadsRevision" not in threads_in_body:
+            failures.append("AppModel.threads(in:): must read threadsRevision once for observation")
+        if re.search(r"\bthreads\s*\[", threads_in_body):
+            failures.append("AppModel.threads(in:): must not index `threads[...]` per project entry; inspect threadStorage in place")
+        for required in (
+            "!threadStorage[index].isArchived",
+            "!threadStorage[index].isHydraHead",
+            "!threadStorage[index].isInPanel",
+            "!threadStorage[index].isHelper",
+        ):
+            if required not in threads_in_body:
+                failures.append(f"AppModel.threads(in:): missing in-place field guard {required!r}")
+
+    # 9c. archive batches CheckoutClaims, computes archived set once, avoids double cancelPendingThreadCue, and guards observable dictionary removals
+    archivable_body = extract(r"^[ \t]*private[ \t]+func[ \t]+archivableThreadIDs\(", "AppModel.archivableThreadIDs")
+    if archivable_body is not None:
+        if "return (ordered, seen)" not in archivable_body:
+            failures.append("AppModel.archivableThreadIDs: must return (ordered, seen) so archive computes the archived set once")
+
+    archive_body = extract(r"^[ \t]*func[ \t]+archive\(", "AppModel.archive")
+    if archive_body is not None:
+        if "Set(orderedIDs)" in archive_body:
+            failures.append("AppModel.archive: must reuse the archived set from archivableThreadIDs instead of recomputing Set(orderedIDs)")
+        if "CheckoutClaims.deactivate(owners:" not in archive_body or "CheckoutClaims.deactivate(owner:" in archive_body:
+            failures.append("AppModel.archive: must call CheckoutClaims.deactivate(owners:) once instead of per-thread deactivate(owner:)")
+        if "cancelPendingThreadCue(" in archive_body:
+            failures.append("AppModel.archive: must not call cancelPendingThreadCue() directly in addition to cue cleanup")
+        if "clearThreadCueStateIfNeeded(" not in archive_body:
+            failures.append("AppModel.archive: must clear cue state via clearThreadCueStateIfNeeded")
+        if "if autoContinue.offers[threadID] != nil || autoContinue.resumesAt[threadID] != nil" not in archive_body:
+            failures.append("AppModel.archive: must guard autoContinue.dismiss(threadID) on offers/resumesAt presence")
+
+    clear_cue_body = extract(r"^[ \t]*private[ \t]+func[ \t]+clearThreadCueStateIfNeeded\(", "AppModel.clearThreadCueStateIfNeeded")
+    if clear_cue_body is not None:
+        if "if cueSnapshots[threadID] != nil" not in clear_cue_body:
+            failures.append("AppModel.clearThreadCueStateIfNeeded: must guard cueSnapshots removal so missing keys write nothing")
+        if clear_cue_body.count("cancelPendingThreadCue()") != 1:
+            failures.append("AppModel.clearThreadCueStateIfNeeded: must call cancelPendingThreadCue() exactly once")
+
+    # 9d. selectionCells is pruned alongside the other per-thread cells on deletion
+    sync_body = extract(r"^[ \t]*private[ \t]+func[ \t]+synchronizeThreads\(", "AppModel.synchronizeThreads")
+    if sync_body is not None:
+        if "pruneSelectionCells()" not in sync_body:
+            failures.append("AppModel.synchronizeThreads: must prune selectionCells for deleted threads")
+
+    prune_sel_body = extract(r"^[ \t]*private[ \t]+func[ \t]+pruneSelectionCells\(", "AppModel.pruneSelectionCells")
+    if prune_sel_body is not None:
+        if "threadIndex.positions[id] == nil" not in prune_sel_body or "selectionCells[id] = nil" not in prune_sel_body:
+            failures.append("AppModel.pruneSelectionCells: must remove selectionCells entries absent from threadIndex.positions")
+
+    discard_body = extract(r"^[ \t]*private[ \t]+func[ \t]+discardThreadState\(", "AppModel.discardThreadState")
+    if discard_body is not None:
+        if "selectionCells[thread.id] = nil" not in discard_body:
+            failures.append("AppModel.discardThreadState: must prune selectionCells for deleted thread")
+        if "clearThreadCueStateIfNeeded(" not in discard_body:
+            failures.append("AppModel.discardThreadState: must use clearThreadCueStateIfNeeded to avoid unguarded cueSnapshots writes")
+        if "if autoContinue.offers[thread.id] != nil || autoContinue.resumesAt[thread.id] != nil" not in discard_body:
+            failures.append("AppModel.discardThreadState: must guard autoContinue.dismiss on offers/resumesAt presence")
 
     # 10. TIVANO_INDEX_AUDIT=1 audit path exists
     if not re.search(r'CaptureRun\.isIsolated\s*&&\s*ProcessInfo\.processInfo\.environment\["TIVANO_INDEX_AUDIT"\]\s*==\s*"1"', no_comments):
@@ -559,6 +636,46 @@ def run_negative_controls(source: str, catalog: dict[str, object]) -> None:
             "updateDockBadge scanning threadStorage",
             "        let unread = dockBadgeUnreadCount",
             "        let unread = threadStorage.count { $0.hasUnread && !$0.isArchived && !$0.isInPanel }",
+        ),
+        (
+            "updateDockBadge writing badgeLabel synchronously",
+            "        dockBadgeUpdateScheduled = true\n        DispatchQueue.main.async { [weak self] in\n            guard let self else { return }\n            self.dockBadgeUpdateScheduled = false\n            guard let dockTile = NSApp?.dockTile else { return }\n            let latest = self.dockBadgeUnreadCount\n            guard latest != self.lastDockBadgeUnread else { return }\n            self.lastDockBadgeUnread = latest\n            dockTile.badgeLabel = latest > 0 ? String(latest) : nil\n        }",
+            "        lastDockBadgeUnread = unread\n        NSApp?.dockTile.badgeLabel = unread > 0 ? String(unread) : nil",
+        ),
+        (
+            "threads(in:) copying every project thread via threads[$0]",
+            "        for index in indices {\n            guard !threadStorage[index].isArchived,",
+            "        let _ = indices.map { threads[$0] }\n        for index in indices {\n            guard !threadStorage[index].isArchived,",
+        ),
+        (
+            "archive looping CheckoutClaims.deactivate(owner:)",
+            "        CheckoutClaims.deactivate(owners: collectedSet)",
+            "        for threadID in orderedIDs { CheckoutClaims.deactivate(owner: threadID) }",
+        ),
+        (
+            "archive calling cancelPendingThreadCue twice",
+            "            runtime?.stopSession()\n            clearThreadCueStateIfNeeded(threadID, runtime: runtime)",
+            "            runtime?.cancelPendingThreadCue()\n            runtime?.stopSession()\n            clearThreadCueStateIfNeeded(threadID, runtime: runtime)",
+        ),
+        (
+            "archive unguarded autoContinue.dismiss",
+            "            if autoContinue.offers[threadID] != nil || autoContinue.resumesAt[threadID] != nil {\n                autoContinue.dismiss(threadID)\n            }",
+            "            autoContinue.dismiss(threadID)",
+        ),
+        (
+            "clearThreadCueStateIfNeeded unguarded cueSnapshots removal",
+            "        if cueSnapshots[threadID] != nil {\n            cueSnapshots.removeValue(forKey: threadID)\n        }",
+            "        cueSnapshots.removeValue(forKey: threadID)",
+        ),
+        (
+            "handleMemoryPressure unguarded cueSnapshots.removeAll",
+            "        } else if !cueSnapshots.isEmpty {\n            cueSnapshots.removeAll()\n        }",
+            "        } else {\n            cueSnapshots.removeAll()\n        }",
+        ),
+        (
+            "synchronizeThreads omitting pruneSelectionCells",
+            "        syncChildCells()\n        pruneSelectionCells()",
+            "        syncChildCells()",
         ),
         (
             "releaseExcessIdleRuntimes sorting all runtimes",

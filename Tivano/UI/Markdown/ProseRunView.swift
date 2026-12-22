@@ -263,19 +263,85 @@ struct ProseRunRepresentable: NSViewRepresentable {
         let initialContextDirectories: [String]
     }
 
+    private static let preparedCacheLimit = 1024
+    private static let preparedCacheCostLimit = 20 * 1024 * 1024
+    private static let preparedCacheEntryCostLimit = 4 * 1024 * 1024
+
+    private struct ParagraphStyleKey: Hashable {
+        let firstLineHeadIndent: CGFloat
+        let headIndent: CGFloat
+        let paragraphSpacingBefore: CGFloat
+        let paragraphSpacing: CGFloat
+        let lineSpacing: CGFloat
+        let tabStopLocation: CGFloat?
+        let defaultTabInterval: CGFloat
+    }
+
     @MainActor private static var preparedCache = RecentCache<CacheKey, PreparedProseRun>(
-        limit: 1024,
-        costLimit: 24 * 1024 * 1024,
-        entryCostLimit: 2 * 1024 * 1024
+        limit: preparedCacheLimit,
+        costLimit: preparedCacheCostLimit,
+        entryCostLimit: preparedCacheEntryCostLimit
     )
+
+    @MainActor private static var paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 256)
 
     @MainActor
     static func clearCache() {
         preparedCache = RecentCache<CacheKey, PreparedProseRun>(
-            limit: 1024,
-            costLimit: 24 * 1024 * 1024,
-            entryCostLimit: 2 * 1024 * 1024
+            limit: preparedCacheLimit,
+            costLimit: preparedCacheCostLimit,
+            entryCostLimit: preparedCacheEntryCostLimit
         )
+        paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 256)
+    }
+
+    @MainActor
+    static func trimOlderGeneration() {
+        preparedCache.dropOlderGeneration()
+        paragraphStyles.dropOlderGeneration()
+    }
+
+    @MainActor
+    private static func internedParagraphStyle(
+        firstLineHeadIndent: CGFloat,
+        headIndent: CGFloat,
+        paragraphSpacingBefore: CGFloat = 0,
+        paragraphSpacing: CGFloat,
+        lineSpacing: CGFloat,
+        tabStopLocation: CGFloat? = nil,
+        defaultTabInterval: CGFloat = 0
+    ) -> NSParagraphStyle {
+        func normalize(_ value: CGFloat) -> CGFloat { value == 0 ? 0 : value }
+        let nFirst = normalize(firstLineHeadIndent)
+        let nHead = normalize(headIndent)
+        let nBefore = normalize(paragraphSpacingBefore)
+        let nAfter = normalize(paragraphSpacing)
+        let nLine = normalize(lineSpacing)
+        let nTab = tabStopLocation.map(normalize)
+        let nTabInterval = nTab != nil ? normalize(defaultTabInterval) : 0
+        let key = ParagraphStyleKey(
+            firstLineHeadIndent: nFirst,
+            headIndent: nHead,
+            paragraphSpacingBefore: nBefore,
+            paragraphSpacing: nAfter,
+            lineSpacing: nLine,
+            tabStopLocation: nTab,
+            defaultTabInterval: nTabInterval
+        )
+        if let cached = paragraphStyles.value(for: key) { return cached }
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = nFirst
+        style.headIndent = nHead
+        style.paragraphSpacingBefore = nBefore
+        style.paragraphSpacing = nAfter
+        style.lineSpacing = nLine
+        if let nTab {
+            style.tabStops = [NSTextTab(textAlignment: .left, location: nTab)]
+            style.defaultTabInterval = nTabInterval
+        }
+        let frozen = style.copy() as! NSParagraphStyle
+        paragraphStyles.insert(frozen, for: key)
+        return frozen
     }
 
     #if DEBUG
@@ -449,7 +515,7 @@ struct ProseRunRepresentable: NSViewRepresentable {
                 needsAssetFetch: false,
                 codePathProbes: hit.codePathProbes
             )
-            preparedCache.insert(updated, for: key, cost: max(64, updated.attributed.length * 4))
+            preparedCache.insert(updated, for: key, cost: max(64, updated.attributed.length * 16))
             return updated
         }
         let sources = inlineSources(blocks)
@@ -474,7 +540,7 @@ struct ProseRunRepresentable: NSViewRepresentable {
             needsAssetFetch: plan.needsFetch,
             codePathProbes: probes
         )
-        preparedCache.insert(prepared, for: key, cost: max(64, frozen.length * 4))
+        preparedCache.insert(prepared, for: key, cost: max(64, frozen.length * 16))
         return prepared
     }
 
@@ -494,11 +560,12 @@ struct ProseRunRepresentable: NSViewRepresentable {
         switch block {
         case .paragraph(let text):
             separate(to: out, font: base, color: color)
-            let style = NSMutableParagraphStyle()
-            style.firstLineHeadIndent = indent
-            style.headIndent = indent
-            style.paragraphSpacing = max(0, afterSpacing - lineSpacing)
-            style.lineSpacing = lineSpacing
+            let style = internedParagraphStyle(
+                firstLineHeadIndent: indent,
+                headIndent: indent,
+                paragraphSpacing: max(0, afterSpacing - lineSpacing),
+                lineSpacing: lineSpacing
+            )
             let line = LinkParagraphView.mutableAttributed(source: text, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &contextDirectories)
             out.append(line)
         case .heading(let level, let text):
@@ -508,12 +575,13 @@ struct ProseRunRepresentable: NSViewRepresentable {
             let headingLeading = TypeScale.proseHeadingLineSpacing(size)
             let contentDelta = CGFloat(TypeScale.shared.content - TypeScale.stockContent)
             let headingStockSize = size - contentDelta
-            let style = NSMutableParagraphStyle()
-            style.firstLineHeadIndent = indent
-            style.headIndent = indent
-            style.paragraphSpacingBefore = hasPrior ? TypeScale.proseHeadingTopExtra(pointSize, level: level) : 0
-            style.paragraphSpacing = max(0, TypeScale.proseHeadingBottomSpacing(pointSize, level: level) - headingLeading)
-            style.lineSpacing = headingLeading
+            let style = internedParagraphStyle(
+                firstLineHeadIndent: indent,
+                headIndent: indent,
+                paragraphSpacingBefore: hasPrior ? TypeScale.proseHeadingTopExtra(pointSize, level: level) : 0,
+                paragraphSpacing: max(0, TypeScale.proseHeadingBottomSpacing(pointSize, level: level) - headingLeading),
+                lineSpacing: headingLeading
+            )
             let line = LinkParagraphView.mutableAttributed(source: text, pointSize: size, codePointSize: TypeScale.shared.code(max(9, headingStockSize - 1)), dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &contextDirectories)
             let semibold = ThemeTypeface.nsFont(size: size, weight: .semibold)
             line.enumerateAttribute(.font, in: NSRange(location: 0, length: line.length), options: []) { value, range, _ in
@@ -561,19 +629,27 @@ struct ProseRunRepresentable: NSViewRepresentable {
                     body.mutableString.replaceOccurrences(of: "\n", with: "\u{2028}", options: [], range: NSRange(location: 0, length: body.length))
                     line.append(body)
                 }
-                let style = NSMutableParagraphStyle()
-                style.firstLineHeadIndent = firstIndent
-                style.headIndent = bodyIndent
-                style.tabStops = [NSTextTab(textAlignment: .left, location: bodyIndent)]
-                style.defaultTabInterval = max(28, step)
-                style.lineSpacing = lineSpacing
                 if item.children.isEmpty {
-                    style.paragraphSpacing = max(0, itemAfterSpacing - lineSpacing)
+                    let style = internedParagraphStyle(
+                        firstLineHeadIndent: firstIndent,
+                        headIndent: bodyIndent,
+                        paragraphSpacing: max(0, itemAfterSpacing - lineSpacing),
+                        lineSpacing: lineSpacing,
+                        tabStopLocation: bodyIndent,
+                        defaultTabInterval: max(28, step)
+                    )
                     line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
                     out.append(line)
                 } else {
                     let childGap = TypeScale.proseListChildSpacing(pointSize)
-                    style.paragraphSpacing = max(0, childGap - lineSpacing)
+                    let style = internedParagraphStyle(
+                        firstLineHeadIndent: firstIndent,
+                        headIndent: bodyIndent,
+                        paragraphSpacing: max(0, childGap - lineSpacing),
+                        lineSpacing: lineSpacing,
+                        tabStopLocation: bodyIndent,
+                        defaultTabInterval: max(28, step)
+                    )
                     line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
                     out.append(line)
                     for (childIndex, child) in item.children.enumerated() {

@@ -64,6 +64,9 @@ final class AppModel {
     /// Advances only when thread membership or placement fields change, keeping
     /// SidebarView isolated from background title/status/unread/progress updates.
     private(set) var sidebarPlacementRevision: UInt64 = 0
+    /// Advances only when the archived chats or what their search reads change, so a search
+    /// over them is not started over by every other chat's progress.
+    private(set) var archivedSearchRevision: UInt64 = 0
     private(set) var threadCount: Int = 0
     private(set) var shelvedUnreadCount: Int = 0
     @ObservationIgnored private var dockBadgeUnreadCount = 0
@@ -102,6 +105,7 @@ final class AppModel {
         let writes = Self.sync(&threadCells, with: threadStorage)
         Self.write(writes)
         syncChildCells()
+        pruneSelectionCells()
         let nextCount = threadStorage.count
         if threadCount != nextCount { threadCount = nextCount }
         var nextDockUnread = 0
@@ -128,6 +132,7 @@ final class AppModel {
             archiveProbeSyncCount += 1
         }
         sidebarPlacementRevision &+= 1
+        archivedSearchRevision &+= 1
         threadsRevision &+= 1
     }
 
@@ -282,6 +287,7 @@ final class AppModel {
         }
         controlThreadMembershipRevision &+= 1
         sidebarPlacementRevision &+= 1
+        if thread.isArchived { archivedSearchRevision &+= 1 }
         threadsRevision &+= 1
         if isLibraryLoaded { announceLoweredPermissions() }
         auditIncrementalStateIfEnabled(context: "appendThreadIncrementally")
@@ -368,7 +374,8 @@ final class AppModel {
                         to: selectedThreadID,
                         title: selectedThreadID.flatMap(thread)?.title,
                         targetRunning: targetRunning,
-                        runningCount: runningCount
+                        runningCount: runningCount,
+                        liveRuntimes: runtimes.count
                     )
                 }
             }
@@ -445,6 +452,15 @@ final class AppModel {
     @ObservationIgnored private var runtimeCapacityScheduled = false
     @ObservationIgnored private var runtimeCapacityRetry: Task<Void, Never>?
     @ObservationIgnored private var runtimeCapacityTarget = 12
+    /// Runs while there are more runtimes than the limit (see `sweepExcessRuntimes`).
+    @ObservationIgnored private var runtimeCapacitySweep: Task<Void, Never>?
+    /// The release under way for each finished head (see `finishHydraHead`).
+    @ObservationIgnored var finishedHeadReleases: [UUID: Task<Void, Never>] = [:]
+    /// The threads with a chat column built, shown or hidden, kept in step by `ThreadColumns`.
+    /// Dropping the runtime behind one drops the column too, only for it to be built again.
+    @ObservationIgnored var columnThreadIDs: Set<UUID> = []
+    /// When a thread whose column was dropped may be built ahead of a click again.
+    @ObservationIgnored var prebuildCooldowns: [UUID: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var runtimeReleasesAwaitingSave: Set<UUID> = []
     @ObservationIgnored private var freshThreadIDs: Set<UUID> = []
     @ObservationIgnored private var memoryPressureObserver: NSObjectProtocol?
@@ -723,6 +739,14 @@ final class AppModel {
         let cell = ObservedValue<[UUID]>([])
         childCells[parentID] = cell
         return cell.value
+    }
+
+    /// Removes selection cells for deleted threads once they are no longer selected.
+    private func pruneSelectionCells() {
+        guard !selectionCells.isEmpty else { return }
+        for id in selectionCells.keys where threadIndex.positions[id] == nil && selectedThreadID != id {
+            selectionCells[id] = nil
+        }
     }
 
     /// A thread's selection cell, made on the first ask; the cell is not observed state, so
@@ -1041,21 +1065,39 @@ final class AppModel {
     var standaloneTasks: [ChatThread] { threads(in: .standalone) }
 
     func threads(in affiliation: ThreadAffiliation) -> [ChatThread] {
-        let shown = (threadIndex.projects[affiliation.projectID] ?? []).map { threads[$0] }
-            .filter { $0.isStandaloneListCandidate && (affiliation != .standalone || !$0.isHelper) }
-        let shownIDs = Set(shown.map(\.id))
-        return shown
-            .filter { $0.parentThreadID.map { !shownIDs.contains($0) } ?? true }
-            .sorted { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                switch (lhs.sortOrder, rhs.sortOrder) {
-                case let (left?, right?) where left != right: return left < right
-                // Threads created after a reorder have no place yet and stay on top.
-                case (nil, .some): return true
-                case (.some, nil): return false
-                default: return lhs.createdAt > rhs.createdAt
-                }
+        _ = threadsRevision
+        guard let indices = threadIndex.projects[affiliation.projectID], !indices.isEmpty else { return [] }
+        let isStandalone = affiliation == .standalone
+        var keptIndices: [Int] = []
+        var shownIDs: Set<UUID> = []
+        for index in indices {
+            guard !threadStorage[index].isArchived,
+                  !threadStorage[index].isHydraHead,
+                  !threadStorage[index].isInPanel,
+                  !isStandalone || !threadStorage[index].isHelper else { continue }
+            keptIndices.append(index)
+            shownIDs.insert(threadStorage[index].id)
+        }
+        guard !keptIndices.isEmpty else { return [] }
+        var result: [ChatThread] = []
+        result.reserveCapacity(keptIndices.count)
+        for index in keptIndices {
+            if let parentID = threadStorage[index].parentThreadID, shownIDs.contains(parentID) {
+                continue
             }
+            result.append(threadStorage[index])
+        }
+        result.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            switch (lhs.sortOrder, rhs.sortOrder) {
+            case let (left?, right?) where left != right: return left < right
+            // Threads created after a reorder have no place yet and stay on top.
+            case (nil, .some): return true
+            case (.some, nil): return false
+            default: return lhs.createdAt > rhs.createdAt
+            }
+        }
+        return result
     }
 
     /// Places a thread directly above or below another thread in the same project.
@@ -1209,9 +1251,47 @@ final class AppModel {
                 guard let self else { return }
                 self.runtimeCapacityScheduled = false
                 self.releaseExcessIdleRuntimes()
+                self.sweepExcessRuntimes()
             }
         }
         return runtime
+    }
+
+    /// Goes over the runtimes again every minute while there are more than the limit: one busy
+    /// when the last was opened may be idle by now, and nothing else comes back for it. Ends
+    /// once the count is within the limit; the next runtime past it starts it anew.
+    private func sweepExcessRuntimes() {
+        guard runtimeCapacitySweep == nil, runtimes.count > Self.defaultRuntimeCapacityLimit else { return }
+        runtimeCapacitySweep = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self else { return }
+                self.releaseExcessIdleRuntimes()
+                if self.runtimes.count <= Self.defaultRuntimeCapacityLimit { break }
+            }
+            self?.runtimeCapacitySweep = nil
+        }
+    }
+
+    /// How long a thread whose column was dropped is left out of prebuilding.
+    private static let prebuildCooldown: Duration = .seconds(600)
+
+    /// A column was dropped or handed to another thread.
+    func noteColumnRemoved(_ id: UUID) {
+        columnThreadIDs.remove(id)
+        prebuildCooldowns[id] = ContinuousClock.now + Self.prebuildCooldown
+    }
+
+    func isPrebuildCoolingDown(_ id: UUID) -> Bool {
+        prebuildCooldowns[id].map { $0 > ContinuousClock.now } ?? false
+    }
+
+    /// Reads the cells' presence only, never their values: this runs inside a view update,
+    /// which must not come to depend on every thread listed here.
+    func prunePrebuildCooldowns() {
+        guard !prebuildCooldowns.isEmpty else { return }
+        let now = ContinuousClock.now
+        prebuildCooldowns = prebuildCooldowns.filter { $0.value > now && threadCells[$0.key] != nil }
     }
 
     private func handleMemoryPressure(critical: Bool) {
@@ -1220,8 +1300,10 @@ final class AppModel {
         }
         TimelineBlockCache.removeAll()
         if let selectedThreadID, let activeSnapshot = cueSnapshots[selectedThreadID] {
-            cueSnapshots = [selectedThreadID: activeSnapshot]
-        } else {
+            if cueSnapshots.count > 1 {
+                cueSnapshots = [selectedThreadID: activeSnapshot]
+            }
+        } else if !cueSnapshots.isEmpty {
             cueSnapshots.removeAll()
         }
         localControl.handleMemoryPressure(critical: critical)
@@ -1274,7 +1356,10 @@ final class AppModel {
         }
         let fallback = ContinuousClock.now
         var eligible: [(id: UUID, lastAccess: ContinuousClock.Instant)] = []
+        // Routine eviction leaves a kept column its runtime; memory pressure does not.
+        let sparesColumns = limit >= Self.defaultRuntimeCapacityLimit
         for id in runtimes.keys where canReleaseIdleRuntime(id) {
+            if sparesColumns, columnThreadIDs.contains(id) { continue }
             eligible.append((id, runtimeLastAccess[id] ?? fallback))
         }
         var awaitingSave: Set<UUID> = []
@@ -2119,6 +2204,7 @@ final class AppModel {
             let cell = threadCells[id]
             cell?.value = thread
             if Self.placementChanged(previous, thread) { sidebarPlacementRevision &+= 1 }
+            if Self.archivedSearchChanged(previous, thread) { archivedSearchRevision &+= 1 }
             let wasDockUnread = Self.countsForDockBadge(previous)
             let isDockUnread = Self.countsForDockBadge(thread)
             if wasDockUnread != isDockUnread {
@@ -2157,11 +2243,18 @@ final class AppModel {
             || previous.parentThreadID != thread.parentThreadID
     }
 
+    /// The fields `ArchiveSearchTextCache` indexes, for a chat that is or was archived.
+    private static func archivedSearchChanged(_ previous: ChatThread, _ thread: ChatThread) -> Bool {
+        guard previous.isArchived || thread.isArchived else { return false }
+        return previous.isArchived != thread.isArchived || previous.title != thread.title
+            || previous.hydra?.persona.name != thread.hydra?.persona.name || previous.hydra?.task != thread.hydra?.task
+    }
+
     private static func placementChanged(_ previous: ChatThread, _ thread: ChatThread) -> Bool {
         if previous.id != thread.id || previous.projectID != thread.projectID
             || previous.parentThreadID != thread.parentThreadID
             || previous.isArchived != thread.isArchived
-            || previous.isInPanel != thread.isInPanel || previous.isHydraHead != thread.isHydraHead
+            || previous.isHydraHead != thread.isHydraHead
             || previous.hydra?.index != thread.hydra?.index
             || previous.isPinned != thread.isPinned || previous.sortOrder != thread.sortOrder
             || previous.createdAt != thread.createdAt
@@ -2169,9 +2262,11 @@ final class AppModel {
             return true
         }
         // Heads sit only under their lead (ordered by running status and `createdAt`),
-        // never in project lists, standalone tasks, or Current Focus.
+        // never in project lists, standalone tasks, or Current Focus, and clearing
+        // `isInPanel` after finishing never changes where a head sits.
         if thread.isHydraHead { return false }
-        return previous.updatedAt != thread.updatedAt
+        return previous.isInPanel != thread.isInPanel
+            || previous.updatedAt != thread.updatedAt
             || previous.activityOrder != thread.activityOrder
             || previous.activityOrderDay != thread.activityOrderDay
     }
@@ -2303,6 +2398,7 @@ final class AppModel {
         var didChangeMembership = false
         var didChangeHierarchy = false
         var didChangePlacement = false
+        var didChangeArchivedSearch = false
         var dockUnreadDelta = 0
         var shelvedUnreadDelta = 0
         var affectedRunningHeadParents: Set<UUID> = []
@@ -2320,6 +2416,7 @@ final class AppModel {
             if Self.controlListMembershipChanged(previous, thread) { didChangeMembership = true }
             if Self.hierarchyChanged(previous, thread) { didChangeHierarchy = true }
             if Self.placementChanged(previous, thread) { didChangePlacement = true }
+            if Self.archivedSearchChanged(previous, thread) { didChangeArchivedSearch = true }
             let wasDockUnread = Self.countsForDockBadge(previous)
             let isDockUnread = Self.countsForDockBadge(thread)
             if wasDockUnread != isDockUnread { dockUnreadDelta += isDockUnread ? 1 : -1 }
@@ -2345,6 +2442,7 @@ final class AppModel {
                 cell?.value = threadStorage[index]
             }
             if didChangePlacement { sidebarPlacementRevision &+= 1 }
+            if didChangeArchivedSearch { archivedSearchRevision &+= 1 }
             if dockUnreadDelta != 0 { dockBadgeUnreadCount += dockUnreadDelta }
             if shelvedUnreadDelta != 0 { shelvedUnreadCount += shelvedUnreadDelta }
             if !affectedRunningHeadParents.isEmpty {
@@ -2383,7 +2481,16 @@ final class AppModel {
         }
     }
 
-    private func archivableThreadIDs(from id: UUID) -> [UUID] {
+    private func clearThreadCueStateIfNeeded(_ threadID: UUID, runtime: ThreadRuntime?) {
+        SidebarCuePeekController.shared.hide(for: threadID)
+        runtime?.cancelPendingThreadCue()
+        cueWarmTasks.removeValue(forKey: threadID)?.cancel()
+        if cueSnapshots[threadID] != nil {
+            cueSnapshots.removeValue(forKey: threadID)
+        }
+    }
+
+    private func archivableThreadIDs(from id: UUID) -> (ordered: [UUID], set: Set<UUID>) {
         var ordered: [UUID] = []
         var seen: Set<UUID> = []
         func visit(_ currentID: UUID) {
@@ -2394,7 +2501,7 @@ final class AppModel {
             ordered.append(currentID)
         }
         visit(id)
-        return ordered
+        return (ordered, seen)
     }
 
     func archive(_ id: UUID) {
@@ -2416,8 +2523,7 @@ final class AppModel {
         }
 
         // The helpers under a thread go with it, depth-first, and come back with it.
-        let orderedIDs = archivableThreadIDs(from: id)
-        let collectedSet = Set(orderedIDs)
+        let (orderedIDs, collectedSet) = archivableThreadIDs(from: id)
         let helperCount = max(0, orderedIDs.count - 1)
         let t1: ContinuousClock.Instant? = probeOuter ? .now : nil
 
@@ -2442,10 +2548,12 @@ final class AppModel {
                     $0.controlWorkspace?.failure = ControlFailure(code: .workspaceFailed, detail: "archived_during_preparation")
                 }
             }
-            existingRuntime(for: threadID)?.cancelPendingThreadCue()
-            existingRuntime(for: threadID)?.stopSession()
-            clearThreadCueSnapshot(threadID)
-            autoContinue.dismiss(threadID)
+            let runtime = existingRuntime(for: threadID)
+            runtime?.stopSession()
+            clearThreadCueStateIfNeeded(threadID, runtime: runtime)
+            if autoContinue.offers[threadID] != nil || autoContinue.resumesAt[threadID] != nil {
+                autoContinue.dismiss(threadID)
+            }
             releaseHydraCopy(of: threadID)
         }
         let t3: ContinuousClock.Instant? = probeOuter ? .now : nil
@@ -2456,9 +2564,7 @@ final class AppModel {
         }
         let t4: ContinuousClock.Instant? = probeOuter ? .now : nil
 
-        for threadID in orderedIDs {
-            CheckoutClaims.deactivate(owner: threadID)
-        }
+        CheckoutClaims.deactivate(owners: collectedSet)
         // An archived thread is out of the list, so its unread mark leaves the dock with it.
         updateDockBadge()
         if let nextSelection = deferredSelection {
@@ -2627,7 +2733,7 @@ final class AppModel {
 
     private func completeThreadDeletion(_ removed: [ChatThread], cleanup: [ThreadDeletionCleanup]) {
         let ids = Set(removed.map(\.id))
-        for id in ids { CheckoutClaims.deactivate(owner: id) }
+        CheckoutClaims.deactivate(owners: ids)
         if let voiceThreadID = voice.threadID, ids.contains(voiceThreadID) { voice.end() }
         for thread in removed where thread.isHydraHead && thread.hydra?.isFinished == false {
             finishHydraHead(thread.id, status: .interrupted, summary: nil)
@@ -2754,17 +2860,30 @@ final class AppModel {
         hydraHeadRetries[thread.id] = nil
         runtimeLastAccess[thread.id] = nil
         idleSessionStops.removeValue(forKey: thread.id)?.cancel()
-        clearThreadCueSnapshot(thread.id)
-        autoContinue.dismiss(thread.id)
+        finishedHeadReleases.removeValue(forKey: thread.id)?.cancel()
+        prebuildCooldowns[thread.id] = nil
+        clearThreadCueStateIfNeeded(thread.id, runtime: runtimes[thread.id])
+        if autoContinue.offers[thread.id] != nil || autoContinue.resumesAt[thread.id] != nil {
+            autoContinue.dismiss(thread.id)
+        }
         runtimes[thread.id]?.cancelPersistence()
         runtimes[thread.id]?.failExternalControl(ControlFailure(code: .notFound))
         runtimes[thread.id]?.stopSession()
         runtimes[thread.id] = nil
+        if selectedThreadID != thread.id {
+            selectionCells[thread.id] = nil
+        }
         TimelineBlockCache.removeThread(thread.id)
+        TimelinePresentationStore.remove(thread.id)
         setThreadAttention(thread.id, needs: false)
         updateTaskSleepPrevention()
         terminals.closeAll(for: thread.id)
         if deletingDocument { Storage.deleteDocument(thread.id) }
+    }
+
+    /// The chat `archive` selects when this one goes.
+    func archiveSuccessor(of id: UUID) -> UUID? {
+        neighbor(of: id, excluding: archivableThreadIDs(from: id).set)
     }
 
     private func neighbor(of id: UUID, excluding: Set<UUID>) -> UUID? {
@@ -3267,13 +3386,23 @@ final class AppModel {
     }
 
     @ObservationIgnored private var lastDockBadgeUnread: Int?
+    @ObservationIgnored private var dockBadgeUpdateScheduled = false
 
     func updateDockBadge() {
-        guard let dockTile = NSApp?.dockTile else { return }
+        guard NSApp?.dockTile != nil else { return }
+        guard !dockBadgeUpdateScheduled else { return }
         let unread = dockBadgeUnreadCount
         guard unread != lastDockBadgeUnread else { return }
-        lastDockBadgeUnread = unread
-        dockTile.badgeLabel = unread > 0 ? String(unread) : nil
+        dockBadgeUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.dockBadgeUpdateScheduled = false
+            guard let dockTile = NSApp?.dockTile else { return }
+            let latest = self.dockBadgeUnreadCount
+            guard latest != self.lastDockBadgeUnread else { return }
+            self.lastDockBadgeUnread = latest
+            dockTile.badgeLabel = latest > 0 ? String(latest) : nil
+        }
     }
 
     // MARK: - Text generation

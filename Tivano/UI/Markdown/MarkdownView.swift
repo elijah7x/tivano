@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum MarkdownSegment: Equatable {
+enum MarkdownSegment: Equatable, Sendable {
     case prose([MarkdownBlock])
     case block(MarkdownBlock)
 }
@@ -84,6 +84,7 @@ private enum MarkdownMemoryPressure {
     private static var observer: (any NSObjectProtocol)?
 
     static func armIfNeeded() {
+        MarkdownIdleTrim.armIfNeeded()
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: .memoryPressure, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -96,6 +97,95 @@ private enum MarkdownMemoryPressure {
                 TableBlock.clearCache()
             }
         }
+    }
+}
+
+/// Drops the older generation of the Markdown and prose caches after 5 minutes of
+/// inactivity or no user input. Runs at most once a minute, skips while any message is
+/// streaming, and never mutates views on screen.
+@MainActor
+private enum MarkdownIdleTrim {
+    static let idleThreshold: TimeInterval = 300
+    static let checkInterval: TimeInterval = 60
+
+    private static var timer: Timer?
+    private static var resignObserver: (any NSObjectProtocol)?
+    private static var activeObserver: (any NSObjectProtocol)?
+    private static var inactiveSince: TimeInterval?
+    private static var activeStreamingCount = 0
+    private static var lastStreamingActivity: TimeInterval = -.infinity
+    private static var hasTrimmedCurrentIdle = false
+
+    static func armIfNeeded() {
+        guard timer == nil else { return }
+        if NSApp?.isActive == false {
+            inactiveSince = ProcessInfo.processInfo.systemUptime
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                if inactiveSince == nil {
+                    inactiveSince = ProcessInfo.processInfo.systemUptime
+                }
+            }
+        }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                inactiveSince = nil
+                hasTrimmedCurrentIdle = false
+            }
+        }
+        let repeating = Timer.scheduledTimer(withTimeInterval: checkInterval, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                tick()
+            }
+        }
+        repeating.tolerance = 15
+        timer = repeating
+    }
+
+    static func beginStreaming() {
+        armIfNeeded()
+        activeStreamingCount += 1
+        lastStreamingActivity = ProcessInfo.processInfo.systemUptime
+        hasTrimmedCurrentIdle = false
+    }
+
+    static func endStreaming() {
+        activeStreamingCount = max(0, activeStreamingCount - 1)
+        lastStreamingActivity = ProcessInfo.processInfo.systemUptime
+    }
+
+    static func noteStreamingActivity() {
+        lastStreamingActivity = ProcessInfo.processInfo.systemUptime
+        hasTrimmedCurrentIdle = false
+    }
+
+    private static func tick() {
+        guard activeStreamingCount == 0 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastStreamingActivity >= checkInterval else { return }
+        let inactiveFor = inactiveSince.map { now - $0 } ?? 0
+        let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: MarkdownView.anyInputEvent)
+        guard inactiveFor >= idleThreshold || sinceInput >= idleThreshold else {
+            hasTrimmedCurrentIdle = false
+            return
+        }
+        guard !hasTrimmedCurrentIdle else { return }
+        hasTrimmedCurrentIdle = true
+        MarkdownView.trimOlderGeneration()
+        MarkdownBlockView.trimOlderGeneration()
+        RichLink.trimOlderGeneration()
+        ProseRunRepresentable.trimOlderGeneration()
+        LinkParagraphView.trimOlderGeneration()
+        TableBlock.trimOlderGeneration()
     }
 }
 
@@ -118,6 +208,7 @@ struct MarkdownView: View, Equatable {
     @Environment(\.markdownProseRuns) private var proseRuns
     @Environment(\.markdownLinkBase) private var markdownLinkBase
     @State private var sawStreaming = false
+    @State private var countedStreaming = false
     @State private var streamingCoordinator = StreamingParseCoordinator()
 
     /// Equal text renders equally, so finished replies are skipped entirely while a
@@ -126,7 +217,7 @@ struct MarkdownView: View, Equatable {
         lhs.text == rhs.text && lhs.isStreaming == rhs.isStreaming && lhs.parts == rhs.parts
     }
 
-    static func canMergeIntoProseRun(_ block: MarkdownBlock) -> Bool {
+    nonisolated static func canMergeIntoProseRun(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .heading, .paragraph:
             true
@@ -137,7 +228,7 @@ struct MarkdownView: View, Equatable {
         }
     }
 
-    static func segments(_ blocks: [MarkdownBlock]) -> [MarkdownSegment] {
+    nonisolated static func segments(_ blocks: [MarkdownBlock]) -> [MarkdownSegment] {
         var out: [MarkdownSegment] = []
         var run: [MarkdownBlock] = []
         func close() {
@@ -268,7 +359,11 @@ struct MarkdownView: View, Equatable {
         info == "hydra-leaving" || info == "chimera-leaving"
     }
 
-    private static func collectBlockDirectories(
+    private nonisolated static func mayHaveLocalPathReference(_ source: String) -> Bool {
+        source.contains("/") || source.contains("file://") || source.contains("](")
+    }
+
+    private nonisolated static func collectBlockDirectories(
         _ block: MarkdownBlock,
         base: String?,
         into directories: inout [String]
@@ -303,25 +398,93 @@ struct MarkdownView: View, Equatable {
         }
     }
 
-    private static func segmentContextDirectories(
-        for segments: [MarkdownSegment],
+    @MainActor
+    private static func collectCachedTextDirectories(
+        _ source: String,
+        base: String?,
+        into directories: inout [String],
+        probes: inout [MarkdownLinkTarget.CodePathProbe]
+    ) {
+        guard mayHaveLocalPathReference(source) else { return }
+        let (_, textProbes) = RichLink.prettyAttributedWithProbes(
+            source,
+            streaming: false,
+            linkBase: base,
+            contextDirectories: &directories
+        )
+        if !textProbes.isEmpty {
+            probes.append(contentsOf: textProbes)
+        }
+    }
+
+    @MainActor
+    private static func collectCachedBlockDirectories(
+        _ block: MarkdownBlock,
+        base: String?,
+        into directories: inout [String],
+        probes: inout [MarkdownLinkTarget.CodePathProbe]
+    ) {
+        switch block {
+        case .paragraph(let text), .heading(_, let text):
+            collectCachedTextDirectories(text, base: base, into: &directories, probes: &probes)
+        case .list(_, _, let items):
+            for item in items {
+                if !item.text.isEmpty {
+                    collectCachedTextDirectories(item.text, base: base, into: &directories, probes: &probes)
+                }
+                for child in item.children {
+                    collectCachedBlockDirectories(child, base: base, into: &directories, probes: &probes)
+                }
+            }
+        case .quote(let inner):
+            for child in inner {
+                collectCachedBlockDirectories(child, base: base, into: &directories, probes: &probes)
+            }
+        case .table(let header, _, let rows):
+            for cell in header {
+                collectCachedTextDirectories(cell, base: base, into: &directories, probes: &probes)
+            }
+            for row in rows {
+                for cell in row {
+                    collectCachedTextDirectories(cell, base: base, into: &directories, probes: &probes)
+                }
+            }
+        case .code, .image, .rule:
+            break
+        }
+    }
+
+    @MainActor
+    private static func cachedSegmentContextDirectories(
+        for keyText: String,
+        segments: [MarkdownSegment],
         base: String?
     ) -> [[String]] {
         guard segments.count > 1 else { return Array(repeating: [], count: segments.count) }
+        MarkdownMemoryPressure.armIfNeeded()
+        let key = SegmentContextKey(text: keyText, linkBase: base, assetGeneration: RichLink.assetGeneration)
+        if let hit = segmentContextCache.value(for: key),
+           hit.contexts.count == segments.count,
+           MarkdownLinkTarget.areProbesValid(hit.probes) {
+            return hit.contexts
+        }
         var out: [[String]] = []
         out.reserveCapacity(segments.count)
         var directories: [String] = []
+        var probes: [MarkdownLinkTarget.CodePathProbe] = []
         for segment in segments {
             out.append(directories)
             switch segment {
             case .prose(let run):
                 for block in run {
-                    collectBlockDirectories(block, base: base, into: &directories)
+                    collectCachedBlockDirectories(block, base: base, into: &directories, probes: &probes)
                 }
             case .block(let block):
-                collectBlockDirectories(block, base: base, into: &directories)
+                collectCachedBlockDirectories(block, base: base, into: &directories, probes: &probes)
             }
         }
+        let cost = max(64, keyText.utf8.count + out.reduce(0) { $0 + $1.reduce(0) { $0 + $1.utf8.count + 16 } })
+        segmentContextCache.insert(CachedSegmentContexts(contexts: out, probes: probes), for: key, cost: cost)
         return out
     }
 
@@ -372,10 +535,12 @@ struct MarkdownView: View, Equatable {
         let stable = parse.stable
         let last = blocks.count - 1
         let resolvedSize = pointSize == 0 ? TypeScale.shared.content(13) : pointSize
+        Group {
         if !isStreaming && !sawStreaming && proseRuns {
             // Parts get their own key: the joined text alone may parse differently.
-            let segments = Self.cachedSegments(for: parts.map { "\u{0}parts\u{0}" + $0.joined(separator: "\u{0}") } ?? text, blocks: blocks)
-            let contexts = Self.segmentContextDirectories(for: segments, base: markdownLinkBase)
+            let segmentKey = parts.map { "\u{0}parts\u{0}" + $0.joined(separator: "\u{0}") } ?? text
+            let segments = Self.cachedSegments(for: segmentKey, blocks: blocks)
+            let contexts = Self.cachedSegmentContextDirectories(for: segmentKey, segments: segments, base: markdownLinkBase)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                     let topGap: CGFloat = {
@@ -400,7 +565,6 @@ struct MarkdownView: View, Equatable {
             }
             .environment(\.markdownVeiled, isStreaming)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onChange(of: isStreaming) { _, streaming in if streaming { sawStreaming = true } }
         } else if isStreaming || sawStreaming {
             let streamSegments = Self.streamingSegments(blocks, mergeParagraphs: proseRuns)
             let contexts = Self.streamingSegmentContextDirectories(for: streamSegments, base: markdownLinkBase)
@@ -442,7 +606,6 @@ struct MarkdownView: View, Equatable {
             .environment(\.markdownVeiled, isStreaming)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onAppear { if isStreaming { sawStreaming = true } }
-            .onChange(of: isStreaming) { _, streaming in if streaming { sawStreaming = true } }
             .onDisappear { sawStreaming = false }
         } else {
             let contexts = Self.blockContextDirectories(for: blocks, base: markdownLinkBase)
@@ -456,54 +619,171 @@ struct MarkdownView: View, Equatable {
             }
             .environment(\.markdownVeiled, false)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onChange(of: isStreaming) { _, streaming in if streaming { sawStreaming = true } }
+        }
+        }
+        .onAppear {
+            syncStreamingActivity(isStreaming)
+        }
+        .onChange(of: isStreaming) { wasStreaming, streaming in
+            if streaming { sawStreaming = true }
+            syncStreamingActivity(streaming)
+            if wasStreaming && !streaming {
+                Self.releaseStreamingSlots(for: text, blocks: Self.blocks(for: text), linkBase: markdownLinkBase)
+            }
+        }
+        .onDisappear {
+            syncStreamingActivity(false)
         }
     }
 
+    private func syncStreamingActivity(_ streaming: Bool) {
+        if streaming && !countedStreaming {
+            countedStreaming = true
+            MarkdownIdleTrim.beginStreaming()
+        } else if !streaming && countedStreaming {
+            countedStreaming = false
+            MarkdownIdleTrim.endStreaming()
+        }
+    }
+
+    private struct WarmedBaseKey: Hashable {
+        let text: String
+        let linkBase: String?
+    }
+
+    private struct SegmentContextKey: Hashable {
+        let text: String
+        let linkBase: String?
+        let assetGeneration: Int
+    }
+
+    private struct CachedSegmentContexts {
+        let contexts: [[String]]
+        let probes: [MarkdownLinkTarget.CodePathProbe]
+    }
+
+    private struct WarmInput: Sendable {
+        let text: String
+        let blocks: [MarkdownBlock]?
+    }
+
+    private struct WarmInlineKey: Hashable {
+        let source: String
+        let contextDirectories: [String]
+    }
+
+    private struct WarmInlineEntry: Sendable {
+        let source: String
+        let pretty: AttributedString
+        let contextDirectories: [String]
+        let probes: [MarkdownLinkTarget.CodePathProbe]
+        let resultingContextDirectories: [String]
+    }
+
+    private struct WarmParsedMessage: Sendable {
+        let text: String
+        let blocks: [MarkdownBlock]
+        let segments: [MarkdownSegment]
+        let segmentContexts: [[String]]?
+        let segmentContextProbes: [MarkdownLinkTarget.CodePathProbe]
+        let inline: [WarmInlineEntry]
+    }
+
+    /// `kCGAnyInputEventType`, which Quartz leaves out of the Swift enum.
+    fileprivate static let anyInputEvent = CGEventType(rawValue: ~0)!
+
+    private static let blockCacheLimit = 800
+    private static let blockCacheCostLimit = 6 * 1024 * 1024
+    private static let blockCacheEntryCostLimit = 2 * 1024 * 1024
+    private static let segmentCacheLimit = 800
+    private static let segmentCacheCostLimit = 6 * 1024 * 1024
+    private static let segmentCacheEntryCostLimit = 2 * 1024 * 1024
+    private static let warmedBaseCacheLimit = 800
+    private static let warmedBaseCacheCostLimit = 2 * 1024 * 1024
+    private static let warmedBaseCacheEntryCostLimit = 256 * 1024
+    private static let segmentContextCacheLimit = 800
+    private static let segmentContextCacheCostLimit = 2 * 1024 * 1024
+    private static let segmentContextCacheEntryCostLimit = 256 * 1024
+
     /// Parsed blocks by source. Rows are rebuilt as they scroll into view, but a finished
     /// message parses to the same blocks, so each distinct text parses once.
-    @MainActor private static var blockCache = RecentCache<String, [MarkdownBlock]>(limit: 800, costLimit: 24 * 1024 * 1024, entryCostLimit: 3 * 1024 * 1024)
-    @MainActor private static var segmentCache = RecentCache<String, [MarkdownSegment]>(limit: 800, costLimit: 12 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
+    @MainActor private static var blockCache = RecentCache<String, [MarkdownBlock]>(limit: blockCacheLimit, costLimit: blockCacheCostLimit, entryCostLimit: blockCacheEntryCostLimit)
+    @MainActor private static var segmentCache = RecentCache<String, [MarkdownSegment]>(limit: segmentCacheLimit, costLimit: segmentCacheCostLimit, entryCostLimit: segmentCacheEntryCostLimit)
+    @MainActor private static var warmedBaseCache = RecentCache<WarmedBaseKey, Bool>(limit: warmedBaseCacheLimit, costLimit: warmedBaseCacheCostLimit, entryCostLimit: warmedBaseCacheEntryCostLimit)
+    @MainActor private static var segmentContextCache = RecentCache<SegmentContextKey, CachedSegmentContexts>(limit: segmentContextCacheLimit, costLimit: segmentContextCacheCostLimit, entryCostLimit: segmentContextCacheEntryCostLimit)
     /// Latest parses supplied by streaming coordinators, newest last, for reuse when
     /// streaming ends. Slots let a lead and its heads retain their parses together.
-    @MainActor private static var streamingParses: [(text: String, parse: MarkdownParser.Parse)] = []
+    @MainActor private static var streamingParses: [(text: String, parse: MarkdownParser.Parse, cost: Int)] = []
+    @MainActor private static var streamingParsesCost = 0
     /// Enough for a lead and a whole team of heads streaming in its panel at once. With
     /// four slots, twenty heads evicted each other's parse on every flush and every
     /// render parsed its reply from the start again, on the main thread.
     nonisolated fileprivate static let streamingSlots = 48
+    private static let streamingParsesCostLimit = 4 * 1024 * 1024
+    private static let streamingParsesEntryCostLimit = 2 * 1024 * 1024
+
+    @MainActor
+    fileprivate static func clearSegmentContextCache() {
+        segmentContextCache = RecentCache<SegmentContextKey, CachedSegmentContexts>(limit: segmentContextCacheLimit, costLimit: segmentContextCacheCostLimit, entryCostLimit: segmentContextCacheEntryCostLimit)
+    }
+
+    @MainActor
+    fileprivate static func clearWarmedBaseCache() {
+        warmedBaseCache = RecentCache<WarmedBaseKey, Bool>(limit: warmedBaseCacheLimit, costLimit: warmedBaseCacheCostLimit, entryCostLimit: warmedBaseCacheEntryCostLimit)
+    }
 
     @MainActor
     fileprivate static func clearCaches() {
-        blockCache = RecentCache<String, [MarkdownBlock]>(limit: 800, costLimit: 24 * 1024 * 1024, entryCostLimit: 3 * 1024 * 1024)
-        segmentCache = RecentCache<String, [MarkdownSegment]>(limit: 800, costLimit: 12 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
+        blockCache = RecentCache<String, [MarkdownBlock]>(limit: blockCacheLimit, costLimit: blockCacheCostLimit, entryCostLimit: blockCacheEntryCostLimit)
+        segmentCache = RecentCache<String, [MarkdownSegment]>(limit: segmentCacheLimit, costLimit: segmentCacheCostLimit, entryCostLimit: segmentCacheEntryCostLimit)
+        clearWarmedBaseCache()
+        clearSegmentContextCache()
         streamingParses.removeAll()
+        streamingParsesCost = 0
+    }
+
+    @MainActor
+    fileprivate static func trimOlderGeneration() {
+        blockCache.dropOlderGeneration()
+        segmentCache.dropOlderGeneration()
+        warmedBaseCache.dropOlderGeneration()
+        segmentContextCache.dropOlderGeneration()
     }
 
     @MainActor
     private static func cachedSegments(for text: String, blocks: [MarkdownBlock]) -> [MarkdownSegment] {
         if let hit = segmentCache.value(for: text) { return hit }
         let built = segments(blocks)
-        segmentCache.insert(built, for: text, cost: max(64, text.utf8.count * 2))
+        segmentCache.insert(built, for: text, cost: max(64, text.utf8.count * 4))
         return built
     }
 
     /// Pre-builds AppKit prose attributed strings for finished messages off the scroll path,
-    /// pausing whenever the reader is scrolling so background warmups never drop a frame.
+    /// pausing whenever the reader is scrolling or interacting so background warmups never drop a frame.
     @MainActor
     static func warmProseRuns(_ texts: some Sequence<String>, mentions: [HydraPersona], targets: [String: HydraMentionTarget], linkBase: String? = nil) async {
         MarkdownMemoryPressure.armIfNeeded()
-        let pointSize = (TypeScale.shared.content(13) * 2).rounded() / 2
         var seen = Set<String>()
-        var processed = 0
+        var inputWaitRemaining: TimeInterval = 3.0
         for text in texts.prefix(warmCandidateLimit) {
             guard !Task.isCancelled else { return }
             guard seen.insert(text).inserted else { continue }
-            while ScrollActivity.shared.isScrolling {
-                try? await Task.sleep(for: .milliseconds(30))
+            while ScrollActivity.shared.isScrolling
+                || (inputWaitRemaining > 0
+                    && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInputEvent) < 0.3) {
+                let waitingForScroll = ScrollActivity.shared.isScrolling
+                let started = CACurrentMediaTime()
+                try? await Task.sleep(for: .milliseconds(waitingForScroll ? 30 : 50))
                 guard !Task.isCancelled else { return }
+                if !waitingForScroll {
+                    inputWaitRemaining -= max(0.05, CACurrentMediaTime() - started)
+                }
             }
             guard let blocks = blockCache.value(for: text) else { continue }
-            for segment in cachedSegments(for: text, blocks: blocks) {
+            let pointSize = (TypeScale.shared.content(13) * 2).rounded() / 2
+            let segments = cachedSegments(for: text, blocks: blocks)
+            let contexts = cachedSegmentContextDirectories(for: text, segments: segments, base: linkBase)
+            for (index, segment) in segments.enumerated() {
                 guard !Task.isCancelled else { return }
                 if case .prose(let run) = segment {
                     _ = ProseRunRepresentable.prepare(
@@ -512,27 +792,72 @@ struct MarkdownView: View, Equatable {
                         dimmed: false,
                         mentions: mentions,
                         targets: targets,
-                        linkBase: linkBase
+                        linkBase: linkBase,
+                        initialContextDirectories: contexts[index]
                     )
                 }
             }
-            processed += 1
-            if processed % 3 == 0 {
-                await Task.yield()
-            }
+            await Task.yield()
         }
     }
 
     @MainActor
     fileprivate static func rememberStreamingParse(_ text: String, _ parse: MarkdownParser.Parse) {
         MarkdownMemoryPressure.armIfNeeded()
+        MarkdownIdleTrim.noteStreamingActivity()
+        let cost = max(64, text.utf8.count * 4)
         if let slot = streamingParses.lastIndex(where: { $0.text == text }) {
-            streamingParses[slot] = (text, parse)
-            return
+            let removed = streamingParses.remove(at: slot)
+            streamingParsesCost = max(0, streamingParsesCost - removed.cost)
+        } else if let slot = streamingParses.lastIndex(where: { extends($0.text, to: text) }) {
+            let removed = streamingParses.remove(at: slot)
+            streamingParsesCost = max(0, streamingParsesCost - removed.cost)
         }
-        let slot = streamingParses.lastIndex { extends($0.text, to: text) }
-        if let slot { streamingParses.remove(at: slot) } else if streamingParses.count == streamingSlots { streamingParses.removeFirst() }
-        streamingParses.append((text, parse))
+        guard cost <= streamingParsesEntryCostLimit else { return }
+        while !streamingParses.isEmpty && (streamingParses.count >= streamingSlots || streamingParsesCost + cost > streamingParsesCostLimit) {
+            let evicted = streamingParses.removeFirst()
+            streamingParsesCost = max(0, streamingParsesCost - evicted.cost)
+        }
+        streamingParses.append((text, parse, cost))
+        streamingParsesCost += cost
+    }
+
+    @MainActor
+    private static func collectInlineSources(_ blocks: [MarkdownBlock], into sources: inout Set<String>) {
+        for block in blocks {
+            switch block {
+            case .paragraph(let text), .heading(_, let text):
+                sources.insert(text)
+            case .list(_, _, let items):
+                for item in items {
+                    if !item.text.isEmpty { sources.insert(item.text) }
+                    collectInlineSources(item.children, into: &sources)
+                }
+            case .quote(let inner):
+                collectInlineSources(inner, into: &sources)
+            case .table(let header, _, let rows):
+                for cell in header { sources.insert(MarkdownParser.normalizeTableCell(cell)) }
+                for row in rows {
+                    for cell in row { sources.insert(MarkdownParser.normalizeTableCell(cell)) }
+                }
+            case .code, .image, .rule:
+                break
+            }
+        }
+    }
+
+    @MainActor
+    fileprivate static func releaseStreamingSlots(for text: String, blocks: [MarkdownBlock], linkBase: String?) {
+        streamingParses.removeAll { slot in
+            guard slot.text == text || extends(slot.text, to: text) else { return false }
+            streamingParsesCost = max(0, streamingParsesCost - slot.cost)
+            return true
+        }
+        var sources: Set<String> = []
+        collectInlineSources(blocks, into: &sources)
+        if !sources.isEmpty {
+            RichLink.releaseStreamingSlots(for: sources, linkBase: linkBase)
+        }
     }
 
     /// Reuses a coordinator's completed streaming parse before caching finished blocks.
@@ -543,14 +868,17 @@ struct MarkdownView: View, Equatable {
         // A message that just finished streaming is already parsed; keep that parse.
         let parsed: [MarkdownBlock]
         if let slot = streamingParses.lastIndex(where: { $0.text == text }) {
-            parsed = streamingParses.remove(at: slot).parse.blocks
+            let removed = streamingParses.remove(at: slot)
+            streamingParsesCost = max(0, streamingParsesCost - removed.cost)
+            parsed = removed.parse.blocks
         } else if let slot = streamingParses.lastIndex(where: { extends($0.text, to: text) }) {
             let previous = streamingParses.remove(at: slot)
+            streamingParsesCost = max(0, streamingParsesCost - previous.cost)
             parsed = MarkdownParser.parse(text, extending: (previous.text, previous.parse)).blocks
         } else {
             parsed = MarkdownParser.parse(text)
         }
-        blockCache.insert(parsed, for: text, cost: text.utf8.count * 3)
+        blockCache.insert(parsed, for: text, cost: max(64, text.utf8.count * 4))
         return parsed
     }
 
@@ -575,32 +903,59 @@ struct MarkdownView: View, Equatable {
 
     /// Parses finished messages before their rows are built, off the main thread, so a row
     /// scrolling into view finds its blocks and its paragraphs' runs already made instead of
-    /// parsing them on the frame. Texts already cached cost nothing.
+    /// parsing them on the frame. Texts already cached for `linkBase` cost nothing.
     @MainActor
-    static func warm(_ texts: some Sequence<String>) async throws {
+    static func warm(_ texts: some Sequence<String>, linkBase: String? = nil) async throws {
         MarkdownMemoryPressure.armIfNeeded()
         try Task.checkCancellation()
-        let missing = warmTexts(texts)
+        let missing = warmTexts(texts, linkBase: linkBase)
         guard !missing.isEmpty else { return }
-        let parsed = try await parseWarm(missing)
+        let inputs = missing.map { WarmInput(text: $0, blocks: blockCache.value(for: $0)) }
+        let startAssetGeneration = RichLink.assetGeneration
+        let parsed = try await parseWarm(inputs, linkBase: linkBase)
         try Task.checkCancellation()
-        for (text, blocks, inline) in parsed {
+        for item in parsed {
             try Task.checkCancellation()
-            if !blockCache.contains(text) { blockCache.insert(blocks, for: text, cost: text.utf8.count * 3) }
-            for (source, pretty, probes) in inline {
-                try Task.checkCancellation()
-                RichLink.warm(source, with: pretty, probes: probes)
+            if !blockCache.contains(item.text) {
+                blockCache.insert(item.blocks, for: item.text, cost: max(64, item.text.utf8.count * 4))
             }
+            if !segmentCache.contains(item.text) {
+                segmentCache.insert(item.segments, for: item.text, cost: max(64, item.text.utf8.count * 4))
+            }
+            for entry in item.inline {
+                try Task.checkCancellation()
+                RichLink.warm(
+                    entry.source,
+                    with: entry.pretty,
+                    linkBase: linkBase,
+                    contextDirectories: entry.contextDirectories,
+                    probes: entry.probes,
+                    resultingContextDirectories: entry.resultingContextDirectories
+                )
+            }
+            if let contexts = item.segmentContexts, RichLink.assetGeneration == startAssetGeneration {
+                let contextKey = SegmentContextKey(text: item.text, linkBase: linkBase, assetGeneration: startAssetGeneration)
+                if !segmentContextCache.contains(contextKey) {
+                    let cost = max(64, item.text.utf8.count + contexts.reduce(0) { $0 + $1.reduce(0) { $0 + $1.utf8.count + 16 } })
+                    segmentContextCache.insert(
+                        CachedSegmentContexts(contexts: contexts, probes: item.segmentContextProbes),
+                        for: contextKey,
+                        cost: cost
+                    )
+                }
+            }
+            let baseKey = WarmedBaseKey(text: item.text, linkBase: linkBase)
+            warmedBaseCache.insert(true, for: baseKey, cost: max(64, item.text.utf8.count + (linkBase?.utf8.count ?? 0)))
         }
     }
 
     @MainActor
-    static func isCached(_ text: String) -> Bool {
-        blockCache.contains(text)
+    static func isCached(_ text: String, linkBase: String? = nil) -> Bool {
+        blockCache.contains(text) && warmedBaseCache.contains(WarmedBaseKey(text: text, linkBase: linkBase))
     }
 
     @MainActor
-    static func warmTexts(_ texts: some Sequence<String>) -> [String] {
+    static func warmTexts(_ texts: some Sequence<String>, linkBase: String? = nil) -> [String] {
         var missing: [String] = []
         var seen: Set<String> = []
         var remainingBytes = 1_048_576
@@ -608,7 +963,7 @@ struct MarkdownView: View, Equatable {
         for text in texts {
             scanned += 1
             if scanned > warmScanLimit { break }
-            guard !blockCache.contains(text) else { continue }
+            guard !isCached(text, linkBase: linkBase) else { continue }
             let bytes = text.utf8.prefix(262_145).count
             guard bytes <= 262_144, bytes <= remainingBytes,
                   seen.insert(text).inserted else { continue }
@@ -620,46 +975,177 @@ struct MarkdownView: View, Equatable {
     }
 
     @concurrent
-    private nonisolated static func parseWarm(_ texts: [String]) async throws -> [(String, [MarkdownBlock], [(String, AttributedString, [MarkdownLinkTarget.CodePathProbe])])] {
-        var parsed: [(String, [MarkdownBlock], [(String, AttributedString, [MarkdownLinkTarget.CodePathProbe])])] = []
-        var seenInline: Set<String> = []
-        for text in texts {
+    private nonisolated static func parseWarm(_ inputs: [WarmInput], linkBase: String?) async throws -> [WarmParsedMessage] {
+        var parsed: [WarmParsedMessage] = []
+        parsed.reserveCapacity(inputs.count)
+        var seenInlineResults: [WarmInlineKey: (resultingDirectories: [String], probes: [MarkdownLinkTarget.CodePathProbe])] = [:]
+        for input in inputs {
             try Task.checkCancellation()
-            let blocks = MarkdownParser.parse(text)
-            var sources: Set<String> = []
-            try inlineSources(of: blocks, into: &sources)
-            var inline: [(String, AttributedString, [MarkdownLinkTarget.CodePathProbe])] = []
-            for source in sources where seenInline.insert(source).inserted {
+            let blocks = input.blocks ?? MarkdownParser.parse(input.text)
+            let segments = Self.segments(blocks)
+            var inline: [WarmInlineEntry] = []
+
+            func warmSource(_ source: String, directories: inout [String]) throws -> [MarkdownLinkTarget.CodePathProbe] {
                 try Task.checkCancellation()
-                var dirs: [String] = []
+                let incoming = directories
+                let key = WarmInlineKey(source: source, contextDirectories: incoming)
+                if let cached = seenInlineResults[key] {
+                    directories = cached.resultingDirectories
+                    return cached.probes
+                }
                 var probes: [MarkdownLinkTarget.CodePathProbe] = []
-                let built = RichLink.build(source, linkBase: nil, contextDirectories: &dirs, probes: &probes)
-                inline.append((source, built, probes))
+                let built = RichLink.build(source, linkBase: linkBase, contextDirectories: &directories, probes: &probes)
+                let resulting = directories
+                seenInlineResults[key] = (resulting, probes)
+                inline.append(WarmInlineEntry(
+                    source: source,
+                    pretty: built,
+                    contextDirectories: incoming,
+                    probes: probes,
+                    resultingContextDirectories: resulting
+                ))
+                return probes
             }
-            parsed.append((text, blocks, inline))
+
+            func collectContextText(_ source: String, directories: inout [String], probes: inout [MarkdownLinkTarget.CodePathProbe]) throws {
+                guard Self.mayHaveLocalPathReference(source) else { return }
+                let textProbes = try warmSource(source, directories: &directories)
+                if !textProbes.isEmpty {
+                    probes.append(contentsOf: textProbes)
+                }
+            }
+
+            func collectContextBlock(_ block: MarkdownBlock, directories: inout [String], probes: inout [MarkdownLinkTarget.CodePathProbe]) throws {
+                try Task.checkCancellation()
+                switch block {
+                case .paragraph(let text), .heading(_, let text):
+                    try collectContextText(text, directories: &directories, probes: &probes)
+                case .list(_, _, let items):
+                    for item in items {
+                        if !item.text.isEmpty {
+                            try collectContextText(item.text, directories: &directories, probes: &probes)
+                        }
+                        for child in item.children {
+                            try collectContextBlock(child, directories: &directories, probes: &probes)
+                        }
+                    }
+                case .quote(let inner):
+                    for child in inner {
+                        try collectContextBlock(child, directories: &directories, probes: &probes)
+                    }
+                case .table(let header, _, let rows):
+                    for cell in header {
+                        try collectContextText(cell, directories: &directories, probes: &probes)
+                    }
+                    for row in rows {
+                        for cell in row {
+                            try collectContextText(cell, directories: &directories, probes: &probes)
+                        }
+                    }
+                case .code, .image, .rule:
+                    break
+                }
+            }
+
+            func warmProseBlocks(_ run: [MarkdownBlock], directories: inout [String]) throws {
+                for block in run {
+                    try Task.checkCancellation()
+                    switch block {
+                    case .paragraph(let text), .heading(_, let text):
+                        _ = try warmSource(text, directories: &directories)
+                    case .list(_, _, let items):
+                        for item in items {
+                            if !item.text.isEmpty {
+                                _ = try warmSource(item.text, directories: &directories)
+                            }
+                            try warmProseBlocks(item.children, directories: &directories)
+                        }
+                    case .quote(let inner):
+                        try warmProseBlocks(inner, directories: &directories)
+                    case .code, .table, .image, .rule:
+                        break
+                    }
+                }
+            }
+
+            func warmStandaloneBlock(_ block: MarkdownBlock, initial: [String]) throws {
+                try Task.checkCancellation()
+                switch block {
+                case .paragraph(let text), .heading(_, let text):
+                    var dirs = initial
+                    _ = try warmSource(text, directories: &dirs)
+                case .list(_, _, let items):
+                    var directories = initial
+                    for item in items {
+                        if !item.text.isEmpty {
+                            var itemDirs = directories
+                            _ = try warmSource(item.text, directories: &itemDirs)
+                            if Self.mayHaveLocalPathReference(item.text) {
+                                directories = itemDirs
+                            }
+                        }
+                        for child in item.children {
+                            try warmStandaloneBlock(child, initial: directories)
+                            var ignored: [MarkdownLinkTarget.CodePathProbe] = []
+                            try collectContextBlock(child, directories: &directories, probes: &ignored)
+                        }
+                    }
+                case .quote(let inner):
+                    var directories = initial
+                    for child in inner {
+                        try warmStandaloneBlock(child, initial: directories)
+                        var ignored: [MarkdownLinkTarget.CodePathProbe] = []
+                        try collectContextBlock(child, directories: &directories, probes: &ignored)
+                    }
+                case .code, .table, .image, .rule:
+                    break
+                }
+            }
+
+            let segmentContexts: [[String]]?
+            var segmentContextProbes: [MarkdownLinkTarget.CodePathProbe] = []
+            if segments.count > 1 {
+                var contexts: [[String]] = []
+                contexts.reserveCapacity(segments.count)
+                var directories: [String] = []
+                for segment in segments {
+                    contexts.append(directories)
+                    switch segment {
+                    case .prose(let run):
+                        for block in run {
+                            try collectContextBlock(block, directories: &directories, probes: &segmentContextProbes)
+                        }
+                    case .block(let block):
+                        try collectContextBlock(block, directories: &directories, probes: &segmentContextProbes)
+                    }
+                }
+                segmentContexts = contexts
+            } else {
+                segmentContexts = nil
+            }
+
+            for (index, segment) in segments.enumerated() {
+                let initialDirs = segmentContexts?[index] ?? []
+                switch segment {
+                case .prose(let run):
+                    var dirs = initialDirs
+                    try warmProseBlocks(run, directories: &dirs)
+                case .block(let block):
+                    try warmStandaloneBlock(block, initial: initialDirs)
+                }
+            }
+
+            parsed.append(WarmParsedMessage(
+                text: input.text,
+                blocks: blocks,
+                segments: segments,
+                segmentContexts: segmentContexts,
+                segmentContextProbes: segmentContextProbes,
+                inline: inline
+            ))
         }
         try Task.checkCancellation()
         return parsed
-    }
-
-    nonisolated private static func inlineSources(of blocks: [MarkdownBlock], into sources: inout Set<String>) throws {
-        for block in blocks {
-            try Task.checkCancellation()
-            switch block {
-            case .paragraph(let text), .heading(_, let text):
-                sources.insert(text)
-            case .list(_, _, let items):
-                for item in items {
-                    try Task.checkCancellation()
-                    if !item.text.isEmpty { sources.insert(item.text) }
-                    try inlineSources(of: item.children, into: &sources)
-                }
-            case .quote(let inner):
-                try inlineSources(of: inner, into: &sources)
-            case .code, .table, .image, .rule:
-                break
-            }
-        }
     }
 }
 
@@ -937,14 +1423,21 @@ struct MarkdownBlockView: View, Equatable {
         let probes: [MarkdownLinkTarget.CodePathProbe]
     }
 
-    @MainActor private static var mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512)
-    @MainActor private static var mentionSegmentsCache = RecentCache<MentionSegmentsKey, CachedMentionSegments>(limit: 512)
+    @MainActor private static var mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512, costLimit: 1 * 1024 * 1024, entryCostLimit: 64 * 1024)
+    @MainActor private static var mentionSegmentsCache = RecentCache<MentionSegmentsKey, CachedMentionSegments>(limit: 512, costLimit: 2 * 1024 * 1024, entryCostLimit: 256 * 1024)
 
     @MainActor
     fileprivate static func clearCaches() {
         glyphCache = RecentCache<String, Image>(limit: 256, costLimit: 4 * 1024 * 1024, entryCostLimit: 256 * 1024)
-        mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512)
-        mentionSegmentsCache = RecentCache<MentionSegmentsKey, CachedMentionSegments>(limit: 512)
+        mentionTargetCache = RecentCache<MentionTargetKey, Bool>(limit: 512, costLimit: 1 * 1024 * 1024, entryCostLimit: 64 * 1024)
+        mentionSegmentsCache = RecentCache<MentionSegmentsKey, CachedMentionSegments>(limit: 512, costLimit: 2 * 1024 * 1024, entryCostLimit: 256 * 1024)
+    }
+
+    @MainActor
+    fileprivate static func trimOlderGeneration() {
+        glyphCache.dropOlderGeneration()
+        mentionTargetCache.dropOlderGeneration()
+        mentionSegmentsCache.dropOlderGeneration()
     }
 
     /// Every head name mentioned anywhere in the paragraph, as prose/fixed segments so
@@ -956,7 +1449,7 @@ struct MarkdownBlockView: View, Equatable {
         let key = MentionTargetKey(text: text, names: names)
         if let hit = Self.mentionTargetCache.value(for: key) { return hit }
         let result = !Self.mentionRanges(in: text, names: names).isEmpty
-        Self.mentionTargetCache.insert(result, for: key)
+        Self.mentionTargetCache.insert(result, for: key, cost: max(64, text.utf8.count))
         return result
     }
 
@@ -1016,7 +1509,7 @@ struct MarkdownBlockView: View, Equatable {
             segments = built
         }
         if let key {
-            Self.mentionSegmentsCache.insert(CachedMentionSegments(segments: segments, probes: probes), for: key)
+            Self.mentionSegmentsCache.insert(CachedMentionSegments(segments: segments, probes: probes), for: key, cost: max(64, text.utf8.count * 12))
         }
         return segments
     }
@@ -1124,17 +1617,30 @@ enum RichLink {
     private struct CachedAttributed {
         let attributed: AttributedString
         let probes: [MarkdownLinkTarget.CodePathProbe]
+        let resultingContextDirectories: [String]
     }
 
-    @MainActor private static var prettyCache = RecentCache<PrettyCacheKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
-    @MainActor private static var scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
+    private static let prettyCacheLimit = 1200
+    private static let prettyCacheCostLimit = 16 * 1024 * 1024
+    private static let prettyCacheEntryCostLimit = 2 * 1024 * 1024
+    private static let scaledCacheLimit = 1000
+    private static let scaledCacheCostLimit = 6 * 1024 * 1024
+    private static let scaledCacheEntryCostLimit = 2 * 1024 * 1024
+    private static let streamingPrettyCostLimit = 4 * 1024 * 1024
+    private static let streamingScaledCostLimit = 2 * 1024 * 1024
+    private static let streamingEntryCostLimit = 1 * 1024 * 1024
+
+    @MainActor private static var prettyCache = RecentCache<PrettyCacheKey, CachedAttributed>(limit: prettyCacheLimit, costLimit: prettyCacheCostLimit, entryCostLimit: prettyCacheEntryCostLimit)
+    @MainActor private static var scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: scaledCacheLimit, costLimit: scaledCacheCostLimit, entryCostLimit: scaledCacheEntryCostLimit)
     @MainActor private static var scaledSizes: Set<CGFloat> = []
     @MainActor private static var prettyKeysBySource: [String: Set<PrettyCacheKey>] = [:]
     /// The paragraphs still being streamed, kept apart so their every flush leaves the
     /// cache alone. Extending a source reuses its slot instead of retaining every prefix
     /// or evicting another stream; independent streams share `MarkdownView`'s parse-slot budget.
-    @MainActor private static var streamingPretty: [(source: String, linkBase: String?, contextDirectories: [String], value: CachedAttributed)] = []
-    @MainActor private static var streamingScaled: [(source: String, codePointSize: CGFloat, linkBase: String?, contextDirectories: [String], value: CachedAttributed)] = []
+    @MainActor private static var streamingPretty: [(source: String, linkBase: String?, contextDirectories: [String], value: CachedAttributed, cost: Int)] = []
+    @MainActor private static var streamingScaled: [(source: String, codePointSize: CGFloat, linkBase: String?, contextDirectories: [String], value: CachedAttributed, cost: Int)] = []
+    @MainActor private static var streamingPrettyCost = 0
+    @MainActor private static var streamingScaledCost = 0
     private static let streamingSlots = MarkdownView.streamingSlots
 
     @MainActor static private(set) var assetGeneration = 0
@@ -1142,6 +1648,7 @@ enum RichLink {
     @MainActor
     static func bumpAssetGeneration() {
         assetGeneration &+= 1
+        MarkdownView.clearSegmentContextCache()
     }
 
     @MainActor
@@ -1151,22 +1658,48 @@ enum RichLink {
 
     @MainActor
     fileprivate static func clearCaches() {
-        prettyCache = RecentCache<PrettyCacheKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
-        scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
+        prettyCache = RecentCache<PrettyCacheKey, CachedAttributed>(limit: prettyCacheLimit, costLimit: prettyCacheCostLimit, entryCostLimit: prettyCacheEntryCostLimit)
+        scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: scaledCacheLimit, costLimit: scaledCacheCostLimit, entryCostLimit: scaledCacheEntryCostLimit)
         scaledSizes.removeAll()
         prettyKeysBySource.removeAll()
         streamingPretty.removeAll()
         streamingScaled.removeAll()
+        streamingPrettyCost = 0
+        streamingScaledCost = 0
         assetGeneration &+= 1
+        MarkdownView.clearSegmentContextCache()
+        MarkdownView.clearWarmedBaseCache()
+    }
+
+    @MainActor
+    fileprivate static func trimOlderGeneration() {
+        prettyCache.dropOlderGeneration()
+        scaledCache.dropOlderGeneration()
+    }
+
+    @MainActor
+    fileprivate static func releaseStreamingSlots(for sources: Set<String>, linkBase: String?) {
+        streamingPretty.removeAll { slot in
+            guard slot.linkBase == linkBase, sources.contains(slot.source) else { return false }
+            streamingPrettyCost = max(0, streamingPrettyCost - slot.cost)
+            return true
+        }
+        streamingScaled.removeAll { slot in
+            guard slot.linkBase == linkBase, sources.contains(slot.source) else { return false }
+            streamingScaledCost = max(0, streamingScaledCost - slot.cost)
+            return true
+        }
     }
 
     @MainActor
     private static func recordPrettyKey(_ key: PrettyCacheKey) {
         if prettyKeysBySource.count >= 2048, prettyKeysBySource[key.source] == nil {
             prettyKeysBySource.removeAll(keepingCapacity: true)
-            prettyCache = RecentCache<PrettyCacheKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
-            scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
+            prettyCache = RecentCache<PrettyCacheKey, CachedAttributed>(limit: prettyCacheLimit, costLimit: prettyCacheCostLimit, entryCostLimit: prettyCacheEntryCostLimit)
+            scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: scaledCacheLimit, costLimit: scaledCacheCostLimit, entryCostLimit: scaledCacheEntryCostLimit)
             scaledSizes.removeAll(keepingCapacity: true)
+            MarkdownView.clearSegmentContextCache()
+            MarkdownView.clearWarmedBaseCache()
         }
         prettyKeysBySource[key.source, default: []].insert(key)
     }
@@ -1177,40 +1710,51 @@ enum RichLink {
     }
 
     @MainActor
-    static func prettyAttributedWithProbes(_ source: String, streaming: Bool = false, linkBase: String? = nil, contextDirectories: [String] = []) -> (attributed: AttributedString, probes: [MarkdownLinkTarget.CodePathProbe]) {
+    private static func prettyEntry(_ source: String, streaming: Bool, linkBase: String?, contextDirectories: [String]) -> CachedAttributed {
         MarkdownMemoryPressure.armIfNeeded()
         if streaming {
+            MarkdownIdleTrim.noteStreamingActivity()
             if let pretty = streamingPretty.last(where: {
                 $0.source == source && $0.linkBase == linkBase && $0.contextDirectories == contextDirectories
             }), MarkdownLinkTarget.areProbesValid(pretty.value.probes) {
-                return (pretty.value.attributed, pretty.value.probes)
+                return pretty.value
             }
             // Synthetic closers affect display only, never the source or cache key.
             var dirs = contextDirectories
             var probes: [MarkdownLinkTarget.CodePathProbe] = []
             let value = CachedAttributed(
                 attributed: build(StreamMend.mended(source), linkBase: linkBase, contextDirectories: &dirs, probes: &probes),
-                probes: probes
+                probes: probes,
+                resultingContextDirectories: dirs
             )
+            let cost = max(64, source.utf8.count * 12)
             if let slot = streamingPretty.lastIndex(where: {
                 $0.linkBase == linkBase && $0.contextDirectories == contextDirectories && source.hasPrefix($0.source)
             }) {
-                streamingPretty[slot] = (source, linkBase, contextDirectories, value)
-            } else {
-                if streamingPretty.count == streamingSlots { streamingPretty.removeFirst() }
-                streamingPretty.append((source, linkBase, contextDirectories, value))
+                let removed = streamingPretty.remove(at: slot)
+                streamingPrettyCost = max(0, streamingPrettyCost - removed.cost)
             }
-            return (value.attributed, value.probes)
+            if cost <= streamingEntryCostLimit {
+                while !streamingPretty.isEmpty && (streamingPretty.count >= streamingSlots || streamingPrettyCost + cost > streamingPrettyCostLimit) {
+                    let evicted = streamingPretty.removeFirst()
+                    streamingPrettyCost = max(0, streamingPrettyCost - evicted.cost)
+                }
+                streamingPretty.append((source, linkBase, contextDirectories, value, cost))
+                streamingPrettyCost += cost
+            }
+            return value
         }
         let key = PrettyCacheKey(source: source, linkBase: linkBase, contextDirectories: contextDirectories)
         if let hit = prettyCache.value(for: key), MarkdownLinkTarget.areProbesValid(hit.probes) {
-            return (hit.attributed, hit.probes)
+            return hit
         }
         let value: CachedAttributed
         if let slot = streamingPretty.lastIndex(where: {
             $0.source == source && $0.linkBase == linkBase && $0.contextDirectories == contextDirectories
         }) {
-            let streamed = streamingPretty.remove(at: slot).value
+            let removed = streamingPretty.remove(at: slot)
+            streamingPrettyCost = max(0, streamingPrettyCost - removed.cost)
+            let streamed = removed.value
             // Truly unclosed markup must settle as written, not as its streamed preview.
             if StreamMend.mended(source) == source, MarkdownLinkTarget.areProbesValid(streamed.probes) {
                 value = streamed
@@ -1219,7 +1763,8 @@ enum RichLink {
                 var probes: [MarkdownLinkTarget.CodePathProbe] = []
                 value = CachedAttributed(
                     attributed: build(source, linkBase: linkBase, contextDirectories: &dirs, probes: &probes),
-                    probes: probes
+                    probes: probes,
+                    resultingContextDirectories: dirs
                 )
             }
         } else {
@@ -1227,12 +1772,26 @@ enum RichLink {
             var probes: [MarkdownLinkTarget.CodePathProbe] = []
             value = CachedAttributed(
                 attributed: build(source, linkBase: linkBase, contextDirectories: &dirs, probes: &probes),
-                probes: probes
+                probes: probes,
+                resultingContextDirectories: dirs
             )
         }
         recordPrettyKey(key)
-        prettyCache.insert(value, for: key, cost: source.utf8.count * 3)
-        return (value.attributed, value.probes)
+        prettyCache.insert(value, for: key, cost: max(64, source.utf8.count * 12))
+        return value
+    }
+
+    @MainActor
+    static func prettyAttributedWithProbes(_ source: String, streaming: Bool = false, linkBase: String? = nil, contextDirectories: [String] = []) -> (attributed: AttributedString, probes: [MarkdownLinkTarget.CodePathProbe]) {
+        let entry = prettyEntry(source, streaming: streaming, linkBase: linkBase, contextDirectories: contextDirectories)
+        return (entry.attributed, entry.probes)
+    }
+
+    @MainActor
+    static func prettyAttributedWithProbes(_ source: String, streaming: Bool = false, linkBase: String? = nil, contextDirectories: inout [String]) -> (attributed: AttributedString, probes: [MarkdownLinkTarget.CodePathProbe]) {
+        let entry = prettyEntry(source, streaming: streaming, linkBase: linkBase, contextDirectories: contextDirectories)
+        contextDirectories = entry.resultingContextDirectories
+        return (entry.attributed, entry.probes)
     }
 
     @MainActor
@@ -1243,6 +1802,7 @@ enum RichLink {
     @MainActor
     static func scaledPrettyAttributedWithProbes(_ source: String, pretty: AttributedString? = nil, codePointSize: CGFloat, streaming: Bool = false, linkBase: String? = nil, contextDirectories: [String] = []) -> (attributed: AttributedString, probes: [MarkdownLinkTarget.CodePathProbe]) {
         if streaming {
+            MarkdownIdleTrim.noteStreamingActivity()
             if let hit = streamingScaled.last(where: {
                 $0.source == source && $0.codePointSize == codePointSize && $0.linkBase == linkBase && $0.contextDirectories == contextDirectories
             }), MarkdownLinkTarget.areProbesValid(hit.value.probes) {
@@ -1258,16 +1818,29 @@ enum RichLink {
                 base = resolved.attributed
                 probes = resolved.probes
             }
-            let scaled = CachedAttributed(attributed: InlineText.scaledInlineCode(base, pointSize: codePointSize), probes: probes)
+            let scaled = CachedAttributed(attributed: InlineText.scaledInlineCode(base, pointSize: codePointSize), probes: probes, resultingContextDirectories: [])
+            let cost = max(64, source.utf8.count * 12)
             if let slot = streamingScaled.lastIndex(where: {
                 $0.codePointSize == codePointSize && $0.linkBase == linkBase && $0.contextDirectories == contextDirectories && source.hasPrefix($0.source)
             }) {
-                streamingScaled[slot] = (source, codePointSize, linkBase, contextDirectories, scaled)
-            } else {
-                if streamingScaled.count == streamingSlots { streamingScaled.removeFirst() }
-                streamingScaled.append((source, codePointSize, linkBase, contextDirectories, scaled))
+                let removed = streamingScaled.remove(at: slot)
+                streamingScaledCost = max(0, streamingScaledCost - removed.cost)
+            }
+            if cost <= streamingEntryCostLimit {
+                while !streamingScaled.isEmpty && (streamingScaled.count >= streamingSlots || streamingScaledCost + cost > streamingScaledCostLimit) {
+                    let evicted = streamingScaled.removeFirst()
+                    streamingScaledCost = max(0, streamingScaledCost - evicted.cost)
+                }
+                streamingScaled.append((source, codePointSize, linkBase, contextDirectories, scaled, cost))
+                streamingScaledCost += cost
             }
             return (scaled.attributed, scaled.probes)
+        }
+        if let slot = streamingScaled.lastIndex(where: {
+            $0.source == source && $0.codePointSize == codePointSize && $0.linkBase == linkBase && $0.contextDirectories == contextDirectories
+        }) {
+            let removed = streamingScaled.remove(at: slot)
+            streamingScaledCost = max(0, streamingScaledCost - removed.cost)
         }
         let key = ScaledKey(source: source, codePointSize: codePointSize, linkBase: linkBase, contextDirectories: contextDirectories)
         if let hit = scaledCache.value(for: key), MarkdownLinkTarget.areProbesValid(hit.probes) {
@@ -1275,24 +1848,39 @@ enum RichLink {
         }
         let resolved = prettyAttributedWithProbes(source, streaming: false, linkBase: linkBase, contextDirectories: contextDirectories)
         let base = pretty ?? resolved.attributed
-        let scaled = CachedAttributed(attributed: InlineText.scaledInlineCode(base, pointSize: codePointSize), probes: resolved.probes)
+        let scaled = CachedAttributed(attributed: InlineText.scaledInlineCode(base, pointSize: codePointSize), probes: resolved.probes, resultingContextDirectories: [])
         if scaledSizes.count >= 32 {
             scaledSizes.removeAll(keepingCapacity: true)
-            scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: 1200, costLimit: 16 * 1024 * 1024, entryCostLimit: 2 * 1024 * 1024)
+            scaledCache = RecentCache<ScaledKey, CachedAttributed>(limit: scaledCacheLimit, costLimit: scaledCacheCostLimit, entryCostLimit: scaledCacheEntryCostLimit)
         }
         recordPrettyKey(PrettyCacheKey(source: source, linkBase: linkBase, contextDirectories: contextDirectories))
         scaledSizes.insert(codePointSize)
-        scaledCache.insert(scaled, for: key, cost: source.utf8.count * 3)
+        scaledCache.insert(scaled, for: key, cost: max(64, source.utf8.count * 12))
         return (scaled.attributed, scaled.probes)
     }
 
     /// Stores a run built off the main thread (see `MarkdownView.warm`).
     @MainActor
-    static func warm(_ source: String, with pretty: AttributedString, linkBase: String? = nil, probes: [MarkdownLinkTarget.CodePathProbe] = []) {
-        let key = PrettyCacheKey(source: source, linkBase: linkBase, contextDirectories: [])
+    static func warm(
+        _ source: String,
+        with pretty: AttributedString,
+        linkBase: String? = nil,
+        contextDirectories: [String] = [],
+        probes: [MarkdownLinkTarget.CodePathProbe] = [],
+        resultingContextDirectories: [String]? = nil
+    ) {
+        let key = PrettyCacheKey(source: source, linkBase: linkBase, contextDirectories: contextDirectories)
         if !prettyCache.contains(key) {
             recordPrettyKey(key)
-            prettyCache.insert(CachedAttributed(attributed: pretty, probes: probes), for: key, cost: source.utf8.count * 3)
+            prettyCache.insert(
+                CachedAttributed(
+                    attributed: pretty,
+                    probes: probes,
+                    resultingContextDirectories: resultingContextDirectories ?? contextDirectories
+                ),
+                for: key,
+                cost: max(64, source.utf8.count * 12)
+            )
         }
     }
 
@@ -1340,14 +1928,14 @@ enum RichLink {
         from source: String,
         streaming: Bool,
         linkBase: String? = nil,
-        contextDirectories: [String] = [],
+        contextDirectories: inout [String],
         hosts: inout [String],
         seenHosts: inout Set<String>,
         videos: inout [String],
         seenVideos: inout Set<String>
     ) {
         guard !source.isEmpty else { return }
-        let pretty = prettyAttributed(source, streaming: streaming, linkBase: linkBase, contextDirectories: contextDirectories)
+        let (pretty, _) = prettyAttributedWithProbes(source, streaming: streaming, linkBase: linkBase, contextDirectories: &contextDirectories)
         for run in pretty.runs {
             guard let link = run.link else { continue }
             if let host = link.host?.lowercased(), !host.isEmpty, seenHosts.insert(host).inserted {
@@ -1365,7 +1953,8 @@ enum RichLink {
         var seenHosts = Set<String>()
         var videos: [String] = []
         var seenVideos = Set<String>()
-        collectLinkAssets(from: source, streaming: streaming, linkBase: linkBase, contextDirectories: contextDirectories, hosts: &hosts, seenHosts: &seenHosts, videos: &videos, seenVideos: &seenVideos)
+        var dirs = contextDirectories
+        collectLinkAssets(from: source, streaming: streaming, linkBase: linkBase, contextDirectories: &dirs, hosts: &hosts, seenHosts: &seenHosts, videos: &videos, seenVideos: &seenVideos)
         return (hosts, videos)
     }
 
@@ -1390,13 +1979,14 @@ enum RichLink {
         var seenHosts = Set<String>()
         var videos: [String] = []
         var seenVideos = Set<String>()
+        var dirs = contextDirectories
         let lastIndex = sources.count - 1
         for (index, source) in sources.enumerated() {
             collectLinkAssets(
                 from: source,
                 streaming: streamingLast && index == lastIndex,
                 linkBase: linkBase,
-                contextDirectories: contextDirectories,
+                contextDirectories: &dirs,
                 hosts: &hosts,
                 seenHosts: &seenHosts,
                 videos: &videos,
@@ -1420,9 +2010,18 @@ enum RichLink {
                 }
             }
         }
-        streamingPretty.removeAll { $0.source == source }
-        streamingScaled.removeAll { $0.source == source }
+        streamingPretty.removeAll { slot in
+            guard slot.source == source else { return false }
+            streamingPrettyCost = max(0, streamingPrettyCost - slot.cost)
+            return true
+        }
+        streamingScaled.removeAll { slot in
+            guard slot.source == source else { return false }
+            streamingScaledCost = max(0, streamingScaledCost - slot.cost)
+            return true
+        }
         assetGeneration &+= 1
+        MarkdownView.clearSegmentContextCache()
     }
 
     /// Short display title for a bare URL. Forge links collapse to their
@@ -2427,13 +3026,23 @@ struct TableBlock: View {
         let probes: [MarkdownLinkTarget.CodePathProbe]
     }
 
+    private static let cellCacheLimit = 1000
+    private static let cellCacheCostLimit = 4 * 1024 * 1024
+    private static let cellCacheEntryCostLimit = 512 * 1024
+
     /// Cell runs by source text, so a re-layout joins cached runs instead of re-parsing.
-    @MainActor private static var cellCache = RecentCache<CellKey, CachedCell>(limit: 1200, costLimit: 8 * 1024 * 1024, entryCostLimit: 1024 * 1024)
+    @MainActor private static var cellCache = RecentCache<CellKey, CachedCell>(limit: cellCacheLimit, costLimit: cellCacheCostLimit, entryCostLimit: cellCacheEntryCostLimit)
 
     @MainActor
     fileprivate static func clearCache() {
-        cellCache = RecentCache<CellKey, CachedCell>(limit: 1200, costLimit: 8 * 1024 * 1024, entryCostLimit: 1024 * 1024)
+        cellCache = RecentCache<CellKey, CachedCell>(limit: cellCacheLimit, costLimit: cellCacheCostLimit, entryCostLimit: cellCacheEntryCostLimit)
         MarkdownTableSolver.clearCache()
+    }
+
+    @MainActor
+    fileprivate static func trimOlderGeneration() {
+        cellCache.dropOlderGeneration()
+        MarkdownTableSolver.trimOlderGeneration()
     }
 
     @MainActor
@@ -2449,7 +3058,7 @@ struct TableBlock: View {
         }
         let resolved = RichLink.prettyAttributedWithProbes(normalized, streaming: false, linkBase: linkBase, contextDirectories: contextDirectories)
         let value = InlineText.scaledInlineCode(resolved.attributed, pointSize: codePointSize)
-        cellCache.insert(CachedCell(attributed: value, probes: resolved.probes), for: key, cost: normalized.utf8.count * 3)
+        cellCache.insert(CachedCell(attributed: value, probes: resolved.probes), for: key, cost: max(64, normalized.utf8.count * 12))
         return value
     }
 

@@ -603,39 +603,20 @@ struct ModelList: View {
 
         let groupRowHeight = max(Chrome.rowHeight, TypeScale.shared.ui(28))
         let leftColumnHeight = CGFloat(categories.count) * groupRowHeight + CGFloat(max(0, categories.count - 1)) * 2 + 4
-        let groupedBodyHeight: CGFloat = if hasUserGroups {
-            min(
-                max(
-                    leftColumnHeight,
-                    contentHeight(
-                        groupedCategoryRows(
-                            for: .all,
-                            groups: partitioned.groups,
-                            ungrouped: partitioned.ungrouped,
-                            pairs: pairs,
-                            activeTemporaryPair: activeTemporaryPair,
-                            showsOtherModels: false
-                        ),
-                        rowHeight: rowHeight
-                    ),
-                    showsPairs ? contentHeight(
-                        groupedCategoryRows(
-                            for: .combos,
-                            groups: partitioned.groups,
-                            ungrouped: partitioned.ungrouped,
-                            pairs: pairs,
-                            activeTemporaryPair: activeTemporaryPair,
-                            showsOtherModels: false
-                        ),
-                        rowHeight: rowHeight
-                    ) : 0,
-                    contentHeight(groupedRightRows, rowHeight: rowHeight)
-                ),
-                Self.maxListHeight
+        let groupedBodyHeight: CGFloat = hasUserGroups
+            ? resolvedGroupedBodyHeight(
+                leftColumnHeight: leftColumnHeight,
+                groupedRightRows: groupedRightRows,
+                activeCategory: activeCategory,
+                isSearching: isSearching,
+                groups: partitioned.groups,
+                ungrouped: partitioned.ungrouped,
+                pairs: pairs,
+                activeTemporaryPair: activeTemporaryPair,
+                showsPairs: showsPairs,
+                rowHeight: rowHeight
             )
-        } else {
-            0
-        }
+            : 0
         let legacyContentHeight = twoColumns
             ? max(contentHeight(leftRows, rowHeight: rowHeight), contentHeight(rows, rowHeight: rowHeight))
             : contentHeight(singleRows, rowHeight: rowHeight)
@@ -846,6 +827,128 @@ struct ModelList: View {
 
     private func contentHeight(_ rows: [DisplayRow], rowHeight: CGFloat) -> CGFloat {
         rows.reduce(CGFloat.zero) { $0 + $1.height(modelRowHeight: rowHeight) + 1 }
+    }
+
+    private func resolvedGroupedBodyHeight(
+        leftColumnHeight: CGFloat,
+        groupedRightRows: [DisplayRow],
+        activeCategory: Category,
+        isSearching: Bool,
+        groups: [GroupBlock],
+        ungrouped: [ModelCatalog.Entry],
+        pairs: [HydraPair],
+        activeTemporaryPair: HydraPair?,
+        showsPairs: Bool,
+        rowHeight: CGFloat
+    ) -> CGFloat {
+        let rightHeight = contentHeight(groupedRightRows, rowHeight: rowHeight)
+        let allHeight = (!isSearching && activeCategory == .all && !showsOtherModels)
+            ? rightHeight
+            : groupedAllBaselineHeight(
+                groups: groups,
+                ungrouped: ungrouped,
+                pairs: pairs,
+                rowHeight: rowHeight
+            )
+        let combosHeight: CGFloat
+        if !showsPairs {
+            combosHeight = 0
+        } else if !isSearching && activeCategory == .combos {
+            combosHeight = rightHeight
+        } else {
+            combosHeight = groupedCombosBaselineHeight(
+                pairs: pairs,
+                activeTemporaryPair: activeTemporaryPair
+            )
+        }
+        return min(max(leftColumnHeight, allHeight, combosHeight, rightHeight), Self.maxListHeight)
+    }
+
+    private func groupedAllBaselineHeight(
+        groups: [GroupBlock],
+        ungrouped: [ModelCatalog.Entry],
+        pairs: [HydraPair],
+        rowHeight: CGFloat
+    ) -> CGFloat {
+        var totalEntries = 0
+        var selectableCount = 0
+        var hasOther = false
+        let recentPin = hasHistory ? nil : model.settings.lastNewChatModel
+        let recentFallbackID: String? = recentPin.flatMap { pin in
+            model.providers.model(pin.modelID, for: pin.provider)?.id
+        }
+        var hasRecentModel = false
+
+        func visit(_ entry: ModelCatalog.Entry) {
+            totalEntries += 1
+            if !hasHistory || entry.provider == thread.provider {
+                selectableCount += 1
+                if let pin = recentPin, !hasRecentModel, entry.provider == pin.provider,
+                   entry.option.id == pin.modelID || entry.option.id == recentFallbackID {
+                    hasRecentModel = true
+                }
+            } else {
+                hasOther = true
+            }
+        }
+
+        for group in groups {
+            for entry in group.entries { visit(entry) }
+        }
+        for entry in ungrouped { visit(entry) }
+
+        let hasRecentPair: Bool
+        if !hasHistory, model.hydraIsOn(thread), let stored = model.settings.lastNewChatPair {
+            if let saved = model.settings.hydraPair(stored.id) {
+                hasRecentPair = pairs.contains { $0.id == saved.id }
+            } else {
+                hasRecentPair = true
+            }
+        } else {
+            hasRecentPair = false
+        }
+
+        var height: CGFloat = 0
+        if hasRecentPair || hasRecentModel {
+            height += Self.topHeaderHeight + 1
+            if hasRecentPair { height += Self.pairRowHeight + 1 }
+            if hasRecentModel { height += rowHeight + 1 }
+            if selectableCount > 0 { height += Self.topHeaderHeight + 1 }
+        }
+        height += CGFloat(selectableCount) * (rowHeight + 1)
+        if hasOther {
+            height += 34 + 1
+        }
+        if totalEntries == 0 {
+            height += rowHeight + 1
+        }
+        return height
+    }
+
+    private func groupedCombosBaselineHeight(
+        pairs: [HydraPair],
+        activeTemporaryPair: HydraPair?
+    ) -> CGFloat {
+        var height: CGFloat = 0
+        if !hasHistory, model.hydraIsOn(thread), let stored = model.settings.lastNewChatPair {
+            let hasRecentCombo: Bool
+            if let saved = model.settings.hydraPair(stored.id) {
+                hasRecentCombo = pairs.contains { $0.id == saved.id }
+            } else {
+                hasRecentCombo = stored.id != activeTemporaryPair?.id
+            }
+            if hasRecentCombo {
+                height += (Self.topHeaderHeight + 1) * 2 + (Self.pairRowHeight + 1)
+            }
+        }
+        if activeTemporaryPair != nil {
+            height += Self.pairRowHeight + 1
+        }
+        height += CGFloat(pairs.count) * (Self.pairRowHeight + 1)
+        if !hasHistory, model.hydraIsOn(thread) {
+            height += Self.pairRowHeight + 1
+        }
+        return height
     }
 
     private func groupColumn(

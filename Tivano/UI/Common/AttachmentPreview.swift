@@ -146,17 +146,19 @@ enum PreviewImages {
     }
 
     /// One attachment value per file, so the preview panel's toggle recognises the same
-    /// image on a second tap and closes instead of reopening.
-    @MainActor private static var attachments: [String: Attachment] = [:]
+    /// image on a second tap and closes instead of reopening. Bounded at 256 entries across
+    /// both generations (two generations of up to 128); losing an older entry only means
+    /// constructing a fresh `Attachment` on the next tap.
+    @MainActor private static var attachments = RecentCache<String, Attachment>(limit: 128, costLimit: 256)
 
     /// The file as an attachment, for the same large preview a sent photo opens in.
     @MainActor
     static func attachment(for path: String) -> Attachment {
-        if let known = attachments[path] { return known }
+        if let known = attachments.value(for: path) { return known }
         let name = (path as NSString).lastPathComponent
         let mimeType = UTType(filenameExtension: (path as NSString).pathExtension.lowercased())?.preferredMIMEType ?? "image/*"
         let attachment = Attachment(name: name, path: path, mimeType: mimeType.hasPrefix("image/") ? mimeType : "image/*")
-        attachments[path] = attachment
+        attachments.insert(attachment, for: path)
         return attachment
     }
 

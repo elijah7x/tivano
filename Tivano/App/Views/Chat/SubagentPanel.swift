@@ -551,6 +551,8 @@ struct PlacedPanel<Content: View>: View {
     var resize: PanelResize? = nil
     /// True while a grip is held: the size follows the pointer with no animation.
     var isResizing = false
+    /// True while a column just shown settles or switches threads: panels snap into place.
+    var panelsSnap = false
 
     var body: some View {
         content
@@ -559,7 +561,7 @@ struct PlacedPanel<Content: View>: View {
                     PanelResizeGrips(resize: resize)
                 }
             }
-            .modifier(PanelPlacement(drag: drag, rest: rest, size: size, isResizing: isResizing))
+            .modifier(PanelPlacement(drag: drag, rest: rest, size: size, isResizing: isResizing, panelsSnap: panelsSnap))
     }
 }
 
@@ -568,11 +570,11 @@ struct PlacedPanel<Content: View>: View {
 /// panel's own body is never re-run for a pointer move.
 private struct PanelPlacement: ViewModifier {
     @Environment(WindowLiveResize.self) private var liveResize
-    @Environment(\.panelsSnap) private var panelsSnap
     let drag: PanelDragState
     let rest: CGPoint
     let size: CGSize
     let isResizing: Bool
+    let panelsSnap: Bool
 
     func body(content: Content) -> some View {
         let origin = drag.position ?? rest

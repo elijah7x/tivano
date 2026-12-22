@@ -6,8 +6,9 @@ Guards the scaling invariants introduced under the sub-agent scale commission:
 2. AppModel.insertHydraHead(...) computes hydraTeam(of:) once per spawn.
 3. AppModel.hasRunningTivanoHead and watchHydraHeads() iterate running heads via
    parentsWithRunningHeads and children(of:) rather than scanning all threads.
-4. AppModel.finishHydraHead(...) calls releaseIdleRuntime(head.id) after clearing isInPanel
-   for a finished head (completed, failed, or stopped).
+4. AppModel.finishHydraHead(...) clears isInPanel after the hold and, whatever the panel shows
+   and however the head ended, starts scheduleFinishedHeadRelease(id), which retries
+   releaseIdleRuntime(id) while a save or a closing session still refuses it.
 5. TimelineBlockCache provides @MainActor static removeThread(_:) and removeAll().
 6. LinkParagraphView.dragonCache and MarkdownBlockView.glyphCache are bounded cost-limited
    RecentCaches purged on memory pressure.
@@ -221,16 +222,24 @@ def check_hydra_model(code, failures):
                 else:
                     panel_task = finish_body[task_matches[-1].start():task_close + 1]
                     clear_pos = panel_task.find('$0.isInPanel = false')
-                    release_match = re.search(r'\breleaseIdleRuntime\s*\(\s*head\.id\s*\)', panel_task)
                     if clear_pos < 0:
                         failures.append('AppModel.finishHydraHead(...) panel-clear Task must clear $0.isInPanel = false')
-                    if release_match is None:
-                        failures.append('AppModel.finishHydraHead(...) panel-clear Task must call releaseIdleRuntime(head.id)')
-                    elif clear_pos >= 0 and release_match.start() <= clear_pos:
-                        failures.append('AppModel.finishHydraHead(...) must call releaseIdleRuntime(head.id) after clearing isInPanel')
-                    for status_case in ('.completed', '.failed', '.stopped'):
-                        if status_case not in panel_task:
-                            failures.append(f'AppModel.finishHydraHead(...) panel-clear Task must guard releaseIdleRuntime for {status_case}')
+                    outside = finish_body[:task_matches[-1].start()] + finish_body[task_close + 1:]
+                    if not re.search(r'(?m)^        scheduleFinishedHeadRelease\s*\(\s*id\s*\)', outside):
+                        failures.append('AppModel.finishHydraHead(...) must call scheduleFinishedHeadRelease(id) outside the panel-clear Task and any condition')
+    release_body = extract_unique_block(
+        code,
+        r'\bfunc\s+scheduleFinishedHeadRelease\b',
+        'AppModel.scheduleFinishedHeadRelease(...)',
+        failures,
+    )
+    if release_body is not None:
+        if not re.search(r'\bfor\s+delay\s+in\s+\[[^\]]+(?:,[^\]]+){2,}\]', release_body):
+            failures.append('AppModel.scheduleFinishedHeadRelease(...) must retry over several delays')
+        if not re.search(r'\bif\s+self\.releaseIdleRuntime\s*\(\s*id\s*\)\s*\{\s*break\s*\}', release_body):
+            failures.append('AppModel.scheduleFinishedHeadRelease(...) must stop only once releaseIdleRuntime(id) succeeds')
+        if not re.search(r'isFinished\s*==\s*true', release_body):
+            failures.append('AppModel.scheduleFinishedHeadRelease(...) must leave a head that runs again alone')
 
 
 def check_timeline_block_cache(code, failures):

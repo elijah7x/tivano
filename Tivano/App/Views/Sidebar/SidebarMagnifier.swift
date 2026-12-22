@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Synchronization
 
 /// Per-row magnification levels for the sidebar's continuous hover, kept out of `@Observable`
 /// so pointer moves never invalidate `SidebarView.body`. Only the leaf modifier on a row whose
@@ -110,6 +111,40 @@ struct SidebarMagnify: ViewModifier {
 final class SidebarRowFrames {
     private(set) var frames: [UUID: CGRect] = [:]
     private var owners: [UUID: UUID] = [:]
+    /// Plain, non-observed flag set during `Chrome.panelSlide` so `SidebarRowFrameTracker`'s
+    /// geometry closure returns the last reported value instead of running `action` on every frame.
+    private nonisolated let holdFlag = Mutex(false)
+    /// Bumped once when a slide hold clears; read only by `SidebarRowFrameTracker` so every
+    /// visible row reports its final frame once.
+    let flushRevision = ObservedValue<UInt64>(0)
+    private var holdClearTask: Task<Void, Never>?
+
+    nonisolated var isHoldingFrames: Bool {
+        holdFlag.withLock { $0 }
+    }
+
+    func beginHold(for duration: Duration = .milliseconds(450)) {
+        holdFlag.withLock { $0 = true }
+        holdClearTask?.cancel()
+        holdClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self else { return }
+            self.endHold()
+        }
+    }
+
+    func endHold() {
+        holdClearTask?.cancel()
+        holdClearTask = nil
+        let wasHolding = holdFlag.withLock { holding -> Bool in
+            guard holding else { return false }
+            holding = false
+            return true
+        }
+        if wasHolding {
+            flushRevision.value &+= 1
+        }
+    }
 
     func note(_ id: UUID, _ frame: CGRect, owner: UUID) {
         if owners[id] == owner && frames[id] == frame { return }
@@ -155,21 +190,48 @@ struct SidebarRowFrameTracker: ViewModifier {
     @State private var owner = UUID()
     @State private var appearGeneration = 0
     @State private var isAppeared = false
+    @State private var lastReported = ReportedFrameBox()
 
-    private struct ReportedFrame: Equatable {
+    private struct ReportedFrame: Equatable, Sendable {
         let frame: CGRect
         let generation: Int
         let active: Bool
+        let flush: UInt64
+    }
+
+    private final class ReportedFrameBox: Sendable {
+        private let state = Mutex<ReportedFrame?>(nil)
+
+        func load() -> ReportedFrame? {
+            state.withLock { $0 }
+        }
+
+        func store(_ value: ReportedFrame) {
+            state.withLock { $0 = value }
+        }
     }
 
     func body(content: Content) -> some View {
         let generation = appearGeneration
         let active = isAppeared && isTrackable
+        let flush = frames.flushRevision.value
         let currentOwner = owner
         let space = self.space
+        let frames = self.frames
+        let lastReported = self.lastReported
         content
-            .onGeometryChange(for: ReportedFrame.self) { [generation, active] proxy in
-                ReportedFrame(frame: proxy.frame(in: .named(space)), generation: generation, active: active)
+            .onGeometryChange(for: ReportedFrame.self) { [generation, active, flush, space, frames, lastReported] proxy in
+                if frames.isHoldingFrames, let previous = lastReported.load() {
+                    return previous
+                }
+                let reported = ReportedFrame(
+                    frame: proxy.frame(in: .named(space)),
+                    generation: generation,
+                    active: active,
+                    flush: flush
+                )
+                lastReported.store(reported)
+                return reported
             } action: { reported in
                 onHeight?(reported.frame.height)
                 guard reported.generation == appearGeneration else { return }

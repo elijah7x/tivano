@@ -177,14 +177,13 @@ private struct AppearanceSplitCircleButton: View {
 
     var body: some View {
         Button {
-            withAnimation(.snappy(duration: 0.2)) {
-                mode = mode.next
-            }
+            mode = mode.next
         } label: {
             HStack(spacing: 0) {
                 leftHalf
                 rightHalf
             }
+            .animation(.snappy(duration: 0.2), value: mode)
             .frame(width: 16, height: 16)
             .clipShape(Circle())
             .overlay(Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.5))

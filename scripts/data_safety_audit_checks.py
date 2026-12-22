@@ -375,6 +375,27 @@ func emit(_ object: [String: Any]) throws {
                 CheckoutClaims.deactivate(owner: active)
                 CheckoutClaims.claim(["late-active"], root: directory.path, owner: active)
                 try require(CheckoutClaims.foreign(["live", "late-active"], root: directory.path, owner: removed, since: .distantPast).isEmpty, "archive admitted a late callback")
+                // Batch deactivation removes all listed owners across multiple roots in one pass while keeping survivors.
+                let batchA = UUID(), batchB = UUID(), survivor = UUID()
+                let secondRoot = directory.appendingPathComponent("second-root")
+                try FileManager.default.createDirectory(at: secondRoot, withIntermediateDirectories: true)
+                CheckoutClaims.claim(["a1"], root: directory.path, owner: batchA)
+                CheckoutClaims.claim(["b1"], root: directory.path, owner: batchB)
+                CheckoutClaims.claim(["s1"], root: directory.path, owner: survivor)
+                CheckoutClaims.claim(["a2"], root: secondRoot.path, owner: batchA)
+                CheckoutClaims.claim(["b2"], root: secondRoot.path, owner: batchB)
+                CheckoutClaims.claim(["s2"], root: secondRoot.path, owner: survivor)
+                CheckoutClaims.deactivate(owners: [])
+                try require(CheckoutClaims.foreign(["s1"], root: directory.path, owner: UUID(), since: .distantPast) == ["s1"], "empty batch deactivation cleared survivor")
+                CheckoutClaims.deactivate(owners: [batchA, batchB])
+                CheckoutClaims.claim(["late-a"], root: directory.path, owner: batchA)
+                CheckoutClaims.claim(["late-b"], root: secondRoot.path, owner: batchB)
+                try require(CheckoutClaims.foreign(["a1", "b1", "s1", "late-a"], root: directory.path, owner: UUID(), since: .distantPast) == ["s1"], "batch deactivation failed on first root")
+                try require(CheckoutClaims.foreign(["a2", "b2", "s2", "late-b"], root: secondRoot.path, owner: UUID(), since: .distantPast) == ["s2"], "batch deactivation failed on second root")
+                CheckoutClaims.activate(owner: batchA)
+                CheckoutClaims.claim(["re-a"], root: directory.path, owner: batchA)
+                CheckoutClaims.claim(["still-b"], root: directory.path, owner: batchB)
+                try require(CheckoutClaims.foreign(["re-a", "still-b"], root: directory.path, owner: survivor, since: .distantPast) == ["re-a"], "reactivating one batch owner affected another")
                 try emit(["ok": true])
             default: throw ShellError("unknown fixture action")
             }
@@ -530,6 +551,35 @@ def check_archive_worktree_cleanup():
         raise AssertionError("AppModel.abandonCreatedWorktree is missing git.deleteBranch(branch)")
     if abandon.index(remove_guard) >= abandon.index(delete_branch):
         raise AssertionError("AppModel.abandonCreatedWorktree must only call deleteBranch after removeWorktree succeeds")
+
+
+def check_checkout_claims_batch():
+    claims_path = "Tivano/Core/Support/CheckoutClaims.swift"
+    source = (ROOT / claims_path).read_text()
+
+    def verify(text):
+        batch = source_block(text, "static func deactivate(owners: Set<UUID>)", claims_path)
+        single = source_block(text, "static func deactivate(owner: UUID)", claims_path)
+        if "inactiveOwners.formUnion(owners)" not in batch:
+            raise AssertionError("CheckoutClaims.deactivate(owners:) must insert all owners synchronously with formUnion")
+        if "!owners.contains($0.value.owner)" not in batch:
+            raise AssertionError("CheckoutClaims.deactivate(owners:) must filter each root's claims in one pass")
+        if "deactivate(owners: [owner])" not in single:
+            raise AssertionError("CheckoutClaims.deactivate(owner:) must forward to deactivate(owners:)")
+
+    verify(source)
+    for label, old, new in (
+        ("deactivate(owner:) not forwarding", "deactivate(owners: [owner])", "inactiveOwners.insert(owner)"),
+        ("deactivate(owners:) missing formUnion", "inactiveOwners.formUnion(owners)", "let _ = owners"),
+    ):
+        assert source.count(old) == 1, f"negative control {label} anchor count mismatch"
+        mutated = source.replace(old, new, 1)
+        try:
+            verify(mutated)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(f"negative control failed: {label} was not caught")
 
 
 def check_keychain_migration():
@@ -821,6 +871,7 @@ class Fixtures:
         elif name == "reference-snapshots":
             self.reference_snapshots(repo)
         elif name == "claims":
+            check_checkout_claims_batch()
             self.app(repo, "claims")
         else:
             threads, attachments = repo / "threads", repo / "attachments"

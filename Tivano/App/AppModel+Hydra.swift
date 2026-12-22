@@ -1015,6 +1015,25 @@ extension AppModel {
         ), endsStreaming: false)
     }
 
+    /// Lets a finished head's runtime go, in the panel or out of it. The first try comes as
+    /// the panel clears; a save still being written or a session still stopping refuses
+    /// it, so it is tried again a few times. What is held longer than that falls to the
+    /// capacity sweep. Finishing again starts over, with one task per head.
+    private func scheduleFinishedHeadRelease(_ id: UUID) {
+        finishedHeadReleases[id]?.cancel()
+        finishedHeadReleases[id] = Task { @MainActor [weak self] in
+            for delay in [HydraPanel.finishHold + 0.2, 2, 5, 15, 60] {
+                try? await Task.sleep(for: .seconds(delay))
+                // Cancelled means replaced or deleted: the entry is no longer this task's.
+                guard !Task.isCancelled else { return }
+                guard let self, self.existingRuntime(for: id) != nil,
+                      self.thread(id)?.hydra?.isFinished == true else { break }
+                if self.releaseIdleRuntime(id) { break }
+            }
+            self?.finishedHeadReleases[id] = nil
+        }
+    }
+
     /// A head is done: its status and report land on it, and its lead hears about it. The
     /// report is relayed by the lead's runtime, which waits for the rest of a batch.
     func finishHydraHead(_ id: UUID, status: TurnStatus, summary: String?, landing: HydraLanding? = nil, startupFailure: Bool = false, changedInPlace: Bool = false, preparsedNotes: HydraReportNotes?? = nil) {
@@ -1085,11 +1104,8 @@ extension AppModel {
                 leadRuntime.hydraPoppedHeadIDs.removeAll { $0 == id }
                 leadRuntime.panelStackOrder.removeAll { $0 == .popped(id) }
             }
-            if let status = self.thread(head.id)?.hydra?.status,
-               status == .completed || status == .failed || status == .stopped {
-                self.releaseIdleRuntime(head.id)
-            }
         }
+        scheduleFinishedHeadRelease(id)
         guard let parentID = head.parentThreadID, let finished = thread(id)?.hydra else { return }
         if let jobID = finished.jobID {
             let seconds = finished.executionStartedAt.flatMap { started in

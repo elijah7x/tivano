@@ -152,6 +152,10 @@ final class TerminalStore {
     private(set) var sessions: [UUID: [TerminalSession]] = [:]
     var selection: [UUID: UUID] = [:]
 
+    init() {
+        TerminalFont.scheduleWarmUp()
+    }
+
     /// Background jobs also need to finish before an update can quit their shell.
     var hasRunningJob: Bool {
         sessions.values.contains { list in

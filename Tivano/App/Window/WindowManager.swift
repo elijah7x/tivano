@@ -176,25 +176,66 @@ final class WindowLiveResize {
     /// steps its row width and holds its animations exactly as it does for one. Written
     /// by the visible chat view, whose ownership follows ThreadColumns' selection.
     private(set) var isPaneResizing = false
+    @ObservationIgnored private weak var parent: WindowLiveResize?
+    @ObservationIgnored private weak var activeColumnProxy: WindowLiveResize?
     @ObservationIgnored private var paneOwner: UUID?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// The window or a pane is being dragged to a new size right now.
     var isReshaping: Bool { isActive || isPaneResizing }
 
     func setPaneOwner(_ id: UUID?, resizing: Bool = false) {
+        if let parent {
+            parent.setPaneOwner(id, resizing: resizing)
+            return
+        }
         paneOwner = id
         let active = id != nil && resizing
-        if isPaneResizing != active { isPaneResizing = active }
+        if isPaneResizing != active {
+            isPaneResizing = active
+            activeColumnProxy?.syncMirroredState(isActive: isActive, isPaneResizing: isPaneResizing)
+        }
     }
 
     func updatePaneResizing(_ active: Bool, owner: UUID) {
+        if let parent {
+            parent.updatePaneResizing(active, owner: owner)
+            return
+        }
         guard paneOwner == owner else { return }
-        if isPaneResizing != active { isPaneResizing = active }
+        if isPaneResizing != active {
+            isPaneResizing = active
+            activeColumnProxy?.syncMirroredState(isActive: isActive, isPaneResizing: isPaneResizing)
+        }
     }
 
     func releasePane(_ id: UUID) {
+        if let parent {
+            parent.releasePane(id)
+            return
+        }
         guard paneOwner == id else { return }
         setPaneOwner(nil)
+    }
+
+    func setActiveColumnProxy(_ proxy: WindowLiveResize?) {
+        if let parent {
+            parent.setActiveColumnProxy(proxy)
+            return
+        }
+        if activeColumnProxy !== proxy {
+            activeColumnProxy?.syncMirroredState(isActive: false, isPaneResizing: false)
+            activeColumnProxy = proxy
+        }
+        proxy?.syncMirroredState(isActive: isActive, isPaneResizing: isPaneResizing)
+    }
+
+    private func syncMirroredState(isActive: Bool, isPaneResizing: Bool) {
+        if self.isActive != isActive { self.isActive = isActive }
+        if self.isPaneResizing != isPaneResizing { self.isPaneResizing = isPaneResizing }
+    }
+
+    init(forwardingTo parent: WindowLiveResize) {
+        self.parent = parent
     }
 
     init(window: NSWindow? = nil) {
@@ -202,10 +243,22 @@ final class WindowLiveResize {
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: NSWindow.willStartLiveResizeNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.isActive = true }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if !self.isActive {
+                        self.isActive = true
+                        self.activeColumnProxy?.syncMirroredState(isActive: self.isActive, isPaneResizing: self.isPaneResizing)
+                    }
+                }
             },
             center.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.isActive = false }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.isActive {
+                        self.isActive = false
+                        self.activeColumnProxy?.syncMirroredState(isActive: self.isActive, isPaneResizing: self.isPaneResizing)
+                    }
+                }
             },
         ]
     }
@@ -244,14 +297,11 @@ private struct HostedRoot<Content: View>: View {
 struct HostedEnvironment: ViewModifier {
     let model: AppModel
     let liveResize: WindowLiveResize
-    var isLayoutActive = true
-    @State private var inactiveResize = WindowLiveResize()
     @State private var popoverHost: PopoverHostEnvironment?
 
-    init(model: AppModel, liveResize: WindowLiveResize, isLayoutActive: Bool = true) {
+    init(model: AppModel, liveResize: WindowLiveResize) {
         self.model = model
         self.liveResize = liveResize
-        self.isLayoutActive = isLayoutActive
         _popoverHost = State(initialValue: PopoverHostEnvironment {
             AnyView($0.modifier(HostedEnvironment(model: model, liveResize: liveResize)))
         })
@@ -260,7 +310,7 @@ struct HostedEnvironment: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(model)
-            .environment(isLayoutActive ? liveResize : inactiveResize)
+            .environment(liveResize)
             .font(.ui(.body))
             .buttonBorderShape(.capsule)
             .modifier(ThemeTint(theme: model.settings.theme))

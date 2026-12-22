@@ -49,8 +49,33 @@ actor ThumbnailCache {
         let fillingSquare: Bool
     }
 
-    private var thumbnails = RecentCache<Key, Thumbnail>(limit: 120, costLimit: 32 * 1_024 * 1_024)
+    private static let cacheLimit = 120
+    private static let cacheCostLimit = 32 * 1_024 * 1_024
+
+    private var thumbnails = RecentCache<Key, Thumbnail>(limit: ThumbnailCache.cacheLimit, costLimit: ThumbnailCache.cacheCostLimit)
     private var inFlight: [Key: Task<Thumbnail?, Never>] = [:]
+    private nonisolated(unsafe) var memoryPressureObserver: (any NSObjectProtocol)?
+
+    init() {
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { await self.clear() }
+        }
+    }
+
+    deinit {
+        if let observer = memoryPressureObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func clear() {
+        thumbnails = RecentCache<Key, Thumbnail>(limit: Self.cacheLimit, costLimit: Self.cacheCostLimit)
+    }
 
     func thumbnail(for path: String, pointSize: CGFloat, fillingSquare: Bool = false,
                    version expected: AttachmentFileVersion? = nil) async -> Thumbnail? {
@@ -113,7 +138,23 @@ enum ThumbnailMemory {
         let height: Int?
     }
 
-    private static var images = RecentCache<Key, CGImage>(limit: 120, costLimit: 16 * 1_024 * 1_024)
+    private static let cacheLimit = 120
+    private static let cacheCostLimit = 16 * 1_024 * 1_024
+    private static var images = RecentCache<Key, CGImage>(limit: cacheLimit, costLimit: cacheCostLimit)
+    private static var memoryPressureObserver: (any NSObjectProtocol)?
+
+    private static func armMemoryPressureIfNeeded() {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                images = RecentCache<Key, CGImage>(limit: cacheLimit, costLimit: cacheCostLimit)
+            }
+        }
+    }
 
     private static func key(_ version: AttachmentFileVersion, pointSize: CGFloat, height: CGFloat?) -> Key {
         Key(version: version, width: Int((pointSize * 2).rounded(.up)),
@@ -121,10 +162,12 @@ enum ThumbnailMemory {
     }
 
     static func image(for version: AttachmentFileVersion, pointSize: CGFloat, height: CGFloat? = nil) -> CGImage? {
-        images.value(for: key(version, pointSize: pointSize, height: height))
+        armMemoryPressureIfNeeded()
+        return images.value(for: key(version, pointSize: pointSize, height: height))
     }
 
     static func store(_ image: CGImage, for version: AttachmentFileVersion, pointSize: CGFloat, height: CGFloat? = nil) {
+        armMemoryPressureIfNeeded()
         images.insert(image, for: key(version, pointSize: pointSize, height: height), cost: image.bytesPerRow * image.height)
     }
 }

@@ -1,5 +1,12 @@
 import Foundation
 
+/// A two-generation cache (`current` and `previous`) that rotates on capacity and promotes
+/// hits back into `current`.
+///
+/// Because two generations coexist, entry count can reach up to `2 * limit` across `current`
+/// and `previous` when `costLimit` is not binding (for example count-only caches with the
+/// default `costLimit == .max`). Even when `costLimit` is finite, callers budgeting memory
+/// should account for both generations rather than assuming a single generation's cap.
 struct RecentCache<Key: Hashable, Value> {
     private struct Entry {
         var value: Value
@@ -59,5 +66,11 @@ struct RecentCache<Key: Hashable, Value> {
         }
         current[key] = Entry(value: value, cost: cost)
         currentCost += cost
+    }
+
+    /// Drops only the older generation (`previous`), leaving the active generation untouched.
+    mutating func dropOlderGeneration() {
+        previous.removeAll(keepingCapacity: false)
+        previousCost = 0
     }
 }

@@ -49,6 +49,10 @@ final class ComposerController {
         textView.window?.makeFirstResponder(textView)
     }
 
+    func clearUndoHistory() {
+        textView?.clearUndoHistory()
+    }
+
     func mentionScan(upToModelOffset offset: Int) -> FileMentionText.MentionScanResult {
         guard let textView else {
             return FileMentionText.MentionScanResult(endsAtCursor: false, lastMentionEnd: 0)
@@ -317,6 +321,22 @@ final class ComposerScrollView: NSScrollView {
 }
 
 final class ComposerNSTextView: NSTextView {
+    static let undoLevelLimit = 100
+
+    private let textUndoManager: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = ComposerNSTextView.undoLevelLimit
+        return manager
+    }()
+
+    override var undoManager: UndoManager? {
+        textUndoManager
+    }
+
+    func clearUndoHistory() {
+        textUndoManager.removeAllActions()
+    }
+
     private struct PlaceholderCacheKey: Equatable {
         let placeholder: String
         let placeholderHint: String
@@ -1050,6 +1070,9 @@ struct ComposerTextView: NSViewRepresentable {
         }
         if !textView.hasMarkedText(), textView.modelText != text {
             textView.setModelText(text)
+            if text.isEmpty {
+                textView.clearUndoHistory()
+            }
             let end = textView.textStorage?.length ?? (textView.string as NSString).length
             textView.setSelectedRange(NSRange(location: end, length: 0))
             textView.stripMentionTypingAttributes()
@@ -1081,6 +1104,10 @@ struct ComposerTextView: NSViewRepresentable {
                     self.parent.onCursorChange(textView.modelCursorLocation)
                 }
             }
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            (view as? ComposerNSTextView)?.undoManager
         }
 
         func textDidChange(_ notification: Notification) {

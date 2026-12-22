@@ -51,7 +51,16 @@ struct ThreadTimeline: View, Equatable {
     /// the property still held the pending request, so the scroll view enqueued it again,
     /// without end. `@State` applies the write first and re-renders after.
     @State private var position = ScrollPosition(edge: .bottom)
-    @State private var viewportHeight: CGFloat = 0
+    @State private var measuredViewportHeight: CGFloat?
+    /// Seeded from `initialPaneHeight` in the same `resizeStep` increments as measured
+    /// heights so the first geometry pass skips an equal write.
+    private var viewportHeight: CGFloat {
+        measuredViewportHeight ?? Self.steppedHeight(initialPaneHeight)
+    }
+    private nonisolated static func steppedHeight(_ height: CGFloat) -> CGFloat {
+        guard height > 0 else { return 0 }
+        return (height / Self.resizeStep).rounded(.down) * Self.resizeStep
+    }
     /// The scroll view's width, for the stepped layout width during a live resize.
     fileprivate struct PaneGeometry: Equatable {
         var width: CGFloat = 0
@@ -68,6 +77,9 @@ struct ThreadTimeline: View, Equatable {
         @ObservationIgnored var committedWidth: CGFloat?
         @ObservationIgnored var slideGeneration: Int?
         @ObservationIgnored var slideTargetWidth: CGFloat = 0
+        /// The pane as measured during the sidebar's slide. The rows hold the slide's target
+        /// width, so publishing every frame's only re-ran the layout modifiers for nothing.
+        @ObservationIgnored var slidingPane: PaneGeometry?
         @ObservationIgnored var fontSizes: [Int] = []
         @ObservationIgnored var needsRemeasure = false
         /// Whether this thread's rows have been on screen. A column built ahead of a click
@@ -113,7 +125,8 @@ struct ThreadTimeline: View, Equatable {
         widthLayout: WidthLayout,
         initialTimelineWidth: CGFloat = 0
     ) -> CGFloat? {
-        let paneWidth = paneGeometry.width > 0 ? paneGeometry.width : initialTimelineWidth
+        let measuredWidth = widthLayout.slidingPane?.width ?? paneGeometry.width
+        let paneWidth = measuredWidth > 0 ? measuredWidth : initialTimelineWidth
         // Branch before reading either shared observable. A restored column waits for
         // its own geometry callback, rather than committing its old host's width first.
         guard visibility.isShown, paneGeometry.isShown else {
@@ -244,7 +257,7 @@ struct ThreadTimeline: View, Equatable {
         let pills = HeadPills(earlier: earlier.map(\.index), later: later.map(\.index))
         // A backgrounded command still running after the turn ended: kept out of the cache,
         // so the row comes and goes with the list.
-        let waitingTasks = !runtime.isRunning ? runtime.backgroundTasks : []
+        let waitingTasks = !runtime.showsRunning ? runtime.backgroundTasks : []
         let showsHelpersWorking = HelpersWorkingRow.shows(runtime: runtime, model: model)
         let resolved = blockCache.resolvedBlocks(
             for: entries,
@@ -252,7 +265,8 @@ struct ThreadTimeline: View, Equatable {
             isRunning: runtime.isRunning,
             pills: pills,
             waitingTasks: waitingTasks,
-            showsHelpersWorking: showsHelpersWorking
+            showsHelpersWorking: showsHelpersWorking && runtime.outgoing.isEmpty,
+            outgoing: runtime.outgoing.map(\.entry)
         )
         let blocks = resolved.blocks
         let branchOrigin = thread?.branchOrigin
@@ -751,6 +765,12 @@ struct ThreadTimeline: View, Equatable {
         updateMountedWindow(in: blocks, offset: tracking.offset, height: viewportHeight, narrowAfterMeasurement: remeasured)
     }
 
+    private func bindReveal() {
+        revealBox.disclosure = anchorDisclosure
+        revealBox.action = revealEnd
+        revealBox.follow = followEnd
+    }
+
     private func invalidateMeasurements(in blocks: [DisplayBlock], width: CGFloat) {
         guard width > 0, !blocks.isEmpty else { return }
         let fontSizes = [TypeScale.shared.ui, TypeScale.shared.content, TypeScale.shared.code]
@@ -877,7 +897,7 @@ struct ThreadTimeline: View, Equatable {
     /// screenful (at the end or starting at a saved unpinned anchor), before the next
     /// runloop turn expands to the resting window.
     private func initialColdWindow(in blocks: [DisplayBlock]) -> (startIndex: Int, range: Range<Int>, unpinnedAnchorOffset: CGFloat?)? {
-        guard initialFrame, windowStartID == nil, mountedWindow == nil, !blocks.isEmpty else { return nil }
+        guard windowStartID == nil, mountedWindow == nil, !blocks.isEmpty, initialFrame.isActive else { return nil }
         let targetHeight = max(600, columnHeight > 0 ? columnHeight : initialPaneHeight)
         let saved = TimelinePresentationStore.existingEntry(for: runtime.threadID)
         let savedFrames = Self.usableFrames(saved, width: measurements.width)
@@ -907,14 +927,23 @@ struct ThreadTimeline: View, Equatable {
         }
         var lower = blocks.count
         var covered: CGFloat = 0
+        var allKnown = true
         let minLower = max(0, blocks.count - TimelineWindow.initial)
         while lower > minLower {
             lower -= 1
-            let rowHeight = measurements.frames[blocks[lower].id]?.height
-                ?? frames?[blocks[lower].id]?.height
-                ?? Self.coldRowEstimate(blocks[lower])
+            let measuredHeight = measurements.frames[blocks[lower].id]?.height
+            let savedHeight = frames?[blocks[lower].id]?.height
+            let rowHeight: CGFloat
+            if let measuredHeight, measuredHeight.isFinite, measuredHeight > 0 {
+                rowHeight = measuredHeight
+            } else if let savedHeight, savedHeight.isFinite, savedHeight > 0 {
+                rowHeight = savedHeight
+            } else {
+                allKnown = false
+                rowHeight = Self.coldRowEstimate(blocks[lower])
+            }
             covered += rowHeight + TimelineMetrics.rowSpacing
-            if blocks.count - lower >= TimelineWindow.firstPaint, covered >= height { break }
+            if covered >= height, allKnown || blocks.count - lower >= TimelineWindow.firstPaint { break }
         }
         return lower
     }
@@ -995,6 +1024,7 @@ struct ThreadTimeline: View, Equatable {
     /// Parses every finished reply's markdown off the main thread, so rows scrolling into
     /// view for the first time never parse on the frame. Cached texts are skipped.
     private func warmMarkdown() async {
+        let linkBase = workingDirectory
         var proseTexts: [String] = []
         var unparsed: [String] = []
         var seenUnparsed: Set<String> = []
@@ -1005,23 +1035,23 @@ struct ThreadTimeline: View, Equatable {
             if proseTexts.count < MarkdownView.warmCandidateLimit {
                 proseTexts.append(message.text)
             }
-            if !MarkdownView.isCached(message.text), seenUnparsed.insert(message.text).inserted {
+            if !MarkdownView.isCached(message.text, linkBase: linkBase), seenUnparsed.insert(message.text).inserted {
                 unparsed.append(message.text)
             }
             if scanned == MarkdownView.warmScanLimit { break }
         }
         guard !proseTexts.isEmpty || !unparsed.isEmpty else { return }
         if !unparsed.isEmpty {
-            try? await MarkdownView.warm(unparsed)
+            try? await MarkdownView.warm(unparsed, linkBase: linkBase)
             guard !Task.isCancelled else { return }
         }
         let context = currentMentionsAndTargets()
-        await MarkdownView.warmProseRuns(proseTexts, mentions: context.mentions, targets: context.targets)
+        await MarkdownView.warmProseRuns(proseTexts, mentions: context.mentions, targets: context.targets, linkBase: linkBase)
         guard !Task.isCancelled else { return }
         let recentSet = Set(proseTexts)
-        let olderWarmed = unparsed.filter { !recentSet.contains($0) && MarkdownView.isCached($0) }
+        let olderWarmed = unparsed.filter { !recentSet.contains($0) && MarkdownView.isCached($0, linkBase: linkBase) }
         if !olderWarmed.isEmpty {
-            await MarkdownView.warmProseRuns(olderWarmed, mentions: context.mentions, targets: context.targets)
+            await MarkdownView.warmProseRuns(olderWarmed, mentions: context.mentions, targets: context.targets, linkBase: linkBase)
         }
     }
 
@@ -1029,13 +1059,16 @@ struct ThreadTimeline: View, Equatable {
     /// marker also coalesces geometry callbacks and the load that follows them.
     private func warmMarkdown(for page: ArraySlice<DisplayBlock>) {
         guard let first = page.first else { return }
-        if tracking.warmedMarkdownThreadID != runtime.threadID {
+        let linkBase = workingDirectory
+        if tracking.warmedMarkdownThreadID != runtime.threadID || tracking.warmedMarkdownLinkBase != linkBase {
             tracking.warmedMarkdownThreadID = runtime.threadID
+            tracking.warmedMarkdownLinkBase = linkBase
             tracking.warmedMarkdownPages.removeAll()
         }
         guard tracking.warmedMarkdownPages.insert(first.id).inserted else { return }
         var pageTexts: [String] = []
         var unparsed: [String] = []
+        var seenUnparsed: Set<String> = []
         for block in page {
             let entries: [TimelineEntry]
             switch block {
@@ -1051,7 +1084,7 @@ struct ThreadTimeline: View, Equatable {
             for entry in entries {
                 guard case .assistant(let message) = entry.item.content, !message.isStreaming else { continue }
                 pageTexts.append(message.text)
-                if !MarkdownView.isCached(message.text) {
+                if !MarkdownView.isCached(message.text, linkBase: linkBase), seenUnparsed.insert(message.text).inserted {
                     unparsed.append(message.text)
                 }
             }
@@ -1060,10 +1093,10 @@ struct ThreadTimeline: View, Equatable {
         let context = currentMentionsAndTargets()
         Task { @MainActor in
             if !unparsed.isEmpty {
-                try? await MarkdownView.warm(unparsed)
+                try? await MarkdownView.warm(unparsed, linkBase: linkBase)
                 guard !Task.isCancelled else { return }
             }
-            await MarkdownView.warmProseRuns(pageTexts, mentions: context.mentions, targets: context.targets)
+            await MarkdownView.warmProseRuns(pageTexts, mentions: context.mentions, targets: context.targets, linkBase: linkBase)
         }
     }
 
@@ -1077,6 +1110,10 @@ struct ThreadTimeline: View, Equatable {
     /// small one still fades in.
     private static func transition(for block: DisplayBlock) -> AnyTransition {
         if case .turn(_, _, _, .some(_), _) = block { return .identity }
+        // The reader's own message is there the moment it is sent: a fade starts at nothing,
+        // and a busy main thread holds it there.
+        if case .turn(_, _, let rows, _, _) = block, let first = rows.first, first.kind == .user,
+           case .user(let message) = first.unobservedItem.content, !message.isFromHydra, !message.isHydraBrief { return .identity }
         if case .group(.work(_, let entries, _), _, _) = block, entries.count > softAppearLimit { return .identity }
         return rowTransition
     }
@@ -1230,9 +1267,7 @@ struct ThreadTimeline: View, Equatable {
         }
         // This evaluation's own state behind the rows' reveal (see `revealEnd`).
         revealBox.presentation = TimelinePresentationStore.entry(for: runtime.threadID)
-        revealBox.disclosure = anchorDisclosure
-        revealBox.action = revealEnd
-        revealBox.follow = followEnd
+        bindReveal()
         tracking.navigationAction = cancelHistoryRequest
         tracking.layoutAction = { settleMeasurements(in: blocks) }
         return ScrollView {
@@ -1309,7 +1344,7 @@ struct ThreadTimeline: View, Equatable {
                     }
                 }
                 .id(stackGeneration)
-                .modifier(ScrollFreeze(tracking: tracking))
+                .modifier(ScrollFreeze(tracking: tracking, visibility: columnVisibility))
             }
             // The rows open their steps against this: an expansion at the end of the
             // conversation scrolls the timeline down to show what opened, in the tap's own
@@ -1359,19 +1394,29 @@ struct ThreadTimeline: View, Equatable {
             tracking.pendingAboveViewportShift = 0
             tracking.layoutAction = {}
             tracking.navigationAction = {}
+            // The box is this view's own state: left bound, its closures over the view keep the
+            // runtime, every row and every measurement of a closed chat alive for good.
+            revealBox.unbind()
             tracking.setColumnShown(false, on: runtime)
             tracking.endActivity()
         }
         .modifier(ColumnShownReaction(visibility: columnVisibility, initial: true) { shown in
-            if shown { widthLayout.hasBeenShown = true }
+            if shown {
+                widthLayout.hasBeenShown = true
+                tracking.wakeHiddenPrebuildWait()
+            }
             tracking.setColumnShown(shown, on: runtime)
             if shown {
-                tracking.armViewportRefresh("columnShown")
                 _ = resumeSuspendedPlacement()
             }
         })
         // The thread opens at its end and stays there while its rows measure in.
         .onAppear {
+            // A column taken out of the window and put back disappears without its body running
+            // again: what `onDisappear` unbound is bound again here.
+            bindReveal()
+            tracking.navigationAction = cancelHistoryRequest
+            tracking.layoutAction = { settleMeasurements(in: blocks) }
             tracking.setColumnShown(columnVisibility.isShown, on: runtime)
             if columnVisibility.isShown { _ = resumeSuspendedPlacement() }
             tracking.holdEnd(for: 1.5)
@@ -1391,8 +1436,8 @@ struct ThreadTimeline: View, Equatable {
         // jump tolerance), so an unquantized write re-evaluated the whole timeline on
         // every frame of a resize drag, and a step of `resizeStep` is invisible there.
         .onGeometryChange(for: CGFloat.self, of: Self.visibleHeight) { height in
-            let stepped = (height / Self.resizeStep).rounded(.down) * Self.resizeStep
-            if stepped != viewportHeight { viewportHeight = stepped }
+            let stepped = Self.steppedHeight(height)
+            if stepped != viewportHeight { measuredViewportHeight = stepped }
         }
         .onChange(of: outlineIDs) {
             if !columnVisibility.isShown, measurements.width > 0, widthLayout.hasBeenShown { widthLayout.needsRemeasure = true }
@@ -1555,57 +1600,67 @@ struct ThreadTimeline: View, Equatable {
                 scheduleBottomSnap()
             }
         }
-        .onChange(of: initialFrame) { old, new in
-            guard old, !new else { return }
-            let held = coldStart.id
-            coldStart.id = nil
-            guard !blocks.isEmpty else { return }
-            // Switched away before expanding: keep the first-frame slice and expand when the
-            // column shows again, not while the next conversation opens.
-            guard columnVisibility.isShown else {
-                if windowStartID == nil, let held, blocks.contains(where: { $0.id == held }) { windowStartID = held }
-                coldStart.expansionDeferred = true
-                return
+        .modifier(InitialFrameReaction(
+            initialFrame: initialFrame,
+            threadID: runtime.threadID,
+            scrollState: scrollState,
+            onExpand: {
+                let held = coldStart.id
+                coldStart.id = nil
+                guard !blocks.isEmpty else { return }
+                // Switched away before expanding: keep the first-frame slice and expand when the
+                // column shows again, not while the next conversation opens.
+                guard columnVisibility.isShown else {
+                    if windowStartID == nil, let held, blocks.contains(where: { $0.id == held }) { windowStartID = held }
+                    coldStart.expansionDeferred = true
+                    return
+                }
+                expandAfterColdFrame(in: blocks, held: held)
+            },
+            openTask: {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                if tracking.placementToken != nil {
+                    await warmMarkdown()
+                    return
+                }
+                if !historyLoadPending {
+                    cancelHistoryRequest()
+                    if restorePresentation(in: blocks) {
+                        await warmMarkdown()
+                        return
+                    }
+                    if blocks.isEmpty || windowStartIndex(in: blocks) > max(0, blocks.count - TimelineWindow.initial) {
+                        // Prebuilt columns and histories still loading expand a beat after first paint.
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard !Task.isCancelled else { return }
+                        if !columnVisibility.isShown {
+                            await tracking.waitForHiddenPrebuildIdle(visibility: columnVisibility)
+                            guard !Task.isCancelled else { return }
+                        }
+                        guard !historyLoadPending else {
+                            await warmMarkdown()
+                            return
+                        }
+                        tracking.holdEnd(for: 1.0)
+                        loadEarlier(in: blocks, to: TimelineWindow.initial, source: "open")
+                        tracking.armBlankWatch("open")
+                    }
+                }
+                await warmMarkdown()
+                // The window opened whole, so every block could measure. Once the thread has
+                // settled the stack narrows to the blocks around the viewport, rather than on
+                // the reader's first scrolled frame.
+                try? await Task.sleep(for: .seconds(1.6))
+                guard !Task.isCancelled, !tracking.isUserScrolling else { return }
+                updateMountedWindow(in: blocks, offset: tracking.offset, height: viewportHeight)
             }
-            expandAfterColdFrame(in: blocks, held: held)
-        }
+        ))
         .modifier(ColumnShownReaction(visibility: columnVisibility, initial: false) { shown in
             guard shown, coldStart.expansionDeferred, !blocks.isEmpty else { return }
             coldStart.expansionDeferred = false
             expandAfterColdFrame(in: blocks, held: nil)
         })
-        .task(id: OpenTaskID(threadID: runtime.threadID, scrollState: ObjectIdentifier(scrollState), initialFrame: initialFrame)) {
-            // Stay inert during the first-frame slice so rapid thread/head switches never spin up warmups or history loads.
-            guard !initialFrame else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            if tracking.placementToken != nil {
-                await warmMarkdown()
-                return
-            }
-            if !historyLoadPending {
-                cancelHistoryRequest()
-                if restorePresentation(in: blocks) {
-                    await warmMarkdown()
-                    return
-                }
-                if blocks.isEmpty || windowStartIndex(in: blocks) > max(0, blocks.count - TimelineWindow.initial) {
-                    // Prebuilt columns and histories still loading expand a beat after first paint.
-                    try? await Task.sleep(for: .milliseconds(250))
-                    guard !Task.isCancelled else { return }
-                    tracking.holdEnd(for: 1.0)
-                    loadEarlier(in: blocks, to: TimelineWindow.initial, source: "open")
-                    tracking.armBlankWatch("open")
-                }
-            }
-            await warmMarkdown()
-            // The window opened whole, so every block could measure. Once the thread has
-            // settled the stack narrows to the blocks around the viewport, rather than on
-            // the reader's first scrolled frame.
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled, !tracking.isUserScrolling else { return }
-            updateMountedWindow(in: blocks, offset: tracking.offset, height: viewportHeight)
-        }
         .onChange(of: tracking.measurementRequest) {
             settleMeasurements(in: blocks)
         }
@@ -1626,12 +1681,14 @@ struct ThreadTimeline: View, Equatable {
                 // The turn's end folds its steps into its answer, in the block the turn has
                 // had all along. A reader at the end is put back on the end once that has
                 // laid out, and the stack is told where the viewport is either way.
-                if tracking.isPinnedToBottom {
-                    scheduleBottomSnap()
+                if columnVisibility.isShown {
+                    if tracking.isPinnedToBottom {
+                        scheduleBottomSnap()
+                    }
+                    tracking.armViewportRefresh("turnEnd")
+                    tracking.armBlankWatch("turnEnd")
+                    Task { await warmMarkdown() }
                 }
-                tracking.armViewportRefresh("turnEnd")
-                tracking.armBlankWatch("turnEnd")
-                Task { await warmMarkdown() }
                 return
             }
             if !tracking.isTrackpadHeld, !(tracking.isUserScrolling && !tracking.isCoasting) {
@@ -1662,6 +1719,15 @@ struct ThreadTimeline: View, Equatable {
                 }
             }
             tracking.armViewportRefresh("turnStart")
+        }
+        .onChange(of: runtime.outgoing.last?.id) { _, sent in
+            // The message is on screen before its turn opens, so the reader is brought to it now.
+            guard sent != nil, !tracking.isReaderInteracting else { return }
+            tracking.noteUserNavigation()
+            mountTail(in: blocks)
+            tracking.isPinnedToBottom = true
+            anchorsBottomOnGrowth = true
+            withTransaction(Self.unanimated) { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: tracking.refreshRequest) {
             tracking.trace("refresh.run", "onChange")
@@ -2291,6 +2357,30 @@ extension ThreadTimeline {
             .offset(x: -reserveSlideLeading)
             .animation(nil, value: reserveSlideLeading)
             .offset(x: -reserveSlideOffset)
+            // Half the sidebar's slide reaches the rail with the rows; the edge moves by all of it.
+            .modifier(ChatColumnGlideOffset())
+        }
+    }
+
+    private struct InitialFrameReaction: ViewModifier {
+        let initialFrame: ChatColumnInitialFrame
+        let threadID: UUID
+        let scrollState: TimelineScrollState
+        let onExpand: () -> Void
+        let openTask: @MainActor () async -> Void
+
+        func body(content: Content) -> some View {
+            let isInitial = initialFrame.isActive
+            content
+                .onChange(of: isInitial) { old, new in
+                    guard old, !new else { return }
+                    onExpand()
+                }
+                .task(id: OpenTaskID(threadID: threadID, scrollState: ObjectIdentifier(scrollState), initialFrame: isInitial)) {
+                    // Stay inert during the first-frame slice so rapid thread/head switches never spin up warmups or history loads.
+                    guard !isInitial else { return }
+                    await openTask()
+                }
         }
     }
 
@@ -2307,16 +2397,28 @@ extension ThreadTimeline {
     }
 
     private struct PaneGeometryModifier: ViewModifier {
+        @Environment(AppModel.self) private var model
         let visibility: ChatColumnVisibility
         let widthLayout: WidthLayout
 
         func body(content: Content) -> some View {
             let isShown = visibility.isShown
+            let isSliding = isShown && model.sidebar.isSliding
             content
                 .onGeometryChange(for: PaneGeometry.self, of: { [isShown] geometry in
                     PaneGeometry(width: geometry.size.width, isShown: isShown)
                 }) {
+                    if model.sidebar.isSliding, $0.isShown, widthLayout.paneGeometry.isShown, widthLayout.paneGeometry.width > 0 {
+                        widthLayout.slidingPane = $0
+                        return
+                    }
+                    widthLayout.slidingPane = nil
                     widthLayout.paneGeometry = $0
+                }
+                .onChange(of: isSliding) { _, sliding in
+                    guard !sliding, let pane = widthLayout.slidingPane else { return }
+                    widthLayout.slidingPane = nil
+                    widthLayout.paneGeometry = PaneGeometry(width: pane.width, isShown: visibility.isShown)
                 }
                 .onChange(of: isShown) { _, shown in
                     if !shown {
@@ -2513,7 +2615,43 @@ final class TimelineScrollTracking: ScrollActivityReporter {
         return probeView.compensateAboveViewport(delta: delta, rowID: rowID)
     }
     @ObservationIgnored var warmedMarkdownThreadID: UUID?
+    @ObservationIgnored var warmedMarkdownLinkBase: String?
     @ObservationIgnored var warmedMarkdownPages: Set<String> = []
+    @ObservationIgnored private var hiddenPrebuildSleepToken: UUID?
+    @ObservationIgnored private var hiddenPrebuildSleepTask: Task<Void, Never>?
+
+    /// Wakes a hidden prebuilt column's idle wait immediately when the column becomes shown.
+    func wakeHiddenPrebuildWait() {
+        hiddenPrebuildSleepToken = nil
+        hiddenPrebuildSleepTask?.cancel()
+        hiddenPrebuildSleepTask = nil
+    }
+
+    /// Waits while a prebuilt column is hidden and input or scrolling is active, polling
+    /// every 150 ms and continuing at once when the column becomes shown or the task cancels.
+    func waitForHiddenPrebuildIdle(visibility: ChatColumnVisibility) async {
+        let anyInput = CGEventType(rawValue: ~0)!
+        while !Task.isCancelled, !visibility.isShown {
+            let inputRecent = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < 0.5
+            let scrolling = ScrollActivity.shared.isScrolling
+            guard inputRecent || scrolling else { return }
+            let token = UUID()
+            let sleeper = Task<Void, Never> { @MainActor in
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            hiddenPrebuildSleepToken = token
+            hiddenPrebuildSleepTask = sleeper
+            await withTaskCancellationHandler {
+                await sleeper.value
+            } onCancel: {
+                sleeper.cancel()
+            }
+            if hiddenPrebuildSleepToken == token {
+                hiddenPrebuildSleepToken = nil
+                hiddenPrebuildSleepTask = nil
+            }
+        }
+    }
     private(set) var measurementRequest = 0
     @ObservationIgnored private var measurementPassPending = false
 
@@ -2909,17 +3047,23 @@ final class TimelineScrollTracking: ScrollActivityReporter {
         }
     }
 
-    /// The reader is back in front of the timeline: whatever it did unseen, it checks
-    /// itself now, with a full run of repairs available, and the stack is told where the
-    /// viewport is whatever the rows report.
+    /// The reader is back in front of the timeline: whatever it did unseen, it resets the
+    /// repair budget and arms the blank watch, and bumps a repair or viewport refresh only
+    /// when there is actually something broken to fix.
     func noteReturnToFront(_ source: StaticString = "returnToFront") {
         guard columnIsShown else { return }
         blankRepairs = 0
-        checkRequest += 1
         trace("front.return", source)
-        trace("check.bump", source)
         armBlankWatch("returnToFront")
-        armViewportRefresh("returnToFront")
+        let needsRepair = showsNothing
+            || (isPinnedToBottom && endUnseen)
+            || distanceFromBottom < -1
+            || (isPinnedToBottom && abs(distanceFromBottom) > 1)
+        if needsRepair {
+            checkRequest += 1
+            trace("check.bump", source)
+            armViewportRefresh("returnToFront")
+        }
     }
 
     // MARK: Telling the stack where the viewport is
@@ -4276,6 +4420,7 @@ private struct ScrollViewProbe: NSViewRepresentable {
                 return
             }
             onResolve(self)
+            syncTopFade()
             let fade = self.fade
             MainActor.assumeIsolated { fade?.relayout() }
             syncDocumentObserver()
@@ -4740,7 +4885,7 @@ enum DisplayBlock: Identifiable, Equatable {
                 // landing mid-turn splits the turn into two runs, and two blocks under one
                 // id left the second, the running tail, undrawn.
                 let runID = entries[run.range.lowerBound].id
-                blocks.append(.turn(id: "turn-\(turnID.uuidString)-\(runID)", turnID: turnID, entries: rows, summary: summary, showsWorking: showsWorking))
+                blocks.append(.turn(id: turnBlockID(turnID, firstRow: runID), turnID: turnID, entries: rows, summary: summary, showsWorking: showsWorking))
             } else {
                 for group in TimelineGroup.build(Array(entries[run.range]), showReasoning: showReasoning) {
                     blocks.append(.group(group, summary: meta.summary(for: group), hasReply: meta.hasReply(for: group)))
@@ -4767,6 +4912,8 @@ enum DisplayBlock: Identifiable, Equatable {
         }
         return Built(blocks: blocks, stableCount: stableCount, lastRunStart: runs.last?.range.lowerBound ?? start)
     }
+
+    static func turnBlockID(_ turnID: UUID, firstRow: String) -> String { "turn-\(turnID.uuidString)-\(firstRow)" }
 
     private var carriesWorkingLine: Bool {
         if case .turn(_, _, _, _, true) = self { return true }
@@ -4872,6 +5019,7 @@ final class TimelineBlockCache {
     private var resolvedGeneration: UInt64?
     private var resolvedWaitingTasks: [String] = []
     private var resolvedShowsHelpersWorking = false
+    private var resolvedOutgoing: [String] = []
     private var resolved = ResolvedBlocks()
     private var meta = TimelineMeta()
     var turnsWithMultipleEntries: Set<UUID> { meta.turnsWithMultipleEntries }
@@ -4960,7 +5108,8 @@ final class TimelineBlockCache {
         isRunning: Bool,
         pills: HeadPills = HeadPills(),
         waitingTasks: [String],
-        showsHelpersWorking: Bool
+        showsHelpersWorking: Bool,
+        outgoing: [TimelineEntry] = []
     ) -> ResolvedBlocks {
         let base = blocks(
             for: entries,
@@ -4970,7 +5119,8 @@ final class TimelineBlockCache {
         )
         if resolvedGeneration == builtGeneration,
            resolvedWaitingTasks == waitingTasks,
-           resolvedShowsHelpersWorking == showsHelpersWorking {
+           resolvedShowsHelpersWorking == showsHelpersWorking,
+           resolvedOutgoing == outgoing.map(\.id) {
             return resolved
         }
         var full = base
@@ -4980,12 +5130,20 @@ final class TimelineBlockCache {
         if showsHelpersWorking {
             full.append(.helpersWorking)
         }
+        // Sent, its turn not open yet. The id is the one that turn's block will have. A turn
+        // still stopping keeps its working line; redrawing it would hold up the bubble's frame.
+        for (index, entry) in outgoing.enumerated() {
+            guard let turnID = entry.turnID else { continue }
+            full.append(.turn(id: DisplayBlock.turnBlockID(turnID, firstRow: entry.id), turnID: turnID, entries: [entry], summary: nil,
+                              showsWorking: !isRunning && index == outgoing.count - 1))
+        }
         let outline = full.map { MinimapOutlineBlock(id: $0.id, hasUserMessage: $0.hasUserMessage) }
         let outlineIDs = outline.map(\.id)
         resolved = ResolvedBlocks(blocks: full, outline: outline, outlineIDs: outlineIDs)
         resolvedGeneration = builtGeneration
         resolvedWaitingTasks = waitingTasks
         resolvedShowsHelpersWorking = showsHelpersWorking
+        resolvedOutgoing = outgoing.map(\.id)
         return resolved
     }
 
@@ -5821,6 +5979,12 @@ final class TimelineRevealBox: Equatable {
     /// reveals even with the jump button up, where `action` holds back (see `followEnd`).
     var follow: () -> Void = {}
 
+    func unbind() {
+        disclosure = { _, _ in }
+        action = {}
+        follow = {}
+    }
+
     nonisolated static func == (lhs: TimelineRevealBox, rhs: TimelineRevealBox) -> Bool {
         lhs === rhs
     }
@@ -5859,7 +6023,7 @@ private struct WorkingBlockView: View {
         } else {
             WorkingIndicator(
                 runtime: runtime,
-                startedAt: earlierEntries?.first?.item.date ?? runtime.turnStartedAt ?? .now,
+                startedAt: earlierEntries?.first?.item.date ?? runtime.turnStartedAt ?? runtime.outgoing.last?.entry.item.date ?? .now,
                 seed: WorkingWords.seed(runtime.threadID.uuidString),
                 thinkingSteps: [],
                 liveWork: liveWork,
@@ -5873,7 +6037,7 @@ private struct WorkingBlockView: View {
 #else
         WorkingIndicator(
             runtime: runtime,
-            startedAt: earlierEntries?.first?.item.date ?? runtime.turnStartedAt ?? .now,
+            startedAt: earlierEntries?.first?.item.date ?? runtime.turnStartedAt ?? runtime.outgoing.last?.entry.item.date ?? .now,
             seed: WorkingWords.seed(runtime.threadID.uuidString),
             thinkingSteps: [],
             liveWork: liveWork,
@@ -5888,6 +6052,7 @@ private struct WorkingBlockView: View {
 
     /// The running turn's rows in one backward pass from the end, stopping at the previous turn.
     private static func currentTurnEntries(of runtime: ThreadRuntime) -> [TimelineEntry] {
+        if !runtime.isRunning, let sent = runtime.outgoing.last { return [sent.entry] }
         guard let turnID = runtime.entries.last.flatMap(\.turnID) else { return [] }
         var rows: [TimelineEntry] = []
         for entry in runtime.entries.reversed() {
@@ -5904,12 +6069,17 @@ private struct WorkingBlockView: View {
 /// tracking object and only this modifier reads it, so its flips re-render nothing but
 /// this node, never the timeline's body.
 private struct ScrollFreeze: ViewModifier {
+    @Environment(AppModel.self) private var model
     let tracking: TimelineScrollTracking
+    let visibility: ChatColumnVisibility
 
     func body(content: Content) -> some View {
         let frozen = tracking.isReaderScrolling
+        // The sidebar's slide moves the rows under a still pointer, and each frame sent the
+        // hover through every one of them.
+        let isSliding = visibility.isShown && model.sidebar.isSliding
         content
-            .allowsHitTesting(!frozen)
+            .allowsHitTesting(!frozen && !isSliding)
             .environment(\.timelineHitTestingFrozen, frozen)
             .onChange(of: frozen) { _, isFrozen in
                 if isFrozen {
@@ -6134,7 +6304,7 @@ final class TimelinePresentation {
 }
 
 @MainActor
-private enum TimelinePresentationStore {
+enum TimelinePresentationStore {
     private static var entries: [UUID: TimelinePresentation] = [:]
     private static var order: [UUID] = []
 
@@ -6150,6 +6320,11 @@ private enum TimelinePresentationStore {
         entries[id] = entry
         if order.count > 32 { entries.removeValue(forKey: order.removeFirst()) }
         return entry
+    }
+
+    static func remove(_ id: UUID) {
+        entries.removeValue(forKey: id)
+        order.removeAll { $0 == id }
     }
 }
 

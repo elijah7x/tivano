@@ -652,6 +652,22 @@ def check_compact_progress_title_single_line(sources):
     require(transcript, '.help(Text(verbatim: HydraHeadProgress.title(for: head)))', label)
 
 
+def check_panels_snap_parameter(sources):
+    label = 'panelsSnap passed as a plain parameter to PlacedPanel/PanelPlacement'
+    require_absent(sources[CHAT_VIEW], 'ColumnPanelsSnapModifier', label)
+    require_absent(sources[CHAT_VIEW], '@Entry var panelsSnap', label)
+    placed_wrapper = block(sources[CHAT_VIEW], '    private struct ChatPlacedPanel<Content: View>: View {', label)
+    require(placed_wrapper, 'threadSwitching || (visibility.isShown && !reveal.hasSettled)', label)
+    require(placed_wrapper, 'panelsSnap: panelsSnap', label)
+
+    placed = block(sources[SUBAGENT_PANEL], 'struct PlacedPanel<Content: View>: View {', label)
+    require(placed, 'var panelsSnap = false', label)
+    require(placed, 'panelsSnap: panelsSnap', label)
+    placement = block(sources[SUBAGENT_PANEL], 'private struct PanelPlacement: ViewModifier {', label)
+    require_absent(placement, '@Environment(\\.panelsSnap)', label)
+    require(placement, 'let panelsSnap: Bool', label)
+
+
 CHECKS = (
     ('working_indicator_max_width', check_working_indicator_max_width),
     ('working_indicator_toggle_unanimated', check_working_indicator_toggle_unanimated),
@@ -673,6 +689,7 @@ CHECKS = (
     ('pane_horizontal_containment', check_pane_horizontal_containment),
     ('unified_panel_header_overflow_guard', check_unified_panel_header_overflow_guard),
     ('compact_progress_title_single_line', check_compact_progress_title_single_line),
+    ('panels_snap_parameter', check_panels_snap_parameter),
 )
 
 

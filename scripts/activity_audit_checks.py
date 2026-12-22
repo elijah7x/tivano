@@ -30,7 +30,7 @@ actor Gate {
     var phase = Phase.idle
     var externalSubmission: Int?, session: Int?, providerHistoryOperation: Int?, pendingSend: Int?, followUpEdit: Int?, messageEdit: Int?, hydraLanding: Int?, headBudget: Int?, cueGenerationTask: Int?
     var isReverting = false, isLoadingHistory = false, hydraFlushScheduled = false
-    var controlInterrupts: [Int] = [], draft: [Int] = [], approvals: [Int] = [], questions: [Int] = []
+    var controlInterrupts: [Int] = [], outgoing: [Int] = [], draft: [Int] = [], approvals: [Int] = [], questions: [Int] = []
     var hydraPendingReports: [Int] = [], hydraBatches: [Int] = [], hydraWaiting: [Int] = [], commandTrees: [Int] = [], foreignCommandBases: [Int] = [], commandSettles: [Int] = []
 /* PERSISTED_STATE */
 }

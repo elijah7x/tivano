@@ -682,6 +682,8 @@ private struct SettingsPageScroll: View {
     @State private var keepsakeOverlayShown = false
     let page: SettingsPage
     let contentReady: Bool
+    @State private var displayedPage: SettingsPage
+    @State private var ignoringProgrammaticScrollReset = false
     @State private var archiveFilter = ArchiveFilter()
     @State private var appliedArchiveSearchRevision: UInt64 = 0
     @State private var scrollChrome = ChromeScrollModel()
@@ -689,21 +691,36 @@ private struct SettingsPageScroll: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = SettingsScrollTracker()
 
+    init(page: SettingsPage, contentReady: Bool) {
+        self.page = page
+        self.contentReady = contentReady
+        _displayedPage = State(initialValue: page)
+    }
+
     var body: some View {
         pageScroll
         .onDisappear { scrollTracker.end() }
-        .onChange(of: page, initial: true) {
-            scrollChrome.update(travel: 0)
-            stickyContext.travel = 0
-            let navigation = SettingsNavigation.shared
-            if page == .archive, let pendingQuery = navigation.consumePendingArchiveSearchQuery() {
-                appliedArchiveSearchRevision = navigation.archiveSearchRevision
-                archiveFilter = ArchiveFilter(query: pendingQuery)
-            } else if page != .archive {
-                navigation.clearPendingArchiveSearch()
-                archiveFilter = ArchiveFilter()
-            } else if appliedArchiveSearchRevision != navigation.archiveSearchRevision {
-                archiveFilter = ArchiveFilter()
+        .onChange(of: page, initial: true) { _, newPage in
+            if displayedPage == newPage {
+                scrollChrome.update(travel: 0)
+                stickyContext.travel = 0
+                stickyContext.scrollRequest = nil
+                applyArchiveFilter(for: newPage)
+            } else {
+                let wasScrolled = abs(stickyContext.travel) > 0.5
+                // Reset the reused scroll view's position and swap the page stack in one
+                // unanimated transaction so a lazy page is never laid out past its end.
+                withTransaction(Transaction(animation: nil)) {
+                    scrollTracker.end()
+                    ignoringProgrammaticScrollReset = wasScrolled
+                    scrollChrome.update(travel: 0)
+                    stickyContext.travel = 0
+                    stickyContext.scrollRequest = nil
+                    keepsakeOverlayShown = false
+                    applyArchiveFilter(for: newPage)
+                    scrollPosition.scrollTo(edge: .top)
+                    displayedPage = newPage
+                }
             }
         }
         .onChange(of: SettingsNavigation.shared.archiveSearchRevision) { _, revision in
@@ -716,29 +733,63 @@ private struct SettingsPageScroll: View {
         }
     }
 
+    private func applyArchiveFilter(for targetPage: SettingsPage) {
+        let navigation = SettingsNavigation.shared
+        if targetPage == .archive, let pendingQuery = navigation.consumePendingArchiveSearchQuery() {
+            appliedArchiveSearchRevision = navigation.archiveSearchRevision
+            archiveFilter = ArchiveFilter(query: pendingQuery)
+        } else if targetPage != .archive {
+            navigation.clearPendingArchiveSearch()
+            archiveFilter = ArchiveFilter()
+        } else if appliedArchiveSearchRevision != navigation.archiveSearchRevision {
+            archiveFilter = ArchiveFilter()
+        }
+    }
+
     private var contentTopInset: CGFloat {
         Chrome.chromeTopPadding + Chrome.capsuleHeight + 16
     }
 
-    private var pageScroll: some View {
-        ScrollView {
+    /// Providers and Models own `StickySidebarRow` and their own inner `LazyVStack` (plus
+    /// `ScrollViewReader` on Models), so they keep an eager outer stack while the remaining
+    /// multi-section pages defer off-screen sections lazily.
+    private var usesLazyPageStack: Bool {
+        displayedPage != .providers && displayedPage != .models
+    }
+
+    @ViewBuilder
+    private var pageStack: some View {
+        if usesLazyPageStack {
+            LazyVStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
+                if contentReady {
+                    pageContent
+                }
+            }
+        } else {
             VStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
                 if contentReady {
                     pageContent
                 }
             }
-            .environment(\.chromeSectionHeaderSpacing, Chrome.pageSectionHeaderSpacing)
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, Chrome.contentHorizontalPadding * 2)
-            .frame(maxWidth: .infinity)
-            .padding(.top, contentTopInset)
-            .padding(.bottom, Chrome.contentHorizontalPadding * 2)
-            .coordinateSpace(.named(SettingsStickyCoordinates.space))
-            .environment(\.settingsStickyContext, stickyContext)
-            .onChange(of: contentTopInset, initial: true) { _, inset in
-                stickyContext.topInset = inset + 8
-            }
-            .allowsHitTesting(!scrollTracker.isFrozen)
+        }
+    }
+
+    private var pageScroll: some View {
+        ScrollView {
+            pageStack
+                .id(displayedPage)
+                .environment(\.chromeSectionHeaderSpacing, Chrome.pageSectionHeaderSpacing)
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, Chrome.contentHorizontalPadding * 2)
+                .frame(maxWidth: .infinity)
+                .padding(.top, contentTopInset)
+                .padding(.bottom, Chrome.contentHorizontalPadding * 2)
+                .coordinateSpace(.named(SettingsStickyCoordinates.space))
+                .environment(\.settingsStickyContext, stickyContext)
+                .onChange(of: contentTopInset, initial: true) { _, inset in
+                    stickyContext.topInset = inset + 8
+                }
+                .allowsHitTesting(!scrollTracker.isFrozen)
         }
         .scrollPosition($scrollPosition)
         .onChange(of: stickyContext.scrollRequest) { _, request in
@@ -754,19 +805,32 @@ private struct SettingsPageScroll: View {
         // The expanded keepsake is placed at the card's frame; scrolling would separate them.
         .scrollDisabled(keepsakeOverlayShown)
         .scrollIndicators(.never)
-        .id(page)
-        .onScrollGeometryChange(for: CGFloat.self, of: Self.travel) { _, travel in
-            scrollTracker.note()
+        .onScrollGeometryChange(for: CGFloat.self, of: Self.travel) { oldTravel, travel in
+            if ignoringProgrammaticScrollReset {
+                if abs(travel) <= 0.5 {
+                    ignoringProgrammaticScrollReset = false
+                } else if travel > oldTravel {
+                    ignoringProgrammaticScrollReset = false
+                    scrollTracker.note()
+                }
+            } else {
+                scrollTracker.note()
+            }
             scrollChrome.update(travel: travel)
             stickyContext.travel = travel
         }
         .onScrollPhaseChange { _, phase in
-            if phase == .interacting { scrollTracker.note() } else { scrollTracker.coast() }
+            if phase == .interacting {
+                ignoringProgrammaticScrollReset = false
+                scrollTracker.note()
+            } else {
+                scrollTracker.coast()
+            }
         }
         .chromeEdgeFade(scrollChrome)
         .overlay(alignment: .top) {
             if pageHasChromeControls {
-                SettingsPageChrome(page: page)
+                SettingsPageChrome(page: displayedPage)
                     .opacity(keepsakeOverlayShown ? 0 : 1)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: keepsakeOverlayShown)
             }
@@ -774,12 +838,12 @@ private struct SettingsPageScroll: View {
     }
 
     private var pageHasChromeControls: Bool {
-        page == .providers || page == .models || page == .hydra || page == .connections
+        displayedPage == .providers || displayedPage == .models || displayedPage == .hydra || displayedPage == .connections
     }
 
     @ViewBuilder
     private var pageContent: some View {
-        switch page {
+        switch displayedPage {
         case .appearance: AppearanceSettingsPage()
         case .conversation: ConversationSettingsPage()
         case .providers: ProvidersSettingsPage(query: "")
@@ -1933,11 +1997,16 @@ struct ArchiveFilter: Equatable {
         matchesSearch(thread) || bodyMatchedIDs.contains(thread.id)
     }
 
-    func apply(to archived: [ChatThread], known: Set<UUID>) -> [ChatThread] {
+    func matchesSearch(_ thread: ChatThread, textMatchedIDs: Set<UUID>, bodyMatchedIDs: Set<UUID> = []) -> Bool {
+        trimmedQuery.isEmpty || textMatchedIDs.contains(thread.id) || bodyMatchedIDs.contains(thread.id)
+    }
+
+    func apply(to archived: [ChatThread], known: Set<UUID>, textMatchedIDs: Set<UUID>? = nil) -> [ChatThread] {
         archived.filter { thread in
             let matchesType = chatType == .all || (chatType == .heads ? thread.isHydraHead : !thread.isHydraHead)
             let matchesProject = project == .all || project == Self.scope(of: thread, known: known)
-            return matchesType && matchesProject && matchesSearch(thread)
+            let matchesText = textMatchedIDs.map { trimmedQuery.isEmpty || $0.contains(thread.id) } ?? matchesSearch(thread)
+            return matchesType && matchesProject && matchesText
         }
     }
 }
