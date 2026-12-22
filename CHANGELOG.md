@@ -10,6 +10,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-22
+
 ### English
 
 ### New features
@@ -71,6 +73,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 子代理更省地方：先完成的合并成一个可展开的胶囊，长标题只占一行，侧栏里点击三角才会列出。
 - 一些小改动：「设置 › 关于」版式更清爽，更新说明可以筛选；回复中的文件路径只在文件存在时才显示为链接；Tivano Code 也会遵循项目上层文件夹里的 AGENTS.md 或 CLAUDE.md。
 - 移除：Codex 与 Claude Code 的应用内账号列表和自动切号，以及实验性决策模型对 Tivano Code 长对话的精简。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.4.2] - 2026-12-18
 
