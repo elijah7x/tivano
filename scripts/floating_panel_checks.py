@@ -618,7 +618,8 @@ def check_unified_panel_header_overflow_guard(sources):
 
     head_row = block(hydra, 'private struct HydraHeadRow: View {', label)
     require(head_row, 'let openChat: () -> Void', label)
-    require(head_row, 'arrow.up.forward.square', label)
+    require(head_row, 'EnterChatMark()', label)
+    require_absent(head_row, 'arrow.up.', label)
     require(head_row, 'Chrome.localized("Open %@\'s chat")', label)
 
     require(subagent, 'struct CappedWidthLayout: Layout {', label)

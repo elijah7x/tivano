@@ -1037,9 +1037,9 @@ extension AppModel {
               let leadRuntime = existingRuntime(for: parentID) else { return }
         let name = info.persona.name
         leadRuntime.appendHydraNote(String(
-            format: AppText.localized("%@ is waiting for your answer. Open it from the sub-agents panel to reply."),
+            format: AppText.localized("%@ is waiting for your answer. Click to reply."),
             name
-        ), endsStreaming: false)
+        ), headIDs: [name: id], endsStreaming: false)
     }
 
     /// Lets a finished head's runtime go, in the panel or out of it. The first try comes as

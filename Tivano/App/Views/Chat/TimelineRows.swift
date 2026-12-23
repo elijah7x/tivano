@@ -465,11 +465,18 @@ struct HydraReportRow: View {
         // a link on the pill, and the chevron stays only for what the note says after it.
         let link = personas.isEmpty ? Self.leadingURL(in: body) : nil
         let details = link == nil ? body : Self.withoutFirstLine(body)
+        // A note about one head (it waits for an answer) opens that head's chat.
+        let headToOpen = personas.isEmpty && details.isEmpty
+            ? message.hydraHeadIDs?.values.first.flatMap { model.thread($0)?.id } : nil
         // The link is a control of its own beside the button, never inside its label: a
         // link nested in a button takes the button's clicks on macOS, and the text
         // stopped opening the popover.
         HStack(spacing: 8) {
             Button {
+                if let headToOpen {
+                    model.openThread(headToOpen)
+                    return
+                }
                 guard !details.isEmpty else { return }
                 if !isShowingReport {
                     headIDs = Self.resolveHeadIDs(
@@ -504,13 +511,16 @@ struct HydraReportRow: View {
                         Image(systemName: "chevron.right")
                             .font(.chat(.caption2, weight: .semibold))
                             .foregroundStyle(Chrome.secondaryText)
+                    } else if headToOpen != nil {
+                        EnterChatMark(size: 11, lineWidth: 1.5)
+                            .foregroundStyle(.tint)
                     }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(details.isEmpty)
-            .help(Text(verbatim: details.isEmpty ? "" : Chrome.localized("Show the message")))
+            .disabled(details.isEmpty && headToOpen == nil)
+            .help(Text(verbatim: details.isEmpty ? (headToOpen == nil ? "" : title) : Chrome.localized("Show the message")))
             .badgePopover(isPresented: $isShowingReport) {
                 // Reports from heads draw the digest; every other note keeps the markdown view.
                 if !personas.isEmpty {

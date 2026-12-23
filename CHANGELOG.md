@@ -18,6 +18,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - The model button in the composer shows the lead with a colored effort badge, then the model and effort your sub-agents really use in gray, so the two are hard to mix up.
 - Same-model sub-agents now have their own reasoning effort in the model picker, replacing the switch in Settings. By default they still work at a lower effort than a hard-thinking lead.
 - Screenshots that tools take along the way now fold with the turn's steps, so a finished chat shows the reply first. Pictures the agent generates or sends you stay in view.
+- Sub-agents no longer stop to ask for a go-ahead when your chat has full access. What was approved is noted in the sub-agent's chat, and a real question can now be answered by clicking its notice.
+- The button that opens a sub-agent's chat has a clearer icon of its own, and the @ button in the composer is redrawn to look properly round.
 - The installer window has a new look: a misty pine valley, with the wind carrying Tivano toward Applications.
 
 ### 简体中文
@@ -28,6 +30,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 输入框的模型按钮用彩色小徽标标出主模型的推理强度，后面用灰色写明子代理实际用的模型和强度，一眼就能分清主次。
 - 同模型子代理的推理强度现在可以直接在模型面板里选，设置里原来的开关已移除；不选时仍默认用较低的强度。
 - 工具执行过程中的截图现在会随步骤一起折叠，回合结束后直接看到回复；智能体生成或发给你的图片仍会直接显示。
+- 对话开了完全访问后，子代理不会再停下来等你点同意，同意过什么会记在它的对话里；真有问题要问你时，点一下提示就能进去回答。
+- 进入子代理对话的按钮换了新图标，更显眼，也不再和弹出面板的按钮混淆；输入框的 @ 图标也重新画过，更圆更匀称。
 - 安装窗口换了新设计：薄雾中的松林山谷，一缕风将 Tivano 送往「应用程序」。
 
 ## [3.5.1] - 2026-12-22

@@ -245,6 +245,17 @@ extension ProductCaptures {
         runtime.hydraPanelDock = .bottomTrailing
         runtime.hydraPoppedHeadIDs = [HydraID.head0]
         windowHolder = window
+        // Walter asks for a go-ahead: the lead is supervised, so the note waits for a click.
+        await runtime.ensureLoaded()
+        let asking = model.runtime(for: HydraID.head1)
+        await asking.ensureLoaded()
+        asking.rehearse(.question(QuestionRequest(id: "preview-confirm", questions: [
+            QuestionRequest.Question(
+                id: "preview-confirm", header: "Pi", prompt: "Destructive command\nrm -rf build",
+                choices: [.init(label: "Yes", detail: nil), .init(label: "No", detail: nil)],
+                allowsMultiple: false, allowsOther: false, isSecret: false
+            ),
+        ], approval: ["preview-confirm": ["Yes"]])))
     }
 
     private static var windowHolder: NSWindow?
