@@ -2996,7 +2996,7 @@ final class ThreadRuntime {
         return draft
     }
 
-    func answer(_ request: QuestionRequest, answers: [String: [String]], draft source: QuestionDraft? = nil) {
+    func answer(_ request: QuestionRequest, answers: [String: [String]], draft source: QuestionDraft? = nil, undelivered: (() -> Void)? = nil) {
         let draft = questionDraft(for: request)
         guard draft.isActive, source == nil || source === draft else { return }
         draft.suspendSubmission()
@@ -3006,7 +3006,7 @@ final class ThreadRuntime {
             if succeeded {
                 draft.retire()
                 self.questions.removeAll { $0.id == request.id }
-            } else { draft.restoreAfterFailedDelivery() }
+            } else { draft.restoreAfterFailedDelivery(); undelivered?() }
             reportDelivery(succeeded)
         }
         guard let session else { delivered(false); return }
@@ -3759,9 +3759,7 @@ final class ThreadRuntime {
             let startedWaiting = approvals.isEmpty && questions.isEmpty
             approvals.removeAll { $0.id == request.id }
             approvals.append(request)
-            if startedWaiting, thread?.isHydraHead == true, thread?.parentThreadID != nil {
-                app?.hydraHeadStartedWaiting(threadID)
-            }
+            if startedWaiting { app?.hydraHeadStartedWaiting(threadID) }
             app?.threadNeedsAttention(threadID)
         case .question(let request):
             let startedWaiting = approvals.isEmpty && questions.isEmpty
@@ -3770,9 +3768,8 @@ final class ThreadRuntime {
             } else {
                 questions.append(request)
             }
-            if startedWaiting, thread?.isHydraHead == true, thread?.parentThreadID != nil {
-                app?.hydraHeadStartedWaiting(threadID)
-            }
+            if approveForHydraHead(request) { return }
+            if startedWaiting { app?.hydraHeadStartedWaiting(threadID) }
             app?.threadNeedsAttention(threadID)
         case .requestResolved(let id):
             approvals.removeAll { $0.id == id }
@@ -4878,8 +4875,9 @@ final class ThreadRuntime {
     // MARK: - Timeline mutations
 
     /// A note from Hydra in the timeline, with no turn behind it. Its first line is its title.
-    func appendHydraNote(_ text: String, id: String? = nil, endsStreaming: Bool = true) {
-        append(TimelineItem(id: id ?? UUID().uuidString, turnID: nil, content: .user(UserMessage(text: text, hydraHeads: []))), endsStreaming: endsStreaming)
+    /// `headIDs` names the head the note is about, which the pill then opens.
+    func appendHydraNote(_ text: String, id: String? = nil, headIDs: [String: UUID]? = nil, endsStreaming: Bool = true) {
+        append(TimelineItem(id: id ?? UUID().uuidString, turnID: nil, content: .user(UserMessage(text: text, hydraHeads: [], hydraHeadIDs: headIDs))), endsStreaming: endsStreaming)
         app?.updateThread(threadID) { $0.updatedAt = .now }
         scheduleSave()
     }

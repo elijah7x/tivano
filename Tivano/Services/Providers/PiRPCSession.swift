@@ -244,9 +244,18 @@ class PiRPCSession: ProviderSession {
             delivered(false)
             return
         }
-        // Runs on the process's write queue, never on the main actor.
-        let completion: @Sendable (Bool) -> Void = { succeeded in
+        // Runs on the process's write queue, never on the main actor. The request is over only
+        // once Pi has the answer: a failed write leaves it open to answer again, unless the
+        // process is gone too.
+        let completion: @Sendable (Bool) -> Void = { [weak self] succeeded in
             Task { @MainActor in
+                if let self {
+                    if !succeeded, self.process?.isRunning == true {
+                        self.pendingQuestions[requestID] = method
+                    } else {
+                        self.onEvent?(.requestResolved(id: requestID))
+                    }
+                }
                 delivered(succeeded)
             }
         }
@@ -280,7 +289,14 @@ class PiRPCSession: ProviderSession {
                 process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "value": .string(texts.first ?? "")], completion: completion)
             }
         }
-        onEvent?(.requestResolved(id: requestID))
+    }
+
+    /// Pi's own tools. None of them asks anything, so a confirm raised while only these are
+    /// in flight comes from an extension guarding the call (Pi announces a call before its
+    /// `tool_call` hooks run). Any other confirm may be a real yes/no question.
+    var isGuardingBuiltInTool: Bool {
+        let builtIn: Set<String> = ["bash", "powershell", "edit", "write", "read", "grep", "find", "ls"]
+        return !toolNames.isEmpty && toolNames.values.allSatisfy(builtIn.contains)
     }
 
     // MARK: - Requests & Helpers
@@ -464,6 +480,7 @@ class PiRPCSession: ProviderSession {
 
     private func handleToolEnd(_ message: JSONValue) {
         guard let id = message["toolCallId"]?.string else { return }
+        defer { toolNames[id] = nil }
         let result = message["result"] ?? .null
         let details = result["details"] ?? .null
         let isError = message["isError"]?.bool == true || result["isError"]?.bool == true
@@ -535,7 +552,7 @@ class PiRPCSession: ProviderSession {
                     allowsOther: false,
                     isSecret: false
                 ),
-            ])))
+            ], approval: isGuardingBuiltInTool ? [id: [config.confirmYesLabel()]] : nil)))
         case "input", "editor":
             pendingQuestions[id] = method
             onEvent?(.question(QuestionRequest(id: id, questions: [

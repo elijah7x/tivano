@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The lead's reasoning effort beside its model's name. The level is the provider's own
+/// A reasoning effort beside its model's name, the lead's in colour. The level is the provider's own
 /// word, so it stays in English in every language, and its colour warms as it climbs.
 ///
 /// The composer is always on screen, so nothing here runs on its own: a light passes over
@@ -9,6 +9,8 @@ import SwiftUI
 struct ModelEffortBadge: View {
     let effort: String
     let isHovered: Bool
+    /// The sub-agents' level: the same box in grey, still at every level, so only the lead's has colour.
+    var isMuted = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -18,7 +20,7 @@ struct ModelEffortBadge: View {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        let colors = tier.colors(isDark: isDark)
+        let colors = isMuted ? [Chrome.secondaryText] : tier.colors(isDark: isDark)
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         Text(verbatim: ModelOption.effortTitle(effort))
             .font(.ui(.caption, weight: .medium))
@@ -36,8 +38,8 @@ struct ModelEffortBadge: View {
             }
             .overlay { sweep(isDark: isDark).clipShape(shape) }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: effort)
-            .onChange(of: effort) { if tier >= .extraHigh { play() } }
-            .onChange(of: isHovered) { _, hovered in if hovered, tier == .maximum { play() } }
+            .onChange(of: effort) { if !isMuted, tier >= .extraHigh { play() } }
+            .onChange(of: isHovered) { _, hovered in if !isMuted, hovered, tier == .maximum { play() } }
     }
 
     private func play() {

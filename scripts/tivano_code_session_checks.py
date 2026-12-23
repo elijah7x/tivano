@@ -111,6 +111,7 @@ EXTRACTIONS = {
         ("Tivano/Services/Providers/PiRPCSession.swift", "    func consumeHiddenToolEnd("),
         ("Tivano/Services/Providers/PiRPCSession.swift",
          "    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String]"),
+        ("Tivano/Services/Providers/PiRPCSession.swift", "    var isGuardingBuiltInTool: Bool {"),
     ],
     "pi_session": [
         ("Tivano/Services/Providers/PiSession.swift", "    override func reportUpdateUsage("),
@@ -414,6 +415,7 @@ final class FixtureChannel: RPCChannel, @unchecked Sendable {
     private struct State: Sendable {
         var running = true
         var written: [JSONValue] = []
+        var failsSends = false
     }
     private let state = Mutex(State())
 
@@ -426,8 +428,10 @@ final class FixtureChannel: RPCChannel, @unchecked Sendable {
     var isRunning: Bool { state.withLock { $0.running } }
     var errorTail: String { "" }
     var written: [JSONValue] { state.withLock { $0.written } }
+    func failSends(_ fails: Bool) { state.withLock { $0.failsSends = fails } }
 
     func send(_ message: JSONValue, completion: ((Bool) -> Void)?) {
+        if state.withLock({ $0.failsSends }) { completion?(false); return }
         state.withLock { $0.written.append(message) }
         completion?(true)
     }
@@ -2076,7 +2080,12 @@ struct Checks {
     }
 
     @MainActor
-    static func askUserStructuredQuestion() throws {
+    static func settle(_ done: () -> Bool) async {
+        for _ in 0..<200 where !done() { await Task.yield() }
+    }
+
+    @MainActor
+    static func askUserStructuredQuestion() async throws {
         let session = TivanoCodeSession(configuration: makeConfig())
         let channel = FixtureChannel()
         session.started = true
@@ -2158,7 +2167,8 @@ struct Checks {
               response["written"]?["q2"]?.string == "custom-val" else {
             throw CheckFailure("answerQuestion wrote \(response); expected answers+written for ask-1")
         }
-        guard log.resolved == ["ask-1"] else {
+        await settle { !log.resolved.isEmpty }
+        guard log.resolved == ["ask-1"], deliveredLog.values == [true] else {
             throw CheckFailure("answerQuestion resolved \(log.resolved); expected [ask-1]")
         }
 
@@ -2179,6 +2189,61 @@ struct Checks {
         ])
         guard log.toolsUpdated.isEmpty else {
             throw CheckFailure("ask_user end updated a tool row: \(log.toolsUpdated)")
+        }
+
+        // A confirm guarding one of Pi's own tool calls carries its own yes (what a head under
+        // full access answers with); any other confirm, select or input stays a question.
+        guard request.approval == nil else { throw CheckFailure("ask_user must not carry an approval") }
+        func confirm(_ id: String) -> QuestionRequest? {
+            session.handle([
+                "type": .string("extension_ui_request"), "id": .string(id), "method": .string("confirm"),
+                "title": .string("Destructive command"), "message": .string("rm -rf build"),
+            ])
+            return log.questions.last { $0.id == id }
+        }
+        func tool(_ type: String, _ id: String, _ name: String) {
+            session.handle(["type": .string(type), "toolCallId": .string(id), "toolName": .string(name), "args": .object([:])])
+        }
+        log.reset()
+        guard let idle = confirm("confirm-idle"), idle.approval == nil else {
+            throw CheckFailure("a confirm with no tool call in flight must stay a question")
+        }
+        tool("tool_execution_start", "custom", "deploy_wizard")
+        guard let custom = confirm("confirm-custom"), custom.approval == nil else {
+            throw CheckFailure("a confirm from an extension's own tool must stay a question")
+        }
+        tool("tool_execution_end", "custom", "deploy_wizard")
+        tool("tool_execution_start", "shell", "bash")
+        guard let guarded = confirm("confirm-1"), let approval = guarded.approval else {
+            throw CheckFailure("a confirm guarding a bash call must carry the answer that approves it")
+        }
+        // A write that fails leaves the request open, so the same answer can go again.
+        let failed = BoolLog()
+        channel.failSends(true)
+        session.answerQuestion("confirm-1", answers: approval, written: [:], delivered: { failed.values.append($0) })
+        await settle { !failed.values.isEmpty }
+        guard failed.values == [false], log.resolved.isEmpty else {
+            throw CheckFailure("an undelivered answer resolved the request: \(log.resolved)")
+        }
+        channel.failSends(false)
+        session.answerQuestion("confirm-1", answers: approval, written: [:], delivered: { _ in })
+        await settle { !log.resolved.isEmpty }
+        guard channel.written.last?["id"]?.string == "confirm-1",
+              channel.written.last?["confirmed"]?.bool == true, log.resolved == ["confirm-1"] else {
+            throw CheckFailure("approving a confirm wrote \(String(describing: channel.written.last))")
+        }
+        tool("tool_execution_end", "shell", "bash")
+        guard let after = confirm("confirm-after"), after.approval == nil else {
+            throw CheckFailure("a confirm after the call ended must stay a question")
+        }
+        session.handle([
+            "type": .string("extension_ui_request"),
+            "id": .string("input-1"),
+            "method": .string("input"),
+            "title": .string("Branch name"),
+        ])
+        guard log.questions.last?.id == "input-1", log.questions.last?.approval == nil else {
+            throw CheckFailure("an input dialog must stay a question for the user")
         }
 
         // An empty answer is a dismiss: the response is cancelled and the request is resolved.
@@ -2203,6 +2268,7 @@ struct Checks {
               cancelled["cancelled"]?.bool == true else {
             throw CheckFailure("cancelled answerQuestion wrote \(cancelled); expected cancelled ask-2")
         }
+        await settle { !log.resolved.isEmpty }
         guard log.resolved == ["ask-2"] else {
             throw CheckFailure("cancelled answerQuestion resolved \(log.resolved); expected [ask-2]")
         }
@@ -2244,7 +2310,7 @@ struct Checks {
         run("codemode_row", codemodeRow)
         run("web_tool_rows", webToolRows)
         run("todo_hidden_emits_todos", todoHiddenEmitsTodos)
-        run("ask_user_structured_question", askUserStructuredQuestion)
+        await runAsync("ask_user_structured_question", askUserStructuredQuestion)
         run("edit_diff_multi_edit", editDiffMultiEdit)
         run("hashline_edit_diff", hashlineEditDiff)
         run("usage_once_per_message", usageOncePerMessage)

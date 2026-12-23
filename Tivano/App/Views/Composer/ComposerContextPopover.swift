@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Centralized icon definition for `ContextAddButton` using the custom 16×16 open-counter
-/// `@` vector glyph (D1, 1.5 stroke proportion).
+/// Centralized icon definition for `ContextAddButton` using the custom 16×16 concentric
+/// `@` vector glyph (1.4 stroke proportion).
 enum ContextTriggerGlyph {
     case openAt
 
@@ -12,7 +12,7 @@ enum ContextTriggerGlyph {
     func icon(size: CGFloat) -> some View {
         switch self {
         case .openAt:
-            // OpenAtShape inks 13/16 of its viewBox (r=5.75 + half 1.5 stroke); size it
+            // OpenAtShape inks 13.2/16 of its viewBox (r=5.9 + half 1.4 stroke); size it
             // with TypeScale (18pt in 28pt main composer, 19pt in 30pt Quick Chat at default
             // ui=14) so its inked diameter (~14.6pt) balances optically with the adjacent
             // permission shield and context ring without crowding the button frame or dot.
@@ -21,7 +21,7 @@ enum ContextTriggerGlyph {
             OpenAtShape()
                 .stroke(
                     style: StrokeStyle(
-                        lineWidth: 1.5 * (glyphSize / 16.0),
+                        lineWidth: 1.4 * (glyphSize / 16.0),
                         lineCap: .round,
                         lineJoin: .round
                     )
@@ -31,50 +31,30 @@ enum ContextTriggerGlyph {
     }
 }
 
-/// Exact 16×16 vector geometry for D1 ("开放式纤巧 @"):
-/// `<circle cx="7.9" cy="8.0" r="2.35"/>`
-/// `<path d="M10.25 5.65V8.8A1.75 1.75 0 0 0 13.75 8.8V8.0A5.75 5.75 0 1 0 11.38 12.65"/>`
+/// `@` on a 16×16 grid, built from circles alone: a ring and an open outer circle share
+/// one centre, and a half circle carries the line from one to the other. Every join is
+/// tangent, so the outline stays round, with no stem standing up from the ring.
 private struct OpenAtShape: Shape {
     func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: 8, y: 8)
+        let ring: CGFloat = 2.4
+        let outer: CGFloat = 5.9
+        let link = (outer - ring) / 2
+
         var path = Path()
+        path.addEllipse(in: CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2))
 
-        // Inner counter circle: <circle cx="7.9" cy="8.0" r="2.35"/>
-        path.addEllipse(in: CGRect(x: 7.9 - 2.35, y: 8.0 - 2.35, width: 4.7, height: 4.7))
-
-        // Stem: M10.25 5.65 V8.8
-        path.move(to: CGPoint(x: 10.25, y: 5.65))
-        path.addLine(to: CGPoint(x: 10.25, y: 8.8))
-
-        // Bottom U-turn: A1.75 1.75 0 0 0 13.75 8.8
-        // In SwiftUI's y-down space, `clockwise: true` decreases angle (counter-clockwise on screen), matching SVG sweep = 0.
+        // In SwiftUI's y-down space `clockwise: true` runs counter-clockwise on screen: under
+        // the gap to the outer circle, then over the top and round to the open lower right.
+        path.move(to: CGPoint(x: center.x + ring, y: center.y))
         path.addArc(
-            center: CGPoint(x: 12.0, y: 8.8),
-            radius: 1.75,
-            startAngle: .radians(.pi),
-            endAngle: .radians(0),
+            center: CGPoint(x: center.x + ring + link, y: center.y),
+            radius: link,
+            startAngle: .degrees(180),
+            endAngle: .degrees(0),
             clockwise: true
         )
-
-        // Right riser: V8.0
-        path.addLine(to: CGPoint(x: 13.75, y: 8.0))
-
-        // Outer open counter arc: A5.75 5.75 0 1 0 11.38 12.65 (SVG F.6.5 endpoint-to-center; large-arc = 1, sweep = 0 -> clockwise: true)
-        let p1x = 13.75, p1y = 8.0
-        let p2x = 11.38, p2y = 12.65
-        let outerRadius = 5.75
-        let dx = (p1x - p2x) / 2
-        let dy = (p1y - p2y) / 2
-        let d2 = dx * dx + dy * dy
-        let coef = sqrt(max(0, (outerRadius * outerRadius - d2) / d2))
-        let cx = (p1x + p2x) / 2 + coef * dy
-        let cy = (p1y + p2y) / 2 - coef * dx
-        path.addArc(
-            center: CGPoint(x: cx, y: cy),
-            radius: outerRadius,
-            startAngle: .radians(atan2(p1y - cy, p1x - cx)),
-            endAngle: .radians(atan2(p2y - cy, p2x - cx)),
-            clockwise: true
-        )
+        path.addArc(center: center, radius: outer, startAngle: .degrees(0), endAngle: .degrees(52), clockwise: true)
 
         let transform = CGAffineTransform(
             a: rect.width / 16.0,

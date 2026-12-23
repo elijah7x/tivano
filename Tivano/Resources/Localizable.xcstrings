@@ -1491,37 +1491,37 @@
         }
       }
     },
-    "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": {
+    "%@ is waiting for your answer. Click to reply.": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ attend votre réponse. Ouvrez-le depuis le panneau des sous-agents pour répondre."
+            "value": "%@ attend votre réponse. Cliquez pour répondre."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ が回答を待っています。サブエージェントパネルから開いて返信してください。"
+            "value": "%@ が回答を待っています。クリックして返信できます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 답변을 기다리고 있습니다. 하위 에이전트 패널에서 열어 답변하세요."
+            "value": "%@에서 답변을 기다리고 있습니다. 클릭하여 답변하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 在等你回答，可在子代理面板中打开它作答。"
+            "value": "%@ 在等你回答，点此作答。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 正在等待你的回覆，請從子代理面板開啟並回覆。"
+            "value": "%@ 正在等待你的回覆，點此作答。"
           }
         }
       }
@@ -13689,6 +13689,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "已核准"
+          }
+        }
+      }
+    },
+    "Approved under full access: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approuvé avec l’accès complet : %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フルアクセスのため自動で許可しました：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 액세스로 자동 승인됨: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已按完全访问自动同意：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已依完全存取自動同意：%@"
           }
         }
       }

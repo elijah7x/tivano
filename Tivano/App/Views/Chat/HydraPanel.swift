@@ -583,18 +583,15 @@ private struct HydraHeadRow: View {
                 .accessibilityLabel(Text(verbatim: String(format: Chrome.localized(isOnStage ? "%@, %@, %@, on stage" : "%@, %@, %@"), "\(info.displayName), \(badge.name)", statusLabel, taskLabel)))
 
                 Button(action: openChat) {
-                    Image(systemName: "arrow.up.forward.square")
-                        .font(Chrome.iconFont)
-                        .foregroundStyle(isOpenChatHovering ? Chrome.primaryText : Chrome.secondaryText)
-                        .frame(width: 26, height: 26)
-                        .background {
-                            Circle()
-                                .fill(Chrome.overlay(isOpenChatHovering ? 0.12 : 0))
-                        }
+                    // The stop button's size on a lighter fill, so it reads as a button
+                    // at rest and stop stays the stronger of the two.
+                    EnterChatMark()
+                        .foregroundStyle(isOpenChatHovering ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+                        .frame(width: 28, height: 28)
+                        .background(.tint.opacity(isOpenChatHovering ? 1 : 0.14), in: .circle)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .opacity(isHovering || isOpenChatHovering || isOnStage ? 1 : 0.45)
                 .onHover { hovering in
                     withAnimation(Chrome.hover) { isOpenChatHovering = hovering }
                 }
