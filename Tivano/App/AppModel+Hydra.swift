@@ -277,6 +277,30 @@ extension AppModel {
         return lead > working ? scale[working] : leadEffort
     }
 
+    /// The effort chosen for this chat's same-model heads, while the model's scale has it.
+    func sameModelCrewEffort(for thread: ChatThread) -> String? {
+        guard let effort = thread.sameModelEffort,
+              providers.model(thread.model, for: thread.provider)?.efforts.contains(effort) == true else { return nil }
+        return effort
+    }
+
+    /// Starts a chat's same-model heads on the effort last chosen for its model, unless
+    /// this chat has already chosen one.
+    func seedSameModelEffort(_ thread: inout ChatThread) {
+        guard let model = thread.model, thread.sameModelEfforts[ModelPin(provider: thread.provider, modelID: model).id] == nil,
+              let effort = settings.preference(for: thread.provider, model: model).crewEffort else { return }
+        thread.setSameModelEffort(effort, provider: thread.provider, model: model)
+    }
+
+    /// The effort heads inherit from this chat's lead on a scale, or nil to leave it to the
+    /// provider. A lead whose effort nobody named counts as medium where the scale has one,
+    /// as its slider shows it.
+    func inheritedHeadsEffort(for thread: ChatThread, scale: [String]) -> String? {
+        let option = providers.model(thread.model, for: thread.provider)
+        let lead = thread.effort ?? option?.defaultEffort ?? (option?.efforts.contains("medium") == true ? "medium" : nil)
+        return Self.hydraHeadsEffort(leadEffort: lead, scale: scale)
+    }
+
     /// What the heads run on while the chat leads, or nil with Hydra off. Without a pair
     /// the heads inherit the chat's own model, and the effort as `hydraHeadsEffort`
     /// tempers it, and go out without a cap.
@@ -303,9 +327,12 @@ extension AppModel {
         let rawWorkerEffort: String?
         if let pairEffort {
             rawWorkerEffort = pairEffort
-        } else if settings.hydraTempersHeadEffort, !elsewhere {
-            let scale = resolvedWorkerOption?.efforts ?? providers.model(thread.model, for: thread.provider)?.efforts ?? []
-            rawWorkerEffort = Self.hydraHeadsEffort(leadEffort: thread.effort, scale: scale)
+        } else if pair == nil, !chimeraIsOn(thread), let chosen = sameModelCrewEffort(for: thread) {
+            rawWorkerEffort = chosen
+        } else if !elsewhere {
+            let leadOption = providers.model(thread.model, for: thread.provider)
+            let scale = resolvedWorkerOption?.efforts ?? leadOption?.efforts ?? []
+            rawWorkerEffort = inheritedHeadsEffort(for: thread, scale: scale)
         } else {
             rawWorkerEffort = nil
         }
@@ -2001,5 +2028,17 @@ extension AppModel {
     private static func missingHydraCopies(_ candidates: [(id: UUID, copy: String)]) async -> [(id: UUID, copy: String)] {
         let manager = FileManager.default
         return candidates.filter { !manager.fileExists(atPath: $0.copy) }
+    }
+}
+
+extension ChatThread {
+    /// This chat's own choice for heads on its current model; nil is the default.
+    var sameModelEffort: String? {
+        guard let model else { return nil }
+        return sameModelEfforts[ModelPin(provider: provider, modelID: model).id]?.nilIfEmpty
+    }
+
+    mutating func setSameModelEffort(_ effort: String?, provider: ProviderKind, model: String) {
+        sameModelEfforts[ModelPin(provider: provider, modelID: model).id] = effort ?? ""
     }
 }

@@ -8,7 +8,25 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
-## [Unreleased]
+## [3.5.3-preview.1] - 2026-12-23
+
+### English
+
+### Refinements
+
+- The model picker is simpler: the lead and its sub-agents each have a card, and saved combos sit alongside, one click away. Change either side without disturbing the other, and save a mix you like as a combo.
+- The model button in the composer shows reasoning effort as a small colored badge, and names your combo or sub-agent mode in full.
+- Same-model sub-agents now have their own reasoning effort in the model picker, replacing the switch in Settings. By default they still work at a lower effort than a hard-thinking lead.
+- Screenshots that tools take along the way now fold with the turn's steps, so a finished chat shows the reply first. Pictures the agent generates or sends you stay in view.
+
+### 简体中文
+
+### 优化改进
+
+- 模型选择面板更简单了：主代理和子代理各一张卡，保存过的搭配常驻左侧，点一下就换。只换其中一边不会影响另一边，换出满意的组合还能直接存为搭配。
+- 输入框的模型按钮改用彩色小徽标显示推理强度，一眼就能看出档位；后面完整写出子代理方式或搭配名。
+- 同模型子代理的推理强度现在可以直接在模型面板里选，设置里原来的开关已移除；不选时仍默认用较低的强度。
+- 工具执行过程中的截图现在会随步骤一起折叠，回合结束后直接看到回复；智能体生成或发给你的图片仍会直接显示。
 
 ## [3.5.1] - 2026-12-22
 

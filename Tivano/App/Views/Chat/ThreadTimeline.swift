@@ -242,7 +242,7 @@ struct ThreadTimeline: View, Equatable {
         // the block that sends them out, so a name is drawn as its head from the first
         // frame rather than as plain text until the spawn lands.
         let headThreads = model.children(of: runtime.threadID).filter(\.isHydraHead)
-        // The cache reads whether a tool row has images (a flag that flips once), never
+        // The cache reads whether a tool row delivers a picture (a flag that rarely flips), never
         // message text or tool output, so a streaming reply or a running command redraws
         // its own row and never brings this body with it.
         // Every unarchived head, in the panel or not: a finished head that has already left
@@ -4712,9 +4712,10 @@ enum TimelineGroup: Identifiable, Equatable {
         return false
     }
 
+    /// Whether the entry's picture stands as a row of its own instead of joining the work.
     @MainActor
-    static func hasImages(_ entry: TimelineEntry) -> Bool {
-        entry.kind == .tool && entry.hasImages
+    static func deliversPicture(_ entry: TimelineEntry) -> Bool {
+        entry.kind == .tool && entry.deliversPicture
     }
 
     @MainActor
@@ -4745,7 +4746,7 @@ enum TimelineGroup: Identifiable, Equatable {
                     heads.append(entry)
                     continue
                 }
-                if hasImages(entry) {
+                if deliversPicture(entry) {
                     flushWork()
                     groups.append(.single(entry))
                     continue
@@ -4922,7 +4923,7 @@ enum DisplayBlock: Identifiable, Equatable {
 }
 
 /// The last build of the timeline's blocks, with everything that build read. Entries are
-/// compared by identity (a pointer each), kind and whether a tool carries images, so a body
+/// compared by identity (a pointer each), kind and whether a tool delivers a picture, so a body
 /// run that changed none of them gets its blocks back instead of building them again. The
 /// key never reads streaming message text. The per-turn meta is the cache's own,
 /// built with the blocks. Nothing else reaches the blocks: they are handed straight to
@@ -5059,7 +5060,7 @@ final class TimelineBlockCache {
             let entry = entries[index]
             let identity = ObjectIdentifier(entry)
             if cached.entries[index] != identity { return false }
-            if TimelineGroup.hasImages(entry) {
+            if TimelineGroup.deliversPicture(entry) {
                 guard imageCursor < cachedImages.count, cachedImages[imageCursor] == identity else { return false }
                 imageCursor += 1
             }
@@ -5079,7 +5080,7 @@ final class TimelineBlockCache {
         for entry in entries {
             let identity = ObjectIdentifier(entry)
             identities.append(identity)
-            if TimelineGroup.hasImages(entry) { imageEntries.append(identity) }
+            if TimelineGroup.deliversPicture(entry) { imageEntries.append(identity) }
             if entry.kind == .turnEnd { turnEnds += 1 }
         }
         let wanted = Key(
@@ -5560,7 +5561,7 @@ private struct TurnRunningBlock: View {
     let entries: [TimelineEntry]
     let showsWorking: Bool
     let context: RowContext
-    /// The partition as last built, keyed on identities and image-carrying tools,
+    /// The partition as last built, keyed on identities and picture-delivering tools,
     /// never on streaming message text.
     @State private var groupCache = TurnGroupCache()
 
@@ -5621,7 +5622,7 @@ private struct TurnRunningBlock: View {
     }
 }
 
-/// A running turn's last partition, keyed on identities and image-carrying tools.
+/// A running turn's last partition, keyed on identities and picture-delivering tools.
 /// An object, so handing the groups back is not a state write.
 @MainActor
 private final class TurnGroupCache {
@@ -5636,7 +5637,7 @@ private final class TurnGroupCache {
         for entry in entries {
             let identity = ObjectIdentifier(entry)
             wanted.append(identity)
-            if TimelineGroup.hasImages(entry) { images.append(identity) }
+            if TimelineGroup.deliversPicture(entry) { images.append(identity) }
         }
         if wanted != identities || images != imageEntries {
             groups = TimelineGroup.build(entries, showReasoning: false)

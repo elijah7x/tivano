@@ -1212,7 +1212,7 @@ final class ACPSession: ProviderSession {
                 promptProducedOutput = true
                 messageID = nil
                 thoughtID = nil
-                onEvent?(.toolUpdated(id: nextID("image"), update: ToolUpdate(title: AppText.localized("Image"), status: .completed, images: [image], kind: .other)))
+                onEvent?(.toolUpdated(id: nextID("image"), update: ToolUpdate(title: AppText.localized("Image"), status: .completed, images: [image], kind: .other, deliversImages: true)))
                 return
             }
             guard let text = update["content"]?["text"]?.string else { return }

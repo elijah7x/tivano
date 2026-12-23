@@ -20,8 +20,8 @@ ChimeraPresetsSection, SettingsView, AppearanceSettingsPage, and EffortSlider:
    transaction when changing pages.
 5. `AppearanceSplitCircleButton` applies `mode = mode.next` outside `withAnimation` and
    animates only its split-circle glyph locally with `.animation(..., value: mode)`.
-6. `ModelList.body` computes `groupedCategoryRows` at most once and derives grouped body
-   height without calling `groupedCategoryRows` again.
+6. `ModelTeamList.body` works out its groups (`blocks()`) exactly once per pass and sizes the
+   list from that result with fixed row heights.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ CODEX_VOICE_PREVIEW = 'Tivano/App/Runtime/CodexVoicePreview.swift'
 CHIMERA_PRESETS = 'Tivano/App/Views/Settings/ChimeraPresetsSection.swift'
 SETTINGS_VIEW = 'Tivano/App/Views/Settings/SettingsView.swift'
 APPEARANCE_PAGE = 'Tivano/App/Views/Settings/AppearanceSettingsPage.swift'
-EFFORT_SLIDER = 'Tivano/App/Views/Composer/EffortSlider.swift'
+MODEL_TEAM_LIST = 'Tivano/App/Views/Composer/ModelTeamList.swift'
 
 
 def strip_comments_and_mask_strings(source: str) -> tuple[str, str]:
@@ -762,64 +762,58 @@ def check_appearance_split_circle(failures: list[str]) -> None:
     )
 
 
-def evaluate_effort_slider_model_list(code: str, masked: str) -> list[str]:
+def evaluate_model_team_list(code: str, masked: str) -> list[str]:
     failures: list[str] = []
     try:
         _, _, list_code, list_masked = find_block(
             code,
             masked,
-            r'\bstruct\s+ModelList\s*:\s*View\s*\{',
-            'struct ModelList: View',
+            r'\bstruct\s+ModelTeamList\s*:\s*View\s*\{',
+            'struct ModelTeamList: View',
         )
-        _, _, body_code, body_masked = find_block(
+        _, _, _, body_masked = find_block(
             list_code,
             list_masked,
             r'\bvar\s+body\s*:\s*some\s+View\s*\{',
-            'ModelList.body',
-        )
-        _, _, height_code, height_masked = find_block(
-            list_code,
-            list_masked,
-            r'\bfunc\s+resolvedGroupedBodyHeight\s*\([^{]*\{',
-            'ModelList.resolvedGroupedBodyHeight',
+            'ModelTeamList.body',
         )
     except ValueError as exc:
-        failures.append(f'{EFFORT_SLIDER}: {exc}')
+        failures.append(f'{MODEL_TEAM_LIST}: {exc}')
         return failures
 
-    body_calls = re.findall(r'\bgroupedCategoryRows\s*\(', body_masked)
+    body_calls = re.findall(r'\bblocks\s*\(\s*\)', body_masked)
     if len(body_calls) != 1:
         failures.append(
-            f'{EFFORT_SLIDER}: ModelList.body must call `groupedCategoryRows` exactly once, found {len(body_calls)}'
+            f'{MODEL_TEAM_LIST}: ModelTeamList.body must call `blocks()` exactly once, found {len(body_calls)}'
         )
-    if re.search(r'\bgroupedCategoryRows\s*\(', height_masked):
+    if not re.search(r'\.frame\(\s*height:\s*min\(\s*height\s*,\s*Self\.maxHeight\s*\)\s*\)', body_masked):
         failures.append(
-            f'{EFFORT_SLIDER}: ModelList.resolvedGroupedBodyHeight must derive heights without calling `groupedCategoryRows`'
+            f'{MODEL_TEAM_LIST}: ModelTeamList.body must size its list from the rows it already worked out'
         )
     return failures
 
 
-def check_effort_slider_model_list(failures: list[str]) -> None:
-    loaded = read_swift(EFFORT_SLIDER, failures)
+def check_model_team_list(failures: list[str]) -> None:
+    loaded = read_swift(MODEL_TEAM_LIST, failures)
     if loaded is None:
         return
     raw, code, masked = loaded
-    failures.extend(evaluate_effort_slider_model_list(code, masked))
+    failures.extend(evaluate_model_team_list(code, masked))
 
     verify_negative_control(
-        'ModelList.body calls groupedCategoryRows more than once',
+        'ModelTeamList.body works out its groups more than once',
         raw,
-        'resolvedGroupedBodyHeight(',
-        'contentHeight(groupedCategoryRows(for: .all, groups: partitioned.groups, ungrouped: partitioned.ungrouped, pairs: pairs, activeTemporaryPair: activeTemporaryPair, showsOtherModels: false), rowHeight: rowHeight) + resolvedGroupedBodyHeight(',
-        evaluate_effort_slider_model_list,
+        'let entries = blocks.flatMap(\\.entries)',
+        'let entries = self.blocks().flatMap(\\.entries)',
+        evaluate_model_team_list,
         failures,
     )
     verify_negative_control(
-        'ModelList.resolvedGroupedBodyHeight calls groupedCategoryRows',
+        'ModelTeamList.body measures its rows instead of using their fixed heights',
         raw,
-        'groupedAllBaselineHeight(',
-        'contentHeight(groupedCategoryRows(for: .all, groups: groups, ungrouped: ungrouped, pairs: pairs, activeTemporaryPair: activeTemporaryPair, showsOtherModels: false), rowHeight: rowHeight) + groupedAllBaselineHeight(',
-        evaluate_effort_slider_model_list,
+        '.frame(height: min(height, Self.maxHeight))',
+        '.frame(maxHeight: Self.maxHeight)',
+        evaluate_model_team_list,
         failures,
     )
 
@@ -830,7 +824,7 @@ def main() -> int:
     check_chimera_presets_section(failures)
     check_settings_page_scroll(failures)
     check_appearance_split_circle(failures)
-    check_effort_slider_model_list(failures)
+    check_model_team_list(failures)
 
     if failures:
         for failure in failures:
@@ -845,7 +839,7 @@ def main() -> int:
         'ObservedValue-backed ChimeraColumnHover leaf isolation, '
         'lazy SettingsPageScroll with reused ScrollView, '
         'glyph-only AppearanceSplitCircleButton animation, '
-        'single-pass ModelList groupedCategoryRows with negative controls)'
+        'single-pass ModelTeamList groups with negative controls)'
     )
     return 0
 

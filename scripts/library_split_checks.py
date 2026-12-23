@@ -1512,8 +1512,10 @@ func runRetiredProviders() throws {
     var grokChat = ChatThread(projectID: nil, provider: .grok, model: "grok-4", effort: "high", runtimeMode: .supervised, fastMode: true)
     grokChat.hasStartedTurn = true
     grokChat.providerSessionID = "grok-session-1"
+    grokChat.sameModelEfforts = ["grok/grok-4": "low"]
     let kept = try stored(grokChat, provider: "grok")
     try require(kept.model == "grok-4" && kept.effort == "high" && kept.fastMode, "a grok chat lost its model choice")
+    try require(kept.sameModelEfforts == ["grok/grok-4": "low"] && fresh.sameModelEfforts.isEmpty, "a chat lost its sub-agent effort")
     try require(kept.providerSessionID == "grok-session-1" && !kept.cursorChatHandoffPending, "a grok chat lost its session")
 
     var switching = ChatThread(projectID: nil, provider: .claude, model: "claude-opus-4-6", effort: "medium", runtimeMode: .supervised)

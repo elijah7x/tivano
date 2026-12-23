@@ -77,18 +77,15 @@ final class TimelineEntry: Identifiable {
     /// Used by summary views (e.g. `HydraProgressBar`) that key off narrower derived properties
     /// like `toolHeadline` and must not re-evaluate on every streamed flush.
     var unobservedItem: TimelineItem { _item }
-    /// Whether this tool row carries images. Kept apart from `item` so grouping can watch it
+    /// Whether this tool row carries images. Kept apart from `item` so a fold can watch it
     /// without watching the row's output: it only changes when the first image lands.
     private(set) var hasImages = false
+    /// Whether that picture is a result of its own, not a step's screenshot; grouping watches this.
+    private(set) var deliversPicture = false
     /// Tool status and title, kept apart from `item` so progress bars watch tool transitions
     /// without re-evaluating on every streamed output flush.
     private(set) var toolHeadline: ToolHeadline?
     @ObservationIgnored var onChange: (() -> Void)?
-
-    private static func carriesImages(_ item: TimelineItem) -> Bool {
-        guard case .tool(let call) = item.content else { return false }
-        return call.images?.isEmpty == false
-    }
 
     private static func headline(of item: TimelineItem) -> ToolHeadline? {
         guard case .tool(let call) = item.content else { return nil }
@@ -96,8 +93,10 @@ final class TimelineEntry: Identifiable {
     }
 
     private func syncDerivedFields() {
-        let images = Self.carriesImages(_item)
+        let images = TurnReplyPartition.carriesImages(_item)
         if images != hasImages { hasImages = images }
+        let delivers = images && TurnReplyPartition.deliversPicture(_item)
+        if delivers != deliversPicture { deliversPicture = delivers }
         let headline = Self.headline(of: _item)
         if headline != toolHeadline { toolHeadline = headline }
     }
@@ -129,7 +128,8 @@ final class TimelineEntry: Identifiable {
         case .turnEnd: .turnEnd
         }
         self._item = item
-        hasImages = Self.carriesImages(item)
+        hasImages = TurnReplyPartition.carriesImages(item)
+        deliversPicture = TurnReplyPartition.deliversPicture(item)
         toolHeadline = Self.headline(of: item)
     }
 }
@@ -5173,7 +5173,7 @@ final class ThreadRuntime {
             if call.edits.isEmpty { landed = edits.count }
             call.edits = Self.capped(edits)
         }
-        if let images = update.images, !images.isEmpty { call.images = images }
+        if let images = update.images, !images.isEmpty { (call.images, call.deliversImages) = (images, update.deliversImages) }
         if let output = update.output { call.setOutput(output) }
         if let exitCode = update.exitCode { call.exitCode = exitCode }
         if let status = update.status {

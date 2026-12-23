@@ -329,7 +329,6 @@ private struct HydraPairIcons: View {
 struct HydraPairEditor: View {
     @Environment(AppModel.self) private var model
     let pair: HydraPair
-    var showsName = true
     let update: ((inout HydraPair) -> Void) -> Void
 
     /// The name field: a popover hands its first field the focus as it opens, and the
@@ -375,9 +374,7 @@ struct HydraPairEditor: View {
             workerFallbackEfforts
         }
         VStack(alignment: .leading, spacing: 0) {
-            if showsName {
-                nameSection(registry: registry)
-            }
+            nameSection(registry: registry)
             headsNoteSection
             leadSection(registry: registry, providers: providers, options: options, leadEfforts: leadEfforts)
             subagentsSection(registry: registry, headsProviders: headsProviders, headsOptions: headsOptions, workerEfforts: workerEfforts)

@@ -2715,7 +2715,7 @@ struct TurnFinishedBlock: View {
     /// reading it here keeps the block observing it.
     @MainActor
     private final class DerivedCache {
-        private var key: [(id: ObjectIdentifier, hasImages: Bool, hasText: Bool)] = []
+        private var key: [(id: ObjectIdentifier, hasImages: Bool, deliversPicture: Bool, hasText: Bool)] = []
         private var expanded = false
         private var stepLimit = 0
         private var derived: Derived?
@@ -2725,7 +2725,7 @@ struct TurnFinishedBlock: View {
                 return derived
             }
             let next = Derived(content: content, expanded: expanded, stepLimit: stepLimit)
-            key = content.map { (ObjectIdentifier($0), TimelineGroup.hasImages($0), Self.hasText($0)) }
+            key = content.map { (ObjectIdentifier($0), $0.hasImages, $0.deliversPicture, Self.hasText($0)) }
             self.expanded = expanded
             self.stepLimit = stepLimit
             self.derived = next
@@ -2737,7 +2737,8 @@ struct TurnFinishedBlock: View {
             for (index, entry) in content.enumerated() {
                 let cached = key[index]
                 guard ObjectIdentifier(entry) == cached.id,
-                      TimelineGroup.hasImages(entry) == cached.hasImages,
+                      entry.hasImages == cached.hasImages,
+                      entry.deliversPicture == cached.deliversPicture,
                       Self.hasText(entry) == cached.hasText else {
                     return false
                 }
@@ -2765,9 +2766,11 @@ struct TurnFinishedBlock: View {
         var conversation: [TimelineEntry] = []
         var hasEdits = false
         var hasResponse = false
-        /// Image results stay above the response, outside the steps fold.
+        /// Pictures the turn delivered stay above the response, outside the steps fold.
+        /// Screenshots tools took along the way fold with their steps, unless the turn
+        /// said nothing and they are all it has to show.
         var imageEntries: [TimelineEntry] = []
-        /// Heads without image results stay below the response, folded or not.
+        /// Heads stay below the response, folded or not.
         var headEntries: [TimelineEntry] = []
         /// The turn's steps, built only while they are showing. The conversation,
         /// images and heads stay outside the steps fold.
@@ -2802,10 +2805,10 @@ struct TurnFinishedBlock: View {
                     }
                 case .tool:
                     guard case .tool(let call) = entry.item.content else { continue }
-                    if call.images?.isEmpty == false {
-                        imageEntries.append(entry)
-                    } else if call.kind == .agent {
+                    if call.kind == .agent {
                         headEntries.append(entry)
+                    } else if call.images?.isEmpty == false {
+                        imageEntries.append(entry)
                     }
                     if !call.edits.isEmpty { hasEdits = true }
                 default:
@@ -2813,6 +2816,7 @@ struct TurnFinishedBlock: View {
                 }
             }
             hasResponse = !conversation.isEmpty
+            if hasResponse { imageEntries.removeAll { !$0.deliversPicture } }
             if expanded {
                 let shown = Set((conversation + imageEntries).map(ObjectIdentifier.init))
                 var stepIndices: [Int] = []
@@ -2830,7 +2834,9 @@ struct TurnFinishedBlock: View {
                 hiddenStepCount = max(0, stepIndices.count - stepLimit)
                 if !stepIndices.isEmpty {
                     let windowStart = stepIndices[hiddenStepCount]
-                    detailGroups = TimelineGroup.build(Array(content[windowStart...]), showReasoning: false).filter {
+                    let pictures = Set(imageEntries.map(ObjectIdentifier.init))
+                    let steps = content[windowStart...].filter { !pictures.contains(ObjectIdentifier($0)) }
+                    detailGroups = TimelineGroup.build(steps, showReasoning: false).filter {
                         switch $0 {
                         case .heads: false
                         case .single(let entry):

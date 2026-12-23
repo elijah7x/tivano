@@ -48,11 +48,6 @@ struct HydraSettingsPage: View {
             "Multi-model strengths",
             "Output consistency",
         ])
-        let showsSameModel = shows([
-            "Same-model sub-agents",
-            "The current model splits the work and sends sub-agents on the same model.",
-            "Lower the default reasoning effort for sub-agents",
-        ])
         let showsPreset = trimmedQuery.isEmpty || !matchingCombos.isEmpty || matchesPresetSection
         let matchesIdentityItem = !trimmedQuery.isEmpty && settings.chimeraPresets.contains { preset in
             preset.name.localizedCaseInsensitiveContains(trimmedQuery)
@@ -107,18 +102,6 @@ struct HydraSettingsPage: View {
 
         if showsIntro {
             SubagentModesIntroCard()
-        }
-        if showsSameModel {
-            ChromeSection(title: "Same-model sub-agents") {
-                sectionDetail("The current model splits the work and sends sub-agents on the same model.")
-                ChromeCard {
-                    toggleRow(
-                        "Lower the default reasoning effort for sub-agents",
-                        detail: "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.",
-                        isOn: $settings.hydraTempersHeadEffort
-                    )
-                }
-            }
         }
         if showsPreset {
             ComboSettingsSection(
@@ -198,7 +181,6 @@ struct HydraSettingsPage: View {
         }
         if !trimmedQuery.isEmpty,
            !showsIntro,
-           !showsSameModel,
            !showsPreset,
            !showsAdaptive,
            !showsExecution,

@@ -194,6 +194,9 @@ struct ToolCall: Codable, Hashable, Sendable {
     var edits: [FileEdit] = []
     /// Pictures the tool made or returned, kept in app storage. Nil on rows recorded before.
     var images: [Attachment]?
+    /// Whether those pictures are a result the agent sent or generated, not a step's
+    /// screenshot. Nil on rows recorded before the provider said which.
+    var deliversImages: Bool?
     var startedAt = Date.now
     var finishedAt: Date?
 
