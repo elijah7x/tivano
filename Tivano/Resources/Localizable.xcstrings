@@ -1132,13 +1132,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 推理强度"
+            "value": "%@强度"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 推理強度"
+            "value": "%@強度"
           }
         }
       }
@@ -8487,41 +8487,6 @@
         }
       }
     },
-    "A saved lead and sub-agent combo; sub-agents run the combo's models.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Une combinaison enregistrée d’agent principal et de sous-agents ; les sous-agents utilisent les modèles de la combinaison."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存されたリードとサブエージェントのコンボです。サブエージェントはコンボで指定されたモデルで動作します。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "저장된 리드 및 하위 에이전트 콤보입니다. 하위 에이전트는 콤보에 지정된 모델을 사용합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用已保存的主代理与子代理的模型搭配，子代理运行搭配指定的模型。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已儲存的主代理與子代理的模型搭配；子代理會執行搭配指定的模型。"
-          }
-        }
-      }
-    },
     "A server named “%@” already exists.": {
       "extractionState": "manual",
       "localizations": {
@@ -11879,6 +11844,41 @@
         }
       }
     },
+    "Also %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aussi %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동일한 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同样用 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同樣用 %@"
+          }
+        }
+      }
+    },
     "Also with thanks": {
       "extractionState": "manual",
       "localizations": {
@@ -14783,6 +14783,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "同時執行"
+          }
+        }
+      }
+    },
+    "At work, switch when they finish": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Au travail, modifiable ensuite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業中。完了後に切り替え可能"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 중, 끝나면 전환 가능"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中，结束后可切换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中，結束後可切換"
           }
         }
       }
@@ -30582,6 +30617,41 @@
         }
       }
     },
+    "Default (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par défaut (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルト（%@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본값(%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认（%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設（%@）"
+          }
+        }
+      }
+    },
     "Default Font Size": {
       "extractionState": "manual",
       "localizations": {
@@ -34930,41 +35000,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "推理強度與快速模式即時生效"
-          }
-        }
-      }
-    },
-    "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le niveau de raisonnement défini dans une combinaison reste inchangé. Si aucun niveau n’est indiqué et que le sous-agent utilise le même fournisseur que l’agent principal, il conserve le niveau standard (généralement moyen) ; si l’agent principal utilise un niveau inférieur, le sous-agent en hérite."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コンボで設定された推論レベルは影響を受けません。推論レベルが指定されておらず、サブエージェントがリードと同じプロバイダーを使用している場合、サブエージェントは標準の推論レベル（通常は「中」）に保たれます。リードがより低い推論レベルを使用している場合は、それを引き継ぎます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "콤보에 설정된 추론 강도는 영향을 받지 않습니다. 추론 강도가 지정되지 않았고 하위 에이전트가 리드와 같은 제공자를 사용하는 경우 하위 에이전트는 표준 추론 강도(보통 '중간')를 유지하며, 리드가 더 낮은 추론 강도를 사용하면 이를 그대로 따릅니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型搭配中設定的推理強度不受影響。未指定推理強度且子代理與主代理使用同一供應商時，子代理會維持標準推理強度（通常為「中」）；若主代理使用較低的推理強度，子代理則會沿用。"
           }
         }
       }
@@ -44086,6 +44121,41 @@
         }
       }
     },
+    "Keep this combo in Settings › Sub-agent Modes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conserver cette combinaison dans Réglages › Modes de sous-agents."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンボを「設定 › サブエージェントモード」に保存します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 콤보를 설정 › 하위 에이전트 모드에 저장합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存到「设置 › 子代理模式」，以后可以直接选用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存到「設定 › 子代理模式」，之後可以直接選用。"
+          }
+        }
+      }
+    },
     "Keep toolbox open": {
       "extractionState": "manual",
       "localizations": {
@@ -46834,41 +46904,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "서브에이전트의 기본 추론 강도 낮추기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "降低子代理的默认推理强度"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "調降子代理的預設推理強度"
-          }
-        }
-      }
-    },
-    "Lower the default reasoning effort for sub-agents": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Réduire l’intensité de raisonnement par défaut des sous-agents"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェントの既定の推論レベルを下げる"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트의 기본 추론 강도 낮추기"
           }
         },
         "zh-Hans": {
@@ -51196,41 +51231,6 @@
         }
       }
     },
-    "New temporary combo": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nouvelle combinaison temporaire"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しい一時コンボ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "새 임시 콤보"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建临时模型搭配"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新增臨時模型搭配"
-          }
-        }
-      }
-    },
     "New terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -51890,41 +51890,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近 30 天没有对话记录。"
-          }
-        }
-      }
-    },
-    "No combos match": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aucune combinaison correspondante"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一致するコンボがありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "일치하는 콤보 없음"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有匹配的模型搭配"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "沒有符合的模型搭配"
           }
         }
       }
@@ -54359,6 +54324,41 @@
         }
       }
     },
+    "Not in your list": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hors de votre liste"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リスト外"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록에 없음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名单之外"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名單之外"
+          }
+        }
+      }
+    },
     "Not installed": {
       "extractionState": "manual",
       "localizations": {
@@ -55147,6 +55147,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "已關閉。僅可使用 agent 命令與本機 App 加入的草稿。"
+          }
+        }
+      }
+    },
+    "Off. The lead works alone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivé. L’agent principal travaille seul."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ。リードエージェントが単独で作業します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "꺼짐. 리드 에이전트가 혼자 작업합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭，主代理独自完成。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已關閉，由主代理獨自完成。"
           }
         }
       }
@@ -58049,76 +58084,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他模型"
-          }
-        }
-      }
-    },
-    "Other models · New chats only": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autres modèles · Nouvelles conversations"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "その他のモデル · 新規チャットのみ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기타 모델 · 새 대화 전용"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 仅新对话"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 僅限新對話"
-          }
-        }
-      }
-    },
-    "Other models · Switch with handoff": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autres modèles · Basculer avec relais"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "その他のモデル · 引き継ぎで切り替え"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기타 모델 · 인계 후 전환"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 接力切换"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 交接切換"
           }
         }
       }
@@ -67886,17 +67851,6 @@
     "Same model": {
       "extractionState": "manual",
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同模型"
-          }
-        }
-      }
-    },
-    "Same-model": {
-      "extractionState": "manual",
-      "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
@@ -68065,6 +68019,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "儲存並連線"
+          }
+        }
+      }
+    },
+    "Save combo": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistrer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンボを保存"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "콤보 저장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存为搭配"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存為搭配"
           }
         }
       }
@@ -68345,6 +68334,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜尋"
+          }
+        }
+      }
+    },
+    "Search all models": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechercher dans tous les modèles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのモデルを検索"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 모델 검색"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索全部模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋全部模型"
           }
         }
       }
@@ -70511,17 +70535,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在「设置 › 主模型和子代理」中配置模型搭配。"
-          }
-        }
-      }
-    },
-    "Set up combos in Settings › Sub-agent Modes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在「设置 › 子代理模式」中配置模型搭配。"
           }
         }
       }
@@ -75082,6 +75095,41 @@
         }
       }
     },
+    "Splits the work into roles, each on a model that suits it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Répartit le travail en rôles, chacun sur le modèle adapté."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業を役割に分け、それぞれに合うモデルを選びます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업을 역할로 나누고 각각에 맞는 모델을 고릅니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按任务分角色，各选合适的模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按任務分角色，各選合適的模型。"
+          }
+        }
+      }
+    },
     "Spruce": {
       "extractionState": "manual",
       "localizations": {
@@ -77150,6 +77198,41 @@
         }
       }
     },
+    "Sub-agent reasoning effort": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intensité de raisonnement des sous-agents"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェントの推論レベル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 추론 강도"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理推理强度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理推理強度"
+          }
+        }
+      }
+    },
     "Sub-agent working": {
       "extractionState": "manual",
       "localizations": {
@@ -78986,6 +79069,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "切换项目文件夹的分支？"
+          }
+        }
+      }
+    },
+    "Switch to this model with sub-agents off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passer à ce modèle, sans sous-agents."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このモデルに切り替え、サブエージェントをオフにします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 모델로 전환하고 하위 에이전트를 끕니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换到这个模型，并关闭子代理。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "換到這個模型，並關閉子代理。"
           }
         }
       }
@@ -82081,41 +82199,6 @@
         }
       }
     },
-    "The current model splits the work and sends sub-agents on the same model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le modèle actuel répartit le travail et envoie des sous-agents sur le même modèle."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "現在のモデルが作業を分割し、同じモデルのサブエージェントに実行させます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "현재 모델이 작업을 나누어 같은 모델의 하위 에이전트에게 맡깁니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前模型拆分任务，并派出同一模型的子代理执行。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目前模型會拆分任務，並派出使用相同模型的子代理執行。"
-          }
-        }
-      }
-    },
     "The default branch diverged; the checkout was kept for manual synchronization.": {
       "extractionState": "manual",
       "localizations": {
@@ -83193,76 +83276,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "主模型自主决定并发数量：小任务少派，可清晰拆分的任务并行派出 4–8 个子代理。"
-          }
-        }
-      }
-    },
-    "The lead's effort · sub-agents keep their own": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intensité de l’agent principal · chaque sous-agent garde la sienne"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リードの推論レベル · サブエージェントは各設定を維持"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "리드 강도 · 하위 에이전트는 각자 설정 유지"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理强度 · 子代理沿用各自强度"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理強度 · 子代理沿用各自強度"
-          }
-        }
-      }
-    },
-    "The lead's effort · sub-agents run at %@ effort": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intensité de l’agent principal · sous-agents à l’intensité %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リードの推論レベル · サブエージェントは %@ で実行"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "리드 강도 · 하위 에이전트는 %@ 강도로 실행"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理强度 · 子代理以 %@ 强度运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理強度 · 子代理以 %@ 強度執行"
           }
         }
       }
@@ -87911,41 +87924,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此模型需要較新版本的 %@。正在更新，完成後會重新傳送你的訊息。"
-          }
-        }
-      }
-    },
-    "This model splits the work and hands parts to sub-agents running the same model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce modèle répartit le travail et confie les tâches à des sous-agents utilisant le même modèle."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このモデルが作業を分割し、同じモデルで動作するサブエージェントに各パートを割り当てます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 모델이 작업을 나누어 같은 모델을 사용하는 하위 에이전트에게 각 부분을 맡깁니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由当前模型拆分任务，交给同一模型的子代理执行。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由目前模型拆分工作，並將各部分交給使用相同模型的子代理執行。"
           }
         }
       }
@@ -94382,6 +94360,41 @@
         }
       }
     },
+    "Use alone": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser seul"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "単独で使用"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "단독 사용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自使用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "單獨使用"
+          }
+        }
+      }
+    },
     "Use as wallpaper": {
       "extractionState": "manual",
       "localizations": {
@@ -94610,17 +94623,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅用于当前对话，不会保存到「设置 › 主模型和子代理」。"
-          }
-        }
-      }
-    },
-    "Used by this chat only, not saved to Settings › Sub-agent Modes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅用于当前对话，不会保存到「设置 › 子代理模式」。"
           }
         }
       }

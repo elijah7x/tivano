@@ -273,6 +273,10 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
     /// A pair made for this chat alone in the model picker, never saved to Settings › Hydra.
     /// It leads while `hydraPairID` names it.
     var temporaryHydraPair: HydraPair?
+    /// The effort this chat's same-model sub-agents run at, by the model it was chosen for
+    /// (`ModelPin.id`), so switching models and back, or undoing a switch, keeps each one.
+    /// Empty text is the default chosen outright; a missing entry was never chosen.
+    var sameModelEfforts: [String: String] = [:]
     var pendingProviderSwitch: ProviderSwitchOrigin? = nil
     /// A chat of the retired Cursor CLI, now on Grok Build, which cannot resume Cursor's
     /// session: its next send starts a new session from the history above, as a staged
@@ -424,6 +428,7 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
         hydraEnabledIsExplicit = true
         hydraPairID = container.value(.hydraPairID, default: nil)
         temporaryHydraPair = container.value(.temporaryHydraPair, default: nil)
+        sameModelEfforts = container.value(.sameModelEfforts, default: [:])
         pendingProviderSwitch = container.value(.pendingProviderSwitch, default: nil)
         cursorChatHandoffPending = container.value(.cursorChatHandoffPending, default: false)
         // Cursor CLI chats decode as Grok Build ones (`ProviderKind.init(storedValue:)`), but

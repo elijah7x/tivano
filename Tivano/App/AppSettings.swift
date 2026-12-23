@@ -206,6 +206,9 @@ enum ModelListItem: Hashable, Identifiable, Sendable {
 struct ModelPreference: Codable, Hashable, Sendable {
     var effort: String?
     var fastMode = false
+    /// What same-model sub-agents start at in new chats this model leads; nil keeps them
+    /// at a working effort (see `AppModel.hydraHeadsEffort`).
+    var crewEffort: String?
 }
 
 /// Persisted usage signals checked once during the Extensions migration to decide
@@ -344,7 +347,6 @@ final class AppSettings {
         static let hydraReviewSecond = "hydraReviewSecond"
         static let hydraShowsHeadDetails = "hydraShowsHeadDetails"
         static let hydraAutoOpensPanels = "hydraAutoOpensPanels"
-        static let hydraTempersHeadEffort = "hydraTempersHeadEffort"
         static let hydraConcurrencyTier = "hydraConcurrencyTier"
         static let hydraMaxHeads = "hydraMaxHeads"
         static let chimeraPresets = "chimeraPresets"
@@ -1590,14 +1592,6 @@ final class AppSettings {
         }
     }
 
-    /// Heads think at a working effort rather than the lead's own: a lead above medium
-    /// sends out medium heads on the same model (a scale without a medium works out at
-    /// its middle rung), unless the pair names an effort for
-    /// them (see `AppModel.hydraHeadsEffort`).
-    var hydraTempersHeadEffort: Bool {
-        didSet { defaults.set(hydraTempersHeadEffort, forKey: Key.hydraTempersHeadEffort) }
-    }
-
     /// The lead-and-heads pairings, in the order Settings and the model picker show them.
     /// Reordering writes this array; nothing else stores the order.
     var chimeraPresets: [ChimeraPreset] {
@@ -1995,7 +1989,6 @@ final class AppSettings {
         }
         hydraShowsHeadDetails = defaults.object(forKey: Key.hydraShowsHeadDetails) as? Bool ?? false
         hydraAutoOpensPanels = true
-        hydraTempersHeadEffort = defaults.object(forKey: Key.hydraTempersHeadEffort) as? Bool ?? true
         var loadedPresets = Self.load([Lenient<ChimeraPreset>].self, forKey: Key.chimeraPresets)?.compactMap(\.value) ?? []
         let storedCatalogVersion = defaults.integer(forKey: Key.chimeraCatalogVersion)
         let needsCatalogMigration = storedCatalogVersion < Self.currentChimeraCatalogVersion

@@ -87,7 +87,8 @@ enum WebsiteCaptures {
             return
         }
         let isMentionDemo = CommandLine.arguments.contains("--mention-demo")
-        let isReviewDemo = CommandLine.arguments.contains("--review-demo")
+        // The model picker demo is the review demo's chat with combos and groups of its own.
+        let isReviewDemo = CommandLine.arguments.contains("--review-demo") || ModelPickerDemo.isRequested
         defaults.set("system", forKey: "appTheme")
         defaults.set("dark", forKey: "appearanceMode")
         defaults.set(false, forKey: "chimeWhenFinished")
@@ -105,6 +106,7 @@ enum WebsiteCaptures {
             ModelPin(provider: .tivanoCode, modelID: "meta/muse-spark-1.3"),
         ]
         if let data = try? JSONEncoder().encode(pins) { defaults.set(data, forKey: "modelList") }
+        if ModelPickerDemo.isRequested { ModelPickerDemo.seed(defaults) }
         defaults.synchronize()
 
         let repos = output.appendingPathComponent("repos", isDirectory: true)
@@ -1210,6 +1212,10 @@ enum WebsiteCaptures {
             NSApp.activate(ignoringOtherApps: true)
             WindowManager.shared.adoptPreviewWindow(window)
             reviewDemoWindow = window
+            return
+        }
+        if CaptureRun.isEnabled, ModelPickerDemo.isRequested {
+            reviewDemoWindow = await ModelPickerDemo.run(model: model, threadID: ID.reviewDemoThread)
             return
         }
         if CaptureRun.isEnabled, CommandLine.arguments.contains("--hydra-panels-preview") {

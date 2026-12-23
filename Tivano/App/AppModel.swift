@@ -1755,7 +1755,7 @@ final class AppModel {
             alert = AppAlert(title: "Worktree unavailable", message: "New worktrees need a git repository with at least one commit.")
             return nil
         }
-        var thread = makeThread(
+        var thread = seededThread(
             in: project,
             carrying: selectedThread,
             modelSelection: CaptureRun.isEnabled ? nil : (overridingModel ?? settings.newThreadDefault),
@@ -1788,7 +1788,7 @@ final class AppModel {
         let affiliation: ThreadAffiliation = !CaptureRun.isEnabled && settings.newThreadLocation == .standalone
             ? .standalone : currentAffiliation
         let project = project(affiliation.projectID)
-        return makeThread(in: project, carrying: selectedThread,
+        return seededThread(in: project, carrying: selectedThread,
                           modelSelection: CaptureRun.isEnabled ? nil : (overridingModel ?? settings.newThreadDefault),
                           explicitSelection: !CaptureRun.isEnabled && overridingModel != nil)
     }
@@ -1807,7 +1807,7 @@ final class AppModel {
             title: resolved.title,
             document: sourceRuntime.snapshotForPersistence()
         )
-        var thread = makeThread(in: project, carrying: resolved)
+        var thread = seededThread(in: project, carrying: resolved)
         thread.title = String(format: Chrome.localized("Continued: %@"), resolved.displayTitle)
         thread.hasCustomTitle = true
         appendThreadIncrementally(thread)
@@ -1845,7 +1845,7 @@ final class AppModel {
         }
 
         let project = project(resolved.projectID)
-        var thread = makeThread(in: project, carrying: resolved)
+        var thread = seededThread(in: project, carrying: resolved)
         // The branch is the same chat from here on: its mode, permissions and Hydra
         // settings are the source's own, never the app's defaults for a new chat.
         thread.provider = resolved.provider
@@ -1859,6 +1859,7 @@ final class AppModel {
         thread.hydraEnabledIsExplicit = resolved.hydraEnabledIsExplicit
         thread.hydraPairID = resolved.hydraPairID
         thread.temporaryHydraPair = resolved.temporaryHydraPair
+        thread.sameModelEfforts = resolved.sameModelEfforts
         thread.chimeraEnabled = resolved.chimeraEnabled
         thread.chimeraHydraSnapshot = resolved.chimeraHydraSnapshot
         thread.worktreePath = resolved.worktreePath
@@ -2062,6 +2063,13 @@ final class AppModel {
     /// A chat as it would start in `project`, not yet in `threads`. Only ordinary new
     /// chats pass a fixed selection; continuations retain the existing inheritance chain.
     /// An explicit choice (quick chat's picker) wins over the project's pair; the passive default does not.
+    /// A new chat, its same-model sub-agents at the effort last chosen for its model.
+    private func seededThread(in project: Project?, carrying current: ChatThread?, modelSelection: NewThreadDefault? = nil, explicitSelection: Bool = false) -> ChatThread {
+        var thread = makeThread(in: project, carrying: current, modelSelection: modelSelection, explicitSelection: explicitSelection)
+        seedSameModelEffort(&thread)
+        return thread
+    }
+
     private func makeThread(in project: Project?, carrying current: ChatThread?, modelSelection: NewThreadDefault? = nil, explicitSelection: Bool = false) -> ChatThread {
         let installed = ProviderKind.allCases.filter { providers.status($0).isInstalled && settings.isEnabled($0) }
         let ready = ProviderKind.allCases.filter {
@@ -3573,6 +3581,7 @@ final class AppModel {
                 }
             }
         }
+        seedSameModelEffort(&thread)
         thread.controlWorkspace = ControlWorkspace(mode: request.workspace, phase: request.workspace == .worktree ? .preparing : .ready)
         var library = currentLibrary()
         library.threads.append(thread)

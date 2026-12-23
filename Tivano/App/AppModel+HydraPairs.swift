@@ -29,26 +29,6 @@ extension AppModel {
         return pair
     }
 
-    /// Puts a chat in a pair of its own, made in the picker and never saved: it starts on
-    /// the chat's provider, model and effort, and the picker's editor shapes it from there.
-    func startTemporaryHydraPair(for threadID: UUID) {
-        guard let thread = thread(threadID) else { return }
-        var pair = HydraPair(provider: thread.provider)
-        pair.orchestratorModel = thread.model
-        pair.orchestratorEffort = thread.effort
-        enterHydraPair(pair, for: threadID, temporary: true)
-    }
-
-    /// Edits the chat's temporary pair and moves the chat along with it, provider, lead
-    /// model and effort, the way entering it did.
-    func updateTemporaryHydraPair(for threadID: UUID, _ change: (inout HydraPair) -> Void) {
-        guard var pair = thread(threadID)?.temporaryHydraPair else { return }
-        let before = pair
-        change(&pair)
-        guard pair != before else { return }
-        enterHydraPair(pair, for: threadID, temporary: true)
-    }
-
     /// Puts a chat in a pair from the model picker: it switches to the pair's provider and
     /// lead model and effort, pins the pair so it keeps leading with this one, and Hydra
     /// goes on for the app. The session is left to restart itself: the runtime launches the

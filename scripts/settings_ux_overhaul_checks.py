@@ -27,7 +27,7 @@ Covers five self-contained suites (no real network, Keychain, or user HOME acces
   layer hygiene, Connections polish (`MCPLeadCard` full text without truncation,
   collapsible Tivano CLI / Tivano MCP cards, avatar removal in `CodeHostsSection.swift`),
   Sub-agent Modes rename across `SettingsView.swift`, `HydraIntroPopover.swift`,
-  `EffortSlider.swift`, `ThreadRuntime.swift`, and `CONTRACT.md`, the `Extensions`
+  `ModelTeamPanel.swift`, `ThreadRuntime.swift`, and `CONTRACT.md`, the `Extensions`
   settings page and sidebar gating, removal of retired properties from `AppSettings.swift`
   and settings views, `CONTRACT.md` 44pt spacing sync, `SubagentModesIntroCard.swift`
   4 trade-off stat labels + concrete cross-provider model names and `HydraSettingsPage.swift`
@@ -120,7 +120,7 @@ SUBAGENT_MODES_INTRO_CARD = ROOT / "Tivano/App/Views/Settings/SubagentModesIntro
 CHIMERA_PRESETS_SECTION = ROOT / "Tivano/App/Views/Settings/ChimeraPresetsSection.swift"
 COMBO_SECTION = ROOT / "Tivano/App/Views/Settings/ComboSettingsSection.swift"
 HYDRA_INTRO_POPOVER = ROOT / "Tivano/App/Views/Chat/HydraIntroPopover.swift"
-EFFORT_SLIDER = ROOT / "Tivano/App/Views/Composer/EffortSlider.swift"
+MODEL_TEAM_PANEL = ROOT / "Tivano/App/Views/Composer/ModelTeamPanel.swift"
 THREAD_RUNTIME = ROOT / "Tivano/App/Runtime/ThreadRuntime.swift"
 APP_SETTINGS = ROOT / "Tivano/App/AppSettings.swift"
 DESIGN_CONTRACT = ROOT / "docs/design/CONTRACT.md"
@@ -1969,7 +1969,7 @@ def check_subagent_modes_rename_and_extensions(
     settings_view_text: str,
     extensions_page_text: str,
     hydra_intro_text: str,
-    effort_slider_text: str,
+    model_team_panel_text: str,
     thread_runtime_text: str,
 ) -> list[str]:
     failures: list[str] = []
@@ -2051,7 +2051,7 @@ def check_subagent_modes_rename_and_extensions(
 
     for filename, source_text in (
         ("HydraIntroPopover.swift", hydra_intro_text),
-        ("EffortSlider.swift", effort_slider_text),
+        ("ModelTeamPanel.swift", model_team_panel_text),
         ("ThreadRuntime.swift", thread_runtime_text),
     ):
         no_comments = mask_swift_comments_and_strings(source_text, mask_strings=False)
@@ -2088,7 +2088,7 @@ def run_case_c_negative_controls(
     settings_view_text: str,
     extensions_page_text: str,
     hydra_intro_text: str,
-    effort_slider_text: str,
+    model_team_panel_text: str,
     thread_runtime_text: str,
 ) -> None:
     def mutate_once(text: str, old: str, new: str, label: str) -> str:
@@ -2688,7 +2688,7 @@ def run_case_c_negative_controls(
             "settings_view_text": settings_view_text,
             "extensions_page_text": extensions_page_text,
             "hydra_intro_text": hydra_intro_text,
-            "effort_slider_text": effort_slider_text,
+            "model_team_panel_text": model_team_panel_text,
             "thread_runtime_text": thread_runtime_text,
         }
         params.update(overrides)
@@ -2806,11 +2806,11 @@ def run_case_c_negative_controls(
     ):
         fail("Case C negative control failed: did not catch reverted label in HydraIntroPopover.swift")
     if not run_rename_extensions_check(
-        effort_slider_text=mutate_all(
-            effort_slider_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "EffortSlider rename"
+        model_team_panel_text=mutate_all(
+            model_team_panel_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "ModelTeamPanel rename"
         )
     ):
-        fail("Case C negative control failed: did not catch reverted label in EffortSlider.swift")
+        fail("Case C negative control failed: did not catch reverted label in ModelTeamPanel.swift")
     if not run_rename_extensions_check(
         thread_runtime_text=mutate_all(
             thread_runtime_text, "Settings › Sub-agent Modes", "Settings › Lead Model & Sub-agents", "ThreadRuntime rename"
@@ -2847,7 +2847,7 @@ def run_case_c() -> None:
     settings_view_text = read_required(SETTINGS_VIEW)
     extensions_page_text = read_required(EXTENSIONS_PAGE)
     hydra_intro_text = read_required(HYDRA_INTRO_POPOVER)
-    effort_slider_text = read_required(EFFORT_SLIDER)
+    model_team_panel_text = read_required(MODEL_TEAM_PANEL)
     thread_runtime_text = read_required(THREAD_RUNTIME)
 
     failures: list[str] = []
@@ -2887,7 +2887,7 @@ def run_case_c() -> None:
             settings_view_text=settings_view_text,
             extensions_page_text=extensions_page_text,
             hydra_intro_text=hydra_intro_text,
-            effort_slider_text=effort_slider_text,
+            model_team_panel_text=model_team_panel_text,
             thread_runtime_text=thread_runtime_text,
         )
     )
@@ -2921,7 +2921,7 @@ def run_case_c() -> None:
         settings_view_text=settings_view_text,
         extensions_page_text=extensions_page_text,
         hydra_intro_text=hydra_intro_text,
-        effort_slider_text=effort_slider_text,
+        model_team_panel_text=model_team_panel_text,
         thread_runtime_text=thread_runtime_text,
     )
     print(
