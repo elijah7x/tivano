@@ -47,11 +47,14 @@ VOLUME_ICON_SOURCE="$APP_PATH/Contents/Resources/${ICON_NAME%.icns}.icns"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/installer-dmg.XXXXXX")"
 MOUNT_POINT="$WORK_DIR/mnt"
 MOUNTED=0
+# Beside the output, so the final rename is atomic and a failed run keeps the previous DMG.
+PARTIAL_PATH="$(dirname "$OUTPUT_PATH")/.$(basename "$OUTPUT_PATH" .dmg).partial.$$.dmg"
 cleanup() {
     if [ "$MOUNTED" -eq 1 ]; then
         hdiutil detach "$MOUNT_POINT" -force -quiet >/dev/null 2>&1 || true
     fi
     rm -rf "$WORK_DIR"
+    rm -f "$PARTIAL_PATH"
 }
 trap cleanup EXIT
 
@@ -101,9 +104,9 @@ if [ "$MOUNTED" -eq 1 ]; then
     MOUNTED=0
 fi
 
-rm -f "$OUTPUT_PATH"
-hdiutil convert "$RW_DMG_PATH" -format ULMO -ov -o "$OUTPUT_PATH" >/dev/null \
+hdiutil convert "$RW_DMG_PATH" -format ULMO -ov -o "$PARTIAL_PATH" >/dev/null \
     || error "Failed to convert image to ULMO"
-[ -f "$OUTPUT_PATH" ] || error "hdiutil convert did not produce $OUTPUT_PATH"
+[ -f "$PARTIAL_PATH" ] || error "hdiutil convert did not produce $PARTIAL_PATH"
+mv -f "$PARTIAL_PATH" "$OUTPUT_PATH"
 
 echo "Styled DMG packaged at $OUTPUT_PATH"
