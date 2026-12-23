@@ -74,6 +74,7 @@ struct ModelEffortButton: View {
         let isHydra = model.hydraModeIsOn(thread)
         let isChimera = model.chimeraIsOn(thread)
         let pair = isHydra ? model.hydraPair(for: thread) : nil
+        let crew = compact ? nil : crewLabel(isHydra: isHydra, isChimera: isChimera, pair: pair)
         Button {
             isPresented.toggle()
         } label: {
@@ -98,14 +99,24 @@ struct ModelEffortButton: View {
                     if let effort = shownEffort(of: current) {
                         ModelEffortBadge(effort: effort, isHovered: isHovered)
                     }
-                    if let team = teamName(isHydra: isHydra, isChimera: isChimera, pair: pair) {
-                        Text(verbatim: "·")
-                            .foregroundStyle(Chrome.secondaryText)
-                            .fixedSize()
-                        Text(verbatim: team)
-                            .foregroundStyle(Chrome.primaryText.opacity(0.85))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    if let crew {
+                        // Labelled, smaller and grey: a glance must not take it for the lead.
+                        Rectangle()
+                            .fill(Chrome.overlay(0.16))
+                            .frame(width: 1, height: 12)
+                            .padding(.horizontal, 2)
+                        HStack(spacing: 4) {
+                            Text(verbatim: Chrome.localized("Sub-agents"))
+                                .fixedSize()
+                            Text(verbatim: crew.name)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if let effort = crew.effort {
+                                ModelEffortBadge(effort: effort, isHovered: false, isMuted: true)
+                            }
+                        }
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText)
                     }
                     Image(systemName: "chevron.down")
                         .font(Chrome.chevronFont)
@@ -165,16 +176,31 @@ struct ModelEffortButton: View {
         return clampedEffort ?? current.defaultEffort ?? ""
     }
 
-    /// Who works beside the lead: the combo by name, or by its sub-agents' model when it has
-    /// none; a combo that leaves that model open runs them on the lead's.
-    private func teamName(isHydra: Bool, isChimera: Bool, pair: HydraPair?) -> String? {
-        if let pair {
-            return pair.customName?.trimmed.nilIfEmpty
-                ?? HydraPairSummary.workerModel(pair, registry: model.providers)
-                ?? (pair.sendsHeadsElsewhere ? pair.headsProvider.displayName : Chrome.localized("Same-model sub-agents"))
+    /// Who works beside the lead, as the chip names them: always what they run on, since a
+    /// combo's own name says nothing about its models. The tooltip and the panel have the name.
+    private func crewLabel(isHydra: Bool, isChimera: Bool, pair: HydraPair?) -> (name: String, effort: String?)? {
+        // Adaptive roles each have a model and an effort of their own.
+        if isChimera { return (Chrome.localized("Adaptive"), nil) }
+        guard isHydra else { return nil }
+        let registry = model.providers
+        let provider = pair.map(model.hydraHeadsProvider(of:)) ?? thread.provider
+        let isElsewhere = provider != thread.provider
+        // A combo whose provider cannot run here has its sub-agents on the lead's own model.
+        let named = pair.flatMap { !$0.sendsHeadsElsewhere || isElsewhere ? $0.workerModel : nil }
+        let option = if let named {
+            registry.model(named, for: provider)
+        } else {
+            isElsewhere ? registry.defaultModel(for: provider) : registry.model(thread.model, for: provider)
         }
-        if isHydra { return Chrome.localized("Same-model sub-agents") }
-        return isChimera ? Chrome.localized("Adaptive sub-agents") : nil
+        let name = if named == nil, !isElsewhere {
+            Chrome.localized("Same model")
+        } else {
+            option?.chipName(for: provider)
+                ?? named.map { ModelPin(provider: provider, modelID: $0).displayName }
+                ?? provider.displayName
+        }
+        guard let option, !option.efforts.isEmpty else { return (name, nil) }
+        return (name, model.hydraLaunch(for: thread)?.workerEffort ?? option.defaultEffort)
     }
 
     /// The full model, effort and sub-agent mode, for the tooltip and VoiceOver.
@@ -183,7 +209,8 @@ struct ModelEffortButton: View {
         if let effort = shownEffort(of: current) { parts.append(ModelOption.effortTitle(effort)) }
         parts.append(thread.provider.routeSummary)
         if let pair {
-            parts.append(HydraPairSummary.title(pair, registry: model.providers))
+            if let name = pair.customName { parts.append(name) }
+            parts.append(HydraPairSummary.workers(pair, registry: model.providers))
         } else if isHydra {
             parts.append(Chrome.localized("Same-model sub-agents"))
         } else if isChimera {
