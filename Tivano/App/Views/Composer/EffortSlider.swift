@@ -212,8 +212,9 @@ struct ModelEffortButton: View {
             }
             label = CrewLabel(name: option?.chipName(for: provider) ?? fallback ?? provider.displayName, summary: summary)
         }
-        if let option, !option.efforts.isEmpty {
-            label.effort = model.hydraLaunch(for: thread)?.workerEffort ?? option.defaultEffort
+        // A model its provider has not listed yet still launches at the combo's effort.
+        if option?.efforts.isEmpty != true {
+            label.effort = model.hydraLaunch(for: thread)?.workerEffort ?? option?.defaultEffort
         }
         return label
     }
