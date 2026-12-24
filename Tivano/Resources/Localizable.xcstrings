@@ -2373,37 +2373,37 @@
         }
       }
     },
-    "%@ replied, but a tool it started never finished. Tivano stopped the turn after 30 quiet minutes.": {
+    "A tool %@ started never finished, so Tivano stopped the turn after 30 quiet minutes. Check that the reply above is complete.": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ a répondu, mais un outil qu’il avait lancé ne s’est jamais terminé. Tivano a arrêté le tour après 30 minutes de silence."
+            "value": "Un outil lancé par %@ ne s’est jamais terminé ; Tivano a arrêté le tour après 30 minutes de silence. Vérifiez que la réponse ci-dessus est complète."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ は返信しましたが、開始したツールが終了しませんでした。30 分間出力がなかったため、Tivano がターンを停止しました。"
+            "value": "%@ が開始したツールが終了せず、30 分間出力がなかったため、Tivano がターンを停止しました。上の返信が最後まで書かれているか確認してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 답변했지만 시작한 도구가 끝나지 않았습니다. 30분 동안 아무 출력도 없어 Tivano가 턴을 중지했습니다."
+            "value": "%@에서 시작한 도구가 끝나지 않고 30분 동안 아무 출력도 없어 Tivano가 턴을 중지했습니다. 위 답변이 완전한지 확인하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已回复，但它启动的一个工具一直没有结束。静默 30 分钟后，Tivano 停止了这一轮。"
+            "value": "%@ 启动的一个工具一直没有结束，静默 30 分钟后，Tivano 停止了这一轮。请确认上面的回复是否完整。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已回覆，但它啟動的一個工具一直沒有結束。靜默 30 分鐘後，Tivano 停止了本輪。"
+            "value": "%@ 啟動的一個工具一直沒有結束，靜默 30 分鐘後，Tivano 停止了本輪。請確認上方的回覆是否完整。"
           }
         }
       }
