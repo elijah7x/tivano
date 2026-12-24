@@ -529,7 +529,52 @@ def check_pre_push_hook(tmp_root: Path) -> None:
         f"deleting refs/heads/beta with exact cleanup ref+SHA must succeed: rc={del_ok.returncode} err={del_ok.stderr.strip()}",
     )
 
-    print("PASS .githooks/pre-push beta branch, synthetic tag, and cleanup rules")
+    # 8. A valid beta tag may carry 4.0-only paths; main and a stable tag may not.
+    feature = local / "Tivano/App/Workspace/WorkspaceCenter.swift"
+    feature.parent.mkdir(parents=True)
+    feature.write_text("final class WorkspaceCenter {}\n", encoding="utf-8")
+    git_ok(local, "add", "-A")
+    git_ok(local, "commit", "-q", "-m", "4.0 feature")
+    feature_commit = git_ok(
+        local, "commit-tree", "refs/heads/beta^{tree}", "-p", main_sha, "-m", "Tivano 4.0.0 Beta 1"
+    )
+    git_ok(local, "tag", "-a", "v4.0.0-beta.1", feature_commit, "-m", "Tivano 4.0.0 Beta 1")
+    push_feature_tag = git_run(local, "push", "origin", "refs/tags/v4.0.0-beta.1")
+    expect(
+        push_feature_tag.returncode == 0
+        and remote_commit_sha("refs/tags/v4.0.0-beta.1") == feature_commit,
+        f"beta tag carrying 4.0-only paths must succeed: rc={push_feature_tag.returncode} err={push_feature_tag.stderr.strip()}",
+    )
+
+    def expect_main_leak_blocked(commit: str, leaked: str, label: str) -> None:
+        git_ok(local, "update-ref", "refs/heads/main", commit)
+        push = git_run(local, "push", "origin", "refs/heads/main:refs/heads/main")
+        git_ok(local, "update-ref", "refs/heads/main", main_sha)
+        expect(
+            push.returncode != 0 and leaked in push.stderr and remote_commit_sha("refs/heads/main") == main_sha,
+            f"{label} must be blocked and name {leaked}: rc={push.returncode} err={push.stderr.strip()}",
+        )
+
+    expect_main_leak_blocked(
+        feature_commit, "Tivano/App/Workspace/WorkspaceCenter.swift", "main carrying 4.0-only paths"
+    )
+
+    # 9. A glob in the pushed list matches the pushed tree and is never expanded by the shell against
+    # the checkout: an unrelated local file that fits the glob must not hide the leaked one.
+    git_ok(local, "checkout", "-q", "-B", "glob-leak", main_sha)
+    (local / "config").mkdir()
+    (local / "config/beta-only-paths.txt").write_text("Tivano/Core/Hyper*.swift\n", encoding="utf-8")
+    leaked_file = local / "Tivano/Core/HyperLeaked.swift"
+    leaked_file.parent.mkdir(parents=True)
+    leaked_file.write_text("enum HyperLeaked {}\n", encoding="utf-8")
+    git_ok(local, "add", "-A")
+    git_ok(local, "commit", "-q", "-m", "Glob leak")
+    glob_commit = git_ok(local, "rev-parse", "HEAD")
+    leaked_file.unlink()
+    (local / "Tivano/Core/HyperLocal.swift").write_text("enum HyperLocal {}\n", encoding="utf-8")
+    expect_main_leak_blocked(glob_commit, "Tivano/Core/HyperLeaked.swift", "main carrying a glob-listed path")
+
+    print("PASS .githooks/pre-push beta branch, synthetic tag, 4.0-only path, and cleanup rules")
 
 
 def check_publish_and_ship_guardrails() -> None:

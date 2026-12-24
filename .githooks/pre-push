@@ -41,7 +41,9 @@ scripts/workspace_engine_checks.py'
 # pushed commit's own config/beta-only-paths.txt when it has one and always from the fallback above,
 # so deleting or emptying the list cannot disarm this guard. Only the tree is inspected, never
 # ancestry: a beta tag's commit has live main as its parent by design.
-tree_beta_only_paths() {
+tree_beta_only_paths() (
+  # Patterns are matched against the pushed tree, never expanded against the checkout's files.
+  set -f
   beta_commit=$1
   git cat-file -e "$beta_commit^{tree}" 2>/dev/null || return 1
   beta_list=$(git show "$beta_commit:config/beta-only-paths.txt" 2>/dev/null \
@@ -53,7 +55,7 @@ tree_beta_only_paths() {
       case "$beta_path" in $beta_prefix|$beta_prefix/*) printf '%s\n' "$beta_path" ;; esac
     done
   done | awk '!seen[$0]++'
-}
+)
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_ref" != refs/heads/dev ] || fail "Refusing to push retired dev branch; use main instead."
   if [ "$local_sha" = 0000000000000000000000000000000000000000 ]; then
@@ -150,7 +152,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       ;;
   esac
   case "$remote_ref" in
-    refs/heads/main|refs/heads/preview|refs/tags/v[0-9]*-preview.*|refs/tags/v[0-9]*)
+    refs/tags/v[0-9]*-beta.*) ;; # Verified above against local beta; it carries the 4.0-only paths.
+    refs/heads/main|refs/heads/preview|refs/tags/v[0-9]*)
       beta_leaked=$(tree_beta_only_paths "$local_sha") \
         || fail "Cannot inspect the tree of $remote_ref; no refs may be pushed."
       [ -z "$beta_leaked" ] || fail "Refusing $remote_ref: the stable line never carries 4.0-only paths. Only main merges into beta, never beta into main (docs/packaging.md):

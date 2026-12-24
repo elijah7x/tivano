@@ -261,9 +261,10 @@ the 3.x fixes and improvements.
   `python3 scripts/set_version.py release X.Y.Z-beta.<N+1>` in the commit that
   carries the new changelog section.
 - **Enforcement:** `scripts/release_line_checks.py` decides the line of a tree
-  (`--expect auto`: beta when `TIVANO_RELEASE_VERSION` is `X.Y.Z-beta.N` with
-  `X >= 4`) and verifies it. `scripts/ship.sh` and `scripts/ship_preview.sh`
-  run it with `--expect stable` and `scripts/ship_beta.sh` with `--expect beta`
+  and verifies it. With `--expect auto` the branches `main` and `preview` are
+  always stable and `beta` is always beta; any other branch is beta when
+  `TIVANO_RELEASE_VERSION` is `X.Y.Z-beta.N` with `X >= 4`. `scripts/ship.sh`
+  and `scripts/ship_preview.sh` run it with `--expect stable` and `scripts/ship_beta.sh` with `--expect beta`
   before anything is built or published; `scripts/package_local.sh` runs it with
   `--expect auto` before building Release. The pre-push guard refuses `main`,
   `preview`, stable tags and preview tags whose tree contains a listed path,

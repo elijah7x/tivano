@@ -14,8 +14,10 @@ This script always applies FALLBACK_PATHS as well, so deleting or emptying the l
     scripts/release_line_checks.py --ref HEAD --expect beta
     scripts/release_line_checks.py --self-test                  # proves both failures and both passes
 
---expect auto decides the line from config/release.xcconfig: beta when TIVANO_RELEASE_VERSION is
-X.Y.Z-beta.N with X >= 4, stable otherwise. The stable line fails when any listed path exists or any
+--expect auto takes the line from the branch when it is main or preview (stable) or beta, so a merge
+from beta cannot reclassify main by bringing its own version along. Any other branch, commit or tag
+is decided by config/release.xcconfig: beta when TIVANO_RELEASE_VERSION is X.Y.Z-beta.N with X >= 4,
+stable otherwise. The stable line fails when any listed path exists or any
 Swift file under Tivano/ mentions WorkspaceCenter, WorkspaceFeature or workspaceRef as an identifier.
 The beta line fails when no listed path exists, when Tivano/Core/Models/Workspace.swift no longer
 declares the WorkspaceFeature gate (a static isAvailable that tells the Release edition from a
@@ -62,6 +64,9 @@ BETA_ONLY_IDENTIFIERS = ("WorkspaceCenter", "WorkspaceFeature", "workspaceRef")
 IDENTIFIER_PATTERN = "|".join(re.escape(name) for name in BETA_ONLY_IDENTIFIERS)
 
 STABLE, BETA, AUTO = "stable", "beta", "auto"
+# Local and remote-tracking branches whose name alone fixes the line, whatever version they carry.
+BRANCH_LINES = {"main": STABLE, "preview": STABLE, "beta": BETA}
+LINE_BRANCH = re.compile(r"refs/(?:heads|remotes/[^/]+)/(main|preview|beta)")
 BETA_VERSION = re.compile(r"([0-9]+)\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*")
 NUMERIC_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 GATE_TYPE = re.compile(r"\b(?:enum|struct|class|actor)\s+WorkspaceFeature\b")
@@ -179,6 +184,13 @@ def decide_line(tree: Tree) -> tuple[str, str]:
     return STABLE, reason
 
 
+def branch_line(tree: Tree) -> str | None:
+    """The line fixed by the branch being checked, or None for task branches, commits and tags."""
+    out = tree.git("rev-parse", "--symbolic-full-name", tree.ref or "HEAD")
+    branch = LINE_BRANCH.fullmatch(out.stdout.strip()) if out.returncode == 0 else None
+    return BRANCH_LINES[branch[1]] if branch else None
+
+
 def strip_comments(source: str) -> str:
     source = re.sub(r"/\*.*?\*/", " ", source, flags=re.S)
     return re.sub(r"//[^\n]*", "", source)
@@ -255,7 +267,7 @@ def run(root: Path, ref: str | None, expect: str) -> tuple[str, str, list[str]]:
     """Check the tree at `root` (working tree, or `ref` read through Git) against `expect`.
 
     Returns the decided line, the reason, and the problems; an empty list passes. With AUTO the
-    decided line is the one verified. With an explicit line that line's rules are applied even when
+    branch fixes the line when it is main, preview or beta; otherwise the decided line is verified. With an explicit line that line's rules are applied even when
     the tree sits on the other one, so a ship script always learns exactly what is wrong.
     """
     tree = Tree(root, ref)
@@ -263,18 +275,18 @@ def run(root: Path, ref: str | None, expect: str) -> tuple[str, str, list[str]]:
         if tree.git("rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}").returncode != 0:
             raise CheckError(f"cannot resolve {ref} as a commit, tag or tree in {root}")
     line, reason = decide_line(tree)
+    if expect == AUTO:
+        expect = branch_line(tree) or line
     problems = []
-    if expect != AUTO and expect != line:
+    if expect != line:
         problems.append(f"expected the {expect} line, but this tree is on the {line} line ({reason})")
-    problems.extend(stable_problems(tree) if expect == STABLE or (expect == AUTO and line == STABLE)
-                    else beta_problems(tree))
+    problems.extend(stable_problems(tree) if expect == STABLE else beta_problems(tree))
     return line, reason, problems
 
 
-def report(line: str, expect: str, reason: str, problems: list[str]) -> int:
+def report(line: str, wanted: str, reason: str, problems: list[str]) -> int:
     """Print the verdict; problems go to stderr so a caller's capture never loses them."""
     print(f"release line: {line} ({reason})", flush=True)
-    wanted = line if expect == AUTO else expect
     if not problems:
         print(f"OK: {wanted} line verified")
         return 0
@@ -437,8 +449,11 @@ def self_test() -> int:
         commit(good, "4.0 feature")
         passes("4.0.0-beta.1 tree with the feature passes --expect beta", good, None, BETA)
         passes("4.0.0-beta.1 tree passes --expect beta through --ref HEAD", good, "HEAD", BETA)
+        fails("auto on main refuses a 4.0.0-beta.1 tree", good, None, AUTO, "expected the stable line",
+              "Tivano/App/Workspace/WorkspaceCenter.swift")
+        git(good, "checkout", "-qb", "feature/four")
         ok, problems, line = outcomes(good, None, AUTO)
-        expect("auto on a 4.0.0-beta.1 tree decides beta", ok and line == BETA, problems)
+        expect("auto on a task branch with a 4.0.0-beta.1 tree decides beta", ok and line == BETA, problems)
         fails("the same tree fails --expect stable with every path listed", good, None, STABLE,
               "expected the stable line", "Tivano/Core/Models/Workspace.swift", "Tivano/App/Workspace/WorkspaceCenter.swift")
 
@@ -487,9 +502,12 @@ def self_test() -> int:
         fails("a merge commit from beta into main fails --ref main --expect stable (paths and identifiers)", merged, "main", STABLE,
               "Tivano/App/Workspace/WorkspaceCenter.swift", "Tivano/Core/Models/Workspace.swift")
         fails("the merged working tree fails --expect stable too", merged, None, STABLE, "scripts/workspace_tools_checks.py")
-        ok, problems, line = outcomes(merged, "HEAD", AUTO)
-        expect("auto on the merge commit follows the 4.0.0-beta.1 version and passes as beta (ship.sh pins --expect stable)",
-               ok and line == BETA, problems)
+        for ref in (None, "HEAD", "main"):
+            fails(f"auto keeps main stable after the merge brought 4.0.0-beta.1 along (ref {ref})", merged, ref, AUTO,
+                  "expected the stable line", "Tivano/App/Workspace/WorkspaceCenter.swift")
+        passes("auto on the beta branch passes as beta", merged, "beta", AUTO)
+        git(merged, "branch", "preview", "main")
+        fails("auto keeps preview stable too", merged, "preview", AUTO, "expected the stable line")
         passes("the beta branch itself still passes --expect beta", merged, "beta", BETA)
         head_before = subprocess.run(["git", "-C", str(merged), "rev-parse", "HEAD"], env=env, check=True, capture_output=True, text=True).stdout
         outcomes(merged, "beta", BETA)
@@ -517,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ref", help="commit, tag or branch read with git ls-tree / git show; default: the working tree")
     parser.add_argument("--expect", choices=(STABLE, BETA, AUTO), default=AUTO,
-                        help="auto: beta when config/release.xcconfig is X.Y.Z-beta.N with X >= 4, stable otherwise (default)")
+                        help="auto: main and preview are stable, beta is beta; elsewhere beta when config/release.xcconfig is X.Y.Z-beta.N with X >= 4, stable otherwise (default)")
     parser.add_argument("--self-test", action="store_true", help="prove both failures and both passes on temporary repositories")
     parser.add_argument("--root", help=argparse.SUPPRESS)  # used by --self-test only
     args = parser.parse_args(argv)
@@ -529,7 +547,8 @@ def main(argv: list[str] | None = None) -> int:
     except CheckError as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    return report(line, args.expect, reason, problems)
+    wanted = branch_line(Tree(root, args.ref)) or line if args.expect == AUTO else args.expect
+    return report(line, wanted, reason, problems)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ case "${1-}" in
   *) echo 'Usage: package_local.sh --release|--preview|--dev|--both' >&2; exit 1 ;;
 esac
 # The stable line never contains the 4.0-only Workspace feature, so a Release-identity build is
-# refused unless the tree matches its own config/release.xcconfig line (docs/packaging.md).
+# refused unless the tree fits its line; main and preview are always stable (docs/packaging.md).
 case " ${EDITIONS[*]} " in
   *' release '*)
     python3 scripts/release_line_checks.py --expect auto \
