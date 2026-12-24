@@ -1000,6 +1000,10 @@ private struct ComposerControls: View {
                         .fixedSize()
                 }
             }
+            // The full chip can replace the icon while the box is still widening beside a closing
+            // panel. Animated, its layers start about a line off and glide in, and the icon and
+            // the badge's box have been seen stuck at such an offset, away from their text.
+            .transaction { $0.animation = nil }
             Spacer(minLength: 8)
             PermissionMenu(thread: thread, compact: compact)
                 .fixedSize()

@@ -15,12 +15,14 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### Bug fixes
 
 - The usage panel no longer shows some context window percentages one point too low.
+- The model button's icons should no longer slip out of line with its text when a sub-agent panel closes.
 
 ### 简体中文
 
 ### 问题修复
 
 - 用量面板里的上下文占用百分比不再偶尔少显示 1%。
+- 子代理面板收起时，模型按钮的图标不应再和文字错开。
 
 ## [3.5.9] - 2026-12-24
 
