@@ -26,6 +26,7 @@ WHATS_NEW_SOURCE = ROOT / "Tivano/App/WhatsNew.swift"
 VERSION_SETTINGS_SOURCE = ROOT / "Tivano/App/Views/Settings/VersionSettingsPage.swift"
 ISO8601_SOURCE = ROOT / "Tivano/Core/Support/ISO8601.swift"
 CATALOG_SOURCE = ROOT / "Tivano/Resources/Localizable.xcstrings"
+ALIYUN_LOCATIONS_SOURCE = ROOT / "scripts/deploy/aliyun/tivano-locations.conf"
 
 SKIP_PROPERTY_TOKENS = ("symbol", "icon", "image", "asset", "color", "tint")
 SKIP_PROPERTY_EXACT = frozenset({"id", "rawvalue"})
@@ -649,6 +650,45 @@ def run_python_static_checks() -> None:
         fail("Tivano/App/AppIconManager.swift: case .release: must return/assign unbadged base icon")
     print("PASS AppIconManager returns unbadged base icon for case .release:")
 
+    # 6. Verify elijah.ac.cn DMG mirror location enforces rate and concurrency caps
+    locations_text = read_required(ALIYUN_LOCATIONS_SOURCE)
+    locations_no_comments = "\n".join(line.split("#", 1)[0] for line in locations_text.splitlines())
+    dmg_headers = list(
+        re.finditer(r"^[ \t]*location\s+[^{]*\.dmg[^{]*\{", locations_no_comments, re.MULTILINE)
+    )
+    if len(dmg_headers) != 1:
+        fail(
+            "scripts/deploy/aliyun/tivano-locations.conf: expected 1 DMG location block, "
+            f"found {len(dmg_headers)}"
+        )
+    dmg_open = locations_no_comments.find("{", dmg_headers[0].start())
+    dmg_close = find_matching_brace(
+        locations_no_comments, dmg_open, "tivano-locations.conf DMG location"
+    )
+    dmg_block = locations_no_comments[dmg_open + 1 : dmg_close]
+    if re.search(r"(?mi)^[ \t]*limit_rate[ \t]+512k[ \t]*;", dmg_block):
+        fail(
+            "scripts/deploy/aliyun/tivano-locations.conf: DMG location still uses "
+            "limit_rate 512k; (expected limit_rate 4m;)"
+        )
+    required_dmg_directives = (
+        "limit_rate 4m;",
+        "limit_rate_after 0;",
+        "limit_conn tivano_downloads 4;",
+        "limit_conn tivano_perip 2;",
+        "limit_conn_status 429;",
+    )
+    for directive in required_dmg_directives:
+        directive_pattern = r"^[ \t]*" + r"[ \t]+".join(
+            re.escape(part) for part in directive.rstrip(";").split(" ")
+        ) + r"[ \t]*;"
+        if not re.search(directive_pattern, dmg_block, re.MULTILINE):
+            fail(
+                "scripts/deploy/aliyun/tivano-locations.conf: DMG location missing "
+                f"{directive}"
+            )
+    print("PASS aliyun DMG mirror location enforces 4m rate and concurrency limits")
+
 
 def build_extracted_swift() -> str:
     checker_text = read_required(UPDATE_CHECKER_SOURCE)
@@ -681,6 +721,7 @@ def build_extracted_swift() -> str:
     checker_methods: list[tuple[str, str]] = []
     for func_name in (
         "updateFromFeed",
+        "selectBestFeedCandidate",
         "newestRelease",
         "pickPreferredUpdate",
         "canFallbackToFeed",
@@ -734,6 +775,24 @@ def build_extracted_swift() -> str:
         "AppUpdater.swift prepareInBackground(_:)",
         strip_private_header=True,
     )
+    slow_download_policy = extract_declaration(
+        updater_text,
+        updater_masked,
+        r"^[ \t]*struct SlowDownloadPolicy:",
+        "AppUpdater.swift struct SlowDownloadPolicy",
+    )
+    slow_download_error = extract_declaration(
+        updater_text,
+        updater_masked,
+        r"^[ \t]*struct SlowDownloadError:",
+        "AppUpdater.swift struct SlowDownloadError",
+    )
+    slow_download_monitor = extract_declaration(
+        updater_text,
+        updater_masked,
+        r"^[ \t]*struct SlowDownloadMonitor:",
+        "AppUpdater.swift struct SlowDownloadMonitor",
+    )
 
     includes_bridge = build_channel_includes_bridge(app_version)
     eligible_bridge = build_is_eligible_update_bridge(app_version)
@@ -765,7 +824,7 @@ def build_extracted_swift() -> str:
         "    var installingVersion: String?\n"
         "    var deferredPreparation: AvailableUpdate?\n"
         "    var autoUpdate: AutoUpdateState = .idle\n"
-        "    var downloadRequests: [(url: URL, continuation: CheckedContinuation<URL, Error>)] = []\n"
+        "    var downloadRequests: [(url: URL, slowTransferPolicy: SlowDownloadPolicy?, continuation: CheckedContinuation<URL, Error>)] = []\n"
         "    var scheduleCalls = 0\n\n"
         "    func scheduleIdleInstall() { scheduleCalls += 1 }\n\n"
         "    func stagedApp(_ version: String) -> URL {\n"
@@ -775,9 +834,9 @@ def build_extracted_swift() -> str:
         "    nonisolated static func checksum(of image: URL) async throws -> String {\n"
         '        throw UpdateInstallError("Unused in harness")\n'
         "    }\n\n"
-        "    func download(_ url: URL, reportsProgress: Bool) async throws -> URL {\n"
+        "    func download(_ url: URL, reportsProgress: Bool, slowTransferPolicy: SlowDownloadPolicy? = nil) async throws -> URL {\n"
         "        try await withCheckedThrowingContinuation { continuation in\n"
-        "            downloadRequests.append((url: url, continuation: continuation))\n"
+        "            downloadRequests.append((url: url, slowTransferPolicy: slowTransferPolicy, continuation: continuation))\n"
         "        }\n"
         "    }\n\n"
         "    func stage(image: URL, expectedVersion: String, background: Bool) async throws -> URL {\n"
@@ -810,6 +869,9 @@ def build_extracted_swift() -> str:
             f"{whats_new_matching}\n"
             "}"
         ),
+        slow_download_policy,
+        slow_download_error,
+        slow_download_monitor,
         updater_harness,
         includes_bridge.rstrip(),
         eligible_bridge.rstrip(),
@@ -1561,6 +1623,260 @@ func testReconcile() throws {
     print("PASS (i) UpdateChecker.reconcile(_:with:)")
 }
 
+func expectInvalidFeed(_ label: String, _ body: () throws -> AvailableUpdate?) throws {
+    do {
+        _ = try body()
+    } catch UpdateError.invalidFeed {
+        return
+    } catch let failure as CheckFailure {
+        throw failure
+    } catch {
+        throw CheckFailure("Expected UpdateError.invalidFeed for \(label), got \(error)")
+    }
+    throw CheckFailure("Expected UpdateError.invalidFeed for \(label)")
+}
+
+func testSelectBestFeedCandidate() throws {
+    let emptyResult = try UpdateChecker.selectBestFeedCandidate(from: [])
+    try require(emptyResult == nil, "empty candidates should select nil")
+
+    let mirror320 = makeUpdate(
+        version: "3.2.0",
+        downloadURL: mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        sha256: validHashA
+    )
+    let gitHub320 = makeUpdate(
+        version: "3.2.0",
+        downloadURL: canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        sha256: validHashA
+    )
+
+    let mirrorFirst = try UpdateChecker.selectBestFeedCandidate(from: [mirror320, gitHub320])
+    try require(
+        mirrorFirst?.downloadURL.absoluteString == canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "same version with mirror first should select GitHub downloadURL"
+    )
+
+    let githubFirst = try UpdateChecker.selectBestFeedCandidate(from: [gitHub320, mirror320])
+    try require(
+        githubFirst?.downloadURL.absoluteString == canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "same version with GitHub first should select GitHub downloadURL"
+    )
+
+    let mirrorOnly = try UpdateChecker.selectBestFeedCandidate(from: [mirror320])
+    try require(
+        mirrorOnly?.downloadURL.absoluteString == mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "same version with only mirror should select mirror"
+    )
+
+    let mirror321 = makeUpdate(
+        version: "3.2.1",
+        downloadURL: mirrorDownloadURL(tag: "v3.2.1", version: "3.2.1"),
+        sha256: validHashA
+    )
+    let gitHub319 = makeUpdate(
+        version: "3.1.9",
+        downloadURL: canonicalDownloadURL(tag: "v3.1.9", version: "3.1.9"),
+        sha256: validHashA
+    )
+    let newerMirror = try UpdateChecker.selectBestFeedCandidate(from: [mirror321, gitHub319])
+    try require(newerMirror?.version == "3.2.1", "newer version on mirror should beat older version on GitHub")
+    try require(
+        newerMirror?.downloadURL.absoluteString == mirrorDownloadURL(tag: "v3.2.1", version: "3.2.1"),
+        "newer mirror selection should keep mirror downloadURL"
+    )
+
+    let mirror319 = makeUpdate(
+        version: "3.1.9",
+        downloadURL: mirrorDownloadURL(tag: "v3.1.9", version: "3.1.9"),
+        sha256: validHashA
+    )
+    let newerGitHub = try UpdateChecker.selectBestFeedCandidate(from: [mirror319, gitHub320])
+    try require(newerGitHub?.version == "3.2.0", "newer version on GitHub should beat older version on mirror")
+    try require(
+        newerGitHub?.downloadURL.absoluteString == canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        "newer GitHub selection should keep GitHub downloadURL"
+    )
+
+    let conflictingHashMirror = makeUpdate(
+        version: "3.2.0",
+        downloadURL: mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        sha256: validHashA
+    )
+    let conflictingHashGitHub = makeUpdate(
+        version: "3.2.0",
+        downloadURL: canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        sha256: validHashB
+    )
+    try expectInvalidFeed("conflicting sha256 between mirror and GitHub") {
+        try UpdateChecker.selectBestFeedCandidate(from: [conflictingHashMirror, conflictingHashGitHub])
+    }
+
+    let conflictingSizeMirror = makeUpdate(
+        version: "3.2.0",
+        downloadURL: mirrorDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        size: 42_000_000,
+        sha256: validHashA
+    )
+    let conflictingSizeGitHub = makeUpdate(
+        version: "3.2.0",
+        downloadURL: canonicalDownloadURL(tag: "v3.2.0", version: "3.2.0"),
+        size: 42_000_001,
+        sha256: validHashA
+    )
+    try expectInvalidFeed("conflicting size between mirror and GitHub") {
+        try UpdateChecker.selectBestFeedCandidate(from: [conflictingSizeGitHub, conflictingSizeMirror])
+    }
+
+    print("PASS (l) UpdateChecker.selectBestFeedCandidate(from:)")
+}
+
+func testSlowDownloadMonitor() throws {
+    let kib: Int64 = 1024
+    let mib: Int64 = 1024 * 1024
+    let defaultPolicy = SlowDownloadPolicy.fallbackDefault
+
+    // (a) totalBytesWritten == 0 never starts the grace timer or aborts.
+    var zeroMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    let expected36MiB = 36 * mib
+    for now in [0.0, 10.0, 100.0] {
+        let abort = zeroMonitor.shouldAbortForSlowTransfer(
+            totalBytesWritten: 0,
+            totalBytesExpectedToWrite: expected36MiB,
+            now: now
+        )
+        try require(!abort, "totalBytesWritten == 0 must not abort at t=\(now)")
+    }
+    let firstRealByte = zeroMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 100.0
+    )
+    try require(!firstRealByte, "first nonzero byte must not abort")
+    let stillInGrace = zeroMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 40 * kib,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 104.0
+    )
+    try require(!stillInGrace, "zero-byte samples must not have started the grace timer")
+
+    // (b) Within the 5s grace period even 10 KiB/s returns false.
+    var graceMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    _ = graceMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 0.0
+    )
+    let withinGrace = graceMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 40 * kib,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 4.0
+    )
+    try require(!withinGrace, "within 5s grace period even 10 KiB/s should return false")
+
+    // (c) After the grace period, 100 KiB/s average with 30 MiB remaining returns true.
+    var slowMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    _ = slowMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 0.0
+    )
+    let slowTotal = 100 * kib * 10
+    let slowAbort = slowMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: slowTotal,
+        totalBytesExpectedToWrite: slowTotal + 30 * mib,
+        now: 10.0
+    )
+    try require(slowAbort, "100 KiB/s average after grace with 30 MiB remaining should return true")
+
+    // (d) After the grace period, 300 KiB/s average returns false.
+    var fastMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    _ = fastMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 0.0
+    )
+    let fastTotal = 300 * kib * 10
+    let fastAbort = fastMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: fastTotal,
+        totalBytesExpectedToWrite: fastTotal + 30 * mib,
+        now: 10.0
+    )
+    try require(!fastAbort, "300 KiB/s average after grace should return false")
+
+    // (e) Fast burst then stalled trickle: 2 MiB in 1s, ~215 KiB/s average at t=10s, 30 MiB remaining.
+    var burstMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    _ = burstMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 0.0
+    )
+    _ = burstMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 2 * mib,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 1.0
+    )
+    let trickleTotal = 2 * mib + 102 * kib
+    let trickleAbort = burstMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: trickleTotal,
+        totalBytesExpectedToWrite: trickleTotal + 30 * mib,
+        now: 10.0
+    )
+    try require(trickleAbort, "fast burst followed by trickle averaging ~215 KiB/s should return true")
+
+    // (f) Slow speed after grace is ignored while remaining bytes are below 2 MiB.
+    var nearEndMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    _ = nearEndMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1,
+        totalBytesExpectedToWrite: 36 * mib,
+        now: 0.0
+    )
+    let nearEndTotal = 35 * mib
+    let nearEndNow = Double(nearEndTotal) / Double(100 * kib)
+    let nearEndAbort = nearEndMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: nearEndTotal,
+        totalBytesExpectedToWrite: 36 * mib,
+        now: nearEndNow
+    )
+    try require(!nearEndAbort, "remaining bytes below 2 MiB should return false even at 100 KiB/s")
+
+    // (g) Unknown expected size (<= 0) with slow speed after grace returns true.
+    for unknownExpected in [Int64(0), Int64(-1)] {
+        var unknownMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+        _ = unknownMonitor.shouldAbortForSlowTransfer(
+            totalBytesWritten: 1,
+            totalBytesExpectedToWrite: unknownExpected,
+            now: 0.0
+        )
+        let unknownAbort = unknownMonitor.shouldAbortForSlowTransfer(
+            totalBytesWritten: 100 * kib * 10,
+            totalBytesExpectedToWrite: unknownExpected,
+            now: 10.0
+        )
+        try require(
+            unknownAbort,
+            "unknown expected size \(unknownExpected) with slow speed after grace should return true"
+        )
+    }
+
+    // (h) Large initial callback bytes are excluded from the numerator after the clock starts.
+    var bufferedMonitor = SlowDownloadMonitor(policy: defaultPolicy)
+    let firstBuffered = bufferedMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1 * mib,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 0.0
+    )
+    try require(!firstBuffered, "first callback with 1 MiB should only record baseline")
+    let afterBufferedSlow = bufferedMonitor.shouldAbortForSlowTransfer(
+        totalBytesWritten: 1 * mib + 500 * kib,
+        totalBytesExpectedToWrite: expected36MiB,
+        now: 5.0
+    )
+    try require(afterBufferedSlow, "100 KiB/s after 1 MiB initial callback must abort at 5s")
+
+    print("PASS (m) SlowDownloadMonitor.shouldAbortForSlowTransfer")
+}
+
 func testWhatsNewMatchingEntries() throws {
     func entry(_ version: String) throws -> WhatsNew.Entry {
         WhatsNew.Entry(versionText: version, version: try parseVersion(version), body: "### New features\n- Item \(version)")
@@ -1716,6 +2032,94 @@ func testUpdaterChannelTransitions() async throws {
     print("PASS (k) AppUpdater channel transitions (manual cancel + background preparation handoff)")
 }
 
+@MainActor
+func testPrepareInBackgroundSlowFallback() async throws {
+    let defaults = UserDefaults.standard
+    defer { defaults.removeObject(forKey: UpdateChannel.defaultsKey) }
+
+    // (a) Stable release with sha256 has fallbackDownloadURL: primary uses fallbackDefault,
+    //     then SlowDownloadError triggers retry of fallbackDownloadURL without a slow policy.
+    defaults.set(UpdateChannel.stable.rawValue, forKey: UpdateChannel.defaultsKey)
+    let fallbackUpdater = AppUpdaterHarness()
+    let stableRelease = makeUpdate(version: "3.2.0", sha256: validHashA)
+    guard let fallbackURL = stableRelease.fallbackDownloadURL else {
+        throw CheckFailure("expected stable release with sha256 to expose fallbackDownloadURL")
+    }
+    fallbackUpdater.prepareInBackground(stableRelease)
+    try await waitForCondition({ fallbackUpdater.downloadRequests.count == 1 }, "primary stable download start")
+    try require(
+        fallbackUpdater.downloadRequests[0].url == stableRelease.downloadURL,
+        "primary download should target release.downloadURL"
+    )
+    try require(
+        fallbackUpdater.downloadRequests[0].slowTransferPolicy == SlowDownloadPolicy.fallbackDefault,
+        "stable primary download with fallback should use .fallbackDefault"
+    )
+    fallbackUpdater.downloadRequests[0].continuation.resume(throwing: SlowDownloadError())
+    try await waitForCondition({ fallbackUpdater.downloadRequests.count == 2 }, "fallback download start")
+    try require(
+        fallbackUpdater.downloadRequests[1].url == fallbackURL,
+        "fallback download should target fallbackDownloadURL"
+    )
+    try require(
+        fallbackUpdater.downloadRequests[1].slowTransferPolicy == nil,
+        "fallback download should not use a slow-transfer policy"
+    )
+    fallbackUpdater.prepareTask?.cancel()
+    fallbackUpdater.downloadRequests[1].continuation.resume(throwing: CancellationError())
+    await fallbackUpdater.prepareTask?.value
+
+    // (b) Releases without fallbackDownloadURL start primary with slowTransferPolicy == nil.
+    let noHashUpdater = AppUpdaterHarness()
+    let noHashRelease = makeUpdate(version: "3.2.0", sha256: nil)
+    try require(noHashRelease.fallbackDownloadURL == nil, "stable release without sha256 must not expose fallbackDownloadURL")
+    noHashUpdater.prepareInBackground(noHashRelease)
+    try await waitForCondition({ noHashUpdater.downloadRequests.count == 1 }, "no-sha stable download start")
+    try require(
+        noHashUpdater.downloadRequests[0].slowTransferPolicy == nil,
+        "release without fallbackDownloadURL should start primary with nil slow policy"
+    )
+    noHashUpdater.prepareTask?.cancel()
+    noHashUpdater.downloadRequests[0].continuation.resume(throwing: CancellationError())
+    await noHashUpdater.prepareTask?.value
+
+    defaults.set(UpdateChannel.beta.rawValue, forKey: UpdateChannel.defaultsKey)
+    let betaUpdater = AppUpdaterHarness()
+    let betaRelease = makeUpdate(version: "3.2.0-beta.2", sha256: validHashA)
+    try require(betaRelease.fallbackDownloadURL == nil, "beta release must not expose fallbackDownloadURL")
+    betaUpdater.prepareInBackground(betaRelease)
+    try await waitForCondition({ betaUpdater.downloadRequests.count == 1 }, "beta download start")
+    try require(
+        betaUpdater.downloadRequests[0].slowTransferPolicy == nil,
+        "beta release should start primary with nil slow policy"
+    )
+    betaUpdater.prepareTask?.cancel()
+    betaUpdater.downloadRequests[0].continuation.resume(throwing: CancellationError())
+    await betaUpdater.prepareTask?.value
+
+    // (c) CancellationError on primary does not trigger fallback.
+    defaults.set(UpdateChannel.stable.rawValue, forKey: UpdateChannel.defaultsKey)
+    let cancelUpdater = AppUpdaterHarness()
+    let cancelRelease = makeUpdate(version: "3.2.0", sha256: validHashA)
+    cancelUpdater.prepareInBackground(cancelRelease)
+    try await waitForCondition({ cancelUpdater.downloadRequests.count == 1 }, "cancellation primary download start")
+    cancelUpdater.downloadRequests[0].continuation.resume(throwing: CancellationError())
+    for _ in 0..<200 {
+        if cancelUpdater.downloadRequests.count != 1 || cancelUpdater.prepareTask == nil { break }
+        await Task.yield()
+    }
+    if cancelUpdater.downloadRequests.count > 1 {
+        cancelUpdater.prepareTask?.cancel()
+        cancelUpdater.downloadRequests[1].continuation.resume(throwing: CancellationError())
+        await cancelUpdater.prepareTask?.value
+        throw CheckFailure("CancellationError on primary download must not trigger fallback")
+    }
+    try require(cancelUpdater.prepareTask == nil, "CancellationError should finish background preparation")
+    try require(cancelUpdater.autoUpdate == .idle, "CancellationError should reset autoUpdate to .idle")
+
+    print("PASS (n) AppUpdater.prepareInBackground slow-transfer fallback")
+}
+
 do {
     try testAppVersionParsingAndChannelClassification()
     try testSemVerOrderingAcrossChannels()
@@ -1728,7 +2132,10 @@ do {
     try testCanFallbackToFeed()
     try testReconcile()
     try testWhatsNewMatchingEntries()
+    try testSelectBestFeedCandidate()
+    try testSlowDownloadMonitor()
     try await testUpdaterChannelTransitions()
+    try await testPrepareInBackgroundSlowFallback()
     print("OK: update channel checks passed")
 } catch {
     fputs("FAIL: \(error)\n", stderr)

@@ -14,6 +14,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### Bug fixes
 
+- In-app updates no longer get stuck downloading slowly from the mirror when GitHub is reachable, and now switch sources automatically if a download crawls (#75).
 - The usage panel no longer shows some context window percentages one point too low.
 - The model button's icons should no longer slip out of line with its text when a sub-agent panel closes.
 
@@ -25,6 +26,7 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ### 问题修复
 
+- 应用内更新在 GitHub 可访问时不再被限速镜像拖慢，下载持续过慢时也会自动切换备用源（#75）。
 - 用量面板里的上下文占用百分比不再偶尔少显示 1%。
 - 子代理面板收起时，模型按钮的图标不应再和文字错开。
 

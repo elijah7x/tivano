@@ -53,12 +53,13 @@ streaming publication change, not removal of input limits.
 - Strict routes, no directory listing or SPA fallback; unknown files return 404.
 - Feed and installers accept GET/HEAD only. Other methods return 405.
 - Per IP: 2 requests/s with burst 10; excess requests return 429.
-- Installer: 4 concurrent requests per IP, 8 across the vhost; excess returns 429.
-- Each installer request is limited from its first byte to 512 KiB/s; 8 slots give
-  an approximately 4 MiB/s sustained payload budget. This is **not** a hard
-  packet-level bandwidth cap: buffering, headers and rejected traffic add overhead.
-  Shared-office IPs may hit the limit; the new client falls back to GitHub on
-  download transport errors. Check actual traffic before changing thresholds.
+- Installer: 2 concurrent requests per IP, 4 across the vhost; excess returns 429.
+- Each installer request is limited from its first byte to 4 MiB/s; 4 slots give
+  an approximately 16 MiB/s (~134 Mbps) sustained payload budget, keeping ~36 MB
+  installers around ~9s while leaving headroom for unrelated services. This is
+  **not** a hard packet-level bandwidth cap: buffering, headers and rejected traffic
+  add overhead. Shared-office IPs or excess slots return 429 and clients fall back
+  to GitHub. Check actual traffic before changing thresholds.
 - Range downloads are supported, limited to one range per request.
 - Feed requires cache revalidation; immutable, versioned DMGs cache for a year.
 - Dedicated `<mirror-log-path>` contains timestamps, status,
@@ -107,18 +108,24 @@ administration path before changing firewall or SSH allowlists.
 Clients before this change do not discover the mirror. The new client requests
 mirror, Pages and raw feeds concurrently with a two-second whole-resource deadline
 per request. It chooses the highest successfully observed version; for the same
-version it chooses the first responding valid feed. Feed latency is not a throughput
-benchmark for its installer. A slow/unreachable source outside the window is still
-unknown, so the UI says no newer update was found, not that this is globally latest.
-All static sources failing, or being older than a known cached version, triggers
-API fallback. Cached versions never downgrade or lose known integrity metadata.
-Conflicting hashes/sizes for the highest observed version fail closed.
+highest observed version across static feeds within the two-second window, it
+prefers a canonical GitHub download URL whenever a GitHub static feed succeeds,
+falling back to the mirror URL only when no GitHub static feed responds in time.
+Feed latency is not a throughput benchmark for its installer. A slow/unreachable
+source outside the window is still unknown, so the UI says no newer update was
+found, not that this is globally latest. All static sources failing, or being
+older than a known cached version, triggers API fallback. Cached versions never
+downgrade or lose known integrity metadata. Conflicting hashes/sizes for the
+highest observed version fail closed.
 
 The installer accepts exact canonical GitHub or mirror paths from static feeds;
 transport failures (including 429 and idle timeout) retry the other trusted origin
-once, in either direction, only with a known checksum. The download idle deadline
-is eight seconds; active transfers can take longer, up to the resource limit.
-GitHub's HTTPS asset CDN redirects are allowed; foreign hosts, HTTP downgrade and
+once, in either direction, only with a known checksum. Installer downloads also
+fall back once to the other trusted origin if sustained average throughput drops
+below 256 KiB/s after a 5s grace window with at least 2 MiB remaining, with no
+slow-transfer abort on the fallback attempt. The download idle deadline is eight
+seconds; active transfers can take longer, up to the resource limit. GitHub's
+HTTPS asset CDN redirects are allowed; foreign hosts, HTTP downgrade and
 nonstandard ports are rejected. The mirror has no legitimate redirects. Cancellation
 terminates the URLSession task, settles its continuation once and removes its file.
 A checksum or signature failure stays a hard failure. Developer ID, bundle identifier,

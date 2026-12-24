@@ -403,16 +403,8 @@ final class UpdateChecker {
             return results
         }
         try Task.checkCancellation()
-        // Arrival order breaks same-version ties; versions always outrank latency.
-        let best = candidates.reduce(nil as AvailableUpdate?) { best, candidate in
-            guard let best else { return candidate }
-            return AppVersion(candidate.version)! > AppVersion(best.version)! ? candidate : best
-        }
+        let best = try Self.selectBestFeedCandidate(from: candidates)
         if let found = best {
-            let peers = candidates.filter { AppVersion($0.version) == AppVersion(found.version) }
-            guard peers.allSatisfy({ $0.sha256 == found.sha256 && $0.size == found.size }) else {
-                throw UpdateError.invalidFeed
-            }
             let olderThanSaved = saved.flatMap { AppVersion($0.version) }
                 .map { $0 > AppVersion(found.version)! } ?? false
             if !olderThanSaved && channel == .stable {
@@ -435,6 +427,18 @@ final class UpdateChecker {
             throw UpdateError.noRelease
         }
         return try Self.reconcile(found, with: saved)
+    }
+
+    nonisolated static func selectBestFeedCandidate(from candidates: [AvailableUpdate]) throws -> AvailableUpdate? {
+        let valid = candidates.compactMap { candidate in
+            AppVersion(candidate.version).map { (candidate, $0) }
+        }
+        guard let maxVersion = valid.map(\.1).max() else { return nil }
+        let peers = valid.filter { $0.1 == maxVersion }.map(\.0)
+        guard let first = peers.first, peers.allSatisfy({ $0.sha256 == first.sha256 && $0.size == first.size }) else {
+            throw UpdateError.invalidFeed
+        }
+        return peers.first(where: { $0.downloadURL.host?.lowercased() == "github.com" }) ?? first
     }
 
     nonisolated static func reconcile(_ found: AvailableUpdate, with saved: AvailableUpdate?) throws -> AvailableUpdate {

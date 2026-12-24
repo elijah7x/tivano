@@ -984,7 +984,9 @@ final class AppUpdater {
                     autoUpdate = .ready(version: release.version)
                     return
                 }
-                do { image = try await download(release.downloadURL, reportsProgress: false) }
+                let slowPolicy: SlowDownloadPolicy? = release.fallbackDownloadURL != nil ? .fallbackDefault : nil
+                do { image = try await download(release.downloadURL, reportsProgress: false, slowTransferPolicy: slowPolicy) }
+                catch is CancellationError { throw CancellationError() }
                 catch {
                     try Task.checkCancellation()
                     guard let fallback = release.fallbackDownloadURL else { throw error }
@@ -1094,12 +1096,14 @@ final class AppUpdater {
             }
             do {
                 let image: URL
+                let slowPolicy: SlowDownloadPolicy? = update.fallbackDownloadURL != nil ? .fallbackDefault : nil
                 do {
-                    image = try await download(update.downloadURL)
+                    image = try await download(update.downloadURL, slowTransferPolicy: slowPolicy)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     guard let fallback = update.fallbackDownloadURL else { throw error }
+                    UpdateInstallProgress.shared.noteDownloadProgress(0)
                     image = try await download(fallback)
                 }
                 downloadedImage = image
@@ -1152,10 +1156,10 @@ final class AppUpdater {
 
     // MARK: - Download
 
-    private func download(_ url: URL, reportsProgress: Bool = true) async throws -> URL {
+    private func download(_ url: URL, reportsProgress: Bool = true, slowTransferPolicy: SlowDownloadPolicy? = nil) async throws -> URL {
         let destination = FileManager.default.temporaryDirectory
             .appending(path: "TivanoUpdate-\(UUID().uuidString).dmg")
-        let downloader = Downloader { fraction in
+        let downloader = Downloader(slowTransferPolicy: slowTransferPolicy) { fraction in
             if reportsProgress { Task { @MainActor in UpdateInstallProgress.shared.noteDownloadProgress(fraction) } }
         }
         try await downloader.download(url, to: destination, background: !reportsProgress)
@@ -1399,6 +1403,50 @@ struct UpdateInstallError: LocalizedError {
     }
 }
 
+struct SlowDownloadPolicy: Sendable, Equatable {
+    var gracePeriod: TimeInterval
+    var minimumBytesPerSecond: Double
+    var minimumRemainingBytes: Int64
+
+    static let fallbackDefault = SlowDownloadPolicy(
+        gracePeriod: 5,
+        minimumBytesPerSecond: 256 * 1024,
+        minimumRemainingBytes: 2 * 1024 * 1024
+    )
+}
+
+struct SlowDownloadError: Error, Sendable {}
+
+struct SlowDownloadMonitor: Sendable {
+    let policy: SlowDownloadPolicy
+    private(set) var firstByteAt: TimeInterval?
+    private(set) var firstByteBytes: Int64 = 0
+
+    init(policy: SlowDownloadPolicy) {
+        self.policy = policy
+    }
+
+    mutating func shouldAbortForSlowTransfer(
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64,
+        now: TimeInterval
+    ) -> Bool {
+        guard totalBytesWritten > 0 else { return false }
+        if firstByteAt == nil {
+            firstByteAt = now
+            firstByteBytes = totalBytesWritten
+            return false
+        }
+        let elapsed = now - firstByteAt!
+        guard elapsed >= policy.gracePeriod else { return false }
+        if totalBytesExpectedToWrite > 0, (totalBytesExpectedToWrite - totalBytesWritten) < policy.minimumRemainingBytes {
+            return false
+        }
+        let measuredBytes = max(0, totalBytesWritten - firstByteBytes)
+        return (Double(measuredBytes) / elapsed) < policy.minimumBytesPerSecond
+    }
+}
+
 /// One download to a file, with byte progress. Kept as a delegate so a large image streams
 /// to disk instead of through memory.
 ///
@@ -1409,14 +1457,18 @@ private final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked
         var continuation: CheckedContinuation<URL, Error>?
         var destination: URL?
         var task: URLSessionDownloadTask?
+        var slowMonitor: SlowDownloadMonitor?
         var cancelled = false
     }
 
+    private let slowTransferPolicy: SlowDownloadPolicy?
     private let onProgress: @Sendable (Double) -> Void
-    private let state = Mutex(State())
+    private let state: Mutex<State>
 
-    init(onProgress: @escaping @Sendable (Double) -> Void) {
+    init(slowTransferPolicy: SlowDownloadPolicy? = nil, onProgress: @escaping @Sendable (Double) -> Void) {
+        self.slowTransferPolicy = slowTransferPolicy
         self.onProgress = onProgress
+        self.state = Mutex(State(slowMonitor: slowTransferPolicy.map(SlowDownloadMonitor.init)))
     }
 
     func download(_ url: URL, to destination: URL, background: Bool) async throws {
@@ -1499,7 +1551,27 @@ private final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard state.withLock({ !$0.cancelled && $0.continuation != nil }) else { return }
+        let outcome = state.withLock { state -> (shouldReport: Bool, abort: (URLSessionDownloadTask?, CheckedContinuation<URL, Error>?)?) in
+            guard !state.cancelled && state.continuation != nil else { return (false, nil) }
+            if state.slowMonitor?.shouldAbortForSlowTransfer(
+                totalBytesWritten: totalBytesWritten,
+                totalBytesExpectedToWrite: totalBytesExpectedToWrite,
+                now: ProcessInfo.processInfo.systemUptime
+            ) == true {
+                state.cancelled = true
+                let pending = (state.task, state.continuation)
+                state.task = nil
+                state.continuation = nil
+                return (false, pending)
+            }
+            return (true, nil)
+        }
+        if let (task, continuation) = outcome.abort {
+            task?.cancel()
+            continuation?.resume(throwing: SlowDownloadError())
+            return
+        }
+        guard outcome.shouldReport else { return }
         guard totalBytesExpectedToWrite > 0 else {
             onProgress(0)
             return
