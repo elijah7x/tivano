@@ -270,17 +270,22 @@ struct ThreadBranchTests {
 
     @Test("ThreadBranchOrigin Codable round-trip and legacy ChatThread decoding")
     func codableAndLegacyThread() throws {
-        let origin = ThreadBranchOrigin(
+        // Decode from a frozen independent JSON string first so synchronized CodingKey renames
+        // in both encoder and decoder cannot silently pass compatibility checks.
+        let frozenOriginJSON = """
+        {"lastCopiedTurnID":"11111111-2222-3333-4444-555555555503","sourceID":"11111111-2222-3333-4444-555555555501","sourceTitle":"sample-sourceTitle"}
+        """
+        let expectedOrigin = ThreadBranchOrigin(
             sourceID: try #require(UUID(uuidString: "11111111-2222-3333-4444-555555555501")),
             sourceTitle: "sample-sourceTitle",
             lastCopiedTurnID: try #require(UUID(uuidString: "11111111-2222-3333-4444-555555555503"))
         )
-        let encoded1 = try JSONEncoder.storage.encode(origin)
-        let decoded1 = try JSONDecoder.storage.decode(ThreadBranchOrigin.self, from: encoded1)
-        let encoded2 = try JSONEncoder.storage.encode(decoded1)
-        let decoded2 = try JSONDecoder.storage.decode(ThreadBranchOrigin.self, from: encoded2)
-        #expect(decoded1 == origin, "ThreadBranchOrigin Codable round-trip equality failed")
-        #expect(decoded1 == decoded2, "ThreadBranchOrigin second Codable round-trip equality failed")
+        let decoded1 = try JSONDecoder.storage.decode(ThreadBranchOrigin.self, from: Data(frozenOriginJSON.utf8))
+        #expect(decoded1 == expectedOrigin, "ThreadBranchOrigin failed to decode frozen JSON fixture")
+        let encoded1 = try JSONEncoder.storage.encode(decoded1)
+        let decoded2 = try JSONDecoder.storage.decode(ThreadBranchOrigin.self, from: encoded1)
+        let encoded2 = try JSONEncoder.storage.encode(decoded2)
+        #expect(decoded1 == decoded2, "ThreadBranchOrigin Codable round-trip equality failed")
         #expect(encoded1 == encoded2, "ThreadBranchOrigin canonical encoding not stable")
 
         var thread = ChatThread(projectID: nil, provider: .codex, model: nil, effort: nil, runtimeMode: .supervised)

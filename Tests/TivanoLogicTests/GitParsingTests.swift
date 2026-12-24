@@ -276,6 +276,8 @@ struct GitParsingTests {
         // Git.listFiles() runs under LoginEnvironment, so override excludesFile locally to isolate
         // from any user global gitignore, and enable quotepath locally to prove -z stays verbatim.
         _ = try await Self.runGit(["config", "--local", "core.excludesFile", "/dev/null"], in: repository)
+        _ = try await Self.runGit(["config", "--local", "core.attributesFile", "/dev/null"], in: repository)
+        _ = try await Self.runGit(["config", "--local", "core.autocrlf", "false"], in: repository)
         _ = try await Self.runGit(["config", "--local", "core.quotepath", "true"], in: repository)
 
         func write(_ name: String, _ content: String) throws {
@@ -342,6 +344,8 @@ struct GitParsingTests {
         ]
         _ = try await Self.runGit(["-c", "init.defaultBranch=main", "init", "--quiet"], in: repository)
         _ = try await Self.runGit(["config", "--local", "core.excludesFile", "/dev/null"], in: repository)
+        _ = try await Self.runGit(["config", "--local", "core.attributesFile", "/dev/null"], in: repository)
+        _ = try await Self.runGit(["config", "--local", "core.autocrlf", "false"], in: repository)
         for name in ["kept.txt", "gone.txt"] {
             let created = manager.createFile(
                 atPath: repository.path + "/" + name,

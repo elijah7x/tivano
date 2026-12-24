@@ -1407,7 +1407,7 @@ def clone_built_app(source_app, destination_app):
 
 
 def execute(name, command, timeout, prerequisites, run, git, short=None, low_priority=False, built_app=None,
-            extra_env=None, active_processes=None, active_lock=None):
+            extra_env=None, active_processes=None, active_lock=None, stop_event=None):
     started = time.monotonic()
     log_path = Path(run) / (name + '.log')
     row = {'command': command, 'timeout': timeout, 'log': str(log_path)}
@@ -1422,6 +1422,8 @@ def execute(name, command, timeout, prerequisites, run, git, short=None, low_pri
             log.write('Missing prerequisites: ' + ', '.join(missing) + '\n')
             if 'short-socket-path' in missing:
                 log.write('The isolated /tmp socket path must be shorter than 104 bytes.\n')
+        elif stop_event is not None and stop_event.is_set():
+            row.update(status='NOT-RUN', reason='fail-fast')
         else:
             try:
                 env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
@@ -1432,6 +1434,7 @@ def execute(name, command, timeout, prerequisites, run, git, short=None, low_pri
                 process = subprocess.Popen([*low_priority_prefix(low_priority), *command],
                                            cwd=ROOT, env=env, stdout=log,
                                            stderr=subprocess.STDOUT, start_new_session=True)
+                aborted_after_spawn = False
                 if active_processes is not None:
                     if active_lock is not None:
                         with active_lock:
@@ -1439,14 +1442,20 @@ def execute(name, command, timeout, prerequisites, run, git, short=None, low_pri
                                 active_processes.append(process)
                             else:
                                 active_processes.add(process)
+                            aborted_after_spawn = stop_event is not None and stop_event.is_set()
                     else:
                         if isinstance(active_processes, list):
                             active_processes.append(process)
                         else:
                             active_processes.add(process)
+                        aborted_after_spawn = stop_event is not None and stop_event.is_set()
                 try:
-                    code = process.wait(timeout=timeout)
-                    row.update(status='PASS' if code == 0 else 'FAIL', exit_code=code)
+                    if aborted_after_spawn:
+                        stop_process(process)
+                        row.update(status='NOT-RUN', reason='fail-fast')
+                    else:
+                        code = process.wait(timeout=timeout)
+                        row.update(status='PASS' if code == 0 else 'FAIL', exit_code=code)
                 except subprocess.TimeoutExpired:
                     stop_process(process)
                     row.update(status='TIMEOUT')
@@ -1563,6 +1572,15 @@ def run_checks(checks, selected, report, run, git, artifact_root_path, policy, c
             if 'short-socket-path' in item.prerequisites:
                 # Retain this separate artifact tree, including on failure.
                 short = Path(tempfile.mkdtemp(prefix='tvlc-', dir='/tmp')).resolve() / 'lc'
+            runner_kwargs = {
+                'low_priority': (bool(policy.get('low_priority', False)) and item.layer != 'gui'),
+                'built_app': built_app,
+                'extra_env': extra_env,
+                'active_processes': active_processes,
+                'active_lock': active_lock,
+            }
+            if runner is None:
+                runner_kwargs['stop_event'] = stop_event
             result = runner_fn(
                 item.name,
                 item.command(run_path, git, short),
@@ -1571,11 +1589,7 @@ def run_checks(checks, selected, report, run, git, artifact_root_path, policy, c
                 run_path,
                 git,
                 short,
-                low_priority=(bool(policy.get('low_priority', False)) and item.layer != 'gui'),
-                built_app=built_app,
-                extra_env=extra_env,
-                active_processes=active_processes,
-                active_lock=active_lock,
+                **runner_kwargs,
             )
         except KeyboardInterrupt:
             stop_active_processes()
@@ -1753,6 +1767,17 @@ def main():
     build_group.add_argument('--build', action='store_true', help='force the app build even when no app-build inputs changed')
     build_group.add_argument('--skip-build', action='store_true', help='skip the app build')
     args = parser.parse_args()
+    def handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt('SIGTERM')
+
+    previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
+    try:
+        return _main_body(args, parser)
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+
+
+def _main_body(args, parser):
     if args.only is not None:
         args.only = args.only.split(',')
         unknown = set(args.only) - {c.name for c in CHECKS}

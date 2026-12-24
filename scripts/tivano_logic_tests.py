@@ -3,7 +3,7 @@
 
 Compiles Tivano/Core, Tivano/Services, and Tests/TivanoLogicTests into a single
 Developer-ID-signed hostless unit-test bundle without building or launching Tivano.app.
-Uses an incremental DerivedData cache separate from the app build cache.
+Uses a lock-guarded incremental DerivedData cache separate from the app build cache.
 """
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
+import uuid
 
 sys.dont_write_bytecode = True
 
@@ -72,25 +74,66 @@ def resolve_artifact_root() -> Path | None:
         return None
 
 
-def acquire_test_derived_data(isolated: bool) -> tuple[str, int | None, str]:
-    local_dir = str(ROOT / 'build.noindex/verify-logic-tests-derived')
-    if isolated or truthy(os.environ.get('TIVANO_VERIFY_ISOLATED_DERIVED')) or is_ci_owned():
-        return (local_dir, None, 'worktree-local')
-    art_root = resolve_artifact_root()
-    if art_root is None:
-        return (local_dir, None, 'worktree-local (artifact root unavailable)')
-    shared_dir = art_root / 'private-artifacts/verify-logic-tests-derived.noindex'
+def try_lock_derived_dir(directory: Path) -> int | None:
     try:
-        shared_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-        fd = os.open(shared_dir / '.verify-logic-tests.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        lock_file = directory.parent / ('.' + directory.name + '.lock')
+        fd = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
         except OSError:
             os.close(fd)
-            return (local_dir, None, 'worktree-local (shared busy)')
-        return (str(shared_dir), fd, 'shared')
+            return None
     except OSError:
-        return (local_dir, None, 'worktree-local (shared unavailable)')
+        return None
+
+
+def acquire_test_derived_data(isolated: bool) -> tuple[str, int | None, str, bool]:
+    """Return (derived_path, lock_fd, mode_label, should_cleanup_dir)."""
+    use_shared = not (isolated or truthy(os.environ.get('TIVANO_VERIFY_ISOLATED_DERIVED')) or is_ci_owned())
+    if use_shared:
+        art_root = resolve_artifact_root()
+        if art_root is not None:
+            shared_dir = art_root / 'private-artifacts/verify-logic-tests-derived.noindex'
+            fd = try_lock_derived_dir(shared_dir)
+            if fd is not None:
+                return (str(shared_dir), fd, 'shared', False)
+
+    local_dir = ROOT / 'build.noindex/verify-logic-tests-derived'
+    local_fd = try_lock_derived_dir(local_dir)
+    if local_fd is not None:
+        label = 'worktree-local' if not use_shared else 'worktree-local (shared busy)'
+        return (str(local_dir), local_fd, label, False)
+
+    ephemeral_dir = ROOT / 'build.noindex' / f'verify-logic-tests-ephemeral-{os.getpid()}-{uuid.uuid4().hex[:6]}'
+    ephemeral_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    return (str(ephemeral_dir), None, 'ephemeral (all caches busy)', True)
+
+
+def stop_process_group(process: subprocess.Popen) -> None:
+    descendants = {process.pid}
+    try:
+        rows = subprocess.check_output(['ps', '-axo', 'pid=,ppid='], timeout=5, text=True)
+        pairs = [tuple(map(int, line.split())) for line in rows.splitlines()]
+        while True:
+            children = {pid for pid, parent in pairs if parent in descendants}
+            if children <= descendants:
+                break
+            descendants |= children
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    for pid in descendants:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    for pid in descendants:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
 
 
 def main() -> int:
@@ -134,7 +177,12 @@ def main() -> int:
                 print(f'FAIL: invalid TIVANO_VERIFY_JOBS={env_jobs!r}', file=sys.stderr)
                 return 1
 
-    derived_path, lock_fd, mode = acquire_test_derived_data(args.isolated_derived_data)
+    def handle_sigterm(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt('SIGTERM')
+
+    previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
+    derived_path, lock_fd, mode, cleanup_dir = acquire_test_derived_data(args.isolated_derived_data)
+    process: subprocess.Popen | None = None
     try:
         cmd = [
             xcodebuild,
@@ -152,10 +200,26 @@ def main() -> int:
         for target_filter in args.only_testing:
             cmd.append(f'-only-testing:{target_filter}')
 
+        env = dict(os.environ)
+        # Keep real HOME for Developer ID Keychain signing while isolating Git config inside the test runner.
+        env['TEST_RUNNER_GIT_CONFIG_GLOBAL'] = '/dev/null'
+        env['TEST_RUNNER_GIT_CONFIG_NOSYSTEM'] = '1'
+        env['TEST_RUNNER_GIT_ATTR_NOSYSTEM'] = '1'
+        env['TEST_RUNNER_GIT_TERMINAL_PROMPT'] = '0'
+
         print(f'Running {SCHEME} (derivedData: {mode})', flush=True)
-        result = subprocess.run(cmd, cwd=ROOT)
-        return result.returncode
+        process = subprocess.Popen(cmd, cwd=ROOT, env=env, start_new_session=True)
+        return process.wait()
+    except KeyboardInterrupt:
+        if process is not None and process.poll() is None:
+            stop_process_group(process)
+        return 130
     finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+        if process is not None and process.poll() is None:
+            stop_process_group(process)
+        if cleanup_dir:
+            shutil.rmtree(derived_path, ignore_errors=True)
         if lock_fd is not None:
             os.close(lock_fd)
 

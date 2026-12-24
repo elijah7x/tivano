@@ -130,6 +130,22 @@ struct MCPOAuthSignOutTests {
         return (store, endpoint)
     }
 
+    /// Leaves MCPOAuth pinned to an inert in-memory store and throwing fake endpoint so a
+    /// cancelled/orphan Task from an early test failure can never reach real Keychain or network.
+    private func tearDownFailClosed(_ endpoint: PausableTokenEndpoint) {
+        endpoint.cancelAllPending()
+        MCPOAuth.configureForTesting(
+            credentialStore: MCPOAuth.CredentialStore(
+                read: { _, _ in nil },
+                write: { _, _, _ in },
+                delete: { _, _ in }
+            ),
+            tokenEndpoint: { _ in
+                throw HarnessFailure("MCPOAuth token endpoint invoked after test teardown")
+            }
+        )
+    }
+
     private func makeSessionJSON(
         accessToken: String,
         refreshToken: String,
@@ -176,8 +192,7 @@ struct MCPOAuthSignOutTests {
     func caseA_refreshInFlightThenSignOut() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-a"
@@ -218,8 +233,7 @@ struct MCPOAuthSignOutTests {
     func caseB1_signOutAndNewSignInWhileOldRefreshInFlight() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-b"
@@ -265,8 +279,7 @@ struct MCPOAuthSignOutTests {
     func caseB2_sameGenerationCredentialReplacement() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-b2"
@@ -302,8 +315,7 @@ struct MCPOAuthSignOutTests {
     func caseB3_perServerIsolation() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-b3"
@@ -335,8 +347,7 @@ struct MCPOAuthSignOutTests {
     func caseC1_concurrentCallersShareOneRefresh() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-c1"
@@ -377,8 +388,7 @@ struct MCPOAuthSignOutTests {
     func caseC2_concurrentSharedRefreshFailsBothOnSignOut() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-c2"
@@ -411,8 +421,7 @@ struct MCPOAuthSignOutTests {
     func caseC3_generationScopedCoalescing() async throws {
         let (store, endpoint) = resetHarness()
         defer {
-            endpoint.cancelAllPending()
-            MCPOAuth.configureForTesting()
+            tearDownFailClosed(endpoint)
         }
 
         let serverID = "srv-c3"

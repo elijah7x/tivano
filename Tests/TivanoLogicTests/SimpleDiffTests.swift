@@ -593,6 +593,15 @@ struct SimpleDiffTests {
 
     @Test("SimpleDiff.unified runs nonisolated off the main actor")
     func offMainActorExecution() async throws {
+        let source = try RepositorySource.read("Tivano/Core/Support/Text.swift")
+        let simpleDiffBlock = try #require(
+            RepositorySource.extractBracedBlock(in: source, marker: "enum SimpleDiff {"),
+            "Tivano/Core/Support/Text.swift: missing unique 'enum SimpleDiff {'"
+        )
+        #expect(
+            simpleDiffBlock.contains("nonisolated static func unified("),
+            "Tivano/Core/Support/Text.swift: SimpleDiff.unified must be declared nonisolated"
+        )
         let old = (1...100).map { "line \($0)" }.joined(separator: "\n")
         let new = (1...100).map { $0 == 50 ? "line 50 edited" : "line \($0)" }.joined(separator: "\n")
         let stats = await Task.detached(priority: .userInitiated) {
