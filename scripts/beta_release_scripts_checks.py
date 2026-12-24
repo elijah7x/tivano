@@ -688,7 +688,16 @@ def check_ship_beta_preflight_notes(tmp_root: Path) -> None:
     # Only a 4.0-line tree gets as far as its notes.
     gate = Path("Tivano/Core/Models/Workspace.swift")
     (work_dir / gate).parent.mkdir(parents=True)
-    shutil.copy2(ROOT / gate, work_dir / gate)
+    # Written here, so the check runs on the stable line too, which has no such file.
+    (work_dir / gate).write_text(
+        """enum WorkspaceFeature {
+    static func isAvailable(edition: AppEdition, version: String) -> Bool {
+        edition != .release || version.contains("-beta.")
+    }
+}
+""",
+        encoding="utf-8",
+    )
 
     marker = work_dir / "release-called"
     fake_release = scripts_dir / "release.sh"

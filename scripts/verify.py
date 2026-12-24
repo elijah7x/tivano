@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local main merge gate. Default mode runs matched fast checks and builds the app only when app-build inputs changed. Use --slow for matched slow checks, --all for all offline checks plus build, or --list to inspect selection without running checks."""
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import fcntl
@@ -9,11 +10,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import queue
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -55,6 +58,7 @@ class Check:
     prerequisites: tuple
     triggers: tuple
     output: str = 'temporary directory'
+    serial: bool = False
 
     def command(self, run, git, short=None):
         values = {'out': str(run / self.name), 'short': str(short), 'git': git}
@@ -62,9 +66,10 @@ class Check:
                 *(arg.format(**values) for arg in self.arguments)]
 
 
-def check(name, layer, arguments, timeout, prerequisites, triggers, output='temporary directory'):
+def check(name, layer, arguments, timeout, prerequisites, triggers,
+          output='temporary directory', serial=False):
     return Check(name, layer, arguments, timeout, prerequisites,
-                 ('scripts/' + name + '.py', *triggers), output)
+                 ('scripts/' + name + '.py', *triggers), output, serial)
 
 
 # Register every new check and all its covered inputs here; this is the coverage source of truth.
@@ -85,6 +90,9 @@ CHECKS = (
           ('Tivano/Services/Git/WorkspaceLanding.swift', 'Tivano/Services/Git/Git.swift',
            'Tivano/Services/Git/WorkingTreeWatch.swift',
            'Tivano/Core/Support/PathIdentity.swift', 'Tivano/Core/Support/SharedLibraryLease.swift')),
+    check('tivano_logic_tests', 'fast', (), 600, SWIFT,
+          ('Tests/TivanoLogicTests/', 'Tivano/Core/', 'Tivano/Services/'),
+          'shared incremental logic-test DerivedData', serial=True),
     check('claude_usage_checks', 'fast', (), 300, SWIFT,
           (*paths(PROVIDERS, 'PlanLimits.swift ClaudeAccountCredentials.swift'),
            *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'), *DOMAIN)),
@@ -134,7 +142,7 @@ CHECKS = (
            *paths(SUPPORT, 'JSONValue.swift'), *paths(MODELS, 'Provider.swift'))),
     check('timeline_performance_checks', 'fast', (), 300, SWIFT,
           ('Tivano/App/Views/Chat/ThreadTimeline.swift', 'Tivano/App/Views/Chat/FrontMonitor.swift'),
-          'build.noindex/timeline-performance-checks'),
+          'build.noindex/timeline-performance-checks', serial=True),
     check('workspace_recovery_checks', 'fast', ('{out}',), 2100, SWIFT,
           (*DOMAIN, *TASK_SOURCES, 'scripts/fixtures/workspace_recovery/'), 'fresh external directory'),
     check('local_control_domain_checks', 'fast', ('{out}',), 600, (*SWIFT, 'arm64'),
@@ -184,8 +192,6 @@ CHECKS = (
            'Tivano/App/Views/Chat/HydraPanel.swift',
            'scripts/switch_column_checks.py'),
           'none (read-only)'),
-    check('simple_diff_checks', 'fast', (), 180, SWIFT,
-          ('Tivano/Core/Support/Text.swift', 'scripts/simple_diff_checks.py'), 'temporary files'),
     check('archive_search_checks', 'fast', (), 180, SWIFT,
           ('Tivano/App/Views/Settings/ArchiveSearchText.swift',
            'Tivano/App/Views/Settings/StorageArchivedChats.swift',
@@ -245,11 +251,6 @@ CHECKS = (
           (*paths(PROVIDERS, 'ACPCapabilities.swift ACPSession.swift'),
            'Tivano/Core/Support/ShellReadOnlyApproval.swift',
            'Tivano/App/Control/EphemeralAgentRunner.swift'), 'none (read-only)'),
-    check('acp_launch_gate_checks', 'fast', (), 60, SWIFT,
-          ('Tivano/Services/Providers/ACPCapabilities.swift',
-           'Tivano/Services/Providers/ACPSession.swift',
-           'Tivano/Services/Providers/ACPSession+CommandCode.swift',
-           'Tivano/Core/Models/Provider.swift')),
     check('ephemeral_agent_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/LocalControl.swift',
            'Tivano/Core/Support/PathIdentity.swift',
@@ -322,9 +323,6 @@ CHECKS = (
            'Tivano/App/AppModel+HydraBackup.swift',
            'Tivano/Resources/Localizable.xcstrings',
            'scripts/hydra_round_budget_checks.py'),
-          'none (read-only)'),
-    check('hydra_brief_filter_checks', 'fast', (), 120, SWIFT,
-          ('Tivano/Core/Models/Hydra.swift', 'Tivano/Core/Models/HydraPrompts+V2.swift'),
           'none (read-only)'),
     check('first_send_checks', 'fast', (), 60, (),
           ('Tivano/App/Runtime/ThreadRuntime.swift', 'Tivano/App/Runtime/ThreadRuntime+Submission.swift',
@@ -515,8 +513,6 @@ CHECKS = (
            'Tivano/App/Views/Settings/ConversationSettingsPage.swift',
            'Tivano/Resources/Localizable.xcstrings'),
           'temporary directory'),
-    check('thread_branch_checks', 'fast', (), 120, SWIFT,
-          (*paths(MODELS, 'ThreadBranch.swift Timeline.swift Library.swift'),)),
     check('chimera_roles_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/Chimera.swift',
            'Tivano/Core/Models/Hydra.swift',
@@ -536,15 +532,9 @@ CHECKS = (
            'Tivano/Core/Models/Timeline.swift',
            'Tivano/App/Views/Palette/CommandPalette.swift',
            'Tivano/App/Views/Settings/StorageArchivedChats.swift')),
-    check('git_parsing_checks', 'fast', (), 240, SWIFT,
-          ('Tivano/Services/Git/DiffParser.swift', 'Tivano/Services/Git/Git.swift')),
     check('git_scaling_checks', 'fast', (), 240, (*SWIFT, 'git'),
           ('Tivano/Services/Git/Git.swift', 'Tivano/Services/Git/WorkingTreeWatch.swift',
            'Tivano/Core/Support/PathIdentity.swift', 'Tivano/Core/Support/SharedLibraryLease.swift')),
-    check('path_identity_checks', 'fast', (), 120, SWIFT,
-          ('Tivano/Core/Support/PathIdentity.swift', 'Tivano/Services/Git/TouchedPaths.swift',
-           'Tivano/Core/Models/HydraFileClaims.swift'),
-          'temporary directory'),
     check('thread_cue_checks', 'fast', (), 180, SWIFT,
           ('Tivano/Core/Models/Timeline.swift',
            'Tivano/Core/Models/ThreadBranch.swift',
@@ -567,7 +557,7 @@ CHECKS = (
            'Tivano/Resources/Localizable.xcstrings')),
     check('layer_boundary_checks', 'fast', (), 300, SWIFT,
           ('Tivano/Core/', 'Tivano/Services/', 'Tivano/UI/', 'project.yml'),
-          'temporary directory'),
+          'temporary directory', serial=True),
     check('fix_ledger_checks', 'fast', (), 60, ('git',),
           ('scripts/fix_ledger.py', 'AGENTS.md')),
     check('library_split_checks', 'fast', (), 180, SWIFT,
@@ -605,7 +595,7 @@ CHECKS = (
            'Tivano/App/Control/EphemeralAgentRunner.swift',
            'Tivano/App/Views/Chat/TimelineRows.swift',
            'Tivano/Core/Models/Provider.swift',
-           'Tivano/Resources/Localizable.xcstrings')),
+           'Tivano/Resources/Localizable.xcstrings'), serial=True),
     check('voice_caption_checks', 'fast', (), 120, SWIFT, ('Tivano/App/Views/Voice/VoiceViews.swift', 'Tivano/Core/Models/Voice.swift')),
     check('code_hosts_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Core/Models/CodeHost.swift',
@@ -643,7 +633,8 @@ CHECKS = (
            'Tivano/Services/Providers/OmpSession.swift',
            'scripts/turn_item_id_checks.py')),
     check('commandcode_acp_checks', 'fast', (), 180, SWIFT,
-          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
+          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES),
+          serial=True),
     check('provider_probe_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Services/MCP/MCPServerSnapshot.swift',
            'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
@@ -705,15 +696,11 @@ CHECKS = (
           ('scripts/fixtures/event_flood_peer.py',
            *paths('Tivano/Core/Support/', 'StdioProcess.swift StreamCoalescing.swift StdioFramer.swift JSONValue.swift JSONRPC.swift'),
            *paths(PROVIDERS, 'ACPSession.swift CodexSession.swift'))),
-    check('mcp_http_session_checks', 'fast', (), 120, SWIFT,
-          ('Tivano/Services/MCP/MCPHTTPSessionRecovery.swift', 'Tivano/Services/MCP/MCPHub.swift')),
     check('mcp_quit_cleanup_checks', 'fast', (), 120, SWIFT,
           ('scripts/fixtures/mcp_descendant_peer.py',
            'Tivano/Core/Support/StdioProcess.swift', 'Tivano/Core/Support/StreamCoalescing.swift', 'Tivano/Core/Support/StdioFramer.swift',
            'Tivano/Core/Support/JSONValue.swift', 'Tivano/Services/MCP/MCPHub.swift',
            'Tivano/App/AppDelegate.swift')),
-    check('mcp_oauth_signout_checks', 'fast', (), 120, SWIFT,
-          ('Tivano/Services/MCP/MCPOAuth.swift', 'Tivano/Core/Support/JSONValue.swift')),
     check('archive_request_checks', 'fast', (), 60, (),
           ('Tivano/App/AppModel.swift', 'Tivano/App/Views/Sidebar/SidebarView.swift',
            'Tivano/App/Runtime/ThreadRuntime.swift', 'Tivano/App/Runtime/ThreadRuntime+Submission.swift',
@@ -768,11 +755,7 @@ CHECKS = (
                   'todo.ts askUser.ts webSafety.ts webTools.ts codemode.ts assets.d.ts extensions/codemode/worker.ts'),
            'scripts/build_tivano_code_runtime.sh',
            'config/tivano-code-runtime.entitlements',
-           'scripts/fixtures/tivano_code_runtime/fake_providers.py')),
-    check('tivano_code_wire_mapping_checks', 'fast', (), 240, SWIFT,
-          (*paths(PROVIDERS, 'TivanoCode/TivanoCodePiModels.swift TivanoCode/WireModelList.swift TivanoCode/BYOKCatalog.swift'),
-           *paths(SUPPORT, 'JSONValue.swift'),
-           *paths(MODELS, 'BYOKConfig.swift'))),
+           'scripts/fixtures/tivano_code_runtime/fake_providers.py'), serial=True),
     check('tivano_code_session_checks', 'fast', (), 360, SWIFT,
           (*paths(PROVIDERS, 'PiRPCSession.swift PiSession.swift ProviderSession.swift SessionSupport.swift '
                   'TivanoCode/TivanoCodeSession.swift TivanoCode/TivanoCodeRuntimeHost.swift '
@@ -1152,6 +1135,97 @@ def resolve_throttle_policy(args, repo=None, environ=None, cpu_count=None, platf
     return {'full_speed': full_speed, 'low_priority': low_priority, 'jobs': jobs}
 
 
+def resolve_check_workers(args, policy=None, repo=None, environ=None, cpu_count=None) -> int:
+    env = os.environ if environ is None else environ
+    ncpu = (os.cpu_count() or 4) if cpu_count is None else cpu_count
+    raw_workers = getattr(args, 'check_workers', None)
+    if raw_workers is None:
+        env_workers = env.get('TIVANO_VERIFY_CHECK_WORKERS')
+        if env_workers is not None and str(env_workers).strip():
+            raw_workers = str(env_workers).strip()
+        else:
+            cfg_workers = git_config_value('tivano.verify.checkWorkers', repo=repo)
+            if cfg_workers is not None and cfg_workers.strip():
+                raw_workers = cfg_workers.strip()
+    if raw_workers is not None:
+        if isinstance(raw_workers, bool):
+            raise ValueError('check_workers must be >= 1')
+        try:
+            workers = int(raw_workers)
+        except (ValueError, TypeError) as error:
+            raise ValueError('check_workers must be >= 1') from error
+        if workers < 1:
+            raise ValueError('check_workers must be >= 1')
+        return workers
+    if policy is not None:
+        full_speed = bool(policy.get('full_speed', False))
+    else:
+        full_speed = bool(
+            getattr(args, 'full_speed', False)
+            or truthy(env.get('TIVANO_VERIFY_FULL_SPEED'))
+            or truthy(git_config_value('tivano.verify.fullSpeed', repo=repo))
+            or is_ci_owned(repo=repo)
+        )
+    return min(4, max(2, ncpu // 2)) if full_speed else min(2, max(1, ncpu // 2))
+
+
+def slot_module_cache_dir(artifact_root_path, slot_id):
+    path = Path(artifact_root_path) / 'private-artifacts/verify-module-cache.noindex' / f'slot-{slot_id}'
+    path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    return path
+
+
+def acquire_slot_module_cache(artifact_root_path, run_path, preferred_slot=0, max_slots=16):
+    """Claim an exclusively locked persistent module-cache slot across concurrent worktrees.
+
+    Lock files live as siblings (`slot-<id>.lock`) so wiping a corrupted `slot-<id>/` directory
+    never unlinks the locked inode. Falls back to a per-run directory if all shared slots are busy.
+    """
+    cache_root = Path(artifact_root_path) / 'private-artifacts/verify-module-cache.noindex'
+    try:
+        cache_root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        order = [preferred_slot] + [i for i in range(max_slots) if i != preferred_slot]
+        for slot_id in order:
+            lock_path = cache_root / f'slot-{slot_id}.lock'
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                continue
+            slot_dir = cache_root / f'slot-{slot_id}'
+            slot_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+            return slot_dir, fd, False
+    except OSError:
+        pass
+    fallback = Path(run_path) / '.module-cache' / f'fallback-{uuid.uuid4().hex[:8]}'
+    fallback.mkdir(parents=True, mode=0o700, exist_ok=True)
+    return fallback, None, True
+
+
+def write_summary_atomic(path, report):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=str(target.parent),
+            prefix='.' + target.name + '.', suffix='.tmp', delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(json.dumps(report, indent=2, ensure_ascii=True) + '\n')
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(str(temporary), str(target))
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
 def low_priority_prefix(enabled, platform_name=None):
     plat = sys.platform if platform_name is None else platform_name
     if not enabled or plat != 'darwin':
@@ -1323,9 +1397,10 @@ def clone_built_app(source_app, destination_app):
     )
 
 
-def execute(name, command, timeout, prerequisites, run, git, short=None, low_priority=False, built_app=None):
+def execute(name, command, timeout, prerequisites, run, git, short=None, low_priority=False, built_app=None,
+            extra_env=None, active_processes=None, active_lock=None, stop_event=None):
     started = time.monotonic()
-    log_path = run / (name + '.log')
+    log_path = Path(run) / (name + '.log')
     row = {'command': command, 'timeout': timeout, 'log': str(log_path)}
     missing = missing_prerequisites(prerequisites, run, git, short)
     with log_path.open('w') as log:
@@ -1338,28 +1413,323 @@ def execute(name, command, timeout, prerequisites, run, git, short=None, low_pri
             log.write('Missing prerequisites: ' + ', '.join(missing) + '\n')
             if 'short-socket-path' in missing:
                 log.write('The isolated /tmp socket path must be shorter than 104 bytes.\n')
+        elif stop_event is not None and stop_event.is_set():
+            row.update(status='NOT-RUN', reason='fail-fast')
         else:
             try:
                 env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
                 if built_app is not None:
                     env['TIVANO_DEV_APP'] = str(built_app)
+                if extra_env:
+                    env.update({str(k): str(v) for k, v in extra_env.items()})
                 process = subprocess.Popen([*low_priority_prefix(low_priority), *command],
                                            cwd=ROOT, env=env, stdout=log,
                                            stderr=subprocess.STDOUT, start_new_session=True)
+                aborted_after_spawn = False
+                if active_processes is not None:
+                    if active_lock is not None:
+                        with active_lock:
+                            if isinstance(active_processes, list):
+                                active_processes.append(process)
+                            else:
+                                active_processes.add(process)
+                            aborted_after_spawn = stop_event is not None and stop_event.is_set()
+                    else:
+                        if isinstance(active_processes, list):
+                            active_processes.append(process)
+                        else:
+                            active_processes.add(process)
+                        aborted_after_spawn = stop_event is not None and stop_event.is_set()
                 try:
-                    code = process.wait(timeout=timeout)
-                    row.update(status='PASS' if code == 0 else 'FAIL', exit_code=code)
+                    if aborted_after_spawn:
+                        stop_process(process)
+                        row.update(status='NOT-RUN', reason='fail-fast')
+                    else:
+                        code = process.wait(timeout=timeout)
+                        row.update(status='PASS' if code == 0 else 'FAIL', exit_code=code)
                 except subprocess.TimeoutExpired:
                     stop_process(process)
                     row.update(status='TIMEOUT')
                 except KeyboardInterrupt:
                     stop_process(process)
                     row.update(status='FAIL', error='interrupted', interrupted=True)
+                finally:
+                    if active_processes is not None:
+                        if active_lock is not None:
+                            with active_lock:
+                                if isinstance(active_processes, list):
+                                    try:
+                                        active_processes.remove(process)
+                                    except ValueError:
+                                        pass
+                                else:
+                                    active_processes.discard(process)
+                        else:
+                            if isinstance(active_processes, list):
+                                try:
+                                    active_processes.remove(process)
+                                except ValueError:
+                                    pass
+                            else:
+                                active_processes.discard(process)
             except OSError as error:
                 row.update(status='FAIL', error=str(error))
                 log.write(str(error) + '\n')
     row['seconds'] = round(time.monotonic() - started, 3)
     return row
+
+
+def run_checks(checks, selected, report, run, git, artifact_root_path, policy, check_workers,
+               fail_fast=False, built_app=None, build_failed=False, save_callback=None, runner=None,
+               isolated_derived_data=False):
+    run_path = Path(run)
+    runner_fn = execute if runner is None else runner
+    existing_checks = report.get('checks') or {}
+    ordered_checks = {}
+    for item in checks:
+        entry = selected[item.name]
+        if item.name in existing_checks:
+            ordered_checks[item.name] = existing_checks[item.name]
+        else:
+            ordered_checks[item.name] = dict(
+                entry,
+                layer=item.layer,
+                seconds=0,
+                log=None,
+                status='pending' if entry['selected'] else 'not selected',
+            )
+    report['checks'] = ordered_checks
+
+    def do_save():
+        if save_callback is not None:
+            save_callback()
+
+    if build_failed:
+        for item in checks:
+            if selected[item.name]['selected']:
+                report['checks'][item.name].update(status='NOT-RUN', reason='build failed')
+        do_save()
+        return False, False
+
+    parallel_fast = [
+        item for item in checks
+        if selected[item.name]['selected'] and item.layer == 'fast' and not item.serial
+    ]
+    serial_checks = [
+        item for item in checks
+        if selected[item.name]['selected'] and not (item.layer == 'fast' and not item.serial)
+    ]
+
+    worker_count = max(1, int(check_workers))
+    report_lock = threading.Lock()
+    active_lock = threading.Lock()
+    active_processes = set()
+    stop_event = threading.Event()
+    state = {'interrupted': False, 'failed_fast': False}
+
+    def stop_active_processes():
+        with active_lock:
+            procs = list(active_processes)
+        for proc in procs:
+            try:
+                stop_process(proc)
+            except OSError:
+                pass
+
+    def mark_remaining_not_run(items):
+        changed_any = False
+        with report_lock:
+            reason = 'interrupted' if state['interrupted'] else 'fail-fast'
+            for item in items:
+                if report['checks'][item.name]['status'] == 'pending':
+                    report['checks'][item.name].update(status='NOT-RUN', reason=reason)
+                    changed_any = True
+            if changed_any:
+                do_save()
+
+    def run_one(item, slot_id):
+        slot_dir, slot_lock_fd, is_fallback = acquire_slot_module_cache(
+            artifact_root_path, run_path, preferred_slot=slot_id,
+        )
+        extra_env = {
+            'TIVANO_SWIFT_MODULE_CACHE': str(slot_dir),
+            'CLANG_MODULE_CACHE_PATH': str(slot_dir),
+            'SWIFT_MODULECACHE_PATH': str(slot_dir),
+        }
+        with report_lock:
+            print('Running ' + item.name, flush=True)
+        short = None
+        result = None
+        try:
+            if 'short-socket-path' in item.prerequisites:
+                # Retain this separate artifact tree, including on failure.
+                short = Path(tempfile.mkdtemp(prefix='tvlc-', dir='/tmp')).resolve() / 'lc'
+            command = item.command(run_path, git, short)
+            if item.name == 'tivano_logic_tests':
+                if 'jobs' in policy and policy['jobs'] is not None:
+                    command.extend(['--jobs', str(int(policy['jobs']))])
+                if isolated_derived_data:
+                    command.append('--isolated-derived-data')
+                    extra_env['TIVANO_VERIFY_ISOLATED_DERIVED'] = '1'
+            runner_kwargs = {
+                'low_priority': (bool(policy.get('low_priority', False)) and item.layer != 'gui'),
+                'built_app': built_app,
+                'extra_env': extra_env,
+                'active_processes': active_processes,
+                'active_lock': active_lock,
+            }
+            if runner is None:
+                runner_kwargs['stop_event'] = stop_event
+            result = runner_fn(
+                item.name,
+                command,
+                item.timeout,
+                item.prerequisites,
+                run_path,
+                git,
+                short,
+                **runner_kwargs,
+            )
+        except KeyboardInterrupt:
+            stop_active_processes()
+            result = {'status': 'FAIL', 'error': 'interrupted', 'interrupted': True}
+        except OSError as error:
+            log_path = run_path / (item.name + '.log')
+            log_path.write_text(str(error) + '\n')
+            result = {'status': 'FAIL', 'error': str(error), 'log': str(log_path)}
+            if short is not None:
+                result['artifacts'] = str(short)
+                with log_path.open('a') as log:
+                    log.write('Check artifacts: ' + str(short) + '\n')
+        finally:
+            killed_by_signal = isinstance(result, dict) and isinstance(result.get('exit_code'), int) and result['exit_code'] < 0
+            should_wipe = (
+                is_fallback
+                or result is None
+                or result.get('status') == 'TIMEOUT'
+                or bool(result.get('interrupted'))
+                or killed_by_signal
+                or stop_event.is_set()
+            )
+            try:
+                if should_wipe:
+                    shutil.rmtree(slot_dir, ignore_errors=True)
+            finally:
+                if slot_lock_fd is not None:
+                    os.close(slot_lock_fd)
+        should_stop_active = False
+        with report_lock:
+            report['checks'][item.name].update(result)
+            if result.get('interrupted'):
+                state['interrupted'] = True
+                stop_event.set()
+                should_stop_active = True
+            elif fail_fast and not state['interrupted'] and result.get('status') in ('FAIL', 'TIMEOUT'):
+                state['failed_fast'] = True
+                stop_event.set()
+                should_stop_active = True
+            do_save()
+        if should_stop_active:
+            stop_active_processes()
+
+    if worker_count > 1 and len(parallel_fast) > 1:
+        slots = queue.Queue()
+        for slot_id in range(worker_count):
+            slots.put(slot_id)
+
+        def run_parallel_item(item):
+            if stop_event.is_set():
+                with report_lock:
+                    if report['checks'][item.name]['status'] == 'pending':
+                        reason = 'interrupted' if state['interrupted'] else 'fail-fast'
+                        report['checks'][item.name].update(status='NOT-RUN', reason=reason)
+                        do_save()
+                return
+            slot_id = slots.get()
+            try:
+                if stop_event.is_set():
+                    with report_lock:
+                        if report['checks'][item.name]['status'] == 'pending':
+                            reason = 'interrupted' if state['interrupted'] else 'fail-fast'
+                            report['checks'][item.name].update(status='NOT-RUN', reason=reason)
+                            do_save()
+                    return
+                run_one(item, slot_id)
+            finally:
+                slots.put(slot_id)
+
+        executor = ThreadPoolExecutor(max_workers=worker_count)
+        future_to_item = {}
+        try:
+            for item in parallel_fast:
+                future = executor.submit(run_parallel_item, item)
+                future_to_item[future] = item
+            pending = set(future_to_item.keys())
+            while pending:
+                done, pending = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED)
+                for future in done:
+                    try:
+                        future.result()
+                    except Exception as error:
+                        item = future_to_item[future]
+                        with report_lock:
+                            report['checks'][item.name].update(status='FAIL', error=str(error))
+                            if fail_fast and not state['interrupted']:
+                                state['failed_fast'] = True
+                                stop_event.set()
+                            do_save()
+                if stop_event.is_set():
+                    for future in list(pending):
+                        if future.cancel():
+                            pending.discard(future)
+                            item = future_to_item[future]
+                            with report_lock:
+                                if report['checks'][item.name]['status'] == 'pending':
+                                    reason = 'interrupted' if state['interrupted'] else 'fail-fast'
+                                    report['checks'][item.name].update(status='NOT-RUN', reason=reason)
+                                    do_save()
+                    stop_active_processes()
+        except KeyboardInterrupt:
+            with report_lock:
+                state['interrupted'] = True
+                stop_event.set()
+            for future in list(future_to_item.keys()):
+                future.cancel()
+            stop_active_processes()
+        finally:
+            executor.shutdown(wait=True)
+        if state['interrupted'] or state['failed_fast']:
+            mark_remaining_not_run(parallel_fast)
+    else:
+        try:
+            for item in parallel_fast:
+                if state['interrupted'] or state['failed_fast']:
+                    mark_remaining_not_run(parallel_fast)
+                    break
+                run_one(item, 0)
+        except KeyboardInterrupt:
+            with report_lock:
+                state['interrupted'] = True
+                stop_event.set()
+            stop_active_processes()
+            mark_remaining_not_run(parallel_fast)
+
+    try:
+        for item in serial_checks:
+            if state['interrupted'] or state['failed_fast']:
+                mark_remaining_not_run(serial_checks)
+                break
+            run_one(item, 0)
+    except KeyboardInterrupt:
+        with report_lock:
+            state['interrupted'] = True
+            stop_event.set()
+        stop_active_processes()
+        mark_remaining_not_run(serial_checks)
+
+    if state['interrupted'] or state['failed_fast']:
+        mark_remaining_not_run([*parallel_fast, *serial_checks])
+    return state['interrupted'], state['failed_fast']
 
 
 def print_build_errors(log_path):
@@ -1390,11 +1760,23 @@ def main():
     parser.add_argument('--list', action='store_true', help='print selection, arguments, coverage and reasons; execute nothing')
     parser.add_argument('--full-speed', action='store_true', help='disable low-priority background scheduling and default parallel job limit')
     parser.add_argument('--jobs', type=int, default=None, help='xcodebuild parallel jobs override (0 lets Xcode decide)')
+    parser.add_argument('--check-workers', type=int, default=None, help='parallel worker count for independent fast checks (1 runs serially)')
     parser.add_argument('--isolated-derived-data', '--isolated-derived', dest='isolated_derived_data', action='store_true', help='use worktree-local DerivedData instead of the shared verify cache')
     build_group = parser.add_mutually_exclusive_group()
     build_group.add_argument('--build', action='store_true', help='force the app build even when no app-build inputs changed')
     build_group.add_argument('--skip-build', action='store_true', help='skip the app build')
     args = parser.parse_args()
+    def handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt('SIGTERM')
+
+    previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
+    try:
+        return _main_body(args, parser)
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+
+
+def _main_body(args, parser):
     if args.only is not None:
         args.only = args.only.split(',')
         unknown = set(args.only) - {c.name for c in CHECKS}
@@ -1404,6 +1786,7 @@ def main():
             parser.error('GUI checks require --gui even with --only')
     try:
         policy = resolve_throttle_policy(args)
+        check_workers = resolve_check_workers(args, policy=policy)
         head = git_output('rev-parse', 'HEAD').decode().strip()
         if args.base is None:
             args.base = resolve_default_base(head=head)
@@ -1436,7 +1819,7 @@ def main():
         print(f"build: {'selected' if build_selected else 'not selected'} — {build_reason}")
         print('  triggers: ' + ', '.join(APP_BUILD_TRIGGERS))
         print(f'base: {args.base} (merge-base {base})')
-        print(f"scheduling: full_speed={policy['full_speed']} low_priority={policy['low_priority']} jobs={policy['jobs']}")
+        print(f"scheduling: full_speed={policy['full_speed']} low_priority={policy['low_priority']} jobs={policy['jobs']} check_workers={check_workers}")
         return 0
     stamp = datetime.now(timezone.utc).strftime('%y%m%dT%H%M%SZ')
     suffix = hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:6]
@@ -1444,7 +1827,8 @@ def main():
     run.mkdir(parents=True, mode=0o700, exist_ok=False)
     git = shutil.which('git') or 'git'
     report = {'head': head, 'dirty': dirty, 'base': args.base, 'merge_base': base,
-              'changed_files': changed, 'artifacts': str(run), 'throttle': policy,
+              'changed_files': changed, 'artifacts': str(run),
+              'throttle': dict(policy, check_workers=check_workers),
               'checks': {},
               'build': {'status': 'pending' if build_selected else 'not selected',
                         'reason': build_reason}}
@@ -1454,7 +1838,7 @@ def main():
                                          status='pending' if entry['selected'] else 'not selected')
 
     def save():
-        (run / 'summary.json').write_text(json.dumps(report, indent=2, ensure_ascii=True) + '\n')
+        write_summary_atomic(run / 'summary.json', report)
 
     save()
     # Fail before the build, not after it and every earlier check, when a selected
@@ -1512,45 +1896,13 @@ def main():
         save()
     build_failed = build_selected and report['build']['status'] != 'PASS'
     if build_failed:
-        for row in report['checks'].values():
-            if row['selected']:
-                row.update(status='NOT-RUN', reason='build failed')
-        save()
         print_build_errors(report['build']['log'])
-    interrupted = False
-    failed_fast = False
-    for item in CHECKS:
-        if not selected[item.name]['selected'] or build_failed:
-            continue
-        if interrupted:
-            report['checks'][item.name].update(status='NOT-RUN', reason='interrupted')
-            continue
-        if failed_fast:
-            report['checks'][item.name].update(status='NOT-RUN', reason='fail-fast')
-            continue
-        print('Running ' + item.name, flush=True)
-        short = None
-        try:
-            if 'short-socket-path' in item.prerequisites:
-                # Retain this separate artifact tree, including on failure.
-                short = Path(tempfile.mkdtemp(prefix='tvlc-', dir='/tmp')).resolve() / 'lc'
-            result = execute(item.name, item.command(run, git, short),
-                             item.timeout, item.prerequisites, run, git, short,
-                             low_priority=(policy['low_priority'] and item.layer != 'gui'),
-                             built_app=built_app_path)
-        except OSError as error:
-            log_path = run / (item.name + '.log')
-            log_path.write_text(str(error) + '\n')
-            result = {'status': 'FAIL', 'error': str(error), 'log': str(log_path)}
-            if short is not None:
-                result['artifacts'] = str(short)
-                with log_path.open('a') as log:
-                    log.write('Check artifacts: ' + str(short) + '\n')
-        report['checks'][item.name].update(result)
-        interrupted = bool(result.get('interrupted'))
-        if args.fail_fast and not interrupted and result.get('status') in ('FAIL', 'TIMEOUT'):
-            failed_fast = True
-        save()
+    interrupted, failed_fast = run_checks(
+        CHECKS, selected, report, run, git, root, policy, check_workers,
+        fail_fast=args.fail_fast, built_app=built_app_path,
+        build_failed=build_failed, save_callback=save,
+        isolated_derived_data=args.isolated_derived_data,
+    )
     if interrupted or failed_fast:
         save()
     print(f"{'Check':34} {'Status':16} Seconds")

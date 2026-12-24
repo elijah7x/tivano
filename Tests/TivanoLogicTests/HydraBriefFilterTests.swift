@@ -1,153 +1,71 @@
-#!/usr/bin/env python3
-"""Offline guard for Hydra brief verification-step filtering."""
-from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
+import Foundation
+import Testing
 
-ROOT = Path(__file__).resolve().parents[1]
-MODELS = ROOT / 'Tivano/Core/Models/Hydra.swift'
-PROMPTS_V2 = ROOT / 'Tivano/Core/Models/HydraPrompts+V2.swift'
+@Suite("HydraBriefFilter")
+struct HydraBriefFilterTests {
+    private static let validationNotice = "Make the assigned edits and report; the lead handles all validation."
 
-START_MARKER = '// MARK: - Verification step filter'
-END_MARKER = 'static func landingLine('
-REQUIRED_SIGNATURES = (
-    'static func withoutVerificationSteps(_ prompt: String) -> String',
-    'static func isStandaloneVerificationStep(_ rawLine: Substring) -> Bool',
-)
-
-
-def function_body(text, marker):
-    start = text.find(marker)
-    if start < 0:
-        return None
-    opening = text.find('{', start + len(marker))
-    if opening < 0:
-        return None
-    depth = 0
-    for index in range(opening, len(text)):
-        if text[index] == '{':
-            depth += 1
-        elif text[index] == '}':
-            depth -= 1
-            if depth == 0:
-                return text[start:index + 1]
-    return None
-
-
-def extract_filter_slice(models_text, failures):
-    start = models_text.find(START_MARKER)
-    if start < 0:
-        failures.append(
-            f'could not find start marker {START_MARKER!r} in Tivano/Core/Models/Hydra.swift'
+    private func expectUnchanged(
+        _ prompt: String,
+        _ label: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        let actual = HydraPrompts.withoutVerificationSteps(prompt)
+        #expect(
+            actual == prompt,
+            "\(label): expected prompt to be kept unchanged",
+            sourceLocation: sourceLocation
         )
-        return None
-    end = models_text.find(END_MARKER, start)
-    if end < 0:
-        failures.append(
-            f'could not find end marker {END_MARKER!r} after {START_MARKER!r} in Tivano/Core/Models/Hydra.swift'
-        )
-        return None
-
-    start_line = models_text.rfind('\n', 0, start)
-    slice_start = 0 if start_line < 0 else start_line + 1
-    end_line = models_text.rfind('\n', 0, end)
-    slice_end = end if end_line < slice_start else end_line
-
-    lines = models_text[slice_start:slice_end].splitlines()
-    while lines and (not lines[-1].strip() or lines[-1].lstrip().startswith('///')):
-        lines.pop()
-
-    extracted = '\n'.join(lines)
-    if not extracted.strip():
-        failures.append(
-            f'extracted verification step filter slice between {START_MARKER!r} and {END_MARKER!r} is empty'
-        )
-        return None
-    return extracted
-
-
-def resolve_swiftc_command():
-    try:
-        probe = subprocess.run(
-            ['xcrun', '--find', 'swiftc'],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except FileNotFoundError:
-        probe = None
-    except subprocess.TimeoutExpired:
-        return None, 'timed out locating swiftc via xcrun'
-    if probe is not None and probe.returncode == 0 and probe.stdout.strip():
-        return ['xcrun', 'swiftc'], None
-    fallback = shutil.which('swiftc')
-    if fallback:
-        return [fallback], None
-    detail = f' ({probe.stderr.strip()})' if probe is not None and probe.stderr.strip() else ''
-    return None, f'swiftc is required for behavioural brief-filter checks but was not found{detail}'
-
-
-HARNESS_TEMPLATE = r'''import Foundation
-
-private extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-    var nilIfEmpty: String? { isEmpty ? nil : self }
-}
-
-enum HydraPrompts {
-__FILTER_SLICE__
-}
-
-private let validationNotice = "Make the assigned edits and report; the lead handles all validation."
-
-private func expectUnchanged(_ prompt: String, _ label: String) {
-    let actual = HydraPrompts.withoutVerificationSteps(prompt)
-    precondition(
-        actual == prompt,
-        "\(label): expected prompt to be kept unchanged.\nExpected:\n\(prompt)\nActual:\n\(actual)"
-    )
-}
-
-private func expectKeptLine(_ line: String, _ label: String) {
-    precondition(
-        !HydraPrompts.isStandaloneVerificationStep(Substring(line)),
-        "\(label): expected isStandaloneVerificationStep == false for line: \(line)"
-    )
-}
-
-private func expectStrippedLine(_ line: String, _ label: String) {
-    precondition(
-        HydraPrompts.isStandaloneVerificationStep(Substring(line)),
-        "\(label): expected isStandaloneVerificationStep == true for line: \(line)"
-    )
-}
-
-private func expectStripped(
-    keptLines: [String],
-    strippedLine: String,
-    _ label: String
-) {
-    expectStrippedLine(strippedLine, "\(label) [predicate]")
-    for kept in keptLines where !kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        expectKeptLine(kept, "\(label) [kept line]")
     }
-    let prompt = (keptLines + [strippedLine]).joined(separator: "\n")
-    let expected = keptLines.joined(separator: "\n") + "\n" + validationNotice
-    let actual = HydraPrompts.withoutVerificationSteps(prompt)
-    precondition(
-        actual == expected,
-        "\(label): stripped prompt mismatch.\nExpected:\n\(expected)\nActual:\n\(actual)"
-    )
-}
 
-@main
-enum HydraBriefFilterChecks {
-    static func main() {
-        // (a) Regression cases that must be kept verbatim
+    private func expectKeptLine(
+        _ line: String,
+        _ label: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(
+            !HydraPrompts.isStandaloneVerificationStep(Substring(line)),
+            "\(label): expected isStandaloneVerificationStep == false for line: \(line)",
+            sourceLocation: sourceLocation
+        )
+    }
 
-        // Single-line task briefs (Remy & Odin 2 scenarios, plus bare single-line commands)
+    private func expectStrippedLine(
+        _ line: String,
+        _ label: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(
+            HydraPrompts.isStandaloneVerificationStep(Substring(line)),
+            "\(label): expected isStandaloneVerificationStep == true for line: \(line)",
+            sourceLocation: sourceLocation
+        )
+    }
+
+    private func expectStripped(
+        keptLines: [String],
+        strippedLine: String,
+        _ label: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        expectStrippedLine(strippedLine, "\(label) [predicate]", sourceLocation: sourceLocation)
+        for kept in keptLines where !kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            expectKeptLine(kept, "\(label) [kept line]", sourceLocation: sourceLocation)
+        }
+        let prompt = (keptLines + [strippedLine]).joined(separator: "\n")
+        let expected = keptLines.joined(separator: "\n") + "\n" + Self.validationNotice
+        let actual = HydraPrompts.withoutVerificationSteps(prompt)
+        #expect(
+            actual == expected,
+            "\(label): stripped prompt mismatch",
+            sourceLocation: sourceLocation
+        )
+    }
+
+    // MARK: - Regression cases that must be kept verbatim
+
+    @Test("preserves single-line briefs including Remy, Odin 2, bare commands, Chinese, and surrounding blank lines")
+    func preservesSingleLineBriefs() {
         expectUnchanged(
             "Update Tivano/Core/Models/Hydra.swift so xcodebuild, swift test, and pytest mentions in briefs are not stripped.",
             "single-line Remy brief with build/test tools"
@@ -172,8 +90,10 @@ enum HydraBriefFilterChecks {
             "\nRun xcodebuild -scheme Tivano build\n",
             "single-line verification command with surrounding blank lines"
         )
+    }
 
-        // Multi-line briefs where every non-empty line matches a verification step (must not empty the brief)
+    @Test("preserves multi-line briefs when every non-empty line matches a verification step")
+    func preservesAllVerificationMultiLineBriefs() {
         expectUnchanged(
             """
             1. Run `swift build`
@@ -190,8 +110,10 @@ enum HydraBriefFilterChecks {
             """,
             "all-verification bulleted multi-line brief with blank line"
         )
+    }
 
-        // English and Chinese negation lines reminding heads not to run builds/tests
+    @Test("preserves English and Chinese negation lines reminding heads not to run builds or tests")
+    func preservesNegationLines() {
         let englishNegationLines = [
             "1. Update Tivano/Core/Models/Hydra.swift with the tightened filter.",
             "2. Do not run xcodebuild or swift test; the lead handles verification.",
@@ -213,8 +135,10 @@ enum HydraBriefFilterChecks {
             expectKeptLine(line, "Chinese negation line")
         }
         expectUnchanged(chineseNegationLines.joined(separator: "\n"), "multi-line brief with Chinese negations")
+    }
 
-        // Editing docs, configs, or static array literals that mention build/test commands
+    @Test("preserves doc edits, Replace steps, and static array literal edits mentioning build/test commands")
+    func preservesDocReplaceAndArrayLiteralEdits() {
         let docEditLines = [
             "7. Update README.md links for the new layout.",
             "8. Oort/beread/beread/AGENTS.md: update the build section to document `xcodebuild` and `swift test` instead of `npm run build`.",
@@ -242,8 +166,10 @@ enum HydraBriefFilterChecks {
             expectKeptLine(line, "static array literal edit")
         }
         expectUnchanged(arrayLiteralLines.joined(separator: "\n"), "brief editing static array literal")
+    }
 
-        // Read-only investigation steps: Search/Inspect/Read, git log, and code-behavior verification
+    @Test("preserves read-only investigation steps and chained edit or inspection-flag steps")
+    func preservesReadOnlyAndChainedEditSteps() {
         let readOnlyLines = [
             "1. Search the codebase for `xcodebuild` and `swift test` invocations.",
             "2. Inspect scripts/verify.py to see how `pytest` and `swift build` are triggered.",
@@ -260,7 +186,6 @@ enum HydraBriefFilterChecks {
         }
         expectUnchanged(readOnlyLines.joined(separator: "\n"), "read-only investigation brief")
 
-        // Steps chaining an edit or investigation action, or running inspection-only flags
         let chainedEditLines = [
             "1. Edit Foo.swift to fix the nil guard and make sure it builds.",
             "2. Edit Bar.swift to handle empty prompts, then run swift test.",
@@ -275,8 +200,10 @@ enum HydraBriefFilterChecks {
             expectKeptLine(line, "chained edit/investigation or inspection-flag line")
         }
         expectUnchanged(chainedEditLines.joined(separator: "\n"), "brief with chained edit/investigation actions")
+    }
 
-        // Indented and quoted command snippets included as task content
+    @Test("preserves indented and blockquoted command snippets included as task content")
+    func preservesIndentedAndBlockquotedSnippets() {
         expectUnchanged(
             """
             1. Add this example to README:
@@ -301,6 +228,13 @@ enum HydraBriefFilterChecks {
             """,
             "blockquoted command snippet"
         )
+    }
+
+    // MARK: - Positive cases that must strip the trailing standalone verification step
+
+    @Test("strips all 16 standalone verification step cases and appends validation notice")
+    func stripsStandaloneVerificationSteps() {
+        // 1. Indented snippet preserved while trailing standalone check is stripped
         expectStripped(
             keptLines: [
                 "1. Add this example to README:",
@@ -311,8 +245,7 @@ enum HydraBriefFilterChecks {
             "indented snippet preserved while trailing standalone check is stripped"
         )
 
-        // (b) Positive cases that must strip the trailing standalone verification step
-
+        // 2. Numbered English imperative swift test
         expectStripped(
             keptLines: [
                 "1. Edit Tivano/Core/Models/Hydra.swift to tighten the filter.",
@@ -322,6 +255,7 @@ enum HydraBriefFilterChecks {
             "numbered English imperative swift test"
         )
 
+        // 3. Bulleted English imperative xcodebuild
         expectStripped(
             keptLines: [
                 "- Update the error banner spacing in ChatView.swift.",
@@ -331,6 +265,7 @@ enum HydraBriefFilterChecks {
             "bulleted English imperative xcodebuild"
         )
 
+        // 4. Bulleted bare backticked swift test
         expectStripped(
             keptLines: [
                 "- Add the missing zh-Hans string in Localizable.xcstrings.",
@@ -339,6 +274,7 @@ enum HydraBriefFilterChecks {
             "bulleted bare backticked swift test"
         )
 
+        // 5. Numbered bare backticked python3 scripts/verify.py
         expectStripped(
             keptLines: [
                 "1. Register the new check in scripts/verify.py.",
@@ -347,6 +283,7 @@ enum HydraBriefFilterChecks {
             "numbered bare backticked python3 scripts/verify.py"
         )
 
+        // 6. Finally prefix with python3 scripts/verify.py
         expectStripped(
             keptLines: [
                 "1. Fix the parser edge case in Hydra.swift.",
@@ -356,6 +293,7 @@ enum HydraBriefFilterChecks {
             "Finally prefix with python3 scripts/verify.py"
         )
 
+        // 7. After editing prefix with pytest
         expectStripped(
             keptLines: [
                 "1. Fix the fixture path in helper.py.",
@@ -364,6 +302,7 @@ enum HydraBriefFilterChecks {
             "After editing prefix with pytest"
         )
 
+        // 8. Chinese 最后， prefix with python3 scripts/verify.py
         expectStripped(
             keptLines: [
                 "1. 更新 Hydra.swift 中的过滤逻辑。",
@@ -373,6 +312,7 @@ enum HydraBriefFilterChecks {
             "Chinese 最后， prefix with python3 scripts/verify.py"
         )
 
+        // 9. Numbered Chinese imperative swift test
         expectStripped(
             keptLines: [
                 "1. 修复字符串裁剪边界条件。",
@@ -381,6 +321,7 @@ enum HydraBriefFilterChecks {
             "numbered Chinese imperative swift test"
         )
 
+        // 10. Numbered Chinese pure check noun with confirmation suffix
         expectStripped(
             keptLines: [
                 "1. 修复字符串裁剪边界条件。",
@@ -389,6 +330,7 @@ enum HydraBriefFilterChecks {
             "numbered Chinese pure check noun with confirmation suffix"
         )
 
+        // 11. Finally prefix with pure build confirmation phrase
         expectStripped(
             keptLines: [
                 "1. Update LayoutMetrics.swift with the new inset values.",
@@ -398,6 +340,7 @@ enum HydraBriefFilterChecks {
             "Finally prefix with pure build confirmation phrase"
         )
 
+        // 12. After editing prefix with pure build confirmation phrase
         expectStripped(
             keptLines: [
                 "1. Rename the private helper in Hydra.swift.",
@@ -406,6 +349,7 @@ enum HydraBriefFilterChecks {
             "After editing prefix with pure build confirmation phrase"
         )
 
+        // 13. Bulleted pure build confirmation phrase
         expectStripped(
             keptLines: [
                 "- Adjust the padding constant in ChromeCard.swift.",
@@ -414,6 +358,7 @@ enum HydraBriefFilterChecks {
             "bulleted pure build confirmation phrase"
         )
 
+        // 14. Asterisk-bulleted pure compile confirmation phrase
         expectStripped(
             keptLines: [
                 "* Refactor the helper in Text.swift.",
@@ -422,6 +367,7 @@ enum HydraBriefFilterChecks {
             "asterisk-bulleted pure compile confirmation phrase"
         )
 
+        // 15. Numbered run the test suite phrase
         expectStripped(
             keptLines: [
                 "1. Fix the decoding fallback in Library.swift.",
@@ -431,6 +377,7 @@ enum HydraBriefFilterChecks {
             "numbered run the test suite phrase"
         )
 
+        // 16. Mixed brief keeping negation step while stripping trailing verification step
         expectStripped(
             keptLines: [
                 "1. Edit Tivano/Core/Models/Hydra.swift to tighten the filter.",
@@ -440,77 +387,72 @@ enum HydraBriefFilterChecks {
             "mixed brief keeping negation step while stripping trailing verification step"
         )
     }
-}
-'''
 
+    // MARK: - Behavioral v2HeadPrompt wiring check
 
-def compile_and_run_swift(swiftc_cmd, filter_slice, failures):
-    source = HARNESS_TEMPLATE.replace('__FILTER_SLICE__', filter_slice)
-    with tempfile.TemporaryDirectory(prefix='tivano-hydra-brief-filter-') as temp:
-        directory = Path(temp)
-        swift_file = directory / 'Checks.swift'
-        binary = directory / 'checks'
-        swift_file.write_text(source, encoding='utf-8')
-        try:
-            build = subprocess.run(
-                [*swiftc_cmd, '-swift-version', '6', '-parse-as-library', str(swift_file), '-o', str(binary)],
-                capture_output=True,
-                text=True,
-                timeout=90,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            failures.append(f'failed to invoke swiftc for HydraBriefFilter: {exc}')
-            return
-        if build.returncode != 0:
-            detail = (build.stderr or build.stdout).strip()
-            failures.append(f'extracted HydraBriefFilter harness failed to compile:\n{detail}')
-            return
-        try:
-            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            failures.append(f'failed to execute compiled HydraBriefFilter harness: {exc}')
-            return
-        if run.returncode != 0:
-            detail = (run.stderr or run.stdout).strip()
-            failures.append(f'HydraBriefFilter behavioural assertions failed:\n{detail}')
-
-
-def main():
-    failures = []
-    models = MODELS.read_text(encoding='utf-8')
-    prompts_v2 = PROMPTS_V2.read_text(encoding='utf-8')
-
-    v2_head_prompt = function_body(prompts_v2, 'static func v2HeadPrompt(')
-    if v2_head_prompt is None:
-        failures.append('could not extract HydraPrompts.v2HeadPrompt(); update the extraction marker')
-    elif 'withoutVerificationSteps(delegation.prompt)' not in v2_head_prompt:
-        failures.append(
-            'HydraPrompts.v2HeadPrompt() is missing withoutVerificationSteps(delegation.prompt)'
+    @Test("v2HeadPrompt filters standalone verification steps and appends lead-validation notice")
+    func v2HeadPromptStripsStandaloneVerificationStep() {
+        let persona = HydraPersona("Lena", "hydra-head-11", 0x2FB8E6)
+        let delegation = HydraDelegation(
+            task: "Tighten verification filter",
+            prompt: """
+            1. Edit Tivano/Core/Models/Hydra.swift to tighten the filter.
+            2. Keep the doc comment accurate.
+            3. Run `swift test`
+            """,
+            files: ["Tivano/Core/Models/Hydra.swift"],
+            filesGiven: true
+        )
+        let packet = HydraHandoffPacket(
+            request: "Tighten the Hydra brief verification filter.",
+            team: [
+                HydraHandoffPacket.Member(
+                    name: persona.name,
+                    task: delegation.task,
+                    files: delegation.files
+                ),
+            ]
         )
 
-    filter_slice = extract_filter_slice(models, failures)
-    signatures_ok = True
-    if filter_slice is not None:
-        for signature in REQUIRED_SIGNATURES:
-            if signature not in filter_slice:
-                signatures_ok = False
-                failures.append(
-                    f'verification step filter slice is missing required declaration: {signature}'
-                )
+        let headPrompt = HydraPrompts.v2HeadPrompt(
+            persona: persona,
+            delegation: delegation,
+            workplace: .ownCopy(path: "/tmp/tivano-head-copy"),
+            packet: packet
+        )
 
-    swiftc_cmd, swiftc_error = resolve_swiftc_command()
-    if swiftc_cmd is None:
-        failures.append(swiftc_error)
-    elif filter_slice is not None and signatures_ok:
-        compile_and_run_swift(swiftc_cmd, filter_slice, failures)
+        let expectedTaskSection = """
+        ## Your task: Tighten verification filter
+        1. Edit Tivano/Core/Models/Hydra.swift to tighten the filter.
+        2. Keep the doc comment accurate.
+        \(Self.validationNotice)
+        """
+        #expect(headPrompt.contains(expectedTaskSection))
+        #expect(!headPrompt.contains("3. Run `swift test`"))
 
-    if failures:
-        for failure in failures:
-            print(f'FAIL: {failure}', file=sys.stderr)
-        return 1
-    print('OK: Hydra brief verification-step filter preserves non-verification briefs and strips standalone verification steps')
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())
+        let cleanDelegation = HydraDelegation(
+            task: "Document build workflow",
+            prompt: "Update README.md to describe `xcodebuild` and `swift test`.",
+            files: ["README.md"],
+            filesGiven: true
+        )
+        let cleanPacket = HydraHandoffPacket(
+            request: "Document the build workflow.",
+            team: [
+                HydraHandoffPacket.Member(
+                    name: persona.name,
+                    task: cleanDelegation.task,
+                    files: cleanDelegation.files
+                ),
+            ]
+        )
+        let cleanHeadPrompt = HydraPrompts.v2HeadPrompt(
+            persona: persona,
+            delegation: cleanDelegation,
+            workplace: .ownCopy(path: "/tmp/tivano-head-copy"),
+            packet: cleanPacket
+        )
+        #expect(cleanHeadPrompt.contains("## Your task: Document build workflow\nUpdate README.md to describe `xcodebuild` and `swift test`."))
+        #expect(!cleanHeadPrompt.contains(Self.validationNotice))
+    }
+}

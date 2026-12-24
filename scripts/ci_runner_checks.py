@@ -12,6 +12,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 sys.dont_write_bytecode = True
 
@@ -176,6 +178,7 @@ def verify_namespace(**kwargs):
         'build': False,
         'full_speed': False,
         'jobs': None,
+        'check_workers': None,
         'isolated_derived_data': False,
     }
     defaults.update(kwargs)
@@ -807,6 +810,455 @@ def test_verify_local_ergonomics(real_verify, temp_root):
     )
 
 
+def test_verify_parallel_and_module_cache(real_verify, temp_root):
+    require_symbols(
+        real_verify,
+        'scripts/verify.py',
+        ('Check', 'CHECKS', 'resolve_check_workers', 'slot_module_cache_dir',
+         'write_summary_atomic', 'run_checks', 'execute'),
+    )
+    checks_by_name = {item.name: item for item in real_verify.CHECKS}
+    for serial_name in (
+        'tivano_logic_tests',
+        'tivano_code_runtime_checks',
+        'timeline_performance_checks',
+        'antigravity_check_negatives',
+        'layer_boundary_checks',
+        'commandcode_acp_checks',
+    ):
+        expect(
+            serial_name in checks_by_name and checks_by_name[serial_name].serial is True,
+            f'{serial_name} must be marked serial=True in CHECKS',
+        )
+    expect(
+        checks_by_name['known_regions_checks'].serial is False,
+        'known_regions_checks must default to serial=False',
+    )
+
+    # (a) resolve_check_workers defaults, full_speed, precedence, and validation.
+    workers_repo = temp_root / 'workers-repo'
+    workers_repo.mkdir()
+    git(workers_repo, 'init', '-q', '-b', 'main')
+
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(), policy={'full_speed': False},
+            repo=workers_repo, environ={}, cpu_count=10,
+        ) == 2,
+        'default check_workers for 10 CPUs under utility QoS must cap at 2',
+    )
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(), policy={'full_speed': False},
+            repo=workers_repo, environ={}, cpu_count=6,
+        ) == 2,
+        'default check_workers for 6 CPUs under utility QoS must cap at 2',
+    )
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(), policy={'full_speed': False},
+            repo=workers_repo, environ={}, cpu_count=1,
+        ) == 1,
+        'default check_workers for 1 CPU must clamp to 1',
+    )
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(), policy={'full_speed': True},
+            repo=workers_repo, environ={}, cpu_count=16,
+        ) == 4,
+        'full_speed check_workers for 16 CPUs must cap at 4',
+    )
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(), policy={'full_speed': True},
+            repo=workers_repo, environ={}, cpu_count=10,
+        ) == 4,
+        'full_speed check_workers for 10 CPUs must cap at 4',
+    )
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(), policy={'full_speed': True},
+            repo=workers_repo, environ={}, cpu_count=2,
+        ) == 2,
+        'full_speed check_workers for 2 CPUs must floor at 2',
+    )
+    expect(
+        real_verify.resolve_check_workers(
+            verify_namespace(full_speed=True), policy=None,
+            repo=workers_repo, environ={}, cpu_count=10,
+        ) == 4,
+        'policy=None with args.full_speed=True must use full_speed worker default',
+    )
+
+    git(workers_repo, 'config', 'tivano.verify.checkWorkers', '2')
+    try:
+        expect(
+            real_verify.resolve_check_workers(
+                verify_namespace(), policy={'full_speed': False},
+                repo=workers_repo, environ={}, cpu_count=10,
+            ) == 2,
+            'git config tivano.verify.checkWorkers must override default',
+        )
+        expect(
+            real_verify.resolve_check_workers(
+                verify_namespace(), policy={'full_speed': False},
+                repo=workers_repo, environ={'TIVANO_VERIFY_CHECK_WORKERS': '3'},
+                cpu_count=10,
+            ) == 3,
+            'TIVANO_VERIFY_CHECK_WORKERS env must override git config',
+        )
+        expect(
+            real_verify.resolve_check_workers(
+                verify_namespace(check_workers=5), policy={'full_speed': False},
+                repo=workers_repo, environ={'TIVANO_VERIFY_CHECK_WORKERS': '3'},
+                cpu_count=10,
+            ) == 5,
+            'explicit --check-workers must override env and git config',
+        )
+    finally:
+        git(workers_repo, 'config', '--unset', 'tivano.verify.checkWorkers')
+
+    for bad_args, bad_env, label in (
+        (verify_namespace(check_workers=0), {}, 'flag=0'),
+        (verify_namespace(check_workers=-1), {}, 'flag=-1'),
+        (verify_namespace(), {'TIVANO_VERIFY_CHECK_WORKERS': '0'}, 'env=0'),
+        (verify_namespace(), {'TIVANO_VERIFY_CHECK_WORKERS': '-1'}, 'env=-1'),
+        (verify_namespace(), {'TIVANO_VERIFY_CHECK_WORKERS': 'abc'}, 'env=abc'),
+    ):
+        raised = False
+        try:
+            real_verify.resolve_check_workers(
+                bad_args, policy={'full_speed': False},
+                repo=workers_repo, environ=bad_env, cpu_count=10,
+            )
+        except ValueError:
+            raised = True
+        expect(raised, f'resolve_check_workers must raise ValueError for {label}')
+
+    # (b) write_summary_atomic creates valid JSON and leaves no temp files.
+    atomic_dir = temp_root / 'atomic-summary'
+    atomic_dir.mkdir()
+    summary_path = atomic_dir / 'summary.json'
+    payload_1 = {'build': {'status': 'PASS'}, 'checks': {'a': {'status': 'PASS'}, 'b': {'status': 'FAIL'}}}
+    real_verify.write_summary_atomic(summary_path, payload_1)
+    expect(summary_path.is_file(), 'write_summary_atomic must create summary.json')
+    expect(
+        json.loads(summary_path.read_text(encoding='utf-8')) == payload_1,
+        'write_summary_atomic must write valid JSON',
+    )
+    leftovers_1 = [p.name for p in atomic_dir.iterdir() if p.name != 'summary.json']
+    expect(not leftovers_1, f'write_summary_atomic must leave no temp files, found {leftovers_1}')
+
+    payload_2 = {'build': {'status': 'PASS'}, 'checks': {'a': {'status': 'PASS'}, 'b': {'status': 'PASS'}}}
+    real_verify.write_summary_atomic(summary_path, payload_2)
+    expect(
+        json.loads(summary_path.read_text(encoding='utf-8')) == payload_2,
+        'write_summary_atomic must atomically replace existing summary.json',
+    )
+    leftovers_2 = [p.name for p in atomic_dir.iterdir() if p.name != 'summary.json']
+    expect(not leftovers_2, f'write_summary_atomic overwrite must leave no temp files, found {leftovers_2}')
+
+    def make_check(name, layer='fast', serial=False):
+        return real_verify.Check(name, layer, (), 60, (), ('scripts/' + name + '.py',), serial=serial)
+
+    def make_selected(check_items):
+        return {item.name: {'selected': True, 'reason': 'synthetic'} for item in check_items}
+
+    def make_report(check_items, selected_map):
+        return {
+            'build': {'status': 'not selected'},
+            'checks': {
+                item.name: dict(selected_map[item.name], layer=item.layer, seconds=0, log=None, status='pending')
+                for item in check_items
+            },
+        }
+
+    # Build failure marks all selected checks NOT-RUN without invoking runner.
+    bf_checks = (make_check('bf_a'), make_check('bf_b', serial=True))
+    bf_sel = make_selected(bf_checks)
+    bf_report = make_report(bf_checks, bf_sel)
+    bf_run = temp_root / 'bf-run'
+    bf_run.mkdir()
+    bf_called = []
+    bf_interrupted, bf_failed_fast = real_verify.run_checks(
+        bf_checks, bf_sel, bf_report, bf_run, 'git', temp_root / 'bf-art',
+        {'full_speed': False, 'low_priority': False, 'jobs': 0}, 2,
+        build_failed=True,
+        save_callback=lambda: real_verify.write_summary_atomic(bf_run / 'summary.json', bf_report),
+        runner=lambda name, *a, **kw: (bf_called.append(name), {'status': 'PASS'})[1],
+    )
+    expect(not bf_interrupted and not bf_failed_fast, 'build_failed run_checks must return (False, False)')
+    expect(not bf_called, f'build_failed must not invoke runner, called {bf_called}')
+    for item in bf_checks:
+        row = bf_report['checks'][item.name]
+        expect(row['status'] == 'NOT-RUN' and row['reason'] == 'build failed',
+               f'build_failed must mark {item.name} NOT-RUN/build failed, got {row}')
+
+    # (c) Parallel execution of 3 synthetic fast checks + 1 serial=True check.
+    par_checks = (
+        make_check('serial_first', serial=True),
+        make_check('fast_a'),
+        make_check('fast_b'),
+        make_check('fast_c'),
+    )
+    par_sel = make_selected(par_checks)
+    par_report = make_report(par_checks, par_sel)
+    par_run = temp_root / 'par-run'
+    par_run.mkdir()
+    par_art = temp_root / 'par-art'
+    par_barrier = threading.Barrier(3, timeout=5)
+    par_lock = threading.Lock()
+    par_caches = {}
+    par_spans = {}
+    par_active = {'count': 0, 'serial_overlap': False}
+
+    def par_runner(name, command, timeout, prerequisites, run, git_bin, short=None,
+                   low_priority=False, built_app=None, extra_env=None,
+                   active_processes=None, active_lock=None):
+        expect(extra_env is not None, f'{name} must receive extra_env')
+        swift_cache = extra_env.get('TIVANO_SWIFT_MODULE_CACHE')
+        clang_cache = extra_env.get('CLANG_MODULE_CACHE_PATH')
+        swift_alt = extra_env.get('SWIFT_MODULECACHE_PATH')
+        expect(
+            bool(swift_cache) and swift_cache == clang_cache == swift_alt,
+            f'{name} must receive consistent module cache env vars, got {extra_env}',
+        )
+        expect(Path(swift_cache).is_dir(), f'{name} slot module cache dir must exist: {swift_cache}')
+        start_t = time.monotonic()
+        with par_lock:
+            par_active['count'] += 1
+            if name == 'serial_first' and par_active['count'] != 1:
+                par_active['serial_overlap'] = True
+            par_caches[name] = swift_cache
+        try:
+            if name != 'serial_first':
+                par_barrier.wait()
+                time.sleep(0.25)
+            else:
+                time.sleep(0.02)
+        finally:
+            end_t = time.monotonic()
+            with par_lock:
+                par_active['count'] -= 1
+                par_spans[name] = (start_t, end_t)
+        return {'status': 'PASS', 'exit_code': 0, 'seconds': round(end_t - start_t, 3)}
+
+    par_t0 = time.monotonic()
+    par_interrupted, par_failed_fast = real_verify.run_checks(
+        par_checks, par_sel, par_report, par_run, 'git', par_art,
+        {'full_speed': False, 'low_priority': False, 'jobs': 0}, 3,
+        save_callback=lambda: real_verify.write_summary_atomic(par_run / 'summary.json', par_report),
+        runner=par_runner,
+    )
+    par_elapsed = time.monotonic() - par_t0
+    expect(not par_interrupted and not par_failed_fast, 'parallel pass must return (False, False)')
+    expect(par_elapsed < 0.65, f'3 parallel 0.25s checks should finish well under 0.65s, took {par_elapsed:.3f}s')
+    fast_caches = [par_caches['fast_a'], par_caches['fast_b'], par_caches['fast_c']]
+    expect(len(set(fast_caches)) == 3, f'concurrent fast checks must get 3 distinct slot caches, got {fast_caches}')
+    expect(
+        par_caches['serial_first'].endswith('/slot-0'),
+        f'serial check must use slot-0 cache, got {par_caches["serial_first"]}',
+    )
+    expected_order = ['serial_first', 'fast_a', 'fast_b', 'fast_c']
+    expect(
+        list(par_report['checks'].keys()) == expected_order,
+        f'report checks must keep deterministic order {expected_order}, got {list(par_report["checks"].keys())}',
+    )
+    saved_par = json.loads((par_run / 'summary.json').read_text(encoding='utf-8'))
+    expect(
+        list(saved_par['checks'].keys()) == expected_order,
+        f'saved summary.json must keep deterministic order {expected_order}, got {list(saved_par["checks"].keys())}',
+    )
+    max_fast_end = max(par_spans[n][1] for n in ('fast_a', 'fast_b', 'fast_c'))
+    expect(
+        not par_active['serial_overlap'] and par_spans['serial_first'][0] >= max_fast_end,
+        f'serial_first must run strictly after parallel checks without overlap: spans={par_spans}',
+    )
+
+    # (d) Negative control for FAIL in parallel pool (without fail_fast).
+    fail_checks = (make_check('p_ok1'), make_check('p_fail'), make_check('p_ok2'))
+    fail_sel = make_selected(fail_checks)
+    fail_report = make_report(fail_checks, fail_sel)
+    fail_run = temp_root / 'fail-run'
+    fail_run.mkdir()
+
+    def fail_runner(name, *args, **kwargs):
+        if name == 'p_fail':
+            return {'status': 'FAIL', 'exit_code': 1, 'seconds': 0.01}
+        return {'status': 'PASS', 'exit_code': 0, 'seconds': 0.01}
+
+    fail_interrupted, fail_fast_flag = real_verify.run_checks(
+        fail_checks, fail_sel, fail_report, fail_run, 'git', temp_root / 'fail-art',
+        {'full_speed': False, 'low_priority': False, 'jobs': 0}, 3,
+        fail_fast=False,
+        save_callback=lambda: real_verify.write_summary_atomic(fail_run / 'summary.json', fail_report),
+        runner=fail_runner,
+    )
+    expect(not fail_interrupted and not fail_fast_flag, 'parallel FAIL without fail_fast must return (False, False)')
+    expect(fail_report['checks']['p_fail']['status'] == 'FAIL', 'p_fail must be recorded FAIL')
+    expect(fail_report['checks']['p_ok1']['status'] == 'PASS', 'p_ok1 must still PASS')
+    expect(fail_report['checks']['p_ok2']['status'] == 'PASS', 'p_ok2 must still PASS')
+    expect(list(fail_report['checks'].keys()) == ['p_ok1', 'p_fail', 'p_ok2'],
+           'parallel FAIL must keep deterministic order')
+
+    # (e) Negative control for --fail-fast marking queued checks NOT-RUN with reason='fail-fast'.
+    ff_checks = (
+        make_check('ff_fail'),
+        make_check('ff_slow'),
+        make_check('ff_queued1'),
+        make_check('ff_queued2'),
+        make_check('ff_serial', serial=True),
+    )
+    ff_sel = make_selected(ff_checks)
+    ff_report = make_report(ff_checks, ff_sel)
+    ff_run = temp_root / 'ff-run'
+    ff_run.mkdir()
+    slow_entered = threading.Event()
+    fail_recorded = threading.Event()
+    ff_started = []
+    ff_started_lock = threading.Lock()
+
+    def ff_save():
+        real_verify.write_summary_atomic(ff_run / 'summary.json', ff_report)
+        if ff_report['checks']['ff_fail']['status'] == 'FAIL':
+            fail_recorded.set()
+
+    def ff_runner(name, *args, **kwargs):
+        with ff_started_lock:
+            ff_started.append(name)
+        if name == 'ff_slow':
+            slow_entered.set()
+            fail_recorded.wait(timeout=2.0)
+            return {'status': 'PASS', 'exit_code': 0, 'seconds': 0.01}
+        if name == 'ff_fail':
+            slow_entered.wait(timeout=2.0)
+            return {'status': 'FAIL', 'exit_code': 1, 'seconds': 0.01}
+        return {'status': 'PASS', 'exit_code': 0, 'seconds': 0.01}
+
+    ff_interrupted, ff_triggered = real_verify.run_checks(
+        ff_checks, ff_sel, ff_report, ff_run, 'git', temp_root / 'ff-art',
+        {'full_speed': False, 'low_priority': False, 'jobs': 0}, 2,
+        fail_fast=True,
+        save_callback=ff_save,
+        runner=ff_runner,
+    )
+    expect(ff_interrupted is False and ff_triggered is True,
+           f'fail_fast run must return (False, True), got ({ff_interrupted}, {ff_triggered})')
+    expect(ff_report['checks']['ff_fail']['status'] == 'FAIL', 'ff_fail must be recorded FAIL')
+    for queued_name in ('ff_queued1', 'ff_queued2', 'ff_serial'):
+        expect(queued_name not in ff_started, f'fail-fast must not start queued check {queued_name}')
+        row = ff_report['checks'][queued_name]
+        expect(
+            row['status'] == 'NOT-RUN' and row['reason'] == 'fail-fast',
+            f'queued check {queued_name} must be NOT-RUN with reason="fail-fast", got {row}',
+        )
+
+    # (f) Negative control for TIMEOUT wiping ONLY the timed-out slot's module cache sentinel.
+    to_checks = (make_check('to_timeout'), make_check('to_pass'))
+    to_sel = make_selected(to_checks)
+    to_report = make_report(to_checks, to_sel)
+    to_run = temp_root / 'to-run'
+    to_run.mkdir()
+    to_art = temp_root / 'to-art'
+    to_barrier = threading.Barrier(2, timeout=5)
+    to_lock = threading.Lock()
+    to_slot_dirs = {}
+
+    def to_runner(name, command, timeout, prerequisites, run, git_bin, short=None,
+                  low_priority=False, built_app=None, extra_env=None,
+                  active_processes=None, active_lock=None):
+        slot_dir = Path(extra_env['TIVANO_SWIFT_MODULE_CACHE'])
+        (slot_dir / 'sentinel.txt').write_text(name, encoding='utf-8')
+        with to_lock:
+            to_slot_dirs[name] = slot_dir
+        to_barrier.wait()
+        if name == 'to_timeout':
+            return {'status': 'TIMEOUT', 'seconds': 0.01}
+        return {'status': 'PASS', 'exit_code': 0, 'seconds': 0.01}
+
+    to_interrupted, to_failed_fast = real_verify.run_checks(
+        to_checks, to_sel, to_report, to_run, 'git', to_art,
+        {'full_speed': False, 'low_priority': False, 'jobs': 0}, 2,
+        fail_fast=False,
+        save_callback=lambda: real_verify.write_summary_atomic(to_run / 'summary.json', to_report),
+        runner=to_runner,
+    )
+    expect(not to_interrupted and not to_failed_fast, 'timeout run without fail_fast must return (False, False)')
+    expect(to_report['checks']['to_timeout']['status'] == 'TIMEOUT', 'to_timeout must be recorded TIMEOUT')
+    expect(to_report['checks']['to_pass']['status'] == 'PASS', 'to_pass must be recorded PASS')
+    timeout_dir = to_slot_dirs['to_timeout']
+    pass_dir = to_slot_dirs['to_pass']
+    expect(timeout_dir != pass_dir, f'timeout test must use two distinct slots: {timeout_dir} vs {pass_dir}')
+    expect(not (timeout_dir / 'sentinel.txt').exists() and not timeout_dir.exists(),
+           f'timed-out slot cache dir must be wiped: {timeout_dir}')
+    expect(
+        (pass_dir / 'sentinel.txt').is_file()
+        and (pass_dir / 'sentinel.txt').read_text(encoding='utf-8') == 'to_pass',
+        f'healthy slot cache sentinel must remain untouched: {pass_dir}',
+    )
+
+    # (g) Cross-worktree module-cache slot locking avoids busy slots and falls back when full.
+    slot_art = temp_root / 'slot-lock-art'
+    slot_run = temp_root / 'slot-lock-run'
+    slot_run.mkdir()
+    d0, fd0, fb0 = real_verify.acquire_slot_module_cache(slot_art, slot_run, preferred_slot=0, max_slots=2)
+    try:
+        expect(not fb0 and fd0 is not None and d0.name == 'slot-0', f'expected slot-0, got {(d0, fd0, fb0)}')
+        d1, fd1, fb1 = real_verify.acquire_slot_module_cache(slot_art, slot_run, preferred_slot=0, max_slots=2)
+        try:
+            expect(not fb1 and fd1 is not None and d1.name == 'slot-1', f'expected busy slot-0 to advance to slot-1, got {(d1, fd1, fb1)}')
+            d2, fd2, fb2 = real_verify.acquire_slot_module_cache(slot_art, slot_run, preferred_slot=0, max_slots=2)
+            expect(fb2 and fd2 is None and d2.parent.name == '.module-cache', f'expected fallback when all slots busy, got {(d2, fd2, fb2)}')
+        finally:
+            if fd1 is not None:
+                os.close(fd1)
+    finally:
+        if fd0 is not None:
+            os.close(fd0)
+
+    # (h) run_checks forwards resolved --jobs and --isolated-derived-data to tivano_logic_tests.
+    lt_checks = (make_check('tivano_logic_tests', serial=True),)
+    lt_sel = make_selected(lt_checks)
+    lt_run = temp_root / 'lt-forward-run'
+    lt_run.mkdir()
+    lt_art = temp_root / 'lt-forward-art'
+    captured_lt = []
+
+    def lt_runner(name, command, timeout, prerequisites, run, git_bin, short=None,
+                  low_priority=False, built_app=None, extra_env=None,
+                  active_processes=None, active_lock=None):
+        captured_lt.append((list(command), dict(extra_env or {})))
+        return {'status': 'PASS', 'exit_code': 0, 'seconds': 0.01}
+
+    lt_report_1 = make_report(lt_checks, lt_sel)
+    real_verify.run_checks(
+        lt_checks, lt_sel, lt_report_1, lt_run, 'git', lt_art,
+        {'full_speed': False, 'low_priority': False, 'jobs': 1}, 1,
+        runner=lt_runner, isolated_derived_data=True,
+    )
+    lt_report_2 = make_report(lt_checks, lt_sel)
+    real_verify.run_checks(
+        lt_checks, lt_sel, lt_report_2, lt_run, 'git', lt_art,
+        {'full_speed': True, 'low_priority': False, 'jobs': 0}, 1,
+        runner=lt_runner, isolated_derived_data=False,
+    )
+    expect(len(captured_lt) == 2, f'expected 2 tivano_logic_tests invocations, got {len(captured_lt)}')
+    cmd1, env1 = captured_lt[0]
+    expect(
+        '--jobs' in cmd1 and cmd1[cmd1.index('--jobs') + 1] == '1'
+        and '--isolated-derived-data' in cmd1
+        and env1.get('TIVANO_VERIFY_ISOLATED_DERIVED') == '1',
+        f'tivano_logic_tests must receive --jobs 1 and --isolated-derived-data, got cmd={cmd1} env={env1}',
+    )
+    cmd2, env2 = captured_lt[1]
+    expect(
+        '--jobs' in cmd2 and cmd2[cmd2.index('--jobs') + 1] == '0'
+        and '--isolated-derived-data' not in cmd2
+        and 'TIVANO_VERIFY_ISOLATED_DERIVED' not in env2,
+        f'tivano_logic_tests must receive --jobs 0 without isolation when disabled, got cmd={cmd2} env={env2}',
+    )
+
+
 def test_pending_wait(thor_ci, ci_gate, results):
     failed = None
     for path in sorted(results.glob('*.json')):
@@ -877,6 +1329,7 @@ def main():
         test_pending_wait(thor_ci, ci_gate, results)
         test_verify_selection(real_verify)
         test_verify_local_ergonomics(real_verify, temp_root)
+        test_verify_parallel_and_module_cache(real_verify, temp_root)
     except CheckFailure as error:
         print(f'FAIL: {error}', file=sys.stderr)
         return 1

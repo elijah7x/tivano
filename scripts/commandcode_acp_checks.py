@@ -1043,6 +1043,8 @@ def compile_harness(
             "CommandCodeACPChecks",
             "-module-cache-path",
             str(cache_dir),
+            "-j",
+            "4",
             "-o",
             str(binary),
             *sources,
@@ -1111,7 +1113,8 @@ def check_behaviour() -> None:
     with tempfile.TemporaryDirectory(prefix="tivano-commandcode-acp-") as temp:
         temp_dir = Path(temp).resolve()
         kit_dir = temp_dir / "kit"
-        cache_dir = temp_dir / "cache"
+        cache_env = (os.environ.get("TIVANO_SWIFT_MODULE_CACHE") or "").strip()
+        cache_dir = Path(cache_env) if cache_env else temp_dir / "cache"
         kit_dir.mkdir(parents=True, exist_ok=True)
         cache_dir.mkdir(parents=True, exist_ok=True)
 

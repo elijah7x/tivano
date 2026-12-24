@@ -8,7 +8,7 @@
 
 macOS 纯原生 ADE，让创造更舒心、更惬意 —— 使用 Swift 与 SwiftUI 编写，适用于运行 macOS 15 Sequoia 及以上版本的 Apple silicon Mac（液态玻璃主题需 macOS 26 及以上版本）。
 
-![Tivano - 面向编码 Agent 的 macOS 原生工作空间，支持自适应子代理、独立 Git worktree 与液态玻璃](docs/assets/tivano-hero.png)
+![Tivano - 面向编码 Agent 的 macOS 原生工作空间，支持自适应子代理、独立 Git worktree 与液态玻璃](docs/assets/tivano-hero.webp)
 
 ## 理念
 

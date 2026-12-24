@@ -51,6 +51,7 @@
 		400B8D67EB14EE2781F1C2A1 /* Tivano.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tivano.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5F7963978C1028090D98F909 /* CHANGELOG.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CHANGELOG.md; sourceTree = "<group>"; };
 		7365C7C6131266BD5CBC2D14 /* preview.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = preview.xcconfig; sourceTree = "<group>"; };
+		7C79FCD88EBD2C7C1AFEAABF /* TivanoLogicTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TivanoLogicTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EF5D7A5F2BCB1B4A7CE9FDC /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
 		82D4543374B57973BE9D85C8 /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		84A7141984F863F1549E43ED /* dev.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = dev.xcconfig; sourceTree = "<group>"; };
@@ -60,6 +61,16 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		19C03C4495BFD59C4C7C12AD /* TivanoLogicTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = TivanoLogicTests;
+			path = TivanoLogicTests;
+			sourceTree = "<group>";
+		};
 		1A7E243D5B9026283601666B /* Tivano */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			explicitFileTypes = {
@@ -67,6 +78,26 @@
 			explicitFolders = (
 			);
 			path = Tivano;
+			sourceTree = "<group>";
+		};
+		21E3D110E554EE0A893F7065 /* Core */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = Core;
+			path = Core;
+			sourceTree = "<group>";
+		};
+		4FCB36754BC48430588BC852 /* Services */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = Services;
+			path = Services;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -118,8 +149,9 @@
 				7EF5D7A5F2BCB1B4A7CE9FDC /* THIRD_PARTY_NOTICES.md */,
 				1848AA624F0711C172CFCD75 /* TRADEMARK.md */,
 				5FFF308050810B53DE146987 /* config */,
-				8556AD5508CD46C8E7FE551C /* Tivano */,
+				A721315F646795DF31F72157 /* Tests */,
 				1A7E243D5B9026283601666B /* Tivano */,
+				8556AD5508CD46C8E7FE551C /* Tivano */,
 				65CB9F928D4731538BFF53FA /* TivanoCLI */,
 				877473FDF3CE87A538BC50D9 /* Products */,
 			);
@@ -129,7 +161,9 @@
 			isa = PBXGroup;
 			children = (
 				18CEAAF9219014869B2280BD /* Core */,
+				21E3D110E554EE0A893F7065 /* Core */,
 				DACF3E9269A9F9FDEF121388 /* Services */,
+				4FCB36754BC48430588BC852 /* Services */,
 			);
 			path = Tivano;
 			sourceTree = "<group>";
@@ -139,8 +173,17 @@
 			children = (
 				400B8D67EB14EE2781F1C2A1 /* Tivano.app */,
 				97D3068AEF99F2C36529A7AF /* TivanoCLI */,
+				7C79FCD88EBD2C7C1AFEAABF /* TivanoLogicTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A721315F646795DF31F72157 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				19C03C4495BFD59C4C7C12AD /* TivanoLogicTests */,
+			);
+			path = Tests;
 			sourceTree = "<group>";
 		};
 		A78DCB0A15AD4C37D2D737E9 /* Models */ = {
@@ -213,6 +256,29 @@
 			productReference = 97D3068AEF99F2C36529A7AF /* TivanoCLI */;
 			productType = "com.apple.product-type.tool";
 		};
+		64A9DFD4663A53EFAFA8DBA5 /* TivanoLogicTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E657C6A052576A1919DF6ECD /* Build configuration list for PBXNativeTarget "TivanoLogicTests" */;
+			buildPhases = (
+				19044E78C1DC97D21FB77C84 /* Sources */,
+				2F801946E5D2546CAA4BED9D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				21E3D110E554EE0A893F7065 /* Core */,
+				4FCB36754BC48430588BC852 /* Services */,
+				19C03C4495BFD59C4C7C12AD /* TivanoLogicTests */,
+			);
+			name = TivanoLogicTests;
+			packageProductDependencies = (
+			);
+			productName = TivanoLogicTests;
+			productReference = 7C79FCD88EBD2C7C1AFEAABF /* TivanoLogicTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -227,6 +293,10 @@
 						ProvisioningStyle = Manual;
 					};
 					247AC111726684C1F2206E78 = {
+						DevelopmentTeam = 5WF7HRPLRX;
+						ProvisioningStyle = Manual;
+					};
+					64A9DFD4663A53EFAFA8DBA5 = {
 						DevelopmentTeam = 5WF7HRPLRX;
 						ProvisioningStyle = Manual;
 					};
@@ -256,11 +326,19 @@
 			targets = (
 				1AA8F9F74D86EEC5CF76ED63 /* Tivano */,
 				247AC111726684C1F2206E78 /* TivanoCLI */,
+				64A9DFD4663A53EFAFA8DBA5 /* TivanoLogicTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		2F801946E5D2546CAA4BED9D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5088E591E6AB7532B09AFE4A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -297,6 +375,13 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		19044E78C1DC97D21FB77C84 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B5A2C937D5C47F5689BEF67F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -326,6 +411,32 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		47B0E4D731B432F4F54968A6 /* Preview */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7365C7C6131266BD5CBC2D14 /* preview.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_TESTING_SEARCH_PATHS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "--timestamp";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.tivano.Tivano.LogicTests;
+				PRODUCT_MODULE_NAME = TivanoLogicTests;
+				PRODUCT_NAME = TivanoLogicTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Preview;
+		};
 		8AB8A8D482A28B03AF6B3753 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 84A7141984F863F1549E43ED /* dev.xcconfig */;
@@ -408,6 +519,32 @@
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
+		};
+		9C9C8E7626C9E9A3C7E7E5F2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 84A7141984F863F1549E43ED /* dev.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_TESTING_SEARCH_PATHS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "--timestamp";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.tivano.Tivano.LogicTests;
+				PRODUCT_MODULE_NAME = TivanoLogicTests;
+				PRODUCT_NAME = TivanoLogicTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
 		};
 		B4E8D702A1868435D7F75949 /* Preview */ = {
 			isa = XCBuildConfiguration;
@@ -492,6 +629,32 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) TIVANO_PREVIEW";
 			};
 			name = Preview;
+		};
+		C5F952BE35D2C8C4259D2CAB /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 10147330396E8517DCC9E0AE /* release.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_TESTING_SEARCH_PATHS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "--timestamp";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.tivano.Tivano.LogicTests;
+				PRODUCT_MODULE_NAME = TivanoLogicTests;
+				PRODUCT_NAME = TivanoLogicTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
 		};
 		D685DCB10ED0C6DA5B6E76F9 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -708,6 +871,16 @@
 				E69DBA3DEFBA93D9EEE4685A /* Debug */,
 				B4E8D702A1868435D7F75949 /* Preview */,
 				916E3A67362CC1268FB82C2B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E657C6A052576A1919DF6ECD /* Build configuration list for PBXNativeTarget "TivanoLogicTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9C9C8E7626C9E9A3C7E7E5F2 /* Debug */,
+				47B0E4D731B432F4F54968A6 /* Preview */,
+				C5F952BE35D2C8C4259D2CAB /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

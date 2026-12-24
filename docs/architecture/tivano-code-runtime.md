@@ -141,7 +141,7 @@ last entry ensures reopening the session later lands on the rewound branch inste
   `reasoningOff` (`omit|none|nestedNone|disabled|adaptive|between_tools`) is what the `off` level sends;
   `parallelToolCalls: false` goes on requests with tools. Together with the compat flags (adaptive thinking for Claude
   4.7+ and 5.x, `max_completion_tokens` for o-series and GPT-5/6 ids, no `store` or prompt cache key, the effort for
-  Z.ai and Moonshot) these reproduce the requests of the in-process agent before 3.5; `tivano_code_wire_mapping_checks`
+  Z.ai and Moonshot) these reproduce the requests of the in-process agent before 3.5; `TivanoCodeWireMappingTests` (`tivano_logic_tests`)
   checks the Swift decisions and the `wire_*` runtime scenarios the requests.
 - **Gate**: `{runtimeMode: "supervised"|"autoAcceptEdits"|"auto"|"fullAccess", interactionMode: "build"|"plan",
   finalReport: bool, systemPrompt: string}`.
