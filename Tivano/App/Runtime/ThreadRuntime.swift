@@ -34,61 +34,6 @@ final class QuestionDraft {
     }
 }
 
-/// Completion notifications let a stopped turn stop waiting without cancelling its diffs.
-@MainActor
-private final class CommandDiffCompletion {
-    var isFinished = false
-    var observers: [UUID: () -> Void] = [:]
-
-    func finish() {
-        guard !isFinished else { return }
-        isFinished = true
-        let callbacks = Array(observers.values)
-        observers.removeAll()
-        for callback in callbacks { callback() }
-    }
-}
-
-@MainActor
-private final class CommandDiffWait {
-    private let id = UUID()
-    private var pending: [CommandDiffCompletion] = []
-    private var remaining = 0
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var timer: Task<Void, Never>?
-
-    func wait(for completions: [CommandDiffCompletion]) async {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            pending = completions.filter { !$0.isFinished }
-            remaining = pending.count
-            guard remaining > 0 else { finish(); return }
-            for completion in pending {
-                completion.observers[id] = { [weak self] in
-                    guard let self, self.continuation != nil else { return }
-                    self.remaining -= 1
-                    if self.remaining == 0 { self.finish() }
-                }
-            }
-            timer = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(3)) }
-                catch { return }
-                self?.finish()
-            }
-        }
-    }
-
-    private func finish() {
-        guard let continuation else { return }
-        self.continuation = nil
-        for completion in pending { completion.observers.removeValue(forKey: id) }
-        pending.removeAll()
-        timer?.cancel()
-        timer = nil
-        continuation.resume()
-    }
-}
-
 /// One timeline row. A class, so a streaming row redraws without re-diffing the whole thread.
 @MainActor
 @Observable
@@ -132,18 +77,15 @@ final class TimelineEntry: Identifiable {
     /// Used by summary views (e.g. `HydraProgressBar`) that key off narrower derived properties
     /// like `toolHeadline` and must not re-evaluate on every streamed flush.
     var unobservedItem: TimelineItem { _item }
-    /// Whether this tool row carries images. Kept apart from `item` so grouping can watch it
+    /// Whether this tool row carries images. Kept apart from `item` so a fold can watch it
     /// without watching the row's output: it only changes when the first image lands.
     private(set) var hasImages = false
+    /// Whether that picture is a result of its own, not a step's screenshot; grouping watches this.
+    private(set) var deliversPicture = false
     /// Tool status and title, kept apart from `item` so progress bars watch tool transitions
     /// without re-evaluating on every streamed output flush.
     private(set) var toolHeadline: ToolHeadline?
     @ObservationIgnored var onChange: (() -> Void)?
-
-    private static func carriesImages(_ item: TimelineItem) -> Bool {
-        guard case .tool(let call) = item.content else { return false }
-        return call.images?.isEmpty == false
-    }
 
     private static func headline(of item: TimelineItem) -> ToolHeadline? {
         guard case .tool(let call) = item.content else { return nil }
@@ -151,8 +93,10 @@ final class TimelineEntry: Identifiable {
     }
 
     private func syncDerivedFields() {
-        let images = Self.carriesImages(_item)
+        let images = TurnReplyPartition.carriesImages(_item)
         if images != hasImages { hasImages = images }
+        let delivers = images && TurnReplyPartition.deliversPicture(_item)
+        if delivers != deliversPicture { deliversPicture = delivers }
         let headline = Self.headline(of: _item)
         if headline != toolHeadline { toolHeadline = headline }
     }
@@ -184,7 +128,8 @@ final class TimelineEntry: Identifiable {
         case .turnEnd: .turnEnd
         }
         self._item = item
-        hasImages = Self.carriesImages(item)
+        hasImages = TurnReplyPartition.carriesImages(item)
+        deliversPicture = TurnReplyPartition.deliversPicture(item)
         toolHeadline = Self.headline(of: item)
     }
 }
@@ -333,6 +278,13 @@ final class ThreadRuntime {
         didSet { turnsStructureRevision &+= 1 }
     }
     private(set) var usage: ContextUsage?
+    private(set) var piUsage: PiUsageSnapshot?
+    private(set) var sessionCostUSD: Double = 0
+    private(set) var sessionTokenSpendTotal: Int = 0
+
+    func refreshPiUsage() {
+        (session as? ExternalPiSession)?.requestUsageRefresh()
+    }
     /// Forwarded context from another thread, kept with the thread's history rather than
     /// as a message: the source's prompt goes out ahead of the first ordinary message
     /// (see `startTurn`), and never becomes part of the user's own message or draft.
@@ -572,7 +524,7 @@ final class ThreadRuntime {
     @ObservationIgnored var hydraLedgerTurn: HydraLedgerTurn?
     @ObservationIgnored var hydraReviewJobID: UUID?
     /// Reports from Tivano-run heads waiting for the lead to be idle.
-    @ObservationIgnored private var hydraPendingReports: [HydraReport] = []
+    @ObservationIgnored var hydraPendingReports: [HydraReport] = []
     /// The reports' turn is on its way (see `flushHydraReports`): a head finishing in the
     /// meantime joins it rather than starting a turn of its own.
     @ObservationIgnored private var hydraFlushScheduled = false
@@ -593,7 +545,7 @@ final class ThreadRuntime {
     @ObservationIgnored private var chimeraSkippedReports: [String] = []
     /// Block refusals that came while the lead was busy, told at the end of its turn
     /// (with the reports when a report turn goes first; see `refuseBlock`).
-    @ObservationIgnored private var deferredRefusals: [String] = []
+    @ObservationIgnored var deferredRefusals: [String] = []
     /// The per-request budgets behind a lead's delegation blocks: rounds of heads gone
     /// out, failed rounds refunded, refusals given a turn of their own, and a dropped
     /// block's notice waiting to ride on the lead's next turn. A turn the user actually
@@ -627,6 +579,8 @@ final class ThreadRuntime {
     /// Not observed: it moves with every flush of every head, and the one view that
     /// reads it (the lead's working pill) is redrawn by the watchdog's label instead.
     @ObservationIgnored var hydraLastEventAt: Date?
+    @ObservationIgnored var hydraLastVisibleEventAt: Date?
+    @ObservationIgnored var hydraStreamThinkingTokens: Int?
     var hydraEditCount = 0
     var providerLastOutputAt: Date? { session?.lastOutputAt }
     /// The latest warning or error the provider itself reported this turn (a failed model
@@ -706,7 +660,7 @@ final class ThreadRuntime {
     /// conversation found", and the chat was told its agent had lost a conversation that
     /// never was. So the ID reaches the thread with the first message, and a session
     /// replaced before then is followed by one that starts fresh.
-    @ObservationIgnored private var unsentSessionID: String?
+    @ObservationIgnored var unsentSessionID: String?
     @ObservationIgnored private var lastFlushAt = ContinuousClock.now - .seconds(1)
     @ObservationIgnored private var sessionSignature: SessionSignature?
     /// Whether the forwarded continuation has already gone out as a prefix on this
@@ -744,9 +698,11 @@ final class ThreadRuntime {
     @ObservationIgnored private var finishingGeneration: UUID?
     @ObservationIgnored private var runtimeTurnGeneration: UInt64 = 0
     @ObservationIgnored private var runtimeOwnerTurnID: UUID?
-    @ObservationIgnored private var entryIndex: [String: TimelineEntry] = [:]
+    @ObservationIgnored var entryIndex: [String: TimelineEntry] = [:]
+    @ObservationIgnored var turnItemIDResolver = TurnItemIDResolver()
     @ObservationIgnored private var pendingDeltas: [String: PendingDelta] = [:]
     @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredRevealFlushPending = false
     /// How many timelines show this runtime's rows right now (see `noteTimeline`).
     @ObservationIgnored private var shownTimelines = 0
     @ObservationIgnored private var streamByteLengths: [String: Int] = [:]
@@ -793,6 +749,8 @@ final class ThreadRuntime {
     @ObservationIgnored var promptPredictionTask: Task<Void, Never>?
     @ObservationIgnored var titleRefreshTask: Task<Void, Never>?
     var cueState = ThreadCueState()
+    /// Messages sent but not yet in `entries` (see `ThreadRuntime+Submission.swift`).
+    var outgoing: [OutgoingMessage] = []
     @ObservationIgnored let cueTasks = ThreadCueTasks()
     @ObservationIgnored var cueGenerationTask: Task<Void, Never>?
     @ObservationIgnored private(set) var persistenceEnabled = true
@@ -819,7 +777,7 @@ final class ThreadRuntime {
     /// The batches whose cap-queued tasks the user has been told about, so a batch is noted once.
     @ObservationIgnored private var hydraQueueNoted: Set<UUID> = []
     /// The turn a new row is filed under.
-    private var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
+    var turnIDForNewRows: UUID? { currentTurnID ?? closingTurnID }
     /// The provider's latest diff and resume anchor for the running turn. Codex re-sends its
     /// whole turn diff on every file change and Claude names an anchor per message; both land
     /// on the turn record once, as the turn finishes, since every write to `turns` re-runs
@@ -867,13 +825,9 @@ final class ThreadRuntime {
     @ObservationIgnored private var lostBackgroundWakeCount = 0
     @ObservationIgnored private var backgroundTaskFinishedSinceTurn = false
 
-    /// The Codex account the running session signed in with, which may differ from the one now selected.
-    var codexAccountInUse: UUID? { sessionSignature?.codexAccount }
-
     private struct SessionSignature: Equatable {
         var provider: ProviderKind
-        var codexAccount: UUID?
-        var claudeAccount: UUID?
+        var externalAccountFingerprint: String?
         var directory: String
         var launchRuntimeMode: RuntimeMode?
         var launchEffort: String?
@@ -963,7 +917,7 @@ final class ThreadRuntime {
 
     private func install(_ document: ThreadDocument, prepared: Bool = false) {
         installingHistory = true
-        itemPositions.merge(document.itemPositions ?? [:]) { _, new in new }
+        itemPositions.merge(document.itemPositions ?? [:]) { current, _ in current }
         for reference in document.turnIndex ?? [] {
             savedTurnRevisions[reference.id] = reference.revision
             turnRevisions[reference.id] = turnRevisions[reference.id] ?? reference.revision
@@ -973,7 +927,7 @@ final class ThreadRuntime {
         let wasDirty = saveRevision != lastSavedRevision
         turns = document.turns + turns
         if thread?.hydra?.kind == .tivano {
-            hydraTokens = turns.flatMap { $0.tokenSpends ?? [] }.reduce(0) { $0 + $1.totalTokens }
+            hydraTokens = turns.flatMap { $0.tokenSpends ?? [] }.reduce(0) { $0.addingClamped($1.totalTokens) }
         }
         // Claude's older saved meter came from turn spend, not context occupancy.
         // Only a fresh report from the live CLI may populate its meter.
@@ -998,7 +952,7 @@ final class ThreadRuntime {
         } ?? [])
         for entry in loaded {
             bindEntry(entry)
-            entryIndex[entry.id] = entry
+            if entryIndex[entry.id] == nil { entryIndex[entry.id] = entry }
             switch entry.item.content {
             case .assistant(let message): recovered = recovered || message.isStreaming
             case .reasoning(let block): recovered = recovered || block.isStreaming
@@ -1067,6 +1021,7 @@ final class ThreadRuntime {
         if !recovered && !wasDirty { lastSavedRevision = saveRevision }
         if document.turnIndex == nil { saveRevision += 1 }
         if currentTurnID == nil {
+            turnItemIDResolver.reset()
             clearPromptPrediction()
             hydraCurrentTurnTouchedPaths = []
         } else {
@@ -1145,7 +1100,7 @@ final class ThreadRuntime {
             provider: .codex,
             executable: executable,
             workingDirectory: URL(fileURLWithPath: directory),
-            environment: app.providers.environment(for: .codex, account: app.providers.accounts.activeAccount(for: .codex)),
+            environment: app.providers.environment(for: .codex),
             model: thread.model,
             effort: thread.effort,
             runtimeMode: thread.runtimeMode,
@@ -1170,6 +1125,7 @@ final class ThreadRuntime {
         savedTurnRevisions = [:]
         turnRevisions = [:]
         itemPositions = [:]
+        turnItemIDResolver.reset()
         resetCueForBranch(&document)
         install(document, prepared: true)
         syncThreadCueSnapshot()
@@ -1266,24 +1222,6 @@ final class ThreadRuntime {
             draft.text = message.text
             draft.attachments = message.attachments
         }
-    }
-
-    var sentPrompts: [String] {
-        entries.compactMap { entry in
-            if case .user(let message) = entry.item.content, !message.isFromHydra, !message.isHydraBrief { return message.text }
-            return nil
-        }
-    }
-
-    var hasSentPrompts: Bool {
-        entries.contains { entry in
-            if case .user(let message) = entry.item.content { return !message.isFromHydra }
-            return false
-        }
-    }
-
-    var pendingPlanApproval: ApprovalRequest? {
-        approvals.first { $0.kind == .plan }
     }
 
     // MARK: - External submission (never consumes or repopulates the UI draft)
@@ -1457,7 +1395,8 @@ final class ThreadRuntime {
             app?.unshelveForWork(thread.projectID)
         }
         draft = ComposerDraft()
-        beginSubmission { await self.startTurn(text: outgoing, attachments: attachments, preservesHeadTiming: preservesHeadTiming, userInitiated: true) }
+        let sent = showOutgoing(text: outgoing, attachments: attachments)
+        beginSubmission { await self.startTurn(text: outgoing, attachments: attachments, preservesHeadTiming: preservesHeadTiming, userInitiated: true, outgoing: sent) }
     }
 
     func sendHydraBrief(_ text: String, attachments: [Attachment]) {
@@ -1465,7 +1404,7 @@ final class ThreadRuntime {
               phase == .idle else { return }
         draft = ComposerDraft()
         // The head's clock starts with its brief, so one that never answers counts as quiet.
-        hydraLastEventAt = .now
+        resetHydraWatchdogClocks()
         Task { await ensureLoaded(); await startTurn(text: text, attachments: attachments, hydraBrief: true) }
     }
 
@@ -1506,6 +1445,7 @@ final class ThreadRuntime {
     private struct PendingSend {
         var text: String
         var attachments: [Attachment]
+        var outgoing: OutgoingMessage?
     }
 
     /// Interrupts the running turn and sends the draft as soon as the stop
@@ -1528,9 +1468,9 @@ final class ThreadRuntime {
             draft = ComposerDraft()
             return
         }
-        pendingSend = PendingSend(text: draft.outgoingText, attachments: draft.attachments)
+        pendingSend = PendingSend(text: draft.outgoingText, attachments: draft.attachments, outgoing: showOutgoing(text: draft.outgoingText, attachments: draft.attachments))
         draft = ComposerDraft()
-        interrupt()
+        interruptOnceShown()
     }
 
     /// Pairs the dragged follow-up onto another so they go out as one message: both
@@ -1639,10 +1579,11 @@ final class ThreadRuntime {
         guard !prompt.isEmpty else { return }
         if phase == .idle {
             if handleLocalCommand(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)) { return }
-            Task { await ensureLoaded(); await startTurn(text: prompt.text, attachments: prompt.attachments, userInitiated: true) }
+            let sent = showOutgoing(text: prompt.text, attachments: prompt.attachments)
+            beginSubmission { await self.startTurn(text: prompt.text, attachments: prompt.attachments, userInitiated: true, outgoing: sent) }
         } else if pendingSend == nil {
-            pendingSend = PendingSend(text: prompt.text, attachments: prompt.attachments)
-            interrupt()
+            pendingSend = PendingSend(text: prompt.text, attachments: prompt.attachments, outgoing: showOutgoing(text: prompt.text, attachments: prompt.attachments))
+            interruptOnceShown()
         } else {
             // Return already has a message going out the moment the turn stops; this one
             // goes right behind it.
@@ -1672,7 +1613,6 @@ final class ThreadRuntime {
                 app?.autoContinue.cancelTransientRetry(threadID)
                 return
             }
-            switchedCodexAccount = text == AutoContinue.switchContinueMessage
             await startTurn(text: text, attachments: [], preservesHeadTiming: preservesHeadTiming, userInitiated: userInitiated)
         }
         return true
@@ -1877,7 +1817,8 @@ final class ThreadRuntime {
         }
     }
 
-    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false) async {
+    private func startTurn(text: String, attachments: [Attachment], hydraHeads: [Int]? = nil, hydraHeadModels: [String: HydraHeadModelSnapshot]? = nil, hydraHeadIDs: [String: UUID]? = nil, hydraBrief: Bool = false, externalTurnID: UUID? = nil, backgroundWake: Bool = false, preservesHeadTiming: Bool = false, userInitiated: Bool = false, outgoing: OutgoingMessage? = nil) async {
+        defer { retireOutgoing(outgoing) }
         clearPromptPrediction()
         cancelPendingThreadCue()
         #if DEBUG
@@ -1998,15 +1939,16 @@ final class ThreadRuntime {
         }
         let turnIndex = (turns.map(\.index).max() ?? -1) + 1
         var turn = TurnRecord(index: turnIndex)
-        if let externalTurnID { turn.id = externalTurnID }
+        if let turnID = externalTurnID ?? outgoing?.turnID { turn.id = turnID }
         controlSendingTurns.insert(turn.id)
         defer { completeControlSubmission(turn.id) }
-        let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraHeadModels: hydraHeadModels, hydraHeadIDs: hydraHeadIDs, hydraBrief: hydraBrief ? true : nil)))
+        let userItem = outgoing?.startedItem() ?? TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text, attachments: attachments, hydraHeads: hydraHeads, hydraHeadModels: hydraHeadModels, hydraHeadIDs: hydraHeadIDs, hydraBrief: hydraBrief ? true : nil)))
         turn.userItemID = userItem.id
         turns.append(turn)
         markTurnDirty(turn.id)
         saveRevision += 1
         currentTurnID = turn.id
+        turnItemIDResolver.reset()
         app.autoContinue.turnOpened(threadID)
         currentProviderDiff = nil
         currentProviderAnchor = nil
@@ -2027,6 +1969,7 @@ final class ThreadRuntime {
             // A stop during the save may have let a newer turn take over; leave its state alone.
             if currentTurnID == turn.id {
                 currentTurnID = nil
+                turnItemIDResolver.reset()
                 phase = .idle
                 turnStartedAt = previousTurnStartedAt
             }
@@ -2082,7 +2025,7 @@ final class ThreadRuntime {
         }
         if let info = initialThread.hydra, info.kind == .tivano {
             hydraEditCount = 0
-            hydraLastEventAt = .now
+            resetHydraWatchdogClocks()
             app.updateHydraHead(threadID) {
                 if turns.count > 1, !isFinalReport, !preservesHeadTiming {
                     $0.startedAt = .now
@@ -2216,7 +2159,10 @@ final class ThreadRuntime {
             // and Claude, Codex and Copilot) gets the team note here; every other CLI also
             // gets the policy, having nowhere else to keep it. The user's enabled delegation
             // request is added below both paths.
+            let sentWithHydra: Bool
+            var sentHydraDisabledNotice = false
             if let launch = app.hydraLaunch(for: thread) {
+                sentWithHydra = true
                 let team = HydraPrompts.teamStatus(app.hydraTeam(of: threadID).compactMap(\.hydra), currentJobID: hydraJobID)
                 let canDelegate = hydraBudget.canDelegate
                 let remainingRounds = hydraBudget.remainingRounds
@@ -2266,6 +2212,12 @@ final class ThreadRuntime {
                         addedContextOrPrefix = true
                     }
                 }
+            } else {
+                sentWithHydra = false
+                sentHydraDisabledNotice = prependHydraDisabledNoticeIfNeeded(
+                    to: &promptBody, addedContextOrPrefix: &addedContextOrPrefix,
+                    thread: thread, hydraOn: false, text: text, isFinalReport: isFinalReport, hydraHeads: hydraHeads
+                )
             }
             // Forwarded context from the source thread precedes the first ordinary
             // message, after the prompt the user's own words built. A slash command
@@ -2333,8 +2285,9 @@ final class ThreadRuntime {
                 }
             }
             if let sentCompactReminder, sessionEpoch == compactEpoch {
-                commitCompactReplyReminder(sentCompactReminder, thread: thread, app: app)
+                commitCompactReplyReminder(sentCompactReminder, turnID: turn.id, thread: thread, app: app)
             }
+            commitHydraDisabledNoticeState(sentWithHydra: sentWithHydra, sentDisabledNotice: sentHydraDisabledNotice, text: text, hydraHeads: hydraHeads, turnID: turn.id)
             // A session started outside a send (voice) skipped the commit; the first
             // delivered message makes it.
             completePendingProviderSwitch()
@@ -2381,11 +2334,10 @@ final class ThreadRuntime {
     /// so sending does not wait for the CLI to boot: about half a second for `claude`.
     /// Only for CLI providers without a session; a send in the meantime waits for the
     /// warm-up instead of starting a second process.
-    @ObservationIgnored private var isPreparingClaudeSignIn = false
     @ObservationIgnored private var warmingSessionCount = 0
 
     func warmSession() {
-        guard !isPreparingClaudeSignIn, phase == .idle, session == nil, warmup == nil, !isReverting, !hydraStartupPending,
+        guard phase == .idle, session == nil, warmup == nil, !isReverting, !hydraStartupPending,
               let app, let thread = app.thread(threadID), !thread.isArchived, !thread.provider.isAPIKeyBased,
               // A staged provider switch keeps the old session until the send commits it.
               thread.pendingProviderSwitch == nil,
@@ -2435,8 +2387,8 @@ final class ThreadRuntime {
         }
     }
 
-    private func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
-        guard !isPreparingClaudeSignIn, !Task.isCancelled, let app, let thread = app.thread(threadID) else { throw ProviderError.notRunning }
+    func ensureSession(allowNewSession: Bool = true, dshFinalReport: Bool = false) async throws -> any ProviderSession {
+        guard !Task.isCancelled, let app, let thread = app.thread(threadID) else { throw ProviderError.notRunning }
         let directory = try app.ensureExecutionDirectory(for: thread)
         if !thread.provider.isAPIKeyBased {
             await app.providers.waitWhileCLIUpdating(thread.provider)
@@ -2453,73 +2405,12 @@ final class ThreadRuntime {
             await app.providers.loadCatalog(app.hydraHeadsProvider(of: pair))
         }
         let hydra = app.hydraLaunch(for: thread)
-        var claudeAccount: ProviderAccount?
-        var claudeIdentity: ClaudeAccountIdentity?
-        if thread.provider == .claude {
-            do {
-                await LoginEnvironment.load()
-                let parent = thread.parentThreadID.flatMap { app.thread($0) }
-                if thread.claudeAccountID == nil, thread.parentThreadID != nil, parent == nil {
-                    throw ClaudeAccountValidationError.identityUnavailable
-                }
-                let inherited = parent?.provider == .claude ? parent : nil
-                let boundID = thread.claudeAccountID ?? inherited?.claudeAccountID
-                let expected = thread.claudeIdentity ?? inherited?.claudeIdentity
-                if let id = boundID {
-                    claudeAccount = app.providers.accounts.account(id: id)
-                } else if thread.claudeUsesDefaultAccount == true || inherited?.claudeUsesDefaultAccount == true || thread.hasStartedTurn || thread.providerSessionID != nil {
-                    claudeAccount = app.providers.accounts.accounts(for: .claude).first { $0.isDefault }
-                } else {
-                    claudeAccount = app.providers.accounts.activeAccount(for: .claude)
-                }
-                guard let account = claudeAccount, account.provider == .claude else {
-                    throw ProviderError.failed(AppText.localized("This chat's Claude account is unavailable. Restore the account to continue."))
-                }
-                guard !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                    throw ProviderError.failed(AppText.localized("Sign in again to this Claude account before using it. Accounts awaiting cleanup must be removed."))
-                }
-                guard ProviderAccounts.canStartProcess(account.id), ProviderAccounts.beginRead(account.id) else {
-                    throw ProviderError.failed(AppText.localized("This account is busy. Wait for its sessions and account checks to finish."))
-                }
-                defer { ProviderAccounts.endRead(account.id) }
-                if thread.claudeAccountID == nil {
-                    app.updateThread(threadID) {
-                        $0.claudeAccountID = account.id
-                        $0.claudeUsesDefaultAccount = account.isDefault
-                        $0.claudeIdentity = expected
-                    }
-                }
-                if !account.isDefault {
-                    guard let executable = app.providers.executable(for: .claude) else { throw ProviderError.notInstalled(.claude) }
-                    let actual = try await ProviderRegistry.claudeIdentity(executable: executable,
-                        environment: app.providers.environment(for: .claude, account: account), directory: URL(fileURLWithPath: directory),
-                        reusingFor: account.id)
-                    guard !Task.isCancelled, let current = app.thread(threadID), current.provider == .claude else { throw CancellationError() }
-                    if let expected, !expected.matches(actual) { throw ClaudeAccountValidationError.identityChanged }
-                    if let identity = current.claudeIdentity, !identity.matches(actual) { throw ClaudeAccountValidationError.identityChanged }
-                    if let id = current.claudeAccountID, id != account.id { throw ClaudeAccountValidationError.identityChanged }
-                    try app.providers.accounts.bindClaudeIdentity(actual, to: account.id)
-                    claudeIdentity = expected ?? actual
-                    // Persist before launching, including warm-up. Retry, rewind and same-provider
-                    // helpers retain this binding even when the provider session ID is cleared.
-                    app.updateThread(threadID) {
-                        $0.claudeAccountID = account.id
-                        $0.claudeUsesDefaultAccount = account.isDefault
-                        $0.claudeIdentity = expected ?? actual
-                    }
-                }
-
-            } catch {
-                if sessionSignature?.provider == .claude, (error as? ClaudeAccountValidationError) != .verificationFailed { releaseSession(stop: true) }
-                throw error
-            }
-        }
         let snapshotFiles = referencedSnapshotFiles()
-        let launchAccount = thread.provider == .claude ? claudeAccount : app.providers.accounts.activeAccount(for: thread.provider)
+        let launchEnvironment = app.providers.environment(for: thread.provider)
+        let externalAccountFingerprint = await ExternalAccountFingerprint.current(for: thread.provider, environment: launchEnvironment)
         let signature = SessionSignature(
             provider: thread.provider,
-            codexAccount: thread.provider == .codex ? launchAccount?.id : nil,
-            claudeAccount: claudeAccount?.id,
+            externalAccountFingerprint: externalAccountFingerprint,
             directory: directory,
             launchRuntimeMode: thread.provider == .grok || thread.provider == .devin || thread.provider == .antigravity || thread.provider == .omp || thread.provider == .dsh ? thread.runtimeMode : copilotLaunchMode,
             launchEffort: thread.provider == .claude ? thread.effort : nil,
@@ -2550,9 +2441,9 @@ final class ThreadRuntime {
             }
             return session
         }
-        if thread.provider == .codex, let previous = sessionSignature?.codexAccount,
-           previous != signature.codexAccount {
-            switchedCodexAccount = true
+        if let previous = sessionSignature?.externalAccountFingerprint, previous != signature.externalAccountFingerprint {
+            if thread.provider == .codex { switchedCodexAccount = true }
+            await app.providers.syncExternalAccount(for: thread.provider, environment: launchEnvironment)
         }
         // A message sent right after launch waits for the login shell, where a CLI installed
         // off the fallback PATH is found; this must not read as "not installed".
@@ -2578,20 +2469,18 @@ final class ThreadRuntime {
                 observe(created)
                 return created
             }
-            var candidate = makeAPISession(resumeID: thread.providerSessionID)
+            let apiResumedID = thread.providerSessionID.flatMap { TivanoCodeSession.isSessionID($0) ? $0 : nil }
+            var candidate = makeAPISession(resumeID: apiResumedID)
             session = candidate
             sessionSignature = signature
-            installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
+            installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: apiResumedID)
+            installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: apiResumedID != nil || !transcript.isEmpty)
             let sessionID: String
             var started = false
             defer {
                 if !started {
                     candidate.onEvent = nil
-                    if session === candidate {
-                        releaseSession(stop: true)
-                    } else {
-                        candidate.stop()
-                    }
+                    if session === candidate { releaseSession(stop: true) } else { candidate.stop() }
                 }
             }
             do {
@@ -2601,14 +2490,17 @@ final class ThreadRuntime {
                 // all, before the one that starts over takes its place.
                 releaseSession(stop: true)
                 try await waitForReplacedSessions()
+                clearCompactReplyTranscriptOverride(app: app)
                 candidate = makeAPISession(resumeID: nil)
                 session = candidate
                 sessionSignature = signature
                 installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
+                installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: !transcript.isEmpty)
                 sessionID = try await startCandidate(candidate, provider: thread.provider)
             }
             guard session === candidate, !Task.isCancelled else { throw CancellationError() }
             started = true
+            if apiResumedID == nil { clearCompactReplyTranscriptOverride(app: app) }
             app.updateThread(threadID) { $0.providerSessionID = sessionID }
             completePendingProviderSwitch()
             return candidate
@@ -2624,7 +2516,7 @@ final class ThreadRuntime {
                 provider: thread.provider,
                 executable: executable,
                 workingDirectory: URL(fileURLWithPath: directory),
-                environment: app.providers.environment(for: thread.provider, account: launchAccount),
+                environment: app.providers.environment(for: thread.provider),
                 resumeID: resumeID,
                 resumeAt: resumeID == nil ? nil : thread.providerResumeAt,
                 model: thread.model,
@@ -2644,8 +2536,6 @@ final class ThreadRuntime {
                     || thread.provider == .antigravity ? app.providers.models(for: thread.provider) : [],
                 dshMode: thread.dshMode ?? .standard,
                 dshFinalReport: signature.dshFinalReport,
-                claudeAccountID: claudeAccount?.id,
-                claudeIdentity: claudeIdentity,
                 appendSystemPrompt: compactLaunch.appendSystemPrompt,
                 additionalDirectories: thread.provider.isAPIKeyBased || snapshotFiles.isEmpty
                     ? []
@@ -2657,7 +2547,7 @@ final class ThreadRuntime {
             case .codex: CodexSession(configuration: configuration)
             case .claude: ClaudeSession(configuration: configuration)
             case .copilot: CopilotSession(configuration: configuration)
-            case .pi: PiSession(configuration: configuration)
+            case .pi: ExternalPiSession(configuration: configuration)
             case .omp: OmpSession(configuration: configuration)
             case .zcode: ZCodeSession(configuration: configuration)
             case .opencode, .grok, .devin, .antigravity, .kimi, .dsh, .minimaxCode, .commandcode: ACPSession(configuration: configuration)
@@ -2672,6 +2562,7 @@ final class ThreadRuntime {
         session = candidate
         sessionSignature = signature
         installCompactReplyState(baseline: compactLaunch.baseline, thread: thread, resumedID: resumedID)
+        installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: resumedID != nil)
         let sessionID: String
         var started = false
         isStartingSession = true
@@ -2707,6 +2598,7 @@ final class ThreadRuntime {
             session = candidate
             sessionSignature = signature
             installCompactReplyState(baseline: compactLaunch.baseline, thread: thread)
+            installHydraDisabledNoticeState(thread: thread, app: app, hasPriorTranscript: false)
             sessionID = try await startCandidate(candidate, provider: thread.provider)
         }
         guard session === candidate, !Task.isCancelled else { throw CancellationError() }
@@ -2889,7 +2781,7 @@ final class ThreadRuntime {
     /// from nothing: only when the provider confirms the conversation is gone.
     private static func startsOver(after error: Error, resuming thread: ChatThread) -> Bool {
         guard thread.providerSessionID != nil, !(error is ACPSelectionError),
-              !(error is ClaudeAccountValidationError), !(error is ClaudeCredentialError) else { return false }
+              !(error is ClaudeCredentialError) else { return false }
         return error is ACPSessionLostError || lostConversation(error)
     }
 
@@ -3054,11 +2946,8 @@ final class ThreadRuntime {
         if quiet >= (toolRunning ? Self.quietToolStopAfter : Self.quietStopAfter) {
             // Stopped once: the interrupt watchdog takes it from here.
             guard interruptWatchdog == nil, currentTurnID != nil else { return }
-            let name = thread?.provider.displayName ?? Chrome.localized("The agent")
-            let message = toolRunning
-                ? Chrome.localized("%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.")
-                : Chrome.localized("%@ sent nothing for 10 minutes, so Tivano stopped the turn.")
-            appendNotice(.error, String(format: message, name))
+            let notice = quietStopNotice(toolRunning: toolRunning)
+            appendNotice(notice.level, notice.message)
             interrupt(byUser: false)
         } else if !toolRunning, quiet >= Self.quietLabelAfter {
             let minutes = Int(quiet / 60)
@@ -3081,7 +2970,7 @@ final class ThreadRuntime {
     func resolve(_ request: ApprovalRequest, option: ApprovalRequest.Option) {
         approvals.removeAll { $0.id == request.id }
         if request.kind == .plan, let itemID = request.toolItemID,
-           let entry = entryIndex[itemID], case .plan(var plan) = entry.item.content {
+           let entry = entryIndex[turnItemIDResolver.mappedID(for: itemID)], case .plan(var plan) = entry.item.content {
             plan.state = option.role == .approve ? .accepted : .dismissed
             entry.item.content = .plan(plan)
             saveRevision += 1
@@ -3104,7 +2993,7 @@ final class ThreadRuntime {
         return draft
     }
 
-    func answer(_ request: QuestionRequest, answers: [String: [String]], draft source: QuestionDraft? = nil) {
+    func answer(_ request: QuestionRequest, answers: [String: [String]], draft source: QuestionDraft? = nil, undelivered: (() -> Void)? = nil) {
         let draft = questionDraft(for: request)
         guard draft.isActive, source == nil || source === draft else { return }
         draft.suspendSubmission()
@@ -3114,7 +3003,7 @@ final class ThreadRuntime {
             if succeeded {
                 draft.retire()
                 self.questions.removeAll { $0.id == request.id }
-            } else { draft.restoreAfterFailedDelivery() }
+            } else { draft.restoreAfterFailedDelivery(); undelivered?() }
             reportDelivery(succeeded)
         }
         guard let session else { delivered(false); return }
@@ -3320,12 +3209,12 @@ final class ThreadRuntime {
                     app.updateThread(threadID) { $0.providerSessionID = file }
                     stopSession()
                 }
+            case .tivanoCode: try await revertTivanoCodeSession(index: index, turns: turns, thread: thread, app: app, removed: removed)
             default:
                 // A provider that cannot rewind its own conversation starts a new one: the files,
                 // timeline and draft go back all the same, and the next turn opens from the
                 // shortened history rather than the one that was reverted away.
                 releaseSession(stop: true)
-                if thread.provider == .tivanoCode { ThreadTranscriptStore.deleteTranscripts(threadIDs: [thread.id]) }
                 app.updateThread(threadID) {
                     $0.providerSessionID = nil
                     $0.providerResumeAt = nil
@@ -3351,6 +3240,7 @@ final class ThreadRuntime {
             return removedIDs.contains(turn)
         }
         entryIndex = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        turnItemIDResolver.reset()
         turns.removeSubrange(index...)
         cleanupRemovedTurns(removedIDs)
         interruptPendingHydraSettleIfReverted(removedIDs, app: app)
@@ -3366,6 +3256,8 @@ final class ThreadRuntime {
             $0.hasUnread = false
             $0.unreadRevision = UUID()
         }
+        reconcileCompactReplyOverrideAfterRevert(removed: removed, app: app)
+        reconcileHydraDisabledNoticeAfterRevert(app: app)
         invalidateThreadCueAfterRevert()
         app.updateDockBadge()
         if continuation?.isProviderHandoff == true, !continuationSent {
@@ -3417,10 +3309,21 @@ final class ThreadRuntime {
     /// kept by turn for the runtime's life (a revert takes the turn, and its entry, away);
     /// the whole thread's and a running turn's move with the revision and go with it.
     /// Concurrent callers share one run.
-    @ObservationIgnored private var turnDiffs = RecentCache<UUID, Task<[DiffFile], Never>>(limit: 64)
+    private nonisolated static let turnDiffsCostLimit = 8 * 1024 * 1024
+    @ObservationIgnored private var turnDiffs = RecentCache<UUID, Task<[DiffFile], Never>>(limit: 64, costLimit: ThreadRuntime.turnDiffsCostLimit)
+    @ObservationIgnored nonisolated(unsafe) private var memoryPressureObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var legacyTurnChanges: [UUID: FileChangeSummary] = [:]
     @ObservationIgnored private var revisionDiffs = RecentCache<String, Task<[DiffFile], Never>>(limit: 4)
     @ObservationIgnored private var repositoryRootLookup: (directory: URL, id: UUID, task: Task<URL, Never>)?
+
+    deinit { memoryPressureObserver.map(NotificationCenter.default.removeObserver) }
+
+    private nonisolated static func diffCost(_ files: [DiffFile]) -> Int {
+        max(1, files.reduce(0) { total, file in
+            total + file.path.utf8.count + (file.oldPath?.utf8.count ?? 0) + (file.deferredPatch?.utf8.count ?? 0) + 64
+                + file.hunks.reduce(0) { $0 + $1.header.utf8.count + $1.lines.reduce(0) { $0 + $1.text.utf8.count + 32 } }
+        })
+    }
 
     private func repositoryRoot(for git: Git) -> Task<URL, Never> {
         if let lookup = repositoryRootLookup, lookup.directory == git.directory { return lookup.task }
@@ -3451,11 +3354,16 @@ final class ThreadRuntime {
     }
 
     private func cacheDiff(_ task: Task<[DiffFile], Never>, selection: UUID?) {
-        if let turn = fixedTurn(selection) {
-            turnDiffs.insert(task, for: turn)
-        } else {
-            revisionDiffs.insert(task, for: selection?.uuidString ?? "all")
+        if memoryPressureObserver == nil {
+            memoryPressureObserver = NotificationCenter.default.addObserver(forName: .memoryPressure, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.turnDiffs = RecentCache(limit: 64, costLimit: Self.turnDiffsCostLimit)
+                    self.revisionDiffs = RecentCache(limit: 4)
+                }
+            }
         }
+        if let turn = fixedTurn(selection) { turnDiffs.insert(task, for: turn) } else { revisionDiffs.insert(task, for: selection?.uuidString ?? "all") }
     }
 
     func hasCachedDiff(selection: UUID?) -> Bool {
@@ -3522,7 +3430,9 @@ final class ThreadRuntime {
             return await Self.resolveDiff(repositoryRoot: repository.value.path, snapshot: snapshot, providerPatch: providerPatch, providerFiles: providerFiles, edits: edits, touched: touched, root: root)
         }
         cacheDiff(task, selection: selection)
-        return await task.value
+        let files = await task.value
+        if let turn = fixedTurn(selection), turnDiffs.value(for: turn) == task { turnDiffs.insert(task, for: turn, cost: Self.diffCost(files)) }
+        return files
     }
 
     /// Whether a path an agent reported editing lies in the chat's checkout or in another
@@ -3555,7 +3465,7 @@ final class ThreadRuntime {
     /// Lets a session go: from here on it drives nothing, whatever it still has to say as
     /// it closes. Its handler is cleared a turn of the loop later, because a session that
     /// is ending usually says so from inside that very handler.
-    private func releaseSession(stop: Bool) {
+    func releaseSession(stop: Bool) {
         let hadBackgroundTasks = !backgroundTasks.isEmpty
         // Stopping the session kills its background tasks: a failure, as when it exits on its own.
         let stoppedTasks = stop && hadBackgroundTasks && persistenceEnabled
@@ -3580,6 +3490,9 @@ final class ThreadRuntime {
         sessionEpoch += 1
         sessionSignature = nil
         unsentSessionID = nil
+        if piUsage != nil { piUsage = nil }
+        if sessionTokenSpendTotal != 0 { sessionTokenSpendTotal = 0 }
+        if sessionCostUSD != 0 { sessionCostUSD = 0 }
         // A new session has a new history, so a forwarded context needs a new session to
         // land in. Reset before any early return, so a session that was never made still
         // leaves the next one to deliver it.
@@ -3591,7 +3504,16 @@ final class ThreadRuntime {
         if stop {
             sessionsAwaitingReplacement.append(old)
             old.stop()
+            // Kept only while it closes, for a new session to wait on. Without this it stayed
+            // until the next session started, which for a finished head is never.
+            Task { [weak self] in
+                await old.stopAndWait(timeout: 5)
+                self?.sessionsAwaitingReplacement.removeAll { $0 === old }
+            }
         }
+        // No tool update can arrive any more, and with no turn open no finalizer comes for the
+        // commands still watched: their diffs settle now, or they would hold the runtime for good.
+        if currentTurnID == nil { settleWatchedCommands() }
         Task { old.onEvent = nil }
     }
 
@@ -3643,95 +3565,6 @@ final class ThreadRuntime {
             self.saveRevision += 1
             self.saveNow()
         }
-    }
-
-    /// Resolves saved ownership only. An unsent, unbound chat must not display the
-    /// globally selected account as if it already owned a session there.
-    static func claudeAccountForChat(_ thread: ChatThread, app: AppModel) -> ProviderAccount? {
-        guard thread.provider == .claude else { return nil }
-        let parent = thread.parentThreadID.flatMap { app.thread($0) }
-        let inherited = parent?.provider == .claude ? parent : nil
-        if let id = thread.claudeAccountID ?? inherited?.claudeAccountID {
-            return app.providers.accounts.account(id: id).flatMap { $0.provider == .claude ? $0 : nil }
-        }
-        if thread.claudeUsesDefaultAccount == true || inherited?.claudeUsesDefaultAccount == true
-            || thread.hasStartedTurn || thread.providerSessionID != nil {
-            return app.providers.accounts.accounts(for: .claude).first { $0.isDefault }
-        }
-        return nil
-    }
-
-    private var canReleaseIdleClaudeSession: Bool {
-        phase == .idle && currentTurnID == nil && finishingTurnID == nil
-            && pendingSend == nil && !isStartingSession && warmingSessionCount == 0 && !isReverting
-            && approvals.isEmpty && questions.isEmpty && backgroundTasks.isEmpty
-            && followUps.isEmpty && !followUpFlushScheduled && !hydraStartupPending
-            && !hasWorkingHelpers && hydraLanding == nil
-            && !hydraFlushScheduled && hydraPendingReports.isEmpty && !hasPendingHydraWorkForSignIn
-            && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil
-            && !isWaitingForLimit && !isVoiceOrchestrator
-            && (session == nil || (session as? ClaudeSession)?.canReleaseForSignIn == true)
-    }
-
-    private var hasPendingHydraWorkForSignIn: Bool { !hydraBatches.isEmpty || !hydraWaiting.isEmpty }
-
-    func releaseIdleClaudeSession(accountID: UUID) async -> Bool {
-        guard sessionSignature?.claudeAccount == accountID else { return session == nil }
-        guard canReleaseIdleClaudeSession, let claude = session as? ClaudeSession else { return false }
-        releaseSession(stop: true)
-        await claude.stopAndWait(timeout: 5)
-        await Task.yield()
-        guard claude.hasExitedForSignIn else { return false }
-        sessionsAwaitingReplacement.removeAll { $0 === claude }
-        return true
-    }
-
-    static func signInClaudeAccount(_ account: ProviderAccount, app: AppModel,
-                                    expectedIdentities: [ClaudeAccountIdentity]) async -> String? {
-        guard !(account.requiresClaudeActivation && account.requiresClaudeCleanup) else {
-            return AppText.localized("Sign in again to this Claude account before using it. Accounts awaiting cleanup must be removed.")
-        }
-        let busy = AppText.localized("This account is busy. Wait for its sessions and account checks to finish.")
-        let runtimes = app.threads.compactMap { app.existingRuntime(for: $0.id) }.filter {
-            $0.sessionSignature?.claudeAccount == account.id
-                || $0.thread.map { claudeAccountForChat($0, app: app)?.id == account.id } == true
-        }
-        guard runtimes.allSatisfy({ !$0.isPreparingClaudeSignIn && $0.canReleaseIdleClaudeSession }) else { return busy }
-        for runtime in runtimes { runtime.isPreparingClaudeSignIn = true }
-        defer { for runtime in runtimes { runtime.isPreparingClaudeSignIn = false } }
-        for runtime in runtimes {
-            guard await runtime.releaseIdleClaudeSession(accountID: account.id) else { return busy }
-        }
-        return await app.providers.accounts.signIn(account, expectedIdentities: expectedIdentities)
-    }
-
-    static func removeClaudeAccount(_ account: ProviderAccount, app: AppModel,
-                                    forceRemoveLocal: Bool = false) async -> String? {
-        let busy = AppText.localized("This account is busy. Wait for its sessions and account checks to finish.")
-        let runtimes = app.threads.compactMap { app.existingRuntime(for: $0.id) }.filter {
-            $0.sessionSignature?.claudeAccount == account.id
-                || $0.thread.map { claudeAccountForChat($0, app: app)?.id == account.id } == true
-        }
-        guard runtimes.allSatisfy({ !$0.isPreparingClaudeSignIn && $0.canReleaseIdleClaudeSession }) else { return busy }
-        for runtime in runtimes { runtime.isPreparingClaudeSignIn = true }
-        defer { for runtime in runtimes { runtime.isPreparingClaudeSignIn = false } }
-        for runtime in runtimes {
-            guard await runtime.releaseIdleClaudeSession(accountID: account.id) else { return busy }
-        }
-        let error = await app.providers.accounts.remove(account, forceRemoveLocal: forceRemoveLocal)
-        if error == nil {
-            // Unbind untouched chats that only warmed up on this account before sending a turn.
-            for thread in app.threads where thread.provider == .claude
-                && thread.claudeAccountID == account.id
-                && !thread.hasStartedTurn && thread.providerSessionID == nil {
-                app.updateThread(thread.id) {
-                    $0.claudeAccountID = nil
-                    $0.claudeUsesDefaultAccount = nil
-                    $0.claudeIdentity = nil
-                }
-            }
-        }
-        return error
     }
 
     func stopSessionAndWait(timeout: TimeInterval = 5) async {
@@ -3798,7 +3631,7 @@ final class ThreadRuntime {
         app?.autoContinue.turnOpened(threadID)
         if thread?.hydra != nil {
             hydraEditCount = 0
-            hydraLastEventAt = .now
+            resetHydraWatchdogClocks()
         }
         if isVoiceOrchestrator, let app, let thread, thread.hydra == nil, let turnID = currentTurnID {
             let continuesJob = hydraJobID != nil
@@ -3886,42 +3719,44 @@ final class ThreadRuntime {
                 cancelHydraBackgroundSettle()
             }
         case .messageDelta(let id, let text):
-            queueDelta(id, .message, text)
+            queueDelta(resolveProviderItemID(id), .message, text)
         case .messageCompleted(let id, let text):
             flushDeltas()
-            completeMessage(id, text: text)
+            completeMessage(resolveProviderItemID(id), text: text)
         case .reasoningDelta(let id, let text):
-            queueDelta(id, .reasoning, text)
+            queueDelta(resolveProviderItemID(id), .reasoning, text)
         case .reasoningCompleted(let id, let text):
             flushDeltas()
-            completeReasoning(id, text: text)
+            completeReasoning(resolveProviderItemID(id), text: text)
+        case .streamActivity(let thinkingTokens):
+            noteHydraStreamActivity(thinkingTokens: thinkingTokens)
         case .toolStarted(let id, let call):
             flushDeltas()
-            upsertTool(id, call)
-            if call.kind == .command { watchCommand(id, call) }
+            let resolvedID = resolveProviderItemID(id, isFreshToolStart: true)
+            upsertTool(resolvedID, call)
+            if call.kind == .command { watchCommand(resolvedID, call) }
         case .toolOutput(let id, let text):
-            queueDelta(id, .toolOutput, text)
+            queueDelta(resolveProviderItemID(id), .toolOutput, text)
         case .toolUpdated(let id, let update):
             flushDeltas()
-            applyToolUpdate(id, update)
-            if let entry = entryIndex[id], case .tool(let call) = entry.item.content,
+            let resolvedID = resolveProviderItemID(id)
+            applyToolUpdate(resolvedID, update)
+            if let entry = entryIndex[resolvedID], case .tool(let call) = entry.item.content,
                call.kind == .command, call.status != .running {
-                settleCommand(id)
+                settleCommand(resolvedID)
             }
         case .planDelta(let id, let text):
-            queueDelta(id, .plan, text)
+            queueDelta(resolveProviderItemID(id), .plan, text)
         case .planCompleted(let id, let markdown):
             flushDeltas()
-            completePlan(id, markdown: markdown)
+            completePlan(resolveProviderItemID(id), markdown: markdown)
         case .todos(let steps):
             upsertTodos(steps)
         case .approval(let request):
             let startedWaiting = approvals.isEmpty && questions.isEmpty
             approvals.removeAll { $0.id == request.id }
             approvals.append(request)
-            if startedWaiting, thread?.isHydraHead == true, thread?.parentThreadID != nil {
-                app?.hydraHeadStartedWaiting(threadID)
-            }
+            if startedWaiting { app?.hydraHeadStartedWaiting(threadID) }
             app?.threadNeedsAttention(threadID)
         case .question(let request):
             let startedWaiting = approvals.isEmpty && questions.isEmpty
@@ -3930,9 +3765,8 @@ final class ThreadRuntime {
             } else {
                 questions.append(request)
             }
-            if startedWaiting, thread?.isHydraHead == true, thread?.parentThreadID != nil {
-                app?.hydraHeadStartedWaiting(threadID)
-            }
+            if approveForHydraHead(request) { return }
+            if startedWaiting { app?.hydraHeadStartedWaiting(threadID) }
             app?.threadNeedsAttention(threadID)
         case .requestResolved(let id):
             approvals.removeAll { $0.id == id }
@@ -3959,20 +3793,15 @@ final class ThreadRuntime {
             if notice.level != .info || sessionSignature?.provider == .antigravity { providerLastWarning = notice.message }
             appendNotice(notice.level, notice.message)
         case .usageLimit(let resetsAt):
-            if sessionSignature?.provider == .codex, let id = sessionSignature?.codexAccount {
-                app?.providers.accounts.noteLimit(id, until: resetsAt)
-            }
             if let currentTurnID { app?.autoContinue.noteLimit(threadID, turnID: currentTurnID, resetsAt: resetsAt) }
         case .modeChanged(let mode):
             app?.updateThread(threadID) { $0.interactionMode = mode }
         case .models(let list, _):
-            if let provider = thread?.provider,
-               provider != .claude || sessionSignature?.claudeAccount == app?.providers.accounts.activeAccount(for: .claude)?.id {
+            if let provider = thread?.provider {
                 app?.providers.updateCatalog(list, for: provider)
             }
         case .commands(let list):
             if let app, let thread,
-               thread.provider != .claude || sessionSignature?.claudeAccount == app.providers.accounts.activeAccount(for: .claude)?.id,
                let directory = try? app.executionDirectory(for: thread) {
                 app.providers.updateCommands(list, for: thread.provider, directory: directory)
             }
@@ -3985,7 +3814,7 @@ final class ThreadRuntime {
             if currentTurnID != nil { currentProviderAnchor = anchor }
         case .turnCompleted(let status, let error):
             providerCompletedTurnID = currentTurnID
-            if status == .interrupted { sendInterruptedTurnID = currentTurnID }
+            if status == .interrupted { sendInterruptedTurnID = currentTurnID } else if status == .failed { noteHydraTurnFailed(currentTurnID) }
             flushDeltas()
             let turnID = currentTurnID
             if let error, finishTurnWithCLIUpdateHint(error, turnID: turnID) { break }
@@ -4026,7 +3855,16 @@ final class ThreadRuntime {
         case .tokenSpend(let spend):
             // A provider sub-agent's spend is not this thread's own, as before. Hydra heads
             // never come from there: every head is a thread of its own, with its own spend.
-            if spend.agentID == nil { recordTokenSpend(spend) }
+            if spend.agentID == nil {
+                recordTokenSpend(spend)
+                if spend.provider == .pi, spend.totalTokens > 0 {
+                    sessionTokenSpendTotal = sessionTokenSpendTotal.addingClamped(spend.totalTokens)
+                }
+            }
+        case .piUsage(let snapshot):
+            if piUsage != snapshot { piUsage = snapshot }
+        case .sessionCost(let delta):
+            if delta.isFinite, delta > 0 { sessionCostUSD += delta }
         case .agentStarted, .agentEvent, .agentProgress, .agentFinished:
             // A provider's own sub-agent stays a tool row of its spawning call, Hydra on or
             // off: heads are Tivano-run threads, never mirrored from inside a session.
@@ -4068,7 +3906,7 @@ final class ThreadRuntime {
         }
         turns[index].tokenSpends = amounts
         markTurnDirty(turns[index].id)
-        if thread?.hydra?.kind == .tivano { hydraTokens += spend.totalTokens }
+        if thread?.hydra?.kind == .tivano { hydraTokens = hydraTokens.addingClamped(spend.totalTokens) }
         saveRevision += 1
         scheduleSave()
     }
@@ -4121,7 +3959,10 @@ final class ThreadRuntime {
             if ownsTurnFinalization(turnID, generation: generation, runtimeGeneration: runtimeGeneration) {
                 finishingTurnID = nil
                 finishingGeneration = nil
-                if closingTurnID == turnID { closingTurnID = nil }
+                if closingTurnID == turnID {
+                    closingTurnID = nil
+                    turnItemIDResolver.reset()
+                }
             }
         }
         interruptWatchdog?.cancel()
@@ -4141,7 +3982,7 @@ final class ThreadRuntime {
         // Command diffs land before the turn's own summary counts them, and
         // while the turn is still current so the snapshots can be compared, including a
         // command's edits in another checkout it cd'd into.
-        for id in Array(commandTrees.keys) + Array(foreignCommandBases.keys) { settleCommand(id) }
+        settleWatchedCommands()
         guard ownsTurnFinalization(turnID, generation: generation, runtimeGeneration: runtimeGeneration) else { return }
         // A finished turn waits for its diffs; a stopped or failed one gives them three
         // seconds and lets the rest land on their own, so Stop never hangs on git.
@@ -4158,6 +3999,9 @@ final class ThreadRuntime {
             await CommandDiffWait().wait(for: completions)
         }
         guard ownsTurnFinalization(turnID, generation: generation, runtimeGeneration: runtimeGeneration) else { return }
+        // A command that started while the diffs above landed is closed with the turn's rows
+        // below; its own diff lands when it is ready.
+        settleWatchedCommands()
         currentTurnID = nil
         flushDeltas()
         streamByteLengths.removeAll(keepingCapacity: true)
@@ -4267,10 +4111,12 @@ final class ThreadRuntime {
         finishingTurnID = nil
         finishingGeneration = nil
         closingTurnID = nil
+        turnItemIDResolver.reset()
         guard thread?.isArchived != true else {
             if let pending = pendingSend {
                 followUps.insert(FollowUpPrompt(text: pending.text, attachments: pending.attachments), at: 0)
                 pendingSend = nil
+                retireOutgoing(pending.outgoing)
                 saveRevision += 1
                 saveNow()
             }
@@ -4378,11 +4224,12 @@ final class ThreadRuntime {
         pendingSend = nil
         let text = pending.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !pending.attachments.isEmpty else {
+            retireOutgoing(pending.outgoing)
             scheduleSave()
             return false
         }
         if handleLocalCommand(text) { return false }
-        Task { await ensureLoaded(); await startTurn(text: text, attachments: pending.attachments, userInitiated: true) }
+        Task { await ensureLoaded(); await startTurn(text: text, attachments: pending.attachments, userInitiated: true, outgoing: pending.outgoing) }
         return true
     }
 
@@ -4467,14 +4314,6 @@ final class ThreadRuntime {
         return true
     }
 
-    /// The reports an idle lead can hear now: every one waiting. A delegation's reports
-    /// only get here once its whole batch is back (see `settleBatches`), and a head the
-    /// user queued or sent out directly has nothing to do with a batch; neither waits on
-    /// another delegation still out, which can mean waiting out a job of twenty minutes.
-    private func flushableHydraReports() -> [HydraReport] {
-        hydraPendingReports.sorted { $0.headIndex < $1.headIndex }
-    }
-
     /// The turn `flushHydraReports` scheduled. A lead no longer idle (the user got a word
     /// in first) keeps the reports waiting for the end of that turn instead.
     private func startHydraReportTurn() async {
@@ -4492,7 +4331,7 @@ final class ThreadRuntime {
         chimeraSkippedReports.removeAll()
         let refused = deferredRefusals.map { $0 + "\n\n" }.joined()
         deferredRefusals.removeAll()
-        let text = refused + skipped + HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking)
+        let text = refused + skipped + HydraPrompts.v2ReportMessage(reports, stillWorking: stillWorking, compact: usesCompactReportStyle(for: app.thread(threadID), app: app))
         let provenance = Self.hydraReportProvenance(from: reports)
         await ensureLoaded()
         await startTurn(text: text, attachments: [], hydraHeads: reports.map(\.headIndex), hydraHeadModels: provenance.models, hydraHeadIDs: provenance.threadIDs)
@@ -4530,27 +4369,32 @@ final class ThreadRuntime {
         // The row holding the block: the last reply row that has one, since a reply can
         // come as several rows with tool calls between them and the block may sit in any
         // of them; with none, the last reply row (which may be empty of blocks).
-        guard let app, let thread, let launch = app.hydraLaunch(for: thread),
+        guard let app, let thread,
               let entry = entries.last(where: { $0.turnID == turnID && $0.kind == .assistant && Self.holdsDelegationBlock($0) })
                 ?? entries.last(where: { $0.turnID == turnID && $0.kind == .assistant }),
               case .assistant(var message) = entry.item.content else { return .none }
+        guard let launch = app.hydraLaunch(for: thread) else {
+            guard !thread.isHelper, threadHasPriorHydraHistory(app: app, thread: thread),
+                  HydraPrompts.hasDelegationBlock(in: message.text) else { return .none }
+            let stripped = HydraPrompts.withoutDelegationBlock(message.text)
+            if let delegations = HydraPrompts.delegations(in: message.text), delegations.isEmpty {
+                replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Done, with no sub-agents.") : stripped)
+                return .none
+            }
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped)
+            return refuseBlock(HydraPrompts.v2DisabledRefusal, dropped: Chrome.localized("Sub-agents are turned off for this chat, and the lead had been told so already."))
+        }
         guard let delegations = HydraPrompts.delegations(in: message.text) else {
             guard HydraPrompts.hasDelegationBlock(in: message.text) else { return .none }
-            message.text = HydraPrompts.withoutDelegationBlock(message.text)
-            if message.text.isEmpty { message.text = Chrome.localized("Asking for sub-agents.") }
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            let cleaned = HydraPrompts.withoutDelegationBlock(message.text)
+            replaceAssistantMessage(entry, message, text: cleaned.isEmpty ? Chrome.localized("Asking for sub-agents.") : cleaned)
             return refuseBlock(HydraPrompts.unreadableBlockMessage(reason: nil), dropped: Chrome.localized("Its delegation block could not be read, and it had been told so already."))
         }
         let stripped = HydraPrompts.withoutDelegationBlock(message.text)
         // An empty block is the lead saying it did the work itself: the block leaves the
         // reply, a one-line note says no heads went out, and no turn is spent on it.
         if delegations.isEmpty {
-            message.text = stripped.isEmpty ? Chrome.localized("Done, with no sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Done, with no sub-agents.") : stripped)
             appendHydraNote(Chrome.localized("No sub-agents went out: the lead did this itself."))
             return .none
         }
@@ -4561,10 +4405,7 @@ final class ThreadRuntime {
         // One request gets so many rounds of heads; past that the lead hears why none went
         // out and finishes by itself, so no request chains heads without end.
         guard hydraBudget.canDelegate else {
-            message.text = stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped)
             let idleStalled = hydraBudget.stalledByIdleRounds
             let dropped = idleStalled
                 ? String(format: Chrome.localized("This request had %d rounds of sub-agents in a row with no file changes, and the lead had been told so already."), HydraDelegationBudget.maxIdleRounds)
@@ -4585,18 +4426,12 @@ final class ThreadRuntime {
         var message = message
         var targetNotice: String?
         func refuse(_ refusal: String) -> DelegationOutcome {
-            message.text = stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped)
             return refuseBlock([refusal, targetNotice].compactMap { $0 }.joined(separator: "\n"), dropped: Chrome.localized("Its delegation block was refused, and it had been told so already."))
         }
         guard let job = app.openHydraJob(of: threadID), job.id == hydraJobID else {
             if hydraClosedJobRefused {
-                message.text = stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped
-                entry.item.content = .assistant(message)
-                saveRevision += 1
-                scheduleSave()
+                replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for sub-agents.") : stripped)
                 hydraBudget.noteDropped([HydraPrompts.v2ClosedJobRefusal, targetNotice].compactMap { $0 }.joined(separator: "\n"))
                 appendHydraNote(
                     String(
@@ -4716,10 +4551,7 @@ final class ThreadRuntime {
             if hydraBudget.cancelCharge(generation: budgetGeneration) {
                 app.updateHydraJob(job.id, of: threadID) { $0.rounds = max(0, $0.rounds - 1) }
             }
-            message.text = stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped
-            entry.item.content = .assistant(message)
-            saveRevision += 1
-            scheduleSave()
+            replaceAssistantMessage(entry, message, text: stripped.isEmpty ? Chrome.localized("Asking for more sub-agents.") : stripped)
             return refuseBlock(refusals.joined(separator: "\n\n"), dropped: droppedReason)
         }
         holdSentDelegationBlock(entry.id, castsRoles: castsRoles)
@@ -5040,8 +4872,9 @@ final class ThreadRuntime {
     // MARK: - Timeline mutations
 
     /// A note from Hydra in the timeline, with no turn behind it. Its first line is its title.
-    func appendHydraNote(_ text: String, id: String? = nil, endsStreaming: Bool = true) {
-        append(TimelineItem(id: id ?? UUID().uuidString, turnID: nil, content: .user(UserMessage(text: text, hydraHeads: []))), endsStreaming: endsStreaming)
+    /// `headIDs` names the head the note is about, which the pill then opens.
+    func appendHydraNote(_ text: String, id: String? = nil, headIDs: [String: UUID]? = nil, endsStreaming: Bool = true) {
+        append(TimelineItem(id: id ?? UUID().uuidString, turnID: nil, content: .user(UserMessage(text: text, hydraHeads: [], hydraHeadIDs: headIDs))), endsStreaming: endsStreaming)
         app?.updateThread(threadID) { $0.updatedAt = .now }
         scheduleSave()
     }
@@ -5069,7 +4902,7 @@ final class ThreadRuntime {
 
     private func append(_ item: TimelineItem, endsStreaming: Bool = true) {
         if endsStreaming { for entry in entries.suffix(6) { endStreaming(entry) } }
-        let entry = TimelineEntry(item)
+        let entry = takeOutgoing(item.id) ?? TimelineEntry(item)
         bindEntry(entry)
         entries.append(entry)
         entryIndex[item.id] = entry
@@ -5155,6 +4988,9 @@ final class ThreadRuntime {
             flushDeltas()
             return
         }
+        // The save's clock starts with the text, not with the flush that merges it: `saveNow`
+        // takes what is still pending, so a crash costs no more than the save interval.
+        if offscreen, saveTask == nil { scheduleSave() }
         guard flushTask == nil else { return }
         flushTask = Task { [weak self] in
             try? await Task.sleep(for: remaining)
@@ -5164,22 +5000,32 @@ final class ThreadRuntime {
     }
 
     /// How long a runtime with no timeline on screen waits between flushes, in milliseconds.
-    /// Nobody reads the text of a timeline that is not shown, so once a second is enough to
+    /// Nobody reads the text of a timeline that is not shown, so every five seconds is enough to
     /// keep it merged; the first timeline to show it again flushes what is pending at once.
-    private nonisolated static let offscreenFlushMilliseconds = 1000
+    private nonisolated static let offscreenFlushMilliseconds = 5000
+    private nonisolated static let deferredRevealFlushThresholdBytes = 2048
 
     /// A timeline starts or stops showing this runtime's rows, reported by the timeline's
-    /// scroll tracking. While none does, deltas are flushed once a second rather than per
-    /// frame. The first one to show catches the text up before its first frame.
+    /// scroll tracking. While none does, deltas are flushed every five seconds rather than per
+    /// frame. Small backlogs catch up on reveal; larger ones flush one main-queue turn later.
     func noteTimeline(shown: Bool) {
         if shown {
             shownTimelines += 1
             guard shownTimelines == 1, !pendingDeltas.isEmpty else { return }
-            flushDeltas()
+            let pendingBytes = pendingDeltas.values.reduce(0) { $0 + $1.text.utf8.count }
+            guard pendingBytes > Self.deferredRevealFlushThresholdBytes else { flushDeltas(); return }
+            guard !deferredRevealFlushPending else { return }
+            deferredRevealFlushPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.deferredRevealFlushPending else { return }
+                self.deferredRevealFlushPending = false
+                self.flushDeltas()
+            }
         } else {
             shownTimelines = max(0, shownTimelines - 1)
             if shownTimelines == 0 {
                 StreamLoad.shared.forget(self)
+                if deferredRevealFlushPending { flushDeltas() }
             }
         }
     }
@@ -5204,6 +5050,7 @@ final class ThreadRuntime {
     private func flushDeltas(scheduleSave: Bool = true) {
         flushTask?.cancel()
         flushTask = nil
+        deferredRevealFlushPending = false
         guard !pendingDeltas.isEmpty else { return }
         lastFlushAt = .now
         let deltas = pendingDeltas
@@ -5297,17 +5144,6 @@ final class ThreadRuntime {
         noteHydraHeadEvent(edits: landed)
     }
 
-    /// Something happened on this runtime's own timeline, and it is a head's: its
-    /// watchdog clock restarts and the edits that landed count (see
-    /// `AppModel.startHydraWatchdog`). A head counts its tools here, where its own
-    /// session reports them.
-    private func noteHydraHeadEvent(edits: Int = 0, tool: Bool = false) {
-        guard let info = thread?.hydra else { return }
-        hydraLastEventAt = .now
-        hydraEditCount += edits
-        if tool, info.kind == .tivano { hydraToolCalls += 1 }
-    }
-
     /// A tool that is not plainly a read can have written a file, which makes the tree a
     /// command left behind no answer for what is on disk now. Commands keep their own
     /// count in `watchCommand`, which knows whether this one can write at all.
@@ -5332,7 +5168,7 @@ final class ThreadRuntime {
             if call.edits.isEmpty { landed = edits.count }
             call.edits = Self.capped(edits)
         }
-        if let images = update.images, !images.isEmpty { call.images = images }
+        if let images = update.images, !images.isEmpty { (call.images, call.deliversImages) = (images, update.deliversImages) }
         if let output = update.output { call.setOutput(output) }
         if let exitCode = update.exitCode { call.exitCode = exitCode }
         if let status = update.status {
@@ -5418,6 +5254,19 @@ final class ThreadRuntime {
         return !PathIdentity.isInside(directory, root) && !PathIdentity.isInside(root, directory)
     }
 
+    private func settleWatchedCommands() {
+        for id in Array(commandTrees.keys) + Array(foreignCommandBases.keys) { settleCommand(id) }
+    }
+
+    /// A settle that is done takes its own entries out: one stored after `finalizeTurn` cleared
+    /// them would otherwise keep the runtime from ever being released. The completion, stored
+    /// and cleared together with the task, tells whether the entries are still this settle's.
+    private func finishSettle(_ id: String, _ completion: CommandDiffCompletion) {
+        guard commandDiffCompletions[id] === completion else { return }
+        commandDiffCompletions[id] = nil
+        commandSettles[id] = nil
+    }
+
     private func settleCommand(_ id: String) {
         if foreignCommandBases[id] != nil { return settleForeignCommand(id) }
         let commandStart = commandStarts.removeValue(forKey: id)
@@ -5429,7 +5278,10 @@ final class ThreadRuntime {
         let completion = CommandDiffCompletion()
         commandDiffCompletions[id] = completion
         commandSettles[id] = Task { [weak self] in
-            defer { completion.finish() }
+            defer {
+                completion.finish()
+                self?.finishSettle(id, completion)
+            }
             guard let self else { return }
             guard let after = await currentTree(git).value else { return }
             // Timed-out diffs may still update their old rows, but not a newer turn's baseline.
@@ -5536,7 +5388,10 @@ final class ThreadRuntime {
         let completion = CommandDiffCompletion()
         commandDiffCompletions[id] = completion
         commandSettles[id] = Task { [weak self] in
-            defer { completion.finish() }
+            defer {
+                completion.finish()
+                self?.finishSettle(id, completion)
+            }
             guard let base = await pending.value, let self else { return }
             let git = Git(base.root.path)
             let capture = currentTree(git)
@@ -5734,7 +5589,7 @@ final class ThreadRuntime {
         scheduleSave()
     }
 
-    private func updateTurn(_ id: UUID, _ change: (inout TurnRecord) -> Void) {
+    func updateTurn(_ id: UUID, _ change: (inout TurnRecord) -> Void) {
         guard let index = turns.firstIndex(where: { $0.id == id }) else { return }
         change(&turns[index])
         markTurnDirty(id)
@@ -5779,6 +5634,9 @@ final class ThreadRuntime {
         saveTask = nil
         // A save before the history is installed would write an empty thread over the file.
         guard persistenceEnabled, !isLoadingHistory, saveRetryTask == nil else { return }
+        // Text still waiting for its flush counts as a change, so it goes in before the test
+        // below; flushed without scheduling a save, since this is the save.
+        flushDeltas(scheduleSave: false)
         // The periodic save fires every few seconds while a turn runs, even when the
         // turn's events changed nothing since the last write: skip the snapshot then.
         // `finishTurn` and friends still land on disk, as their mutations bump the
@@ -5827,7 +5685,9 @@ final class ThreadRuntime {
     /// The current document, or nil when the last save already holds it: quit writes
     /// only the threads that changed.
     func unsavedSnapshot() -> ThreadSave? {
-        guard !isLoadingHistory, saveRevision != lastSavedRevision else { return nil }
+        guard !isLoadingHistory else { return nil }
+        flushDeltas(scheduleSave: false)
+        guard saveRevision != lastSavedRevision else { return nil }
         return snapshotForSave()
     }
 
@@ -5836,7 +5696,7 @@ final class ThreadRuntime {
     /// no landing under way. Panel geometry and the head links of old tool rows are UI
     /// conveniences a fresh runtime starts without, as it does after a relaunch.
     var holdsOnlyPersistedState: Bool {
-        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && session == nil && providerHistoryOperation == nil && !isReverting && pendingSend == nil && !isLoadingHistory
+        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && session == nil && providerHistoryOperation == nil && !isReverting && pendingSend == nil && outgoing.isEmpty && !isLoadingHistory
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
@@ -5848,7 +5708,7 @@ final class ThreadRuntime {
     /// `holdsOnlyPersistedState` without the live session: whether stopping the session
     /// alone would leave nothing but the saved document. Keep the two in step.
     var holdsOnlyPersistedStateBesidesSession: Bool {
-        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil && !isReverting && pendingSend == nil && !isLoadingHistory
+        phase == .idle && externalSubmission == nil && controlInterrupts.isEmpty && providerHistoryOperation == nil && !isReverting && pendingSend == nil && outgoing.isEmpty && !isLoadingHistory
             && draft.isEmpty && followUpEdit == nil && messageEdit == nil
             && approvals.isEmpty && questions.isEmpty
             && hydraPendingReports.isEmpty && hydraBatches.isEmpty && hydraWaiting.isEmpty
@@ -5867,6 +5727,7 @@ final class ThreadRuntime {
         saveTask = nil
         flushTask?.cancel()
         flushTask = nil
+        deferredRevealFlushPending = false
         warmupGeneration = UUID()
         warmup?.cancel()
         warmup = nil
@@ -5950,50 +5811,6 @@ final class ThreadRuntime {
     }
 }
 
-private extension TimelineItem.Content {
-    func acceptsStreamed(_ kind: ThreadRuntime.DeltaKind) -> Bool {
-        switch (kind, self) {
-        case (.message, .assistant),
-             (.reasoning, .reasoning),
-             (.toolOutput, .tool),
-             (.plan, .plan):
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Appends streamed text to the payload in place, and says whether the payload took it.
-    /// Binding the payload out of the enum while the enum still holds it left two
-    /// references, so every flush copied the whole message before appending; releasing
-    /// the enum's reference first keeps the string unique and the append amortized
-    /// O(delta). Written through `TimelineEntry.appendStreamed`, this is still one
-    /// observed mutation.
-    mutating func appendStreamed(_ text: String, kind: ThreadRuntime.DeltaKind) -> Bool {
-        switch (kind, self) {
-        case (.message, .assistant(var message)):
-            self = .todos([])
-            message.text += text
-            self = .assistant(message)
-        case (.reasoning, .reasoning(var block)):
-            self = .todos([])
-            block.text += text
-            self = .reasoning(block)
-        case (.toolOutput, .tool(var call)):
-            self = .todos([])
-            call.appendOutput(text)
-            self = .tool(call)
-        case (.plan, .plan(var plan)):
-            self = .todos([])
-            plan.markdown += text
-            self = .plan(plan)
-        default:
-            return false
-        }
-        return true
-    }
-}
-
 // MARK: - Voice
 
 extension ThreadRuntime {
@@ -6041,11 +5858,12 @@ extension ThreadRuntime {
         case .user: .user(UserMessage(text: text))
         case .assistant: .assistant(AssistantMessage(text: text))
         }
-        if let entry = entryIndex[id] {
+        let entryID = resolveVoiceItemID(id)
+        if let entry = entryIndex[entryID] {
             entry.item.content = content
             saveRevision += 1
         } else {
-            append(TimelineItem(id: id, turnID: turnIDForNewRows, content: content))
+            append(TimelineItem(id: entryID, turnID: turnIDForNewRows, content: content))
         }
         app?.updateThread(threadID) { $0.updatedAt = .now }
         scheduleSave()
@@ -6064,7 +5882,8 @@ extension ThreadRuntime {
         turn.touchedPaths = touchedPaths.isEmpty ? nil : touchedPaths
         turn.providerDiff = providerDiff
         if let text {
-            let userItem = TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text)))
+            if let sent = outgoing.first { turn.id = sent.turnID }
+            let userItem = outgoing.first?.startedItem() ?? TimelineItem(turnID: turn.id, content: .user(UserMessage(text: text)))
             turn.userItemID = userItem.id
             turns.append(turn)
             markTurnDirty(turn.id)
@@ -6076,6 +5895,7 @@ extension ThreadRuntime {
             saveRevision += 1
         }
         currentTurnID = turn.id
+        turnItemIDResolver.reset()
         hydraCurrentTurnTouchedPaths = Set(touchedPaths)
         phase = .running
         turnStartedAt = .now
@@ -6095,17 +5915,6 @@ extension ThreadRuntime {
     func rehearse(_ event: ProviderEvent) {
         handle(event)
     }
-
-    #if DEBUG
-    /// Sets an untitled thread's title from the user's message during a capture rehearsal.
-    func rehearseTitle(_ text: String) {
-        guard let app, let thread = app.thread(threadID), !thread.hasCustomTitle,
-              turns.count <= 1 || thread.title == ChatThread.untitled else { return }
-        let title = TextCleanup.singleLine(text, limit: 20)
-        guard !title.isEmpty else { return }
-        app.updateThread(threadID) { $0.title = title }
-    }
-    #endif
 
     /// Tells the changes tab and the diff panel that the turn's diff changed.
     func noteDiffChanged() {

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ProseRunView: View, Equatable {
     let blocks: [MarkdownBlock]
+    var contextDirectories: [String] = []
     @Environment(\.markdownPointSize) private var pointSize
     @Environment(\.markdownDimmed) private var dimmed
     @Environment(\.hydraMentionPersonas) private var hydraMentionPersonas
@@ -16,7 +17,7 @@ struct ProseRunView: View, Equatable {
     @State private var layoutRevision = 0
 
     nonisolated static func == (lhs: ProseRunView, rhs: ProseRunView) -> Bool {
-        lhs.blocks == rhs.blocks
+        lhs.blocks == rhs.blocks && lhs.contextDirectories == rhs.contextDirectories
     }
 
     var body: some View {
@@ -27,7 +28,9 @@ struct ProseRunView: View, Equatable {
             pointSize: scaled,
             dimmed: dimmed,
             mentions: hydraMentionPersonas,
-            targets: hydraMentionTargets
+            targets: hydraMentionTargets,
+            linkBase: markdownLinkBase,
+            initialContextDirectories: contextDirectories
         )
         let linkBox = linkView
         let targets = hydraMentionTargets
@@ -47,6 +50,7 @@ struct ProseRunView: View, Equatable {
                 mentions: hydraMentionPersonas,
                 targets: hydraMentionTargets,
                 linkBase: markdownLinkBase,
+                contextDirectories: contextDirectories,
                 preparedAttributed: prepared.attributed,
                 onOpenHead: { url in openURL(url) },
                 onInvalidateLayout: { layoutRev.wrappedValue &+= 1 },
@@ -55,10 +59,10 @@ struct ProseRunView: View, Equatable {
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LinkHoverModifier(linkView: linkBox, showsHand: $showsHand, hoveredHeadID: $hoveredHeadID, personas: hydraMentionPersonas, targets: targets))
-            .task(id: prepared.needsAssetFetch ? prepared.linkKey : "") { [blocks, needsFetch = prepared.needsAssetFetch, revision = $faviconRevision] in
+            .task(id: prepared.needsAssetFetch ? prepared.linkKey : "") { [blocks, markdownLinkBase, contextDirectories, needsFetch = prepared.needsAssetFetch, revision = $faviconRevision] in
                 guard needsFetch else { return }
                 let sources = ProseRunRepresentable.inlineSources(blocks)
-                await InlineText.fetchLinkAssets(sources: sources, streamingLast: false, revision: revision)
+                await InlineText.fetchLinkAssets(sources: sources, streamingLast: false, linkBase: markdownLinkBase, contextDirectories: contextDirectories, revision: revision)
             }
     }
 }
@@ -241,6 +245,7 @@ struct ProseRunRepresentable: NSViewRepresentable {
         let hosts: [String]
         let videos: [String]
         let needsAssetFetch: Bool
+        let codePathProbes: [MarkdownLinkTarget.CodePathProbe]
     }
 
     private struct CacheKey: Hashable {
@@ -254,21 +259,89 @@ struct ProseRunRepresentable: NSViewRepresentable {
         let mentions: [HydraPersona]
         let targetURLs: [String: URL]
         let assetGeneration: Int
+        let linkBase: String?
+        let initialContextDirectories: [String]
+    }
+
+    private static let preparedCacheLimit = 1024
+    private static let preparedCacheCostLimit = 20 * 1024 * 1024
+    private static let preparedCacheEntryCostLimit = 4 * 1024 * 1024
+
+    private struct ParagraphStyleKey: Hashable {
+        let firstLineHeadIndent: CGFloat
+        let headIndent: CGFloat
+        let paragraphSpacingBefore: CGFloat
+        let paragraphSpacing: CGFloat
+        let lineSpacing: CGFloat
+        let tabStopLocation: CGFloat?
+        let defaultTabInterval: CGFloat
     }
 
     @MainActor private static var preparedCache = RecentCache<CacheKey, PreparedProseRun>(
-        limit: 1024,
-        costLimit: 24 * 1024 * 1024,
-        entryCostLimit: 2 * 1024 * 1024
+        limit: preparedCacheLimit,
+        costLimit: preparedCacheCostLimit,
+        entryCostLimit: preparedCacheEntryCostLimit
     )
+
+    @MainActor private static var paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 256)
 
     @MainActor
     static func clearCache() {
         preparedCache = RecentCache<CacheKey, PreparedProseRun>(
-            limit: 1024,
-            costLimit: 24 * 1024 * 1024,
-            entryCostLimit: 2 * 1024 * 1024
+            limit: preparedCacheLimit,
+            costLimit: preparedCacheCostLimit,
+            entryCostLimit: preparedCacheEntryCostLimit
         )
+        paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 256)
+    }
+
+    @MainActor
+    static func trimOlderGeneration() {
+        preparedCache.dropOlderGeneration()
+        paragraphStyles.dropOlderGeneration()
+    }
+
+    @MainActor
+    private static func internedParagraphStyle(
+        firstLineHeadIndent: CGFloat,
+        headIndent: CGFloat,
+        paragraphSpacingBefore: CGFloat = 0,
+        paragraphSpacing: CGFloat,
+        lineSpacing: CGFloat,
+        tabStopLocation: CGFloat? = nil,
+        defaultTabInterval: CGFloat = 0
+    ) -> NSParagraphStyle {
+        func normalize(_ value: CGFloat) -> CGFloat { value == 0 ? 0 : value }
+        let nFirst = normalize(firstLineHeadIndent)
+        let nHead = normalize(headIndent)
+        let nBefore = normalize(paragraphSpacingBefore)
+        let nAfter = normalize(paragraphSpacing)
+        let nLine = normalize(lineSpacing)
+        let nTab = tabStopLocation.map(normalize)
+        let nTabInterval = nTab != nil ? normalize(defaultTabInterval) : 0
+        let key = ParagraphStyleKey(
+            firstLineHeadIndent: nFirst,
+            headIndent: nHead,
+            paragraphSpacingBefore: nBefore,
+            paragraphSpacing: nAfter,
+            lineSpacing: nLine,
+            tabStopLocation: nTab,
+            defaultTabInterval: nTabInterval
+        )
+        if let cached = paragraphStyles.value(for: key) { return cached }
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = nFirst
+        style.headIndent = nHead
+        style.paragraphSpacingBefore = nBefore
+        style.paragraphSpacing = nAfter
+        style.lineSpacing = nLine
+        if let nTab {
+            style.tabStops = [NSTextTab(textAlignment: .left, location: nTab)]
+            style.defaultTabInterval = nTabInterval
+        }
+        let frozen = style.copy() as! NSParagraphStyle
+        paragraphStyles.insert(frozen, for: key)
+        return frozen
     }
 
     #if DEBUG
@@ -286,6 +359,7 @@ struct ProseRunRepresentable: NSViewRepresentable {
     var mentions: [HydraPersona] = []
     var targets: [String: HydraMentionTarget] = [:]
     var linkBase: String? = nil
+    var contextDirectories: [String] = []
     var preparedAttributed: NSAttributedString? = nil
     var onOpenHead: ((URL) -> Void)?
     var onInvalidateLayout: (() -> Void)? = nil
@@ -297,11 +371,16 @@ struct ProseRunRepresentable: NSViewRepresentable {
 
     private func syncContent(_ view: LinkTextView, context: Context) {
         let coordinator = context.coordinator
+        let base = linkBase ?? context.environment.markdownLinkBase
         let mentionNames = mentions.map(\.name)
         let headLinks = targets.mapValues(\.url)
-        if coordinator.lastBlocks != blocks || coordinator.lastPointSize != pointSize
+        let preparedChanged = preparedAttributed != nil && coordinator.lastPreparedAttributed !== preparedAttributed
+        if preparedChanged
+            || coordinator.lastBlocks != blocks || coordinator.lastPointSize != pointSize
             || coordinator.lastCodePointSize != codePointSize || coordinator.lastSerif != serif
             || coordinator.lastDimmed != dimmed || coordinator.lastRevision != revision
+            || coordinator.lastLinkBase != base
+            || coordinator.lastContextDirectories != contextDirectories
             || coordinator.lastMentions != mentionNames || coordinator.lastHeads != headLinks {
             coordinator.lastBlocks = blocks
             coordinator.lastPointSize = pointSize
@@ -309,9 +388,13 @@ struct ProseRunRepresentable: NSViewRepresentable {
             coordinator.lastSerif = serif
             coordinator.lastDimmed = dimmed
             coordinator.lastRevision = revision
+            coordinator.lastLinkBase = base
+            coordinator.lastContextDirectories = contextDirectories
             coordinator.lastMentions = mentionNames
             coordinator.lastHeads = headLinks
-            view.render(preparedAttributed ?? Self.attributed(blocks: blocks, pointSize: pointSize, dimmed: dimmed, mentions: mentions, targets: targets))
+            let rendered = preparedAttributed ?? Self.attributed(blocks: blocks, pointSize: pointSize, dimmed: dimmed, mentions: mentions, targets: targets, linkBase: base, initialContextDirectories: contextDirectories)
+            coordinator.lastPreparedAttributed = preparedAttributed
+            view.render(rendered)
         }
     }
 
@@ -403,7 +486,7 @@ struct ProseRunRepresentable: NSViewRepresentable {
     }
 
     @MainActor
-    static func prepare(blocks: [MarkdownBlock], pointSize: CGFloat, dimmed: Bool, mentions: [HydraPersona], targets: [String: HydraMentionTarget] = [:]) -> PreparedProseRun {
+    static func prepare(blocks: [MarkdownBlock], pointSize: CGFloat, dimmed: Bool, mentions: [HydraPersona], targets: [String: HydraMentionTarget] = [:], linkBase: String? = nil, initialContextDirectories: [String] = []) -> PreparedProseRun {
         RichLink.armMemoryPressure()
         let key = CacheKey(
             blocks: blocks,
@@ -415,9 +498,11 @@ struct ProseRunRepresentable: NSViewRepresentable {
             codeScale: TypeScale.shared.code,
             mentions: mentions,
             targetURLs: targets.mapValues(\.url),
-            assetGeneration: RichLink.assetGeneration
+            assetGeneration: RichLink.assetGeneration,
+            linkBase: linkBase,
+            initialContextDirectories: initialContextDirectories
         )
-        if let hit = preparedCache.value(for: key) {
+        if let hit = preparedCache.value(for: key), MarkdownLinkTarget.areProbesValid(hit.codePathProbes) {
             if !hit.needsAssetFetch { return hit }
             let stillNeedsFetch = hit.hosts.contains(where: { FaviconCache.needsFetch(host: $0) })
                 || hit.videos.contains(where: { LinkTitles.needsFetch(videoID: $0) })
@@ -427,19 +512,24 @@ struct ProseRunRepresentable: NSViewRepresentable {
                 linkKey: hit.linkKey,
                 hosts: hit.hosts,
                 videos: hit.videos,
-                needsAssetFetch: false
+                needsAssetFetch: false,
+                codePathProbes: hit.codePathProbes
             )
-            preparedCache.insert(updated, for: key, cost: max(64, updated.attributed.length * 4))
+            preparedCache.insert(updated, for: key, cost: max(64, updated.attributed.length * 16))
             return updated
         }
         let sources = inlineSources(blocks)
-        let plan = RichLink.linkAssetDetails(forEach: sources)
-        let built = NSMutableAttributedString()
-        for block in blocks {
-            Self.append(block, depth: 0, indent: 0, dimmed: dimmed, afterSpacing: TypeScale.proseParagraphSpacing(pointSize), pointSize: pointSize, mentions: mentions, targets: targets, to: built)
-        }
-        if built.length > 0 {
-            built.fixAttributes(in: NSRange(location: 0, length: built.length))
+        let plan = RichLink.linkAssetDetails(forEach: sources, linkBase: linkBase, contextDirectories: initialContextDirectories)
+        let (built, probes) = LinkParagraphView.collectingCodePathProbes {
+            let out = NSMutableAttributedString()
+            var contextDirectories = initialContextDirectories
+            for block in blocks {
+                Self.append(block, depth: 0, indent: 0, dimmed: dimmed, afterSpacing: TypeScale.proseParagraphSpacing(pointSize), pointSize: pointSize, mentions: mentions, targets: targets, linkBase: linkBase, contextDirectories: &contextDirectories, to: out)
+            }
+            if out.length > 0 {
+                out.fixAttributes(in: NSRange(location: 0, length: out.length))
+            }
+            return out
         }
         let frozen = NSAttributedString(attributedString: built)
         let prepared = PreparedProseRun(
@@ -447,19 +537,20 @@ struct ProseRunRepresentable: NSViewRepresentable {
             linkKey: plan.key,
             hosts: plan.hosts,
             videos: plan.videos,
-            needsAssetFetch: plan.needsFetch
+            needsAssetFetch: plan.needsFetch,
+            codePathProbes: probes
         )
-        preparedCache.insert(prepared, for: key, cost: max(64, frozen.length * 4))
+        preparedCache.insert(prepared, for: key, cost: max(64, frozen.length * 16))
         return prepared
     }
 
     @MainActor
-    static func attributed(blocks: [MarkdownBlock], pointSize: CGFloat, dimmed: Bool, mentions: [HydraPersona], targets: [String: HydraMentionTarget] = [:]) -> NSAttributedString {
-        prepare(blocks: blocks, pointSize: pointSize, dimmed: dimmed, mentions: mentions, targets: targets).attributed
+    static func attributed(blocks: [MarkdownBlock], pointSize: CGFloat, dimmed: Bool, mentions: [HydraPersona], targets: [String: HydraMentionTarget] = [:], linkBase: String? = nil, initialContextDirectories: [String] = []) -> NSAttributedString {
+        prepare(blocks: blocks, pointSize: pointSize, dimmed: dimmed, mentions: mentions, targets: targets, linkBase: linkBase, initialContextDirectories: initialContextDirectories).attributed
     }
 
     @MainActor
-    static func append(_ block: MarkdownBlock, depth: Int, indent: CGFloat, dimmed: Bool, afterSpacing: CGFloat, pointSize: CGFloat, mentions: [HydraPersona], targets: [String: HydraMentionTarget], to out: NSMutableAttributedString) {
+    static func append(_ block: MarkdownBlock, depth: Int, indent: CGFloat, dimmed: Bool, afterSpacing: CGFloat, pointSize: CGFloat, mentions: [HydraPersona], targets: [String: HydraMentionTarget], linkBase: String? = nil, contextDirectories: inout [String], to out: NSMutableAttributedString) {
         let base = ThemeTypeface.nsFont(size: pointSize)
         let color = dimmed ? LinkParagraphView.dimmedLabel : NSColor.labelColor
         // One text view holds the whole run, so the line spacing also falls between its
@@ -469,12 +560,13 @@ struct ProseRunRepresentable: NSViewRepresentable {
         switch block {
         case .paragraph(let text):
             separate(to: out, font: base, color: color)
-            let style = NSMutableParagraphStyle()
-            style.firstLineHeadIndent = indent
-            style.headIndent = indent
-            style.paragraphSpacing = max(0, afterSpacing - lineSpacing)
-            style.lineSpacing = lineSpacing
-            let line = LinkParagraphView.mutableAttributed(source: text, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: style)
+            let style = internedParagraphStyle(
+                firstLineHeadIndent: indent,
+                headIndent: indent,
+                paragraphSpacing: max(0, afterSpacing - lineSpacing),
+                lineSpacing: lineSpacing
+            )
+            let line = LinkParagraphView.mutableAttributed(source: text, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &contextDirectories)
             out.append(line)
         case .heading(let level, let text):
             let hasPrior = out.length > 0
@@ -483,13 +575,14 @@ struct ProseRunRepresentable: NSViewRepresentable {
             let headingLeading = TypeScale.proseHeadingLineSpacing(size)
             let contentDelta = CGFloat(TypeScale.shared.content - TypeScale.stockContent)
             let headingStockSize = size - contentDelta
-            let style = NSMutableParagraphStyle()
-            style.firstLineHeadIndent = indent
-            style.headIndent = indent
-            style.paragraphSpacingBefore = hasPrior ? TypeScale.proseHeadingTopExtra(pointSize, level: level) : 0
-            style.paragraphSpacing = max(0, TypeScale.proseHeadingBottomSpacing(pointSize, level: level) - headingLeading)
-            style.lineSpacing = headingLeading
-            let line = LinkParagraphView.mutableAttributed(source: text, pointSize: size, codePointSize: TypeScale.shared.code(max(9, headingStockSize - 1)), dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: style)
+            let style = internedParagraphStyle(
+                firstLineHeadIndent: indent,
+                headIndent: indent,
+                paragraphSpacingBefore: hasPrior ? TypeScale.proseHeadingTopExtra(pointSize, level: level) : 0,
+                paragraphSpacing: max(0, TypeScale.proseHeadingBottomSpacing(pointSize, level: level) - headingLeading),
+                lineSpacing: headingLeading
+            )
+            let line = LinkParagraphView.mutableAttributed(source: text, pointSize: size, codePointSize: TypeScale.shared.code(max(9, headingStockSize - 1)), dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: style, linkBase: linkBase, contextDirectories: &contextDirectories)
             let semibold = ThemeTypeface.nsFont(size: size, weight: .semibold)
             line.enumerateAttribute(.font, in: NSRange(location: 0, length: line.length), options: []) { value, range, _ in
                 guard let font = value as? NSFont else { return }
@@ -530,37 +623,45 @@ struct ProseRunRepresentable: NSViewRepresentable {
                     .foregroundColor: markerColor,
                 ])
                 if !item.text.isEmpty {
-                    let body = LinkParagraphView.mutableAttributed(source: item.text, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: nil)
+                    let body = LinkParagraphView.mutableAttributed(source: item.text, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, mentions: mentions, targets: targets, paragraphStyle: nil, linkBase: linkBase, contextDirectories: &contextDirectories)
                     // Continuation lines must stay in the item's paragraph: a "\n" would start a
                     // new one whose first line falls back to the marker's hanging indent.
                     body.mutableString.replaceOccurrences(of: "\n", with: "\u{2028}", options: [], range: NSRange(location: 0, length: body.length))
                     line.append(body)
                 }
-                let style = NSMutableParagraphStyle()
-                style.firstLineHeadIndent = firstIndent
-                style.headIndent = bodyIndent
-                style.tabStops = [NSTextTab(textAlignment: .left, location: bodyIndent)]
-                style.defaultTabInterval = max(28, step)
-                style.lineSpacing = lineSpacing
                 if item.children.isEmpty {
-                    style.paragraphSpacing = max(0, itemAfterSpacing - lineSpacing)
+                    let style = internedParagraphStyle(
+                        firstLineHeadIndent: firstIndent,
+                        headIndent: bodyIndent,
+                        paragraphSpacing: max(0, itemAfterSpacing - lineSpacing),
+                        lineSpacing: lineSpacing,
+                        tabStopLocation: bodyIndent,
+                        defaultTabInterval: max(28, step)
+                    )
                     line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
                     out.append(line)
                 } else {
                     let childGap = TypeScale.proseListChildSpacing(pointSize)
-                    style.paragraphSpacing = max(0, childGap - lineSpacing)
+                    let style = internedParagraphStyle(
+                        firstLineHeadIndent: firstIndent,
+                        headIndent: bodyIndent,
+                        paragraphSpacing: max(0, childGap - lineSpacing),
+                        lineSpacing: lineSpacing,
+                        tabStopLocation: bodyIndent,
+                        defaultTabInterval: max(28, step)
+                    )
                     line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
                     out.append(line)
                     for (childIndex, child) in item.children.enumerated() {
                         let childAfter = (childIndex == item.children.count - 1) ? itemAfterSpacing : childGap
-                        append(child, depth: depth + 1, indent: bodyIndent, dimmed: dimmed, afterSpacing: childAfter, pointSize: pointSize, mentions: mentions, targets: targets, to: out)
+                        append(child, depth: depth + 1, indent: bodyIndent, dimmed: dimmed, afterSpacing: childAfter, pointSize: pointSize, mentions: mentions, targets: targets, linkBase: linkBase, contextDirectories: &contextDirectories, to: out)
                     }
                 }
             }
         case .quote(let inner):
             for (childIndex, child) in inner.enumerated() {
                 let childAfter = (childIndex == inner.count - 1) ? afterSpacing : TypeScale.proseQuoteSpacing(pointSize)
-                append(child, depth: depth, indent: indent + TypeScale.proseQuoteSpacing(pointSize), dimmed: true, afterSpacing: childAfter, pointSize: pointSize, mentions: mentions, targets: targets, to: out)
+                append(child, depth: depth, indent: indent + TypeScale.proseQuoteSpacing(pointSize), dimmed: true, afterSpacing: childAfter, pointSize: pointSize, mentions: mentions, targets: targets, linkBase: linkBase, contextDirectories: &contextDirectories, to: out)
             }
         case .code, .table, .image, .rule:
             break
@@ -586,6 +687,7 @@ struct StreamingProseRunView: View, Equatable {
     let isStreamingTail: Bool
     var settled = false
     var generation = 0
+    var contextDirectories: [String] = []
     @Environment(\.markdownPointSize) private var pointSize
     @Environment(\.markdownDimmed) private var dimmed
     @Environment(\.hydraMentionPersonas) private var hydraMentionPersonas
@@ -604,6 +706,7 @@ struct StreamingProseRunView: View, Equatable {
     @MainActor
     private final class CompletedLinkAssetCache {
         private var assetGeneration = -1
+        private var linkBase: String?
         private var completedSources: [String] = []
         private var hosts: [String] = []
         private var seenHosts: Set<String> = []
@@ -611,15 +714,16 @@ struct StreamingProseRunView: View, Equatable {
         private var seenVideos: Set<String> = []
         private var completedKey = ""
 
-        func plan(for paragraphs: [String], streamingLast: Bool) -> (key: String, needsFetch: Bool) {
+        func plan(for paragraphs: [String], streamingLast: Bool, linkBase: String? = nil) -> (key: String, needsFetch: Bool) {
             guard let last = paragraphs.last else { return ("", false) }
             if paragraphs.count == 1 {
-                return RichLink.linkAssetPlan(for: last, streaming: streamingLast)
+                return RichLink.linkAssetPlan(for: last, streaming: streamingLast, linkBase: linkBase)
             }
             let completed = paragraphs.dropLast()
             let generation = RichLink.assetGeneration
-            if assetGeneration != generation || !completed.starts(with: completedSources) {
+            if assetGeneration != generation || self.linkBase != linkBase || !completed.starts(with: completedSources) {
                 assetGeneration = generation
+                self.linkBase = linkBase
                 completedSources.removeAll(keepingCapacity: true)
                 hosts.removeAll(keepingCapacity: true)
                 seenHosts.removeAll(keepingCapacity: true)
@@ -629,7 +733,7 @@ struct StreamingProseRunView: View, Equatable {
             }
             if completedSources.count < completed.count {
                 for index in completedSources.count..<completed.count {
-                    let (pHosts, pVideos) = RichLink.linkAssets(for: completed[index], streaming: false)
+                    let (pHosts, pVideos) = RichLink.linkAssets(for: completed[index], streaming: false, linkBase: linkBase)
                     for host in pHosts where seenHosts.insert(host).inserted {
                         hosts.append(host)
                     }
@@ -642,7 +746,7 @@ struct StreamingProseRunView: View, Equatable {
                     ? ""
                     : hosts.joined(separator: ",") + "|" + videos.joined(separator: ",")
             }
-            let (tailHosts, tailVideos) = RichLink.linkAssets(for: last, streaming: streamingLast)
+            let (tailHosts, tailVideos) = RichLink.linkAssets(for: last, streaming: streamingLast, linkBase: linkBase)
             let hasNewTailHost = tailHosts.contains { !seenHosts.contains($0) }
             let hasNewTailVideo = tailVideos.contains { !seenVideos.contains($0) }
             if !hasNewTailHost && !hasNewTailVideo {
@@ -670,15 +774,17 @@ struct StreamingProseRunView: View, Equatable {
     }
 
     nonisolated static func == (lhs: StreamingProseRunView, rhs: StreamingProseRunView) -> Bool {
-        if lhs.settled, rhs.settled, !lhs.isStreamingTail, !rhs.isStreamingTail, lhs.generation == rhs.generation { return true }
-        return lhs.isStreamingTail == rhs.isStreamingTail && lhs.paragraphs == rhs.paragraphs
+        if lhs.settled, rhs.settled, !lhs.isStreamingTail, !rhs.isStreamingTail, lhs.generation == rhs.generation {
+            return lhs.contextDirectories == rhs.contextDirectories
+        }
+        return lhs.isStreamingTail == rhs.isStreamingTail && lhs.paragraphs == rhs.paragraphs && lhs.contextDirectories == rhs.contextDirectories
     }
 
     var body: some View {
         let resolvedSize = pointSize == 0 ? TypeScale.shared.content(13) : pointSize
         let scaled = (resolvedSize * 2).rounded() / 2
         let codeSize = TypeScale.shared.code(max(9, scaled - CGFloat(TypeScale.shared.content - TypeScale.stockContent) - 1))
-        let linkKey = linkAssetCache.plan(for: paragraphs, streamingLast: isStreamingTail)
+        let linkKey = linkAssetCache.plan(for: paragraphs, streamingLast: isStreamingTail, linkBase: markdownLinkBase)
         let linkBox = linkView
         let targets = hydraMentionTargets
         let layoutRev = $layoutRevision
@@ -693,15 +799,16 @@ struct StreamingProseRunView: View, Equatable {
             mentions: hydraMentionPersonas,
             targets: hydraMentionTargets,
             linkBase: markdownLinkBase,
+            contextDirectories: contextDirectories,
             onOpenHead: { url in openURL(url) },
             onInvalidateLayout: { layoutRev.wrappedValue &+= 1 },
             onHost: { [weak linkBox] view in linkBox?.value = view }
         )
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(LinkHoverModifier(linkView: linkBox, showsHand: $showsHand, hoveredHeadID: $hoveredHeadID, personas: hydraMentionPersonas, targets: targets))
-        .task(id: linkKey.needsFetch ? linkKey.key : "") { [paragraphs, isStreamingTail, needsFetch = linkKey.needsFetch, revision = $faviconRevision] in
+        .task(id: linkKey.needsFetch ? linkKey.key : "") { [paragraphs, isStreamingTail, markdownLinkBase, contextDirectories, needsFetch = linkKey.needsFetch, revision = $faviconRevision] in
             guard needsFetch else { return }
-            await InlineText.fetchLinkAssets(sources: paragraphs, streamingLast: isStreamingTail, revision: revision)
+            await InlineText.fetchLinkAssets(sources: paragraphs, streamingLast: isStreamingTail, linkBase: markdownLinkBase, contextDirectories: contextDirectories, revision: revision)
         }
     }
 }
@@ -718,6 +825,7 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
     var mentions: [HydraPersona] = []
     var targets: [String: HydraMentionTarget] = [:]
     var linkBase: String? = nil
+    var contextDirectories: [String] = []
     var onOpenHead: ((URL) -> Void)?
     var onInvalidateLayout: (() -> Void)? = nil
     var onHost: ((LinkTextView) -> Void)?
@@ -739,6 +847,7 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
 
     private func syncContent(_ view: LinkTextView, widthHint: CGFloat, context: Context) {
         let coordinator = context.coordinator
+        let base = linkBase ?? context.environment.markdownLinkBase
         let mentionNames: [String]
         if mentions == coordinator.lastRawMentions {
             mentionNames = coordinator.lastMentions
@@ -761,11 +870,15 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                 || coordinator.lastParagraphs.last != paragraphs.last
                 || coordinator.lastParagraphs != paragraphs
         }
+        let probesValid = MarkdownLinkTarget.areProbesValid(coordinator.lastCodePathProbes)
         if paragraphsChanged
             || coordinator.lastStreamingTail != isStreamingTail
             || coordinator.lastPointSize != pointSize || coordinator.lastCodePointSize != codePointSize
             || coordinator.lastSerif != serif
             || coordinator.lastDimmed != dimmed || coordinator.lastRevision != revision
+            || coordinator.lastLinkBase != base
+            || coordinator.lastContextDirectories != contextDirectories
+            || !probesValid
             || coordinator.lastMentions != mentionNames || coordinator.lastHeads != headLinks {
             coordinator.lastParagraphs = paragraphs
             coordinator.lastStreamingTail = isStreamingTail
@@ -774,11 +887,13 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             coordinator.lastSerif = serif
             coordinator.lastDimmed = dimmed
             coordinator.lastRevision = revision
+            coordinator.lastLinkBase = base
+            coordinator.lastContextDirectories = contextDirectories
             coordinator.lastMentions = mentionNames
             coordinator.lastHeads = headLinks
             let width = (widthHint > 0 && widthHint.isFinite) ? widthHint : view.bounds.width
             var renderedTail = false
-            if let (offset, tail) = coordinator.buildStreamingTail(
+            if probesValid, let (offset, tail) = coordinator.buildStreamingTail(
                 paragraphs: paragraphs,
                 isStreamingTail: isStreamingTail,
                 pointSize: pointSize,
@@ -789,6 +904,8 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                 mentionNames: mentionNames,
                 targets: targets,
                 headLinks: headLinks,
+                linkBase: base,
+                initialContextDirectories: contextDirectories,
                 width: width
             ) {
                 Self.preserveExistingAttachments(in: tail, from: view.textStorage, at: offset)
@@ -806,6 +923,9 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                     mentionNames: mentionNames,
                     targets: targets,
                     headLinks: headLinks,
+                    linkBase: base,
+                    initialContextDirectories: contextDirectories,
+                    forceRebuild: !probesValid,
                     width: width
                 )
                 Self.preserveExistingAttachments(in: built, from: view.textStorage, after: coordinator.reusedPrefixLength)
@@ -944,6 +1064,9 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         var lastHeads: [String: URL] = [:]
         var lastRawMentions: [HydraPersona] = []
         var lastRawTargets: [String: HydraMentionTarget] = [:]
+        var lastLinkBase: String?
+        var lastContextDirectories: [String] = []
+        var lastCodePathProbes: [MarkdownLinkTarget.CodePathProbe] = []
         var linkBase: String?
 
         private var stylePointSize: CGFloat = 0
@@ -953,9 +1076,13 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         private var styleRevision = 0
         private var styleMentions: [String] = []
         private var styleHeads: [String: URL] = [:]
+        private var styleLinkBase: String?
+        private var styleContextDirectories: [String] = []
 
         private var completedSources: [String] = []
         private var completedAttributed = NSMutableAttributedString()
+        private var completedContextDirectories: [String] = []
+        private var completedProbes: [MarkdownLinkTarget.CodePathProbe] = []
         private var activeSource = ""
         private var stableUTF8Count = 0
         private var stableAttributed = NSMutableAttributedString()
@@ -965,12 +1092,13 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
         private(set) var reusedPrefixLength = 0
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            let rect = (textView as? LinkTextView)?.linkRect(at: charIndex)
             if let url = link as? URL {
-                MarkdownLinkOpener.open(url, base: linkBase)
+                MarkdownLinkOpener.open(url, base: linkBase, anchorView: textView, anchorRect: rect)
                 return true
             }
             if let string = link as? String, let url = URL(string: string) {
-                MarkdownLinkOpener.open(url, base: linkBase)
+                MarkdownLinkOpener.open(url, base: linkBase, anchorView: textView, anchorRect: rect)
                 return true
             }
             return false
@@ -988,12 +1116,15 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             mentionNames: [String],
             targets: [String: HydraMentionTarget],
             headLinks: [String: URL],
+            linkBase: String?,
+            initialContextDirectories: [String],
             width: CGFloat
         ) -> (offset: Int, text: NSMutableAttributedString)? {
             guard hasRendered, renderedWidth == width,
                   stylePointSize == pointSize, styleCodePointSize == codePointSize,
                   styleSerif == TypeScale.shared.serif, styleDimmed == dimmed,
                   styleRevision == revision, styleMentions == mentionNames, styleHeads == headLinks,
+                  styleLinkBase == linkBase, styleContextDirectories == initialContextDirectories,
                   paragraphs.count == completedSources.count + 1,
                   let last = paragraphs.last,
                   last.utf8.starts(with: activeSource.utf8),
@@ -1004,9 +1135,16 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             let style = LinkParagraphView.sharedParagraphStyle(lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing)
             let out = NSMutableAttributedString(attributedString: stableAttributed)
             let tail = stableUTF8Count == 0 ? last : String(decoding: last.utf8.dropFirst(stableUTF8Count), as: UTF8.self)
+            var tailProbes: [MarkdownLinkTarget.CodePathProbe] = []
             if !tail.isEmpty {
-                out.append(Self.formatFixed(tail, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: isStreamingTail, mentions: mentions, targets: targets, style: style))
+                var tailContext = completedContextDirectories
+                let (tailPiece, collected) = LinkParagraphView.collectingCodePathProbes {
+                    Self.formatFixed(tail, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: isStreamingTail, mentions: mentions, targets: targets, style: style, linkBase: linkBase, contextDirectories: &tailContext)
+                }
+                tailProbes = collected
+                out.append(tailPiece)
             }
+            lastCodePathProbes = completedProbes + tailProbes
             activeSource = last
             return (offset, out)
         }
@@ -1023,12 +1161,17 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             mentionNames: [String],
             targets: [String: HydraMentionTarget],
             headLinks: [String: URL],
+            linkBase: String?,
+            initialContextDirectories: [String],
+            forceRebuild: Bool = false,
             width: CGFloat
         ) -> NSMutableAttributedString {
-            if stylePointSize != pointSize || styleCodePointSize != codePointSize
+            if forceRebuild
+                || stylePointSize != pointSize || styleCodePointSize != codePointSize
                 || styleSerif != TypeScale.shared.serif
                 || styleDimmed != dimmed || styleRevision != revision
-                || styleMentions != mentionNames || styleHeads != headLinks {
+                || styleMentions != mentionNames || styleHeads != headLinks
+                || styleLinkBase != linkBase || styleContextDirectories != initialContextDirectories {
                 stylePointSize = pointSize
                 styleCodePointSize = codePointSize
                 styleSerif = TypeScale.shared.serif
@@ -1036,11 +1179,14 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                 styleRevision = revision
                 styleMentions = mentionNames
                 styleHeads = headLinks
-                resetCaches()
+                styleLinkBase = linkBase
+                styleContextDirectories = initialContextDirectories
+                resetCaches(initialContextDirectories: initialContextDirectories)
             }
             guard let last = paragraphs.last else {
-                resetCaches()
+                resetCaches(initialContextDirectories: initialContextDirectories)
                 reusedPrefixLength = 0
+                lastCodePathProbes = []
                 return NSMutableAttributedString()
             }
             let lineSpacing = TypeScale.proseLineSpacing(pointSize)
@@ -1056,7 +1202,7 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
 
             let prior = paragraphs.dropLast()
             if !prior.starts(with: completedSources) {
-                resetCaches()
+                resetCaches(initialContextDirectories: initialContextDirectories)
             }
             if completedSources.count < prior.count {
                 for index in completedSources.count..<prior.count {
@@ -1071,14 +1217,20 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                         completedAttributed.append(stableAttributed)
                         let rest = String(decoding: source.utf8.dropFirst(stableUTF8Count), as: UTF8.self)
                         if !rest.isEmpty {
-                            let piece = Self.formatFixed(rest, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, style: style)
+                            let (piece, probes) = LinkParagraphView.collectingCodePathProbes {
+                                Self.formatFixed(rest, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, style: style, linkBase: linkBase, contextDirectories: &completedContextDirectories)
+                            }
+                            completedProbes.append(contentsOf: probes)
                             completedAttributed.append(piece)
                         }
                         activeSource = ""
                         stableUTF8Count = 0
                         stableAttributed = NSMutableAttributedString()
                     } else {
-                        let piece = Self.formatFixed(source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, style: style)
+                        let (piece, probes) = LinkParagraphView.collectingCodePathProbes {
+                            Self.formatFixed(source, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: false, mentions: mentions, targets: targets, style: style, linkBase: linkBase, contextDirectories: &completedContextDirectories)
+                        }
+                        completedProbes.append(contentsOf: probes)
                         completedAttributed.append(piece)
                         activeSource = ""
                         stableUTF8Count = 0
@@ -1109,19 +1261,27 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             reusedPrefixLength = out.length
 
             let tail = stableUTF8Count == 0 ? last : String(decoding: last.utf8.dropFirst(stableUTF8Count), as: UTF8.self)
+            var tailProbes: [MarkdownLinkTarget.CodePathProbe] = []
             if !tail.isEmpty {
-                let tailPiece = Self.formatFixed(tail, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: isStreamingTail, mentions: mentions, targets: targets, style: style)
+                var tailContext = completedContextDirectories
+                let (tailPiece, probes) = LinkParagraphView.collectingCodePathProbes {
+                    Self.formatFixed(tail, pointSize: pointSize, codePointSize: codePointSize, dimmed: dimmed, streaming: isStreamingTail, mentions: mentions, targets: targets, style: style, linkBase: linkBase, contextDirectories: &tailContext)
+                }
+                tailProbes = probes
                 out.append(tailPiece)
             }
+            lastCodePathProbes = completedProbes + tailProbes
             activeUTF16Offset = activeOffset
             renderedWidth = width
             hasRendered = true
             return out
         }
 
-        private func resetCaches() {
+        private func resetCaches(initialContextDirectories: [String] = []) {
             completedSources = []
             completedAttributed = NSMutableAttributedString()
+            completedContextDirectories = initialContextDirectories
+            completedProbes = []
             activeSource = ""
             stableUTF8Count = 0
             stableAttributed = NSMutableAttributedString()
@@ -1139,7 +1299,9 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
             streaming: Bool,
             mentions: [HydraPersona],
             targets: [String: HydraMentionTarget],
-            style: NSParagraphStyle
+            style: NSParagraphStyle,
+            linkBase: String?,
+            contextDirectories: inout [String]
         ) -> NSMutableAttributedString {
             let piece = LinkParagraphView.mutableAttributed(
                 source: source,
@@ -1149,7 +1311,9 @@ struct StreamingProseRunRepresentable: NSViewRepresentable {
                 streaming: streaming,
                 mentions: mentions,
                 targets: targets,
-                paragraphStyle: style
+                paragraphStyle: style,
+                linkBase: linkBase,
+                contextDirectories: &contextDirectories
             )
             if piece.length > 0 {
                 piece.fixAttributes(in: NSRange(location: 0, length: piece.length))

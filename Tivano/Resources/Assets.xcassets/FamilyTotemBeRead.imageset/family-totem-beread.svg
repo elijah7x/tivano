@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 160 160">
+  <!-- Exposed peeking back sheet (L-shaped, flush with front sheet edge) -->
+  <path d="M 45.2 132.0 C 41.2 132.2 38.0 129.2 37.4 124.8 L 26.2 49.0 C 25.2 42.2 29.8 36.0 36.6 35.0 L 95.8 26.2 C 101.6 25.3 106.8 27.4 109.2 30.4 L 60.4 29.4 C 52.8 29.2 46.8 35.4 46.6 43.0 Z" fill="#000000" fill-opacity="0.22" stroke="#000000" stroke-opacity="0.68" stroke-width="1.5" stroke-linejoin="round"/>
+
+  <!-- Front tilted rounded document sheet -->
+  <g transform="rotate(1.2 89 83)">
+    <rect x="46" y="30" width="86" height="106" rx="14" fill="#000000" fill-opacity="0.12" stroke="#000000" stroke-opacity="0.84" stroke-width="1.6"/>
+
+    <!-- Dark title bar -->
+    <rect x="58" y="45" width="51" height="7.6" rx="3.8" fill="#000000" fill-opacity="0.88"/>
+
+    <!-- Muted subtitle bar -->
+    <rect x="58" y="57.8" width="33.5" height="5.4" rx="2.7" fill="#000000" fill-opacity="0.46"/>
+
+    <!-- Left reading column with horizontal dash knocked out via evenodd -->
+    <path fill="#000000" fill-opacity="0.72" fill-rule="evenodd" d="M 65.2 74 L 80.3 74 A 7.2 7.2 0 0 1 87.5 81.2 L 87.5 112.8 A 7.2 7.2 0 0 1 80.3 120 L 65.2 120 A 7.2 7.2 0 0 1 58 112.8 L 58 81.2 A 7.2 7.2 0 0 1 65.2 74 Z M 65.2 90.8 L 77.3 90.8 A 2.2 2.2 0 0 1 77.3 95.2 L 65.2 95.2 A 2.2 2.2 0 0 1 65.2 90.8 Z"/>
+
+    <!-- Right reading column (pale tint) with dark horizontal dash -->
+    <rect x="92.5" y="74" width="29.5" height="46" rx="7.2" fill="#000000" fill-opacity="0.20" stroke="#000000" stroke-opacity="0.48" stroke-width="1.2"/>
+    <rect x="97.5" y="90.8" width="16.5" height="4.4" rx="2.2" fill="#000000" fill-opacity="0.68"/>
+  </g>
+</svg>

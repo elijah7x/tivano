@@ -252,6 +252,90 @@ func testReportNote() throws {
     print("PASS v2ReportNote keeps default text exact and switches only the fence name for Chimera")
 }
 
+func testReportMessageCompactStyle() throws {
+    let reports = [
+        HydraReport(
+            headIndex: 0,
+            task: "Update parser",
+            origin: .delegated,
+            status: .completed,
+            stopReason: nil,
+            text: "Updated the parser cleanly.",
+            landing: nil,
+            copyPath: nil,
+            elapsed: 12,
+            toolCalls: 3,
+            provider: "Codex",
+            notes: HydraReportNotes(deviations: nil, unfinished: nil, uncertain: nil),
+            expectsNotes: true
+        ),
+        HydraReport(
+            headIndex: 1,
+            task: "Add checks",
+            origin: .delegated,
+            status: .completed,
+            stopReason: nil,
+            text: "Added regression checks.",
+            landing: nil,
+            copyPath: nil,
+            elapsed: 8,
+            toolCalls: 2,
+            provider: "Codex",
+            notes: HydraReportNotes(deviations: nil, unfinished: nil, uncertain: nil),
+            expectsNotes: true
+        ),
+    ]
+
+    let defaultMessage = HydraPrompts.v2ReportMessage(reports)
+    let nonCompactMessage = HydraPrompts.v2ReportMessage(reports, compact: false)
+    let compactMessage = HydraPrompts.v2ReportMessage(reports, compact: true)
+
+    try require(
+        defaultMessage == nonCompactMessage,
+        "v2ReportMessage default (compact omitted) must equal compact: false"
+    )
+    try require(
+        defaultMessage.contains(HydraPrompts.reportStyleRule),
+        "v2ReportMessage default must include HydraPrompts.reportStyleRule"
+    )
+    try require(
+        !defaultMessage.contains(HydraPrompts.compactReportStyleRule),
+        "v2ReportMessage default must omit HydraPrompts.compactReportStyleRule"
+    )
+    try require(
+        nonCompactMessage.contains(HydraPrompts.reportStyleRule),
+        "v2ReportMessage(compact: false) must include HydraPrompts.reportStyleRule"
+    )
+    try require(
+        !nonCompactMessage.contains(HydraPrompts.compactReportStyleRule),
+        "v2ReportMessage(compact: false) must omit HydraPrompts.compactReportStyleRule"
+    )
+
+    try require(
+        compactMessage.contains(HydraPrompts.compactReportStyleRule),
+        "v2ReportMessage(compact: true) must include HydraPrompts.compactReportStyleRule"
+    )
+    try require(
+        !compactMessage.contains(HydraPrompts.reportStyleRule),
+        "v2ReportMessage(compact: true) must omit HydraPrompts.reportStyleRule"
+    )
+    try require(
+        !compactMessage.contains("For each head, give one plain sentence")
+            && !compactMessage.contains("a line or two per head"),
+        "v2ReportMessage(compact: true) must not tell the lead to write one sentence per head"
+    )
+
+    let compactStillWorking = HydraPrompts.v2ReportMessage(reports, stillWorking: ["Ada"], compact: true)
+    try require(
+        compactStillWorking.contains(HydraPrompts.compactReportStyleRule)
+            && !compactStillWorking.contains(HydraPrompts.reportStyleRule)
+            && compactStillWorking.contains("Ada is still at work"),
+        "v2ReportMessage(stillWorking:compact: true) must keep compactReportStyleRule alongside still-working notice"
+    )
+
+    print("PASS v2ReportMessage switches cleanly between reportStyleRule and compactReportStyleRule")
+}
+
 struct OpenerSample {
     let label: String
     let text: String
@@ -316,16 +400,28 @@ func testDelegationOpenerMatching() throws {
             chimeraMatch: (0, "```chimera\n")
         ),
         OpenerSample(
+            label: "hydra fence at line start after prose",
+            text: "Intro.\n```hydra\n[]\n```\n",
+            hydraMatch: (7, "```hydra\n"),
+            chimeraMatch: (7, "```hydra\n")
+        ),
+        OpenerSample(
+            label: "chimera fence at line start after prose",
+            text: "Intro.\n```chimera\n[]\n```\n",
+            hydraMatch: nil,
+            chimeraMatch: (7, "```chimera\n")
+        ),
+        OpenerSample(
             label: "indented hydra fence",
             text: "    ```hydra\n[]\n    ```\n",
-            hydraMatch: (4, "```hydra\n"),
-            chimeraMatch: (4, "```hydra\n")
+            hydraMatch: nil,
+            chimeraMatch: nil
         ),
         OpenerSample(
             label: "indented chimera fence",
             text: "\t```chimera\n[]\n",
             hydraMatch: nil,
-            chimeraMatch: (1, "```chimera\n")
+            chimeraMatch: nil
         ),
         OpenerSample(
             label: "hydra fence inline inside prose",
@@ -340,10 +436,10 @@ func testDelegationOpenerMatching() throws {
             chimeraMatch: nil
         ),
         OpenerSample(
-            label: "prose preceding unanchored hydra opener at end of line",
+            label: "prose preceding non-line-start hydra opener at end of line",
             text: "Prefix text ```hydra\n[]\n```\n",
-            hydraMatch: (12, "```hydra\n"),
-            chimeraMatch: (12, "```hydra\n")
+            hydraMatch: nil,
+            chimeraMatch: nil
         ),
         OpenerSample(
             label: "no fence",
@@ -358,7 +454,7 @@ func testDelegationOpenerMatching() throws {
         try assertOpener(sample, acceptsChimera: true, expected: sample.chimeraMatch)
     }
 
-    print("PASS delegationOpener(in:) and hasDelegationOpener(in:) match today's regex behavior")
+    print("PASS delegationOpener(in:) and hasDelegationOpener(in:) require line-start fences and match hoisted regexes")
 }
 
 func testDelegationBlockRemoval() throws {
@@ -613,6 +709,446 @@ func testDelegationBlockRemoval() throws {
     print("PASS delegation block removal keeps trailing text/snippets and preserves quoted-snippet and unreadable fallbacks")
 }
 
+func testMultiBlockAndDirtyFenceDelegationHardening() throws {
+    let original = HydraPrompts.acceptsChimeraFence
+    defer { HydraPrompts.acceptsChimeraFence = original }
+
+    let fence = String(repeating: "`", count: 3)
+
+    // 1a. Multiple chimera blocks in one reply (acceptsChimeraFence = true):
+    //     delegations(in:) picks the LAST valid block, withoutDelegationBlock strips ALL blocks,
+    //     and markingDelegationBlockSent / markingDelegationBlockLeaving rewrite every opener cleanly.
+    HydraPrompts.acceptsChimeraFence = true
+    let multiChimeraReply =
+        "Initial plan.\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Scout\",\"task\":\"Draft check\",\"prompt\":\"Check old file.\",\"files\":[]}]\n"
+        + "\(fence)\n\n"
+        + "Wait, let me correct the file ownership and dispatch again.\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Builder\",\"task\":\"Final patch\",\"prompt\":\"Edit Hydra.swift cleanly.\",\"files\":[\"Tivano/Core/Models/Hydra.swift\"]}]\n"
+        + "\(fence)\n"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: multiChimeraReply),
+        "hasDelegationBlock must be true for multi-block chimera reply when acceptsChimeraFence=true"
+    )
+    let multiChimeraDelegations = HydraPrompts.delegations(in: multiChimeraReply)
+    try require(
+        multiChimeraDelegations?.count == 1
+            && multiChimeraDelegations?[0].role == "Builder"
+            && multiChimeraDelegations?[0].task == "Final patch"
+            && multiChimeraDelegations?[0].prompt == "Edit Hydra.swift cleanly."
+            && multiChimeraDelegations?[0].filesGiven == true
+            && multiChimeraDelegations?[0].files == ["Tivano/Core/Models/Hydra.swift"],
+        "delegations(in:) must return the LAST valid chimera block: got \(String(describing: multiChimeraDelegations))"
+    )
+    let strippedMultiChimera = HydraPrompts.withoutDelegationBlock(multiChimeraReply)
+    try require(
+        strippedMultiChimera.contains("Initial plan.")
+            && strippedMultiChimera.contains("Wait, let me correct the file ownership and dispatch again."),
+        "withoutDelegationBlock must preserve prose around multiple chimera blocks: got \(strippedMultiChimera.debugDescription)"
+    )
+    try require(
+        !strippedMultiChimera.contains(fence)
+            && !strippedMultiChimera.contains("chimera")
+            && !strippedMultiChimera.contains("hydra")
+            && !strippedMultiChimera.contains("Draft check")
+            && !strippedMultiChimera.contains("Final patch")
+            && !strippedMultiChimera.contains("\"prompt\""),
+        "withoutDelegationBlock must strip all chimera blocks leaving no raw JSON or fences: got \(strippedMultiChimera.debugDescription)"
+    )
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: strippedMultiChimera),
+        "stripped multi-block chimera reply must no longer have a delegation block"
+    )
+
+    try require(
+        !HydraPrompts.hasSentDelegationBlock(in: multiChimeraReply)
+            && !HydraPrompts.hasLeavingDelegationBlock(in: multiChimeraReply),
+        "unsent multi-block chimera reply must not report sent or leaving state"
+    )
+    try require(
+        HydraPrompts.markingDelegationBlockLeaving(multiChimeraReply) == multiChimeraReply,
+        "markingDelegationBlockLeaving must leave unsent multi-block reply unchanged"
+    )
+    let sentMultiChimera = HydraPrompts.markingDelegationBlockSent(multiChimeraReply)
+    try require(
+        HydraPrompts.hasSentDelegationBlock(in: sentMultiChimera)
+            && !HydraPrompts.hasLeavingDelegationBlock(in: sentMultiChimera)
+            && !sentMultiChimera.contains("\(fence)chimera")
+            && sentMultiChimera.components(separatedBy: "\(fence)hydra-sent\n").count - 1 == 2,
+        "markingDelegationBlockSent must rewrite all chimera openers to hydra-sent: got \(sentMultiChimera.debugDescription)"
+    )
+    try require(
+        HydraPrompts.markingDelegationBlockSent(sentMultiChimera) == sentMultiChimera,
+        "markingDelegationBlockSent must be idempotent across multiple openers"
+    )
+    let leavingMultiChimera = HydraPrompts.markingDelegationBlockLeaving(sentMultiChimera)
+    try require(
+        HydraPrompts.hasLeavingDelegationBlock(in: leavingMultiChimera)
+            && HydraPrompts.hasSentDelegationBlock(in: leavingMultiChimera)
+            && !leavingMultiChimera.contains("\(fence)hydra-sent")
+            && !leavingMultiChimera.contains("\(fence)chimera")
+            && leavingMultiChimera.components(separatedBy: "\(fence)hydra-leaving\n").count - 1 == 2,
+        "markingDelegationBlockLeaving must rewrite all sent openers to hydra-leaving: got \(leavingMultiChimera.debugDescription)"
+    )
+    try require(
+        HydraPrompts.markingDelegationBlockLeaving(leavingMultiChimera) == leavingMultiChimera,
+        "markingDelegationBlockLeaving must be idempotent across multiple openers"
+    )
+    try require(
+        HydraPrompts.withoutDelegationBlock(leavingMultiChimera) == strippedMultiChimera,
+        "withoutDelegationBlock must strip all leaving blocks cleanly"
+    )
+
+    // 1b. Multiple hydra blocks in one reply (acceptsChimeraFence = false), and chimera blocks ignored when off.
+    HydraPrompts.acceptsChimeraFence = false
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: multiChimeraReply)
+            && HydraPrompts.delegations(in: multiChimeraReply) == nil
+            && HydraPrompts.withoutDelegationBlock(multiChimeraReply) == multiChimeraReply.trimmed,
+        "chimera multi-block reply must be ignored when acceptsChimeraFence=false"
+    )
+
+    let multiHydraReply =
+        "First draft.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Draft head\",\"prompt\":\"Read A.swift\",\"files\":[]}]\n"
+        + "\(fence)\n\n"
+        + "Actually send the revised brief instead.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Revised head\",\"prompt\":\"Edit B.swift\",\"files\":[\"B.swift\"]}]\n"
+        + "\(fence)\n"
+
+    let multiHydraDelegations = HydraPrompts.delegations(in: multiHydraReply)
+    try require(
+        multiHydraDelegations?.count == 1
+            && multiHydraDelegations?[0].task == "Revised head"
+            && multiHydraDelegations?[0].prompt == "Edit B.swift"
+            && multiHydraDelegations?[0].files == ["B.swift"],
+        "delegations(in:) must return the LAST valid hydra block when acceptsChimeraFence=false: got \(String(describing: multiHydraDelegations))"
+    )
+    let strippedMultiHydra = HydraPrompts.withoutDelegationBlock(multiHydraReply)
+    try require(
+        strippedMultiHydra.contains("First draft.")
+            && strippedMultiHydra.contains("Actually send the revised brief instead.")
+            && !strippedMultiHydra.contains(fence)
+            && !strippedMultiHydra.contains("Draft head")
+            && !strippedMultiHydra.contains("Revised head"),
+        "withoutDelegationBlock must strip all hydra blocks cleanly: got \(strippedMultiHydra.debugDescription)"
+    )
+    let sentMultiHydra = HydraPrompts.markingDelegationBlockSent(multiHydraReply)
+    try require(
+        sentMultiHydra.components(separatedBy: "\(fence)hydra-sent\n").count - 1 == 2
+            && !sentMultiHydra.contains("\(fence)hydra\n"),
+        "markingDelegationBlockSent must rewrite all hydra openers when acceptsChimeraFence=false: got \(sentMultiHydra.debugDescription)"
+    )
+    let leavingMultiHydra = HydraPrompts.markingDelegationBlockLeaving(sentMultiHydra)
+    try require(
+        leavingMultiHydra.components(separatedBy: "\(fence)hydra-leaving\n").count - 1 == 2
+            && !leavingMultiHydra.contains("\(fence)hydra-sent\n"),
+        "markingDelegationBlockLeaving must rewrite all sent hydra openers when acceptsChimeraFence=false: got \(leavingMultiHydra.debugDescription)"
+    )
+
+    // 2a. Dirty closing fence line followed immediately by an orphan bare fence line (acceptsChimeraFence = true):
+    //     trailing CJK/ASCII text on the closing fence line, a single newline, and a bare ``` line,
+    //     followed by prose and a second valid chimera block.
+    HydraPrompts.acceptsChimeraFence = true
+    let dirtyClosingChimeraReply =
+        "先派发第一版任务。\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Scout\",\"task\":\"Draft audit\",\"prompt\":\"Read old paths.\",\"files\":[]}]\n"
+        + "\(fence)oops 先等等，重新确认一下文件范围\n"
+        + "\(fence)\n\n"
+        + "已修正分工，按下面的任务执行：\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Builder\",\"task\":\"Final audit\",\"prompt\":\"Update the parser.\",\"files\":[\"Tivano/Core/Models/Hydra.swift\"]}]\n"
+        + "\(fence)\n"
+
+    let dirtyChimeraDelegations = HydraPrompts.delegations(in: dirtyClosingChimeraReply)
+    try require(
+        dirtyChimeraDelegations?.count == 1
+            && dirtyChimeraDelegations?[0].role == "Builder"
+            && dirtyChimeraDelegations?[0].task == "Final audit"
+            && dirtyChimeraDelegations?[0].prompt == "Update the parser."
+            && dirtyChimeraDelegations?[0].files == ["Tivano/Core/Models/Hydra.swift"],
+        "delegations(in:) must parse the final valid chimera block after a dirty closer + orphan bare fence: got \(String(describing: dirtyChimeraDelegations))"
+    )
+    let strippedDirtyChimera = HydraPrompts.withoutDelegationBlock(dirtyClosingChimeraReply)
+    try require(
+        strippedDirtyChimera.contains("先派发第一版任务。")
+            && strippedDirtyChimera.contains("已修正分工，按下面的任务执行："),
+        "withoutDelegationBlock must preserve surrounding prose on dirty closing fence reply: got \(strippedDirtyChimera.debugDescription)"
+    )
+    try require(
+        !strippedDirtyChimera.contains(fence)
+            && !strippedDirtyChimera.contains("oops")
+            && !strippedDirtyChimera.contains("先等等")
+            && !strippedDirtyChimera.contains("Draft audit")
+            && !strippedDirtyChimera.contains("Final audit")
+            && !strippedDirtyChimera.contains("chimera"),
+        "withoutDelegationBlock must strip both blocks, dirty tail, and immediately following orphan bare fence: got \(strippedDirtyChimera.debugDescription)"
+    )
+
+    // 2b. Dirty closing fence + padded orphan bare fence with hydra blocks (acceptsChimeraFence = false).
+    HydraPrompts.acceptsChimeraFence = false
+    let dirtyClosingHydraReply =
+        "Starting first try.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Stale pass\",\"prompt\":\"Check stale file.\",\"files\":[]}]\n"
+        + "\(fence)wait, let me revise that\n"
+        + "  \(fence)  \n\n"
+        + "Dispatching corrected pass now.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Clean pass\",\"prompt\":\"Apply final change.\",\"files\":[\"Clean.swift\"]}]\n"
+        + "\(fence)\n"
+
+    let dirtyHydraDelegations = HydraPrompts.delegations(in: dirtyClosingHydraReply)
+    try require(
+        dirtyHydraDelegations?.count == 1
+            && dirtyHydraDelegations?[0].task == "Clean pass"
+            && dirtyHydraDelegations?[0].files == ["Clean.swift"],
+        "delegations(in:) must parse final valid hydra block after dirty closer + orphan fence: got \(String(describing: dirtyHydraDelegations))"
+    )
+    let strippedDirtyHydra = HydraPrompts.withoutDelegationBlock(dirtyClosingHydraReply)
+    try require(
+        strippedDirtyHydra.contains("Starting first try.")
+            && strippedDirtyHydra.contains("Dispatching corrected pass now.")
+            && !strippedDirtyHydra.contains(fence)
+            && !strippedDirtyHydra.contains("wait, let me revise that")
+            && !strippedDirtyHydra.contains("Stale pass")
+            && !strippedDirtyHydra.contains("Clean pass"),
+        "withoutDelegationBlock must strip dirty closer tail and padded orphan bare fence for hydra: got \(strippedDirtyHydra.debugDescription)"
+    )
+
+    // 3. Inline non-line-start opener mention is ignored across all delegation helpers
+    //    (both chimera with acceptsChimeraFence=true and hydra with acceptsChimeraFence=false).
+    HydraPrompts.acceptsChimeraFence = true
+    let inlineChimeraMention =
+        "To delegate, end your reply with \(fence)chimera\n"
+        + "[{\"role\":\"Scout\",\"task\":\"Not a block\",\"prompt\":\"Example only.\",\"files\":[]}]\n"
+        + "\(fence)\n"
+    let inlineChimeraSliceStart = inlineChimeraMention.range(of: "\(fence)chimera")!.lowerBound
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: inlineChimeraMention),
+        "hasDelegationBlock must ignore inline non-line-start ```chimera mention"
+    )
+    try require(
+        !HydraPrompts.hasDelegationOpener(in: inlineChimeraMention[...])
+            && !HydraPrompts.hasDelegationOpener(in: inlineChimeraMention[inlineChimeraSliceStart...]),
+        "hasDelegationOpener must ignore inline non-line-start ```chimera mention (whole text and mid-line slice)"
+    )
+    try require(
+        HydraPrompts.delegations(in: inlineChimeraMention) == nil,
+        "delegations(in:) must ignore inline non-line-start ```chimera mention"
+    )
+    try require(
+        HydraPrompts.withoutDelegationBlock(inlineChimeraMention) == inlineChimeraMention.trimmed,
+        "withoutDelegationBlock must leave inline non-line-start ```chimera mention intact"
+    )
+    try require(
+        HydraPrompts.markingDelegationBlockSent(inlineChimeraMention) == inlineChimeraMention,
+        "markingDelegationBlockSent must ignore inline non-line-start ```chimera mention"
+    )
+
+    HydraPrompts.acceptsChimeraFence = false
+    let inlineHydraMention =
+        "Do not emit an inline \(fence)hydra\n"
+        + "[{\"task\":\"Not a block\",\"prompt\":\"Example only.\",\"files\":[]}]\n"
+        + "\(fence)\n"
+    let inlineHydraSliceStart = inlineHydraMention.range(of: "\(fence)hydra")!.lowerBound
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: inlineHydraMention)
+            && !HydraPrompts.hasDelegationOpener(in: inlineHydraMention[...])
+            && !HydraPrompts.hasDelegationOpener(in: inlineHydraMention[inlineHydraSliceStart...])
+            && HydraPrompts.delegations(in: inlineHydraMention) == nil
+            && HydraPrompts.withoutDelegationBlock(inlineHydraMention) == inlineHydraMention.trimmed,
+        "inline non-line-start ```hydra mention must be ignored across all delegation helpers"
+    )
+
+    // 4. Unreadable earlier delegation block before a later valid delegation block:
+    //    delegations(in:) parses the later valid block, and withoutDelegationBlock strips both
+    //    while preserving prose between them.
+    HydraPrompts.acceptsChimeraFence = true
+    let unreadableBeforeValidChimera =
+        "Opening note.\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Scout\",\"task\":\"Broken draft\", invalid json\n"
+        + "\(fence)\n\n"
+        + "Middle prose that must survive.\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Builder\",\"task\":\"Valid follow-up\",\"prompt\":\"Complete the fix.\",\"files\":[\"Hydra.swift\"]}]\n"
+        + "\(fence)\n"
+
+    let recoveredChimera = HydraPrompts.delegations(in: unreadableBeforeValidChimera)
+    try require(
+        recoveredChimera?.count == 1
+            && recoveredChimera?[0].role == "Builder"
+            && recoveredChimera?[0].task == "Valid follow-up"
+            && recoveredChimera?[0].prompt == "Complete the fix."
+            && recoveredChimera?[0].files == ["Hydra.swift"],
+        "delegations(in:) must parse later valid chimera block after unreadable earlier block: got \(String(describing: recoveredChimera))"
+    )
+    let strippedRecoveredChimera = HydraPrompts.withoutDelegationBlock(unreadableBeforeValidChimera)
+    try require(
+        strippedRecoveredChimera.contains("Opening note.")
+            && strippedRecoveredChimera.contains("Middle prose that must survive.")
+            && !strippedRecoveredChimera.contains(fence)
+            && !strippedRecoveredChimera.contains("Broken draft")
+            && !strippedRecoveredChimera.contains("Valid follow-up")
+            && !strippedRecoveredChimera.contains("chimera"),
+        "withoutDelegationBlock must strip unreadable + valid chimera blocks while preserving prose between them: got \(strippedRecoveredChimera.debugDescription)"
+    )
+
+    HydraPrompts.acceptsChimeraFence = false
+    let unreadableBeforeValidHydra =
+        "Lead start.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Broken hydra\", not json\n"
+        + "\(fence)\n\n"
+        + "Between broken and valid hydra blocks.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Valid hydra\",\"prompt\":\"Finish the change.\",\"files\":[\"b.swift\"]}]\n"
+        + "\(fence)\n"
+
+    let recoveredHydra = HydraPrompts.delegations(in: unreadableBeforeValidHydra)
+    try require(
+        recoveredHydra?.count == 1
+            && recoveredHydra?[0].task == "Valid hydra"
+            && recoveredHydra?[0].prompt == "Finish the change."
+            && recoveredHydra?[0].files == ["b.swift"],
+        "delegations(in:) must parse later valid hydra block after unreadable earlier block: got \(String(describing: recoveredHydra))"
+    )
+    let strippedRecoveredHydra = HydraPrompts.withoutDelegationBlock(unreadableBeforeValidHydra)
+    try require(
+        strippedRecoveredHydra.contains("Lead start.")
+            && strippedRecoveredHydra.contains("Between broken and valid hydra blocks.")
+            && !strippedRecoveredHydra.contains(fence)
+            && !strippedRecoveredHydra.contains("Broken hydra")
+            && !strippedRecoveredHydra.contains("Valid hydra"),
+        "withoutDelegationBlock must strip unreadable + valid hydra blocks while preserving prose between them: got \(strippedRecoveredHydra.debugDescription)"
+    )
+
+    // Unclosed unreadable earlier block still capped before the later valid block.
+    let unclosedUnreadableBeforeValidHydra =
+        "Before broken.\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Truncated draft\", broken\n\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Recovered head\",\"prompt\":\"Do the real work.\",\"files\":[\"a.swift\"]}]\n"
+        + "\(fence)\n"
+
+    let recoveredAfterUnclosed = HydraPrompts.delegations(in: unclosedUnreadableBeforeValidHydra)
+    try require(
+        recoveredAfterUnclosed?.count == 1
+            && recoveredAfterUnclosed?[0].task == "Recovered head"
+            && recoveredAfterUnclosed?[0].files == ["a.swift"],
+        "delegations(in:) must still parse later valid block after unclosed unreadable earlier block: got \(String(describing: recoveredAfterUnclosed))"
+    )
+    let strippedAfterUnclosed = HydraPrompts.withoutDelegationBlock(unclosedUnreadableBeforeValidHydra)
+    try require(
+        strippedAfterUnclosed == "Before broken.",
+        "withoutDelegationBlock must strip unclosed unreadable block and following valid block cleanly: got \(strippedAfterUnclosed.debugDescription)"
+    )
+
+    // 5. Valid earlier delegation block followed by a malformed final delegation block:
+    //    must return nil (error) instead of falling back to the obsolete earlier block.
+    HydraPrompts.acceptsChimeraFence = true
+    let validThenMalformedChimera =
+        "Draft plan.\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Scout\",\"task\":\"Obsolete task\",\"prompt\":\"Old work.\",\"files\":[]}]\n"
+        + "\(fence)\n\n"
+        + "Wait, let me redo that with different tasks:\n\n"
+        + "\(fence)chimera\n"
+        + "[{\"role\":\"Builder\",\"task\":\"Broken corrected block\", invalid json\n"
+        + "\(fence)\n"
+
+    try require(
+        HydraPrompts.hasDelegationBlock(in: validThenMalformedChimera),
+        "hasDelegationBlock must be true when final delegation block is malformed"
+    )
+    try require(
+        HydraPrompts.delegations(in: validThenMalformedChimera) == nil,
+        "delegations(in:) must NOT fall back to an earlier valid block when the final block is malformed"
+    )
+    let strippedValidThenMalformed = HydraPrompts.withoutDelegationBlock(validThenMalformedChimera)
+    try require(
+        !strippedValidThenMalformed.contains("Obsolete task")
+            && !strippedValidThenMalformed.contains("Broken corrected block")
+            && strippedValidThenMalformed.contains("Draft plan."),
+        "withoutDelegationBlock must still strip both blocks when final block is malformed: got \(strippedValidThenMalformed.debugDescription)"
+    )
+
+    // 6. A hydra/chimera example nested inside an ordinary fenced code block (4-backtick,
+    //    tilde, or 3-backtick markdown fence) must be ignored as a delegation opener and
+    //    must not replace a real earlier delegation or get stripped.
+    let fourTicks = String(repeating: "`", count: 4)
+    let tildes = String(repeating: "~", count: 3)
+    for (label, openOuter, closeOuter) in [
+        ("four-backtick markdown fence", "\(fourTicks)markdown", fourTicks),
+        ("tilde markdown fence", "\(tildes)markdown", tildes),
+    ] {
+        HydraPrompts.acceptsChimeraFence = true
+        let realFollowedByExample =
+            "Sending a real scout.\n\n"
+            + "\(fence)chimera\n"
+            + "[{\"role\":\"Scout\",\"task\":\"Real task\",\"prompt\":\"Inspect repo.\",\"files\":[]}]\n"
+            + "\(fence)\n\n"
+            + "Syntax example:\n\n"
+            + "\(openOuter)\n"
+            + "\(fence)chimera\n"
+            + "[{\"role\":\"Builder\",\"task\":\"Example task\",\"prompt\":\"Never dispatch.\",\"files\":[]}]\n"
+            + "\(fence)\n"
+            + "\(closeOuter)\n"
+
+        let chosen = HydraPrompts.delegations(in: realFollowedByExample)
+        try require(
+            chosen?.count == 1 && chosen?[0].task == "Real task",
+            "\(label): nested example must not replace real delegation; got \(String(describing: chosen))"
+        )
+        let strippedExampleReply = HydraPrompts.withoutDelegationBlock(realFollowedByExample)
+        try require(
+            !strippedExampleReply.contains("Real task")
+                && strippedExampleReply.contains("Example task")
+                && strippedExampleReply.contains(openOuter),
+            "\(label): withoutDelegationBlock must remove only the real delegation and keep fenced example: got \(strippedExampleReply.debugDescription)"
+        )
+
+        let exampleOnly =
+            "Here is the format:\n\n"
+            + "\(openOuter)\n"
+            + "\(fence)hydra\n"
+            + "[{\"task\":\"Doc example\",\"prompt\":\"Never run.\",\"files\":[]}]\n"
+            + "\(fence)\n"
+            + "\(closeOuter)\n"
+        try require(
+            !HydraPrompts.hasDelegationBlock(in: exampleOnly)
+                && !HydraPrompts.hasDelegationOpener(in: exampleOnly[...])
+                && HydraPrompts.delegations(in: exampleOnly) == nil
+                && HydraPrompts.withoutDelegationBlock(exampleOnly) == exampleOnly.trimmed,
+            "\(label): nested example alone must not trigger delegation detection or stripping"
+        )
+    }
+
+    HydraPrompts.acceptsChimeraFence = false
+    let threeTickNested =
+        "Doc snippet:\n\n"
+        + "\(fence)markdown\n"
+        + "\(fence)hydra\n"
+        + "[{\"task\":\"Nested in 3-tick\",\"prompt\":\"Ignore.\",\"files\":[]}]\n"
+        + "\(fence)\n"
+    try require(
+        !HydraPrompts.hasDelegationBlock(in: threeTickNested)
+            && !HydraPrompts.hasDelegationOpener(in: threeTickNested[...])
+            && HydraPrompts.delegations(in: threeTickNested) == nil,
+        "3-backtick markdown fence containing a hydra line must not count as a delegation opener"
+    )
+
+    print("PASS multi-block, dirty-closing-fence, inline-mention, malformed-final, and fenced-example delegation hardening checks")
+}
+
 @MainActor
 func testMarkdownDelegationRoutingAndClipboard() throws {
     for active in ["hydra", "chimera"] {
@@ -687,6 +1223,128 @@ func testMarkdownDelegationRoutingAndClipboard() throws {
     print("PASS MarkdownView delegation predicates, fence matching, and MessageText clipboard stripping cover both hydra and chimera")
 }
 
+func testHydraDisabledNoticeAndRefusal() throws {
+    let notice = HydraPrompts.v2DisabledNotice
+    try require(
+        notice.hasPrefix("[Hydra]"),
+        "v2DisabledNotice must start with [Hydra]: got \(notice.debugDescription)"
+    )
+    try require(
+        notice.contains("Sub-agents are turned off"),
+        "v2DisabledNotice must mention sub-agents are turned off: got \(notice.debugDescription)"
+    )
+    let noticeBody = String(notice.dropFirst("[Hydra]".count)).lowercased()
+    try require(
+        noticeBody.contains("```hydra") || (noticeBody.contains("hydra") && (noticeBody.contains("block") || noticeBody.contains("fence"))),
+        "v2DisabledNotice must mention hydra fences/blocks: got \(notice.debugDescription)"
+    )
+    try require(
+        noticeBody.contains("```chimera") || (noticeBody.contains("chimera") && (noticeBody.contains("block") || noticeBody.contains("fence"))),
+        "v2DisabledNotice must mention chimera fences/blocks: got \(notice.debugDescription)"
+    )
+    try require(
+        notice.hasSuffix("\n\n---\n\n"),
+        "v2DisabledNotice must end with \\n\\n---\\n\\n: got \(notice.debugDescription)"
+    )
+
+    let refusal = HydraPrompts.v2DisabledRefusal
+    let expectedRefusalFirstLine = "[Hydra] No heads went out: sub-agents are turned off for this chat."
+    try require(
+        refusal.hasPrefix(expectedRefusalFirstLine),
+        "v2DisabledRefusal must start with \(expectedRefusalFirstLine.debugDescription): got \(refusal.debugDescription)"
+    )
+    let refusalLines = refusal
+        .split(separator: "\n", omittingEmptySubsequences: true)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    try require(
+        refusalLines.count >= 2,
+        "v2DisabledRefusal must include a second line of guidance: got \(refusal.debugDescription)"
+    )
+    let refusalSecond = refusalLines[1].lowercased()
+    let mentionsDelegationBlock =
+        (refusalSecond.contains("hydra") && refusalSecond.contains("chimera") && (refusalSecond.contains("block") || refusalSecond.contains("fence")))
+        || refusalSecond.contains("delegation block")
+    let mentionsNegation =
+        refusalSecond.contains("do not")
+        || refusalSecond.contains("don't")
+        || refusalSecond.contains("never")
+        || refusalSecond.contains("without")
+        || refusalSecond.contains("no ")
+    let mentionsSelf =
+        refusalSecond.contains("yourself")
+        || refusalSecond.contains("itself")
+        || refusalSecond.contains("directly")
+    try require(
+        mentionsDelegationBlock && mentionsNegation && mentionsSelf,
+        "v2DisabledRefusal second line must tell the lead to do the work itself without outputting a hydra or chimera block: got \(refusalLines[1].debugDescription)"
+    )
+
+    // Fresh chat with Hydra off.
+    var state = HydraDisabledNoticeState()
+    state.sessionInstalled(hasPriorTranscript: false, threadHasHydraHistory: false)
+    try require(!state.transcriptHasPolicy, "fresh chat without prior transcript must not set transcriptHasPolicy")
+    try require(!state.noticeSent, "fresh chat must not start with noticeSent")
+    try require(!state.shouldPrependNotice(hydraOn: false), "fresh chat with Hydra off must not prepend disabled notice")
+    try require(!state.shouldPrependNotice(hydraOn: true), "fresh chat with Hydra on must not prepend disabled notice")
+
+    // Turn sent with Hydra on.
+    state.recordHydraTurnSent()
+    try require(state.transcriptHasPolicy, "recordHydraTurnSent must set transcriptHasPolicy")
+    try require(!state.noticeSent, "recordHydraTurnSent must clear noticeSent")
+    try require(!state.shouldPrependNotice(hydraOn: true), "shouldPrependNotice must be false while Hydra is on")
+    try require(state.shouldPrependNotice(hydraOn: false), "shouldPrependNotice must be true once Hydra is turned off")
+
+    // Session restart with prior transcript while Hydra is off.
+    state.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(state.transcriptHasPolicy, "session restart with prior transcript must keep transcriptHasPolicy")
+    try require(state.shouldPrependNotice(hydraOn: false), "session restart with prior transcript while off must still prepend notice")
+
+    // Notice sent; subsequent restart with prior transcript must not re-arm it.
+    state.recordDisabledNoticeSent()
+    try require(state.noticeSent, "recordDisabledNoticeSent must set noticeSent")
+    try require(!state.shouldPrependNotice(hydraOn: false), "shouldPrependNotice must be false after notice is sent")
+    state.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(!state.shouldPrependNotice(hydraOn: false), "session restart with prior transcript must not re-arm notice after it was sent")
+
+    // Re-enabling Hydra and sending a turn re-arms the notice when turned off again.
+    state.recordHydraTurnSent()
+    try require(state.transcriptHasPolicy && !state.noticeSent, "recordHydraTurnSent must re-arm disabled notice state")
+    try require(!state.shouldPrependNotice(hydraOn: true), "shouldPrependNotice must remain false while Hydra is re-enabled")
+    try require(state.shouldPrependNotice(hydraOn: false), "turning Hydra off after another Hydra turn must re-arm notice")
+
+    // Fresh state simulating app restart + resumed session with prior Hydra history.
+    var resumedState = HydraDisabledNoticeState()
+    resumedState.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(resumedState.transcriptHasPolicy, "resumed session with prior Hydra history must set transcriptHasPolicy")
+    try require(!resumedState.noticeSent, "resumed session must start with noticeSent == false")
+    try require(resumedState.shouldPrependNotice(hydraOn: false), "resumed session with prior Hydra history while off must prepend notice")
+
+    // Fresh session with no prior transcript (even when thread has prior Hydra history).
+    var freshWithHistory = HydraDisabledNoticeState()
+    freshWithHistory.sessionInstalled(hasPriorTranscript: false, threadHasHydraHistory: true)
+    try require(!freshWithHistory.transcriptHasPolicy, "fresh session with no prior transcript must not set transcriptHasPolicy")
+    try require(!freshWithHistory.shouldPrependNotice(hydraOn: false), "fresh session with no prior transcript must not prepend notice")
+
+    // Rewinding via revert/edit clears noticeSent so resumed session with Hydra history re-arms.
+    var revertedState = HydraDisabledNoticeState()
+    revertedState.recordHydraTurnSent()
+    revertedState.recordDisabledNoticeSent()
+    try require(!revertedState.shouldPrependNotice(hydraOn: false), "delivered notice must not repeat before revert")
+    revertedState.resetForRevert()
+    try require(!revertedState.noticeSent && !revertedState.transcriptHasPolicy, "resetForRevert must clear noticeSent and transcriptHasPolicy")
+    revertedState.sessionInstalled(hasPriorTranscript: true, threadHasHydraHistory: true)
+    try require(revertedState.shouldPrependNotice(hydraOn: false), "resumed session after revert with Hydra history must re-arm disabled notice")
+
+    // Failed turn rollback re-arms disabled notice for retry.
+    var failedDeliveryState = HydraDisabledNoticeState()
+    failedDeliveryState.recordHydraTurnSent()
+    failedDeliveryState.recordDisabledNoticeSent()
+    failedDeliveryState.revertFailedDisabledNotice()
+    try require(failedDeliveryState.shouldPrependNotice(hydraOn: false), "revertFailedDisabledNotice must re-arm disabled notice for retry")
+
+    print("PASS v2DisabledNotice, v2DisabledRefusal, and HydraDisabledNoticeState state machine checks")
+}
+
 @MainActor
 @main
 enum HydraPromptChecks {
@@ -695,9 +1353,12 @@ enum HydraPromptChecks {
             try testHydraDelegationRequests()
             try testChimeraDelegationRequests()
             try testReportNote()
+            try testReportMessageCompactStyle()
             try testDelegationOpenerMatching()
             try testDelegationBlockRemoval()
+            try testMultiBlockAndDirtyFenceDelegationHardening()
             try testMarkdownDelegationRoutingAndClipboard()
+            try testHydraDisabledNoticeAndRefusal()
             print("OK: hydra prompt checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

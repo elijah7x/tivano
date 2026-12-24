@@ -30,7 +30,7 @@ class PiRPCSession: ProviderSession {
     var onEvent: ((ProviderEvent) -> Void)?
 
     let configuration: SessionConfiguration
-    var process: StdioProcess?
+    var process: (any RPCChannel)?
     var readTask: Task<Void, Never>?
     /// The session file path, taken from `configuration.resumeID`.
     var sessionID: String?
@@ -92,11 +92,9 @@ class PiRPCSession: ProviderSession {
     // MARK: - Lifecycle
 
     func start() async throws -> String {
-        guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        guard configuration.executable != nil else { throw ProviderError.notInstalled(configuration.provider) }
         try validateStart()
-        if let sessionID, !FileManager.default.fileExists(atPath: sessionID) {
-            throw ProviderError.failed(config.missingSessionError())
-        }
+        try validateResumeID()
 
         let launch: (arguments: [String], environment: [String: String])
         do {
@@ -108,34 +106,28 @@ class PiRPCSession: ProviderSession {
         }
         stopped = false
 
-        let process = StdioProcess(
-            executable: executable,
-            arguments: launch.arguments,
-            directory: configuration.workingDirectory,
-            environment: launch.environment,
-            framing: .lines
-        )
-        do {
-            try process.start()
-        } catch {
-            removeLaunchFiles()
-            throw ProviderError.failed(config.startFailureError(error.localizedDescription))
-        }
+        let process = try await openChannel(launch: launch)
         self.process = process
-        let messages = process.messages
-        readTask = Task { [weak self] in
-            for await message in messages {
-                guard let self else { return }
-                self.handle(message)
-            }
-            let status = await process.waitForExit()
-            self?.didClose(status: status)
-        }
+        readTask = startReading(process)
 
         try await completeStartup(process: process)
         started = true
         stopped = false
         return self.sessionID ?? ""
+    }
+
+    /// Reads the channel on the main actor until it closes. Generic so the read loop runs on
+    /// the channel's own stream type (a `StdioProcess` keeps its backlog accounting).
+    private func startReading(_ channel: some RPCChannel) -> Task<Void, Never> {
+        let messages = channel.messages
+        return Task { [weak self] in
+            for await message in messages {
+                guard let self else { return }
+                self.handle(message)
+            }
+            let status = await channel.waitForExit()
+            self?.didClose(status: status)
+        }
     }
 
     func send(_ input: TurnInput) async throws {
@@ -155,7 +147,7 @@ class PiRPCSession: ProviderSession {
         let promptSpec = makePromptFields(for: input, turnNumber: turnNumber)
         var fields = promptSpec.fields
         let promptID = promptSpec.promptID
-        let encodedImages = await Attachment.base64Images(input.images)
+        let encodedImages = await Attachment.base64Images(promptImages(for: input))
         guard continuePreparation(preparation) else { return }
         let images: [JSONValue] = encodedImages.map { image, base64 in
             ["type": "image", "data": .string(base64), "mimeType": .string(image.mimeType)]
@@ -175,7 +167,7 @@ class PiRPCSession: ProviderSession {
         toolInputs.removeAll()
         editSnapshots.removeAll()
         willStartTurn(input: input, promptID: promptID)
-        process.write(payload)
+        process.write(payload, completion: nil)
         onEvent?(.turnStarted(providerTurnID: nil))
     }
 
@@ -201,12 +193,12 @@ class PiRPCSession: ProviderSession {
             onEvent?(.turnCompleted(status: .interrupted, error: nil))
             return
         }
-        process?.send(["type": .string("abort")])
+        process?.send(["type": .string("abort")], completion: nil)
     }
 
     func compact() async throws {
         guard isRunning, let process else { throw ProviderError.notRunning }
-        process.send(["type": .string("compact")])
+        process.send(["type": .string("compact")], completion: nil)
     }
 
     func stop() {
@@ -228,7 +220,7 @@ class PiRPCSession: ProviderSession {
         switch request.options.first(where: { $0.id == optionID })?.role {
         case .approveAlways:
             value = config.approveAlwaysValue
-            sessionGrants.insert(request.kind.grantKey)
+            sessionGrants.insert(request.grantScope ?? request.kind.grantKey)
         case .decline, .cancel, nil:
             value = "Deny"
         case .approve:
@@ -240,16 +232,71 @@ class PiRPCSession: ProviderSession {
     }
 
     func answerQuestion(_ requestID: String, answers: [String: [String]]) {
-        guard let method = pendingQuestions.removeValue(forKey: requestID) else { return }
-        let texts = answers.values.flatMap { $0 }
-        if texts.isEmpty {
-            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true])
-        } else if method == "confirm" {
-            process?.send(["type": .string("extension_ui_response"), "id": .string(requestID), "confirmed": .bool(texts.first == config.confirmYesLabel())])
-        } else {
-            sendUIResponse(requestID, value: texts.first ?? "")
+        answerQuestion(requestID, answers: answers, written: [:], delivered: { _ in })
+    }
+
+    func answerQuestion(_ requestID: String, answers: [String: [String]], delivered: @escaping @MainActor (Bool) -> Void) {
+        answerQuestion(requestID, answers: answers, written: [:], delivered: delivered)
+    }
+
+    func answerQuestion(_ requestID: String, answers: [String: [String]], written: [String: String], delivered: @escaping @MainActor (Bool) -> Void) {
+        guard let method = pendingQuestions.removeValue(forKey: requestID) else {
+            delivered(false)
+            return
         }
-        onEvent?(.requestResolved(id: requestID))
+        // Runs on the process's write queue, never on the main actor. The request is over only
+        // once Pi has the answer: a failed write leaves it open to answer again, unless the
+        // process is gone too.
+        let completion: @Sendable (Bool) -> Void = { [weak self] succeeded in
+            Task { @MainActor in
+                if let self {
+                    if !succeeded, self.process?.isRunning == true {
+                        self.pendingQuestions[requestID] = method
+                    } else {
+                        self.onEvent?(.requestResolved(id: requestID))
+                    }
+                }
+                delivered(succeeded)
+            }
+        }
+        guard let process else {
+            onEvent?(.requestResolved(id: requestID))
+            delivered(false)
+            return
+        }
+        if method == "ask_user" {
+            let hasSelection = answers.values.contains { !$0.isEmpty }
+            let hasWritten = written.values.contains { !$0.trimmed.isEmpty }
+            if !hasSelection && !hasWritten {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true], completion: completion)
+            } else {
+                let answersJSON = JSONValue.object(answers.mapValues { .array($0.map(JSONValue.string)) })
+                let writtenJSON = JSONValue.object(written.mapValues(JSONValue.string))
+                process.send([
+                    "type": .string("extension_ui_response"),
+                    "id": .string(requestID),
+                    "answers": answersJSON,
+                    "written": writtenJSON,
+                ], completion: completion)
+            }
+        } else {
+            let texts = answers.values.flatMap { $0 }
+            if texts.isEmpty {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "cancelled": true], completion: completion)
+            } else if method == "confirm" {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "confirmed": .bool(texts.first == config.confirmYesLabel())], completion: completion)
+            } else {
+                process.send(["type": .string("extension_ui_response"), "id": .string(requestID), "value": .string(texts.first ?? "")], completion: completion)
+            }
+        }
+    }
+
+    /// Pi's own tools. None of them asks anything, so a confirm raised while only these are
+    /// in flight comes from an extension guarding the call (Pi announces a call before its
+    /// `tool_call` hooks run). Any other confirm may be a real yes/no question.
+    var isGuardingBuiltInTool: Bool {
+        let builtIn: Set<String> = ["bash", "powershell", "edit", "write", "read", "grep", "find", "ls"]
+        return !toolNames.isEmpty && toolNames.values.allSatisfy(builtIn.contains)
     }
 
     // MARK: - Requests & Helpers
@@ -258,14 +305,19 @@ class PiRPCSession: ProviderSession {
     /// carries it, or `.null` after the timeout.
     func request(_ fields: [String: JSONValue], timeout: Duration = .seconds(30)) async -> JSONValue {
         guard let process else { return .null }
-        requestCounter += 1
-        let id = "tivano-\(requestCounter)"
+        let id = nextRequestID()
         var line = fields
         line["id"] = .string(id)
         let value = try? await pendingResponses.register(id, timeout: timeout, timeoutValue: .null) {
-            process.send(.object(line))
+            process.send(.object(line), completion: nil)
         }
         return value ?? .null
+    }
+
+    /// A fresh id for a request line, unique on this session's channel.
+    func nextRequestID() -> String {
+        requestCounter += 1
+        return "tivano-\(requestCounter)"
     }
 
     /// The gate the extension reads before every tool call.
@@ -301,7 +353,7 @@ class PiRPCSession: ProviderSession {
     }
 
     func sendUIResponse(_ id: String, value: String) {
-        process?.send(["type": .string("extension_ui_response"), "id": .string(id), "value": .string(value)])
+        process?.send(["type": .string("extension_ui_response"), "id": .string(id), "value": .string(value)], completion: nil)
     }
 
     func emitSelectQuestion(id: String, title: String, params: JSONValue) {
@@ -428,6 +480,7 @@ class PiRPCSession: ProviderSession {
 
     private func handleToolEnd(_ message: JSONValue) {
         guard let id = message["toolCallId"]?.string else { return }
+        defer { toolNames[id] = nil }
         let result = message["result"] ?? .null
         let details = result["details"] ?? .null
         let isError = message["isError"]?.bool == true || result["isError"]?.bool == true
@@ -470,9 +523,15 @@ class PiRPCSession: ProviderSession {
     // MARK: - Extension UI
 
     private func handleExtensionUI(_ message: JSONValue) {
-        guard let id = message["id"]?.string ?? message["requestId"]?.string,
-              let method = message["method"]?.string else { return }
+        guard let method = message["method"]?.string else { return }
         let params = message["params"] ?? message
+        if method == "setStatus" {
+            if let key = params["statusKey"]?.string ?? params["key"]?.string, !key.isEmpty {
+                handleStatus(key: key, text: params["statusText"]?.string ?? params["text"]?.string)
+            }
+            return
+        }
+        guard let id = message["id"]?.string ?? message["requestId"]?.string else { return }
         switch method {
         case "select":
             handleSelect(id: id, params: params)
@@ -493,7 +552,7 @@ class PiRPCSession: ProviderSession {
                     allowsOther: false,
                     isSecret: false
                 ),
-            ])))
+            ], approval: isGuardingBuiltInTool ? [id: [config.confirmYesLabel()]] : nil)))
         case "input", "editor":
             pendingQuestions[id] = method
             onEvent?(.question(QuestionRequest(id: id, questions: [
@@ -507,6 +566,37 @@ class PiRPCSession: ProviderSession {
                     isSecret: false
                 ),
             ])))
+        case "ask_user":
+            let rawQuestions = params["questions"]?.array ?? []
+            var questions: [QuestionRequest.Question] = []
+            for (idx, item) in rawQuestions.enumerated() {
+                guard let prompt = item["prompt"]?.string?.trimmed, !prompt.isEmpty else { continue }
+                let questionID = item["id"]?.string?.trimmed.nilIfEmpty ?? "q\(idx + 1)"
+                let header = item["header"]?.string?.trimmed.nilIfEmpty ?? config.displayName
+                let choices: [QuestionRequest.Choice] = (item["choices"]?.array ?? []).compactMap { choice in
+                    guard let label = choice["label"]?.string?.trimmed, !label.isEmpty else { return nil }
+                    let detail = choice["detail"]?.string?.trimmed.nilIfEmpty
+                    return QuestionRequest.Choice(label: label, detail: detail)
+                }
+                let allowsMultiple = item["allowsMultiple"]?.bool ?? false
+                let allowsOther = item["allowsOther"]?.bool ?? choices.isEmpty
+                let isSecret = item["isSecret"]?.bool ?? false
+                questions.append(QuestionRequest.Question(
+                    id: questionID,
+                    header: header,
+                    prompt: prompt,
+                    choices: choices,
+                    allowsMultiple: allowsMultiple,
+                    allowsOther: allowsOther,
+                    isSecret: isSecret
+                ))
+            }
+            guard !questions.isEmpty else {
+                process?.send(["type": .string("extension_ui_response"), "id": .string(id), "cancelled": true], completion: nil)
+                return
+            }
+            pendingQuestions[id] = "ask_user"
+            onEvent?(.question(QuestionRequest(id: id, questions: questions)))
         case "cancel":
             // Withdrawn dialog (timeout or abort): the question or approval is moot.
             guard let target = params["targetId"]?.string ?? message["id"]?.string else { return }
@@ -551,21 +641,50 @@ class PiRPCSession: ProviderSession {
 
     func validateStart() throws {}
 
+    /// A resumed session must still have its file; the resume id is that file's path.
+    func validateResumeID() throws {
+        if let sessionID, !FileManager.default.fileExists(atPath: sessionID) {
+            throw ProviderError.failed(config.missingSessionError())
+        }
+    }
+
     func prepareLaunch() throws -> (arguments: [String], environment: [String: String]) {
         ([], configuration.environment)
     }
 
-    func completeStartup(process: StdioProcess) async throws {}
+    /// Starts the harness and returns the channel to it: by default its own child process,
+    /// launched with `prepareLaunch`'s arguments and environment.
+    func openChannel(launch: (arguments: [String], environment: [String: String])) async throws -> any RPCChannel {
+        guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        let process = StdioProcess(
+            executable: executable,
+            arguments: launch.arguments,
+            directory: configuration.workingDirectory,
+            environment: launch.environment,
+            framing: .lines
+        )
+        do {
+            try process.start()
+        } catch {
+            removeLaunchFiles()
+            throw ProviderError.failed(config.startFailureError(error.localizedDescription))
+        }
+        return process
+    }
+
+    func completeStartup(process: any RPCChannel) async throws {}
 
     func validateBeforeBusyCheck(_ input: TurnInput) throws {}
 
     func validateModesForTurn(_ input: TurnInput) throws {}
 
-    func prepareTurn(_ input: TurnInput, preparation: UUID, process: StdioProcess) async throws -> Bool { true }
+    func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool { true }
 
     func makePromptFields(for input: TurnInput, turnNumber: Int) -> (fields: [String: JSONValue], promptID: String?) {
         (["type": .string("prompt"), "message": .string(input.text)], nil)
     }
+
+    func promptImages(for input: TurnInput) -> [Attachment] { input.images }
 
     func willStartTurn(input: TurnInput, promptID: String?) {}
 
@@ -609,6 +728,8 @@ class PiRPCSession: ProviderSession {
     func didCancelRequest(_ target: String) {}
 
     func handleCustomNotification(_ params: JSONValue) -> Bool { false }
+
+    func handleStatus(key: String, text: String?) {}
 
     func handleSelect(id: String, params: JSONValue) {
         emitSelectQuestion(id: id, title: params["title"]?.string ?? "", params: params)

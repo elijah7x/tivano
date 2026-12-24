@@ -175,12 +175,14 @@ private enum HydraWatchdog {
     static let tick: Duration = .seconds(30)
     static let thinkingAfter: TimeInterval = 180
     static let stalledAfter: TimeInterval = 600
+    static let silentThinkingLimit: TimeInterval = 1800
     static let abandonedAfter: TimeInterval = 1800
 
     static var loop: Task<Void, Never>?
     static var toolCounts: [UUID: Int] = [:]
     static var labelled: Set<UUID> = []
     static var stalledHeadIDs: Set<UUID> = []
+    static var silentThinkingHeadIDs: Set<UUID> = []
     static var abandonedHeadIDs: Set<UUID> = []
     static var stalledLastOutput: [UUID: Date] = [:]
     static var stalledLastWarning: [UUID: String] = [:]
@@ -192,10 +194,15 @@ private enum HydraWatchdog {
     static let log = Logger(subsystem: "dev.tivano.Tivano", category: "hydra")
 
     /// Said in a head's report when the watchdog stopped it for sitting still.
-    static func stopNote(lastOutput: Date?, lastWarning: String?, abandoned: Bool) -> String {
-        var note = Chrome.localized(abandoned
-            ? "Abandoned: no activity for 30 minutes; stopped by Tivano."
-            : "Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.")
+    static func stopNote(lastOutput: Date?, lastWarning: String?, abandoned: Bool, silentThinking: Bool = false) -> String {
+        var note: String
+        if abandoned {
+            note = Chrome.localized("Abandoned: no activity for 30 minutes; stopped by Tivano.")
+        } else if silentThinking {
+            note = Chrome.localized("Stopped by Tivano: 30 minutes of thinking without any edits or tool calls.")
+        } else {
+            note = Chrome.localized("Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.")
+        }
         if let lastOutput {
             let minutes = Int64(max(0, Date.now.timeIntervalSince(lastOutput)) / 60)
             note += " " + String(format: Chrome.localized("Last output from the provider: %lld min before the stop."), minutes)
@@ -270,6 +277,30 @@ extension AppModel {
         return lead > working ? scale[working] : leadEffort
     }
 
+    /// The effort chosen for this chat's same-model heads, while the model's scale has it.
+    func sameModelCrewEffort(for thread: ChatThread) -> String? {
+        guard let effort = thread.sameModelEffort,
+              providers.model(thread.model, for: thread.provider)?.efforts.contains(effort) == true else { return nil }
+        return effort
+    }
+
+    /// Starts a chat's same-model heads on the effort last chosen for its model, unless
+    /// this chat has already chosen one.
+    func seedSameModelEffort(_ thread: inout ChatThread) {
+        guard let model = thread.model, thread.sameModelEfforts[ModelPin(provider: thread.provider, modelID: model).id] == nil,
+              let effort = settings.preference(for: thread.provider, model: model).crewEffort else { return }
+        thread.setSameModelEffort(effort, provider: thread.provider, model: model)
+    }
+
+    /// The effort heads inherit from this chat's lead on a scale, or nil to leave it to the
+    /// provider. A lead whose effort nobody named counts as medium where the scale has one,
+    /// as its slider shows it.
+    func inheritedHeadsEffort(for thread: ChatThread, scale: [String]) -> String? {
+        let option = providers.model(thread.model, for: thread.provider)
+        let lead = thread.effort ?? option?.defaultEffort ?? (option?.efforts.contains("medium") == true ? "medium" : nil)
+        return Self.hydraHeadsEffort(leadEffort: lead, scale: scale)
+    }
+
     /// What the heads run on while the chat leads, or nil with Hydra off. Without a pair
     /// the heads inherit the chat's own model, and the effort as `hydraHeadsEffort`
     /// tempers it, and go out without a cap.
@@ -296,9 +327,12 @@ extension AppModel {
         let rawWorkerEffort: String?
         if let pairEffort {
             rawWorkerEffort = pairEffort
-        } else if settings.hydraTempersHeadEffort, !elsewhere {
-            let scale = resolvedWorkerOption?.efforts ?? providers.model(thread.model, for: thread.provider)?.efforts ?? []
-            rawWorkerEffort = Self.hydraHeadsEffort(leadEffort: thread.effort, scale: scale)
+        } else if pair == nil, !chimeraIsOn(thread), let chosen = sameModelCrewEffort(for: thread) {
+            rawWorkerEffort = chosen
+        } else if !elsewhere {
+            let leadOption = providers.model(thread.model, for: thread.provider)
+            let scale = resolvedWorkerOption?.efforts ?? leadOption?.efforts ?? []
+            rawWorkerEffort = inheritedHeadsEffort(for: thread, scale: scale)
         } else {
             rawWorkerEffort = nil
         }
@@ -325,7 +359,6 @@ extension AppModel {
             headProfiles: [],
             isolatesHeads: settings.hydraIsolateHeads,
             projects: ownRefs,
-            headsNote: keepsModel ? pair?.headsNote?.trimmed.nilIfEmpty : nil,
             headsMatchLead: headsMatchLead,
             tilt: settings.hydraTilt,
             isChimera: isChimera,
@@ -1003,9 +1036,28 @@ extension AppModel {
               let leadRuntime = existingRuntime(for: parentID) else { return }
         let name = info.persona.name
         leadRuntime.appendHydraNote(String(
-            format: AppText.localized("%@ is waiting for your answer. Open it from the sub-agents panel to reply."),
+            format: AppText.localized("%@ is waiting for your answer. Click to reply."),
             name
-        ), endsStreaming: false)
+        ), headIDs: [name: id], endsStreaming: false)
+    }
+
+    /// Lets a finished head's runtime go, in the panel or out of it. The first try comes as
+    /// the panel clears; a save still being written or a session still stopping refuses
+    /// it, so it is tried again a few times. What is held longer than that falls to the
+    /// capacity sweep. Finishing again starts over, with one task per head.
+    private func scheduleFinishedHeadRelease(_ id: UUID) {
+        finishedHeadReleases[id]?.cancel()
+        finishedHeadReleases[id] = Task { @MainActor [weak self] in
+            for delay in [HydraPanel.finishHold + 0.2, 2, 5, 15, 60] {
+                try? await Task.sleep(for: .seconds(delay))
+                // Cancelled means replaced or deleted: the entry is no longer this task's.
+                guard !Task.isCancelled else { return }
+                guard let self, self.existingRuntime(for: id) != nil,
+                      self.thread(id)?.hydra?.isFinished == true else { break }
+                if self.releaseIdleRuntime(id) { break }
+            }
+            self?.finishedHeadReleases[id] = nil
+        }
     }
 
     /// A head is done: its status and report land on it, and its lead hears about it. The
@@ -1016,11 +1068,12 @@ extension AppModel {
         // A head the watchdog stopped tells its lead why, ahead of whatever it had said.
         var summary = summary
         let abandoned = HydraWatchdog.abandonedHeadIDs.remove(id) != nil
+        let silentThinking = HydraWatchdog.silentThinkingHeadIDs.remove(id) != nil
         let stalled = HydraWatchdog.stalledHeadIDs.remove(id) != nil && status == .interrupted
         let lastOutput = HydraWatchdog.stalledLastOutput.removeValue(forKey: id)
         let lastWarning = HydraWatchdog.stalledLastWarning.removeValue(forKey: id)
         if stalled {
-            summary = [HydraWatchdog.stopNote(lastOutput: lastOutput, lastWarning: lastWarning, abandoned: abandoned), summary ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            summary = [HydraWatchdog.stopNote(lastOutput: lastOutput, lastWarning: lastWarning, abandoned: abandoned, silentThinking: silentThinking), summary ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
         if status != .running { hydraHeadRetries[id] = nil }
         if status == .completed { HydraWatchdog.transientRetries[id] = nil }
@@ -1077,11 +1130,8 @@ extension AppModel {
                 leadRuntime.hydraPoppedHeadIDs.removeAll { $0 == id }
                 leadRuntime.panelStackOrder.removeAll { $0 == .popped(id) }
             }
-            if let status = self.thread(head.id)?.hydra?.status,
-               status == .completed || status == .failed || status == .stopped {
-                self.releaseIdleRuntime(head.id)
-            }
         }
+        scheduleFinishedHeadRelease(id)
         guard let parentID = head.parentThreadID, let finished = thread(id)?.hydra else { return }
         if let jobID = finished.jobID {
             let seconds = finished.executionStartedAt.flatMap { started in
@@ -1193,6 +1243,8 @@ extension AppModel {
         } else {
             stoppedBackgroundTasks = stoppedWithTurn
         }
+        // A Tivano Code head resumes from its session file, so its session goes too (it reports no background commands).
+        if head.provider.isAPIKeyBased, historySession == nil { headRuntime?.stopHeadSessionAfterProviderHistory() }
         let report = stoppedBackgroundTasks.isEmpty
             ? baseReport
             : baseReport + "\n\n[Tivano] Background commands this sub-agent left running were stopped when it finished: \(stoppedBackgroundTasks.joined(separator: ", ")). Their results are missing; rerun them if they matter."
@@ -1216,13 +1268,14 @@ extension AppModel {
                 info.displayName, Int64(delay), Int64(attempt), Int64(AutoContinue.transientRetryLimit)
             ))
             HydraWatchdog.stalledHeadIDs.remove(head.id)
+            HydraWatchdog.silentThinkingHeadIDs.remove(head.id)
             HydraWatchdog.stalledLastOutput[head.id] = nil
             HydraWatchdog.stalledLastWarning[head.id] = nil
             if headRuntime.hydraThinking {
                 headRuntime.hydraActivity = nil
                 headRuntime.hydraThinkingLabel = nil
             }
-            headRuntime.hydraLastEventAt = .now
+            headRuntime.resetHydraWatchdogClocks()
             HydraWatchdog.log.info("Retrying transient Antigravity failure for head \(head.id.uuidString, privacy: .public), attempt \(attempt)")
             let retryTask = Task { @MainActor [weak self] in
                 defer { HydraWatchdog.transientRetryTasks[head.id] = nil }
@@ -1252,7 +1305,7 @@ extension AppModel {
                         return
                     }
                 }
-                currentRuntime.hydraLastEventAt = .now
+                currentRuntime.resetHydraWatchdogClocks()
                 guard currentRuntime.sendContinuation(after: turnID, text: AutoContinue.failedTurnContinueMessage, preservesHeadTiming: true) else {
                     self.finishHydraHead(head.id, status: .failed, summary: report, startupFailure: startupFailure)
                     return
@@ -1300,9 +1353,11 @@ extension AppModel {
         // An abandoned stop is final too, rather than resumed with the 10-minute message.
         if status == .interrupted, head.provider == .antigravity, let headRuntime, headRuntime.hydraEditCount == 0,
            HydraWatchdog.stalledHeadIDs.contains(head.id), !HydraWatchdog.abandonedHeadIDs.contains(head.id),
+           !HydraWatchdog.silentThinkingHeadIDs.contains(head.id),
            !HydraWatchdog.resumedHeadIDs.contains(head.id) {
             HydraWatchdog.resumedHeadIDs.insert(head.id)
             HydraWatchdog.stalledHeadIDs.remove(head.id)
+            HydraWatchdog.silentThinkingHeadIDs.remove(head.id)
             HydraWatchdog.stalledLastOutput[head.id] = nil
             HydraWatchdog.stalledLastWarning[head.id] = nil
             if headRuntime.hydraThinking {
@@ -1321,7 +1376,7 @@ extension AppModel {
                 headRuntime.draft = ComposerDraft(text: Chrome.localized("Your last request got no answer from the model and was stopped after 10 minutes. Continue the task from where you were."), attachments: [])
                 // The quiet that got it stopped is over: without this the next look sees
                 // the old idle time and stops the resumed turn at once.
-                headRuntime.hydraLastEventAt = .now
+                headRuntime.resetHydraWatchdogClocks()
                 headRuntime.send(preservesHeadTiming: true)
                 // `send()` empties the draft once it takes the message. Still there means it
                 // turned the message away, so the head reports its stall now rather than
@@ -1643,6 +1698,7 @@ extension AppModel {
         HydraWatchdog.transientRetryTasks.removeValue(forKey: id)?.cancel()
         if !stalled {
             HydraWatchdog.stalledHeadIDs.remove(id)
+            HydraWatchdog.silentThinkingHeadIDs.remove(id)
             HydraWatchdog.abandonedHeadIDs.remove(id)
             existingRuntime(for: id)?.clearHeadBudgetStop()
         }
@@ -1847,7 +1903,7 @@ extension AppModel {
             for head in children(of: parentID) where !head.isArchived && head.isHydraHead && head.hydra?.kind == .tivano && head.hydra?.status == .running {
                 guard let headRuntime = existingRuntime(for: head.id), headRuntime.isRunning else { continue }
                 if !headRuntime.approvals.isEmpty || !headRuntime.questions.isEmpty {
-                    headRuntime.hydraLastEventAt = .now
+                    headRuntime.resetHydraWatchdogClocks()
                     toolCounts[head.id] = headRuntime.hydraToolCalls
                     if HydraWatchdog.labelled.remove(head.id) != nil, headRuntime.hydraThinking {
                         headRuntime.hydraActivity = nil
@@ -1877,9 +1933,15 @@ extension AppModel {
                     stopIdleHydraHead(head, runtime: headRuntime, idle: idle, abandoned: false)
                     continue
                 }
-                if idle >= HydraWatchdog.thinkingAfter {
+                let visibleIdle = headRuntime.hydraVisibleIdleSeconds
+                if visibleIdle >= HydraWatchdog.silentThinkingLimit, HydraWatchdog.toolCounts[head.id] == tools {
+                    stopIdleHydraHead(head, runtime: headRuntime, idle: visibleIdle, abandoned: false, silentThinking: true)
+                    continue
+                }
+                let quietForLabel = max(idle, visibleIdle)
+                if quietForLabel >= HydraWatchdog.thinkingAfter {
                     // Written only when the minute changes, so the row is not redrawn each look.
-                    let label = String(format: Chrome.localized("Thinking for %lld min…"), Int64(idle / 60))
+                    let label = String(format: Chrome.localized("Thinking for %lld min…"), Int64(quietForLabel / 60))
                     if headRuntime.hydraActivity != label { headRuntime.hydraActivity = label }
                     // Remembered, not matched by its words: they are localized (see `hydraThinkingLabel`).
                     headRuntime.hydraThinkingLabel = label
@@ -1895,7 +1957,7 @@ extension AppModel {
         HydraWatchdog.labelled.formIntersection(toolCounts.keys)
     }
 
-    private func stopIdleHydraHead(_ head: ChatThread, runtime: ThreadRuntime, idle: TimeInterval, abandoned: Bool) {
+    private func stopIdleHydraHead(_ head: ChatThread, runtime: ThreadRuntime, idle: TimeInterval, abandoned: Bool, silentThinking: Bool = false) {
         let lastOutput = runtime.providerLastOutputAt
         HydraWatchdog.stalledHeadIDs.insert(head.id)
         if abandoned {
@@ -1903,10 +1965,15 @@ extension AppModel {
         } else {
             HydraWatchdog.abandonedHeadIDs.remove(head.id)
         }
+        if silentThinking {
+            HydraWatchdog.silentThinkingHeadIDs.insert(head.id)
+        } else {
+            HydraWatchdog.silentThinkingHeadIDs.remove(head.id)
+        }
         HydraWatchdog.stalledLastOutput[head.id] = lastOutput
         HydraWatchdog.stalledLastWarning[head.id] = runtime.providerLastWarning
         let outputAge = lastOutput.map { "\(max(0, Date.now.timeIntervalSince($0)))s" } ?? "unknown"
-        let reason = abandoned ? "abandoned" : "stalled"
+        let reason = abandoned ? "abandoned" : (silentThinking ? "silent-thinking" : "stalled")
         HydraWatchdog.log.info("Stopped \(reason, privacy: .public) head \(head.id.uuidString, privacy: .public): idle=\(idle)s lastOutputAge=\(outputAge, privacy: .public)")
         HydraWatchdog.labelled.remove(head.id)
         stopHydraHead(head.id, stalled: true)
@@ -1960,5 +2027,17 @@ extension AppModel {
     private static func missingHydraCopies(_ candidates: [(id: UUID, copy: String)]) async -> [(id: UUID, copy: String)] {
         let manager = FileManager.default
         return candidates.filter { !manager.fileExists(atPath: $0.copy) }
+    }
+}
+
+extension ChatThread {
+    /// This chat's own choice for heads on its current model; nil is the default.
+    var sameModelEffort: String? {
+        guard let model else { return nil }
+        return sameModelEfforts[ModelPin(provider: provider, modelID: model).id]?.nilIfEmpty
+    }
+
+    mutating func setSameModelEffort(_ effort: String?, provider: ProviderKind, model: String) {
+        sameModelEfforts[ModelPin(provider: provider, modelID: model).id] = effort ?? ""
     }
 }

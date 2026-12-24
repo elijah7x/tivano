@@ -87,7 +87,8 @@ enum WebsiteCaptures {
             return
         }
         let isMentionDemo = CommandLine.arguments.contains("--mention-demo")
-        let isReviewDemo = CommandLine.arguments.contains("--review-demo")
+        // The model picker demo is the review demo's chat with combos and groups of its own.
+        let isReviewDemo = CommandLine.arguments.contains("--review-demo") || ModelPickerDemo.isRequested
         defaults.set("system", forKey: "appTheme")
         defaults.set("dark", forKey: "appearanceMode")
         defaults.set(false, forKey: "chimeWhenFinished")
@@ -105,9 +106,27 @@ enum WebsiteCaptures {
             ModelPin(provider: .tivanoCode, modelID: "meta/muse-spark-1.3"),
         ]
         if let data = try? JSONEncoder().encode(pins) { defaults.set(data, forKey: "modelList") }
+        if ModelPickerDemo.isRequested { ModelPickerDemo.seed(defaults) }
         defaults.synchronize()
 
         let repos = output.appendingPathComponent("repos", isDirectory: true)
+        if CommandLine.arguments.contains("--interaction-bench") {
+            defaults.set(false, forKey: "sidebarActivityView")
+            defaults.set("all", forKey: "modelsSettingsSelectedGroup")
+            defaults.set(false, forKey: "showsProviderUsage")
+            defaults.removeObject(forKey: "modelSections")
+            defaults.removeObject(forKey: "disabledProviders")
+            defaults.removeObject(forKey: "lastProjectID")
+            defaults.synchronize()
+            if let rawPath = ProcessInfo.processInfo.environment["TIVANO_INTERACTION_LIB"], !rawPath.isEmpty {
+                let source = URL(fileURLWithPath: rawPath, isDirectory: true).resolvingSymlinksInPath()
+                if files.fileExists(atPath: source.path) {
+                    try? files.removeItem(at: root)
+                    try? files.copyItem(at: source, to: root)
+                }
+            }
+            return
+        }
         if CommandLine.arguments.contains("--cursor-repro") {
             defaults.set(false, forKey: "sidebarActivityView")
             defaults.set("all", forKey: "modelsSettingsSelectedGroup")
@@ -1105,6 +1124,10 @@ enum WebsiteCaptures {
     private static var reviewDemoWindow: NSWindow?
 
     static func run(model: AppModel) async {
+        if CaptureRun.isEnabled, CommandLine.arguments.contains("--interaction-bench") {
+            await InteractionBench.run(model: model)
+            return
+        }
         if WeatherPreview.isPreviewRequested {
             await WeatherPreview.runPreview(model: model)
             return
@@ -1189,6 +1212,10 @@ enum WebsiteCaptures {
             NSApp.activate(ignoringOtherApps: true)
             WindowManager.shared.adoptPreviewWindow(window)
             reviewDemoWindow = window
+            return
+        }
+        if CaptureRun.isEnabled, ModelPickerDemo.isRequested {
+            reviewDemoWindow = await ModelPickerDemo.run(model: model, threadID: ID.reviewDemoThread)
             return
         }
         if CaptureRun.isEnabled, CommandLine.arguments.contains("--hydra-panels-preview") {
@@ -1309,6 +1336,9 @@ enum WebsiteCaptures {
     /// Rehearses a complete local turn for interactive `--blank-home` previews: reasoning,
     /// a read tool call, a streamed Chinese markdown answer, and normal turn completion.
     static func rehearseReply(to text: String, runtime: ThreadRuntime) async {
+        if let delay = ProcessInfo.processInfo.environment["TIVANO_SEND_PREP_MS"].flatMap(Int.init) {
+            try? await Task.sleep(for: .milliseconds(delay))
+        }
         let prefix = UUID().uuidString.prefix(8)
         let reasoningID = "\(prefix)-r"
         let readID = "\(prefix)-read"
@@ -1690,6 +1720,17 @@ final class Recorder {
         configuration.scalesToFit = false
         configuration.showsCursor = false
         return configuration
+    }
+}
+
+extension ThreadRuntime {
+    /// Sets an untitled thread's title from the user's message during a capture rehearsal.
+    func rehearseTitle(_ text: String) {
+        guard let app, let thread = app.thread(threadID), !thread.hasCustomTitle,
+              turns.count <= 1 || thread.title == ChatThread.untitled else { return }
+        let title = TextCleanup.singleLine(text, limit: 20)
+        guard !title.isEmpty else { return }
+        app.updateThread(threadID) { $0.title = title }
     }
 }
 #endif

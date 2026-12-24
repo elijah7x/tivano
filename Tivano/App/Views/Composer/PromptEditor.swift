@@ -15,13 +15,14 @@ struct PromptEditor<Extra: View, Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     @State private var textHeight: CGFloat
-    @State private var controller = ComposerController()
+    @State private var controller: ComposerController
     @State private var showingFiles = false
 
     init(
         title: String,
         text: Binding<String>,
         attachments: Binding<[Attachment]>,
+        controller: ComposerController? = nil,
         onSubmit: @escaping () -> Void,
         onCancel: @escaping () -> Void,
         @ViewBuilder extra: @escaping () -> Extra,
@@ -38,6 +39,7 @@ struct PromptEditor<Extra: View, Actions: View>: View {
         // pass later, and a popover that opened one line tall and then grew to three
         // played that growth over its own appearance.
         _textHeight = State(initialValue: Self.measuredHeight(of: text.wrappedValue))
+        _controller = State(initialValue: controller ?? ComposerController())
     }
 
     /// The text view's height for `text` at the editor's width, the way the view measures
@@ -103,6 +105,7 @@ struct PromptEditor<Extra: View, Actions: View>: View {
     private func handleKey(_ key: ComposerKey) -> Bool {
         switch key {
         case .submit, .steer:
+            controller.commitPendingText()
             onSubmit()
             return true
         case .escape:
@@ -239,6 +242,8 @@ final class PromptEditorPopover<Content: View>: NSObject, NSPopoverDelegate {
     /// Closes the popover without touching the thread's edit.
     func close() {
         stopMonitors()
+        // It captures the row or the queue tab whose state this popover is.
+        dismiss = {}
         if isShown { shownPopover?.performClose(nil) }
     }
 
@@ -246,6 +251,7 @@ final class PromptEditorPopover<Content: View>: NSObject, NSPopoverDelegate {
         stopMonitors()
         if let shownPopover, !shownPopover.isShown {
             shownPopover.contentViewController = nil
+            dismiss = {}
         }
     }
 

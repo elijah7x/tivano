@@ -58,8 +58,6 @@ struct SessionConfiguration: Sendable {
     var modelCatalog: [ModelOption] = []
     var dshMode: DshAgentMode = .standard
     var dshFinalReport = false
-    var claudeAccountID: UUID? = nil
-    var claudeIdentity: ClaudeAccountIdentity? = nil
     /// Denies shell execution tools at the provider launch/config layer where supported
     /// (used by ephemeral agent sessions whose policy forbids shell commands).
     var deniesShell: Bool = false
@@ -80,9 +78,6 @@ struct SessionConfiguration: Sendable {
     var byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)? = nil
     /// Whether the session attaches configured MCP servers (false for metadata probes).
     var attachesMCPServers = true
-    /// Resolves the live decision-model runtime config on demand so toggling Experimental
-    /// or changing settings takes effect immediately in existing sessions.
-    var decisionConfigProvider: (@MainActor @Sendable () -> DecisionResolvedRuntimeConfig?)? = nil
 }
 
 /// One exchange of a conversation, for replaying it into a session that starts over.
@@ -123,6 +118,9 @@ enum ProviderEvent: Sendable {
     case messageCompleted(id: String, text: String)
     case reasoningDelta(id: String, text: String)
     case reasoningCompleted(id: String, text: String)
+    /// Signals non-text provider streaming progress (such as redacted thinking token estimates,
+    /// thinking signatures, or streamed tool input JSON) without creating a visible timeline row.
+    case streamActivity(thinkingTokens: Int?)
     case toolStarted(id: String, call: ToolCall)
     case toolOutput(id: String, text: String)
     case toolUpdated(id: String, update: ToolUpdate)
@@ -141,6 +139,8 @@ enum ProviderEvent: Sendable {
     /// report for run metrics.
 
     case tokenSpend(TokenSpend)
+    case piUsage(PiUsageSnapshot?)
+    case sessionCost(Double)
     case diff(String)
     case notice(Notice)
     /// The account's usage limit is spent; the turn stops until it resets, at the time given when known.
@@ -162,6 +162,46 @@ enum ProviderEvent: Sendable {
     case agentFinished(agentID: String, status: TurnStatus, summary: String?)
 }
 
+struct PiUsageSnapshot: Sendable, Equatable {
+    struct Window: Sendable, Equatable {
+        var id: String
+        var title: String
+        var percent: Double
+        var resetsAt: Date?
+        var detail: String?
+    }
+
+    struct Credits: Sendable, Equatable {
+        var total: Double
+        var currency: String
+        var toppedUp: Double?
+        var granted: Double?
+        var monthly: Double?
+        var isUsable: Bool
+    }
+
+    enum ProblemKind: String, Sendable, Equatable {
+        case authentication, unavailable, noWindows
+    }
+
+    static let statusKey = "tivano-usage.v1"
+
+    var providerID: String
+    var providerName: String?
+    var source: String?
+    var planName: String?
+    var windows: [Window] = []
+    var problem: String? = nil
+    var problemKind: ProblemKind? = nil
+    var creditsInfo: Credits? = nil
+    var fetchedAt: Date? = nil
+    var refreshable: Bool = false
+
+    var hasDisplayableData: Bool {
+        !windows.isEmpty || problem != nil || creditsInfo != nil
+    }
+}
+
 struct ToolUpdate: Sendable {
     var title: String?
     var detail: String?
@@ -172,6 +212,8 @@ struct ToolUpdate: Sendable {
     /// The pictures the call made or returned; the latest non-empty set replaces the row's.
     var images: [Attachment]?
     var kind: ToolCall.Kind?
+    /// Set when the agent sent or generated the pictures itself, rather than a tool returning them.
+    var deliversImages = false
 }
 
 @MainActor

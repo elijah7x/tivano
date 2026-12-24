@@ -47,6 +47,14 @@ struct SidebarView: View {
     /// disappearance: a confirmed delete waits for it to go. One flag serves every row,
     /// since only one delete popover is ever open.
     @State private var isDeletePopoverShown = false
+    /// Anchors kept mounted until each popover's `onDisappear` runs, so closing a popover
+    /// never tears down its binding while the dismissal animation is still in flight.
+    @State private var mountedDeletePopoverIDs: Set<UUID> = []
+    @State private var mountedRenamePopoverIDs: Set<UUID> = []
+    @State private var mountedArchivePopoverIDs: Set<UUID> = []
+    @State private var mountedProjectDeletePopoverKeys: Set<ProjectDeletePopoverKey> = []
+    @State private var mountedHeadRenameTargets: [UUID: ChatThread] = [:]
+    @State private var mountedHeadDeleteTargets: [UUID: ChatThread] = [:]
     /// Carries context-menu intents (rename, delete) outside any row's @State, so an AppKit
     /// menu's callbacks never retain a row's state storage. The menu posts a value-type
     /// request here (holding this box weakly); the list takes it up below.
@@ -112,7 +120,9 @@ struct SidebarView: View {
         // Where every thread sits, worked out once per pass: the grouping and the list below
         // are rebuilt only when this generation advances, not on every field change of every thread.
         let placements: UInt64 = threadPlacements
-        let helpers: [UUID: [ChatThread]] = helpersByParent(placements: placements)
+        let liveThreads: [ChatThread] = placementCache.liveThreads
+        let helpers: [UUID: [ChatThread]] = helpersByParent(placements: placements, liveThreads: liveThreads)
+        let expandedProjectsRevision: UInt64 = itemCache.expandedProjectsRevision(for: model)
         let shelved: [Project] = model.projects.filter(\.isShelved)
         let trafficLightTopPadding: CGFloat = Chrome.trafficLightTop - (Chrome.capsuleHeight - Chrome.trafficLightDiameter) / 2
         let headerLeadingPadding: CGFloat = inPopover ? Chrome.listInset : Chrome.listInset + Chrome.rowHorizontalPadding
@@ -144,11 +154,11 @@ struct SidebarView: View {
                         text: $search,
                         prompt: Chrome.localized("Search threads"),
                         onSubmit: {
-                            if let first = searchResults(helpers: helpers).first?.threads.first {
+                            if let first = searchResults(helpers: buildHelpersByParent(from: placementCache.liveThreads(for: model))).first?.threads.first {
                                 model.openThread(first.id)
                             }
                         },
-                        onMove: { (delta: Int) in moveSearchSelection(by: delta, helpers: helpers) }
+                        onMove: { (delta: Int) in moveSearchSelection(by: delta, helpers: buildHelpersByParent(from: placementCache.liveThreads(for: model))) }
                     )
                 } else {
                     let newThreadHelp: String = Chrome.localized("New thread")
@@ -169,6 +179,7 @@ struct SidebarView: View {
                         glyphSize: SidebarHeaderLayout.glyphWidth,
                         help: activityHelp
                     ) {
+                        holdRowFramesForSlide()
                         withAnimation(Chrome.panelSlide) { model.settings.sidebarActivityView.toggle() }
                     }
                     .accessibilityValue(Text(verbatim: activityValue))
@@ -186,21 +197,26 @@ struct SidebarView: View {
 
             ScrollViewReader { (proxy: ScrollViewProxy) in
                 ScrollView(.vertical) {
+                    let items: [SidebarItem] = query.isEmpty ? listItems(placements: placements, helpers: helpers, liveThreads: liveThreads) : []
                     LazyVStack(alignment: .leading, spacing: 1) {
                         if query.isEmpty {
-                            let items: [SidebarItem] = listItems(placements: placements, helpers: helpers)
                             ForEach(items) { (item: SidebarItem) in
                                 itemView(item)
                                     .transition(rowTransition(item))
                             }
                         } else {
-                            searchList(helpers: helpers)
+                            searchList()
                         }
                     }
                     .modifier(SidebarScrollHitTesting(isScrolling: scrollState.isScrolling))
-                    // Adding or deleting a thread opens and closes its space with the same motion as every other row.
-                    .animation(Chrome.panelSlide, value: model.threadCount)
-                    .animation(Chrome.panelSlide, value: itemCache.expandedProjectsRevision(for: model))
+                    // Adding or deleting a visible row opens and closes its space with the same motion as every other row.
+                    .animation(Chrome.panelSlide, value: items.count)
+                    .animation(Chrome.panelSlide, value: expandedProjectsRevision)
+                    .onChange(of: items.count) { (oldCount: Int, newCount: Int) in
+                        if oldCount > 0, newCount > 0, query.isEmpty, drag.id == nil, projectDrag.id == nil {
+                            holdRowFramesForSlide()
+                        }
+                    }
                     .padding(.horizontal, Chrome.listInset)
                     .padding(.top, Self.listTopInset)
                     .padding(.bottom, 8)
@@ -222,6 +238,9 @@ struct SidebarView: View {
                         DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.listSpace))
                             .onChanged { (value: DragGesture.Value) in
                                 SidebarCuePeekController.shared.interruptAndHide()
+                                if rowFrames.isHoldingFrames || projectFrames.isHoldingFrames {
+                                    endRowFrameHold()
+                                }
                                 if let id = projectDrag.id {
                                     projectDragChanged(id, translation: value.translation.height)
                                 } else if drag.id == nil, rowFrames.row(at: value.startLocation) == nil,
@@ -283,10 +302,11 @@ struct SidebarView: View {
                         pendingArchiveID = thread.id
                         return
                     }
-                    if let rowID = archiveQuestionRowID(for: thread, placements: placements, helpers: helpers) {
+                    if let rowID = archiveQuestionRowID(for: thread, placements: placements, helpers: helpers, liveThreads: liveThreads) {
                         withAnimation(Chrome.panelSlide) { proxy.scrollTo(rowID, anchor: .center) }
                         pendingArchiveID = thread.id
                     } else {
+                        holdRowFramesForSlide()
                         withAnimation(Chrome.panelSlide) { model.archive(thread.id) }
                     }
                 }
@@ -314,6 +334,12 @@ struct SidebarView: View {
         .onChange(of: query.isEmpty) { (_: Bool, isEmpty: Bool) in
             if !isEmpty { magnifier.reset() }
         }
+        .modifier(SlideHoldReaction(
+            currentFocus: model.settings.sidebarActivityView,
+            expandedProjectsRevision: expandedProjectsRevision,
+            isReordering: drag.id != nil || projectDrag.id != nil,
+            hold: holdRowFramesForSlide
+        ))
         .onChange(of: shelved.isEmpty) { (_: Bool, isEmpty: Bool) in
             if isEmpty { isShelfPresented = false }
         }
@@ -342,32 +368,7 @@ struct SidebarView: View {
                 model.delete(thread.id)
             }
         }
-        .task(id: popoverSearchTaskKey) {
-            let trimmed = popoverSearchTaskKey.query
-            guard !trimmed.isEmpty else {
-                if !popoverBodyMatchedIDs.isEmpty {
-                    popoverBodyMatchedIDs = []
-                }
-                return
-            }
-            let scope = popoverSearchScopeIDs(helpers: helpers)
-            guard !scope.isEmpty else {
-                if !popoverBodyMatchedIDs.isEmpty {
-                    popoverBodyMatchedIDs = []
-                }
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-            guard !Task.isCancelled else { return }
-            let result = await ThreadSearchIndex.shared.search(
-                query: trimmed,
-                scopeIDs: scope,
-                limit: max(scope.count, 1),
-                snippetLimit: 0
-            )
-            guard !Task.isCancelled else { return }
-            popoverBodyMatchedIDs = Set(result.orderedIDs)
-        }
+        .task(id: popoverSearchTaskKey) { await searchPopoverBodies() }
         .onReceive(NotificationCenter.default.publisher(for: ThreadSearchIndex.didUpdateNotification)) { _ in
             guard inPopover, presentation == .standard,
                   !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -375,75 +376,145 @@ struct SidebarView: View {
         }
     }
 
-    /// The delete question, asked in a popover on the row itself rather than a sheet over
-    /// the window. Clicking away or pressing Escape keeps the thread.
-    ///
-    /// The binding is built on the thread's id alone, and the confirmed delete does not run
-    /// while the popover is up: the item closes the popover and the delete waits for its
-    /// content to have gone (see `confirmDeletion`). Before, the delete ran a turn after
-    /// the close, which could be while the popover was still going: it removed the row the
-    /// popover hangs on, and in the Threads popover the whole list with it (the delete
-    /// selects a neighbour, which dismisses the list); the popover's dismissal then read
-    /// this binding on a view already torn down and crashed in the getter.
-    private func deletePopover<Row: View>(for thread: ChatThread, on row: Row) -> some View {
-        let threadID = thread.id
-        return row.popover(
-            isPresented: Binding(
-                get: { pendingDeletionID == threadID },
-                set: { if !$0, pendingDeletionID == threadID { pendingDeletionID = nil } }
-            ),
-            arrowEdge: .trailing
-        ) {
-            DeleteThreadPopover(thread: model.thread(threadID) ?? thread) { removeWorktree in
-                confirmDeletion(of: threadID, removeWorktree: removeWorktree)
+    /// The popover search's matches inside the messages, asked of the index a beat after typing.
+    private func searchPopoverBodies() async {
+        let trimmed = popoverSearchTaskKey.query
+        guard !trimmed.isEmpty else {
+            if !popoverBodyMatchedIDs.isEmpty {
+                popoverBodyMatchedIDs = []
             }
-            .onAppear { isDeletePopoverShown = true }
-            .onDisappear {
-                isDeletePopoverShown = false
-                carryOutConfirmedDeletion()
-            }
+            return
         }
+        let scope = popoverSearchScopeIDs(helpers: buildHelpersByParent(from: placementCache.liveThreads(for: model)))
+        guard !scope.isEmpty else {
+            if !popoverBodyMatchedIDs.isEmpty {
+                popoverBodyMatchedIDs = []
+            }
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled else { return }
+        let result = await ThreadSearchIndex.shared.search(
+            query: trimmed,
+            scopeIDs: scope,
+            limit: max(scope.count, 1),
+            snippetLimit: 0
+        )
+        guard !Task.isCancelled else { return }
+        popoverBodyMatchedIDs = Set(result.orderedIDs)
     }
 
-    /// The project removal question, asked on the project row itself; the confirmed removal
-    /// waits for the popover to close before removing the row it hangs on.
-    private func projectDeletePopover<Row: View>(for projectID: UUID, inShelf: Bool = false, on row: Row) -> some View {
-        row.popover(
-            isPresented: Binding(
-                get: { pendingProjectDeletionID == projectID && pendingProjectDeletionInShelf == inShelf },
-                set: { if !$0, pendingProjectDeletionID == projectID, pendingProjectDeletionInShelf == inShelf { pendingProjectDeletionID = nil } }
-            ),
-            arrowEdge: .trailing
-        ) {
-            if let project = model.project(projectID) {
-                let removedIDs = Set(model.threadsRemovedWithProject(project).map(\.id))
-                RemoveProjectPopover(count: removedIDs.count, onRemove: {
-                    confirmedProjectDeletion = ConfirmedProjectDeletion(projectID: projectID, threadIDs: removedIDs)
-                    pendingProjectDeletionID = nil
-                    if !isProjectDeletePopoverShown { carryOutConfirmedProjectDeletion() }
-                }, onCancel: { pendingProjectDeletionID = nil })
-                .onAppear { isProjectDeletePopoverShown = true }
-                .onDisappear {
-                    isProjectDeletePopoverShown = false
-                    carryOutConfirmedProjectDeletion()
+    private struct ProjectDeletePopoverKey: Hashable {
+        let projectID: UUID
+        let inShelf: Bool
+    }
+
+    /// Delete, rename and archive popovers mounted only on the active row, as a background
+    /// with the row's exact bounds so the row's own identity never changes. Each anchor
+    /// stays mounted until the popover's `onDisappear` runs (see `confirmDeletion`), so
+    /// dismissal never reads a binding on a torn-down view.
+    @ViewBuilder
+    private func threadPopoverAnchors(for thread: ChatThread) -> some View {
+        let threadID = thread.id
+        if pendingDeletionID == threadID || mountedDeletePopoverIDs.contains(threadID) {
+            DeferredPopoverAnchor(
+                isRequested: pendingDeletionID == threadID,
+                arrowEdge: .trailing,
+                onDismissRequest: { if pendingDeletionID == threadID { pendingDeletionID = nil } },
+                onAppear: {
+                    mountedDeletePopoverIDs.insert(threadID)
+                    isDeletePopoverShown = true
+                },
+                onDisappear: {
+                    mountedDeletePopoverIDs.remove(threadID)
+                    isDeletePopoverShown = false
+                    carryOutConfirmedDeletion()
+                }
+            ) {
+                DeleteThreadPopover(thread: model.thread(threadID) ?? thread) { removeWorktree in
+                    confirmDeletion(of: threadID, removeWorktree: removeWorktree)
                 }
             }
         }
+        if renaming?.id == threadID || mountedRenamePopoverIDs.contains(threadID) {
+            DeferredPopoverAnchor(
+                isRequested: renaming?.id == threadID,
+                arrowEdge: .bottom,
+                onDismissRequest: { if renaming?.id == threadID { renaming = nil } },
+                onAppear: { mountedRenamePopoverIDs.insert(threadID) },
+                onDisappear: { mountedRenamePopoverIDs.remove(threadID) }
+            ) {
+                RenameThreadPopover(
+                    title: renameText,
+                    onRename: { model.rename(threadID, to: $0); renaming = nil },
+                    onCancel: { renaming = nil }
+                )
+                .presentedChrome()
+            }
+        }
+        if pendingArchiveID == threadID || mountedArchivePopoverIDs.contains(threadID) {
+            DeferredPopoverAnchor(
+                isRequested: pendingArchiveID == threadID,
+                arrowEdge: .trailing,
+                onDismissRequest: { if pendingArchiveID == threadID { pendingArchiveID = nil } },
+                onAppear: {
+                    mountedArchivePopoverIDs.insert(threadID)
+                    isDeletePopoverShown = true
+                },
+                onDisappear: {
+                    mountedArchivePopoverIDs.remove(threadID)
+                    isDeletePopoverShown = false
+                    carryOutConfirmedDeletion()
+                }
+            ) {
+                ArchiveThreadPopover(
+                    thread: model.thread(threadID) ?? thread,
+                    onArchive: {
+                        pendingArchiveID = nil
+                        holdRowFramesForSlide()
+                        withAnimation(Chrome.panelSlide) { model.archive(threadID) }
+                    },
+                    onDelete: { confirmDeletion(of: threadID, removeWorktree: false) },
+                    onDismiss: { pendingArchiveID = nil }
+                )
+            }
+        }
     }
 
-    /// The rename field, asked in a popover on the row itself like the delete question.
-    /// Clicking away keeps the thread's title.
-    private func renamePopover<Row: View>(for thread: ChatThread, on row: Row) -> some View {
-        let threadID = thread.id
-        return row.popover(
-            isPresented: Binding(
-                get: { renaming?.id == threadID },
-                set: { if !$0 { renaming = nil } }
-            ),
-            arrowEdge: .bottom
-        ) {
-            RenameThreadPopover(title: renameText, onRename: { model.rename(threadID, to: $0); renaming = nil }, onCancel: { renaming = nil })
-                .presentedChrome()
+    /// The project removal question, mounted only on the project row being asked about;
+    /// the anchor stays mounted until `onDisappear` runs and the confirmed removal follows.
+    @ViewBuilder
+    private func projectDeletePopoverAnchor(for projectID: UUID, inShelf: Bool = false) -> some View {
+        let key = ProjectDeletePopoverKey(projectID: projectID, inShelf: inShelf)
+        let isRequested = pendingProjectDeletionID == projectID && pendingProjectDeletionInShelf == inShelf
+        if isRequested || mountedProjectDeletePopoverKeys.contains(key) {
+            DeferredPopoverAnchor(
+                isRequested: isRequested,
+                arrowEdge: .trailing,
+                onDismissRequest: {
+                    if pendingProjectDeletionID == projectID, pendingProjectDeletionInShelf == inShelf {
+                        pendingProjectDeletionID = nil
+                    }
+                },
+                onAppear: {
+                    mountedProjectDeletePopoverKeys.insert(key)
+                    isProjectDeletePopoverShown = true
+                },
+                onDisappear: {
+                    mountedProjectDeletePopoverKeys.remove(key)
+                    isProjectDeletePopoverShown = false
+                    carryOutConfirmedProjectDeletion()
+                }
+            ) {
+                if let project = model.project(projectID) {
+                    let removedIDs = Set(model.threadsRemovedWithProject(project).map(\.id))
+                    RemoveProjectPopover(count: removedIDs.count, onRemove: {
+                        confirmedProjectDeletion = ConfirmedProjectDeletion(projectID: projectID, threadIDs: removedIDs)
+                        pendingProjectDeletionID = nil
+                        if !isProjectDeletePopoverShown { carryOutConfirmedProjectDeletion() }
+                    }, onCancel: { pendingProjectDeletionID = nil })
+                }
+            }
         }
     }
 
@@ -461,11 +532,12 @@ struct SidebarView: View {
     private func archiveQuestionRowID(
         for thread: ChatThread,
         placements: UInt64,
-        helpers: [UUID: [ChatThread]]
+        helpers: [UUID: [ChatThread]],
+        liveThreads: [ChatThread]
     ) -> AnyHashable? {
         if query.isEmpty {
             let itemID = SidebarItem.id(for: thread)
-            let hasRow = listItems(placements: placements, helpers: helpers).contains { item in
+            let hasRow = listItems(placements: placements, helpers: helpers, liveThreads: liveThreads).contains { item in
                 guard item.id == itemID else { return false }
                 switch item.kind {
                 case .thread, .helper: return true
@@ -474,41 +546,12 @@ struct SidebarView: View {
             }
             return hasRow ? AnyHashable(itemID) : nil
         }
-        let hasRow = searchResults(helpers: helpers).contains { result in
+        let hasRow = searchResults(helpers: buildHelpersByParent(from: liveThreads)).contains { result in
             guard result.threads.contains(where: { $0.id == thread.id }) else { return false }
             return result.project != nil
                 || (!model.settings.sidebarTasksCollapsed && !thread.isHelper && !thread.isHydraHead)
         }
         return hasRow ? AnyHashable(thread.id) : nil
-    }
-
-    /// The shortcut's question on a row: archive, which Return answers, or delete. The
-    /// delete goes the delete popover's way (see `confirmDeletion`), so the row the
-    /// question hangs on is gone only once the popover is.
-    private func archivePopover<Row: View>(for thread: ChatThread, on row: Row) -> some View {
-        let threadID = thread.id
-        return row.popover(
-            isPresented: Binding(
-                get: { pendingArchiveID == threadID },
-                set: { if !$0, pendingArchiveID == threadID { pendingArchiveID = nil } }
-            ),
-            arrowEdge: .trailing
-        ) {
-            ArchiveThreadPopover(
-                thread: model.thread(threadID) ?? thread,
-                onArchive: {
-                    pendingArchiveID = nil
-                    withAnimation(Chrome.panelSlide) { model.archive(threadID) }
-                },
-                onDelete: { confirmDeletion(of: threadID, removeWorktree: false) },
-                onDismiss: { pendingArchiveID = nil }
-            )
-            .onAppear { isDeletePopoverShown = true }
-            .onDisappear {
-                isDeletePopoverShown = false
-                carryOutConfirmedDeletion()
-            }
-        }
     }
 
 
@@ -546,32 +589,52 @@ struct SidebarView: View {
         }
     }
 
+    @ViewBuilder
+    private func headCardsPopoverAnchors(parentID: UUID, heads: [ChatThread]) -> some View {
+        let requestedRename = renaming.flatMap { r in heads.first(where: { $0.id == r.id }) }
+        if let target = requestedRename ?? mountedHeadRenameTargets[parentID] {
+            DeferredPopoverAnchor(
+                isRequested: requestedRename != nil,
+                arrowEdge: .bottom,
+                onDismissRequest: { if renaming?.id == target.id { renaming = nil } },
+                onAppear: { mountedHeadRenameTargets[parentID] = target },
+                onDisappear: { mountedHeadRenameTargets.removeValue(forKey: parentID) }
+            ) {
+                RenameThreadPopover(
+                    title: renameText,
+                    onRename: { model.rename(target.id, to: $0); renaming = nil },
+                    onCancel: { renaming = nil }
+                )
+                .presentedChrome()
+            }
+        }
+        let requestedDelete = pendingDeletionID.flatMap { id in heads.first(where: { $0.id == id }) }
+        if let target = requestedDelete ?? mountedHeadDeleteTargets[parentID] {
+            DeferredPopoverAnchor(
+                isRequested: requestedDelete != nil,
+                arrowEdge: .trailing,
+                onDismissRequest: { if pendingDeletionID == target.id { pendingDeletionID = nil } },
+                onAppear: {
+                    mountedHeadDeleteTargets[parentID] = target
+                    isDeletePopoverShown = true
+                },
+                onDisappear: {
+                    mountedHeadDeleteTargets.removeValue(forKey: parentID)
+                    isDeletePopoverShown = false
+                    carryOutConfirmedDeletion()
+                }
+            ) {
+                DeleteThreadPopover(thread: model.thread(target.id) ?? target) {
+                    confirmDeletion(of: target.id, removeWorktree: $0)
+                }
+            }
+        }
+    }
+
     private func headCards(parent: ChatThread, heads: [ChatThread], isNested: Bool) -> some View {
-        let ids = Set(heads.map(\.id))
-        return HeadCardsRow(parentSnapshot: parent, headSnapshots: heads, isNested: isNested, menuRequests: menuRequests, onFold: { fold(parent.id) })
+        HeadCardsRow(parentSnapshot: parent, headSnapshots: heads, isNested: isNested, menuRequests: menuRequests, onFold: { fold(parent.id) })
             .equatable()
-            .popover(isPresented: Binding(
-                get: { renaming.map { ids.contains($0.id) } ?? false },
-                set: { if !$0 { renaming = nil } }
-            ), arrowEdge: .bottom) {
-                if let thread = renaming {
-                    RenameThreadPopover(title: renameText, onRename: { model.rename(thread.id, to: $0); renaming = nil }, onCancel: { renaming = nil })
-                        .presentedChrome()
-                }
-            }
-            .popover(isPresented: Binding(
-                get: { pendingDeletionID.map { ids.contains($0) } ?? false },
-                set: { if !$0 { pendingDeletionID = nil } }
-            ), arrowEdge: .trailing) {
-                if let id = pendingDeletionID, let thread = model.thread(id) {
-                    DeleteThreadPopover(thread: thread) { confirmDeletion(of: id, removeWorktree: $0) }
-                        .onAppear { isDeletePopoverShown = true }
-                        .onDisappear {
-                            isDeletePopoverShown = false
-                            carryOutConfirmedDeletion()
-                        }
-                }
-            }
+            .background { headCardsPopoverAnchors(parentID: parent.id, heads: heads) }
     }
 
     private struct ConfirmedDeletion {
@@ -609,7 +672,9 @@ struct SidebarView: View {
                 .padding(.vertical, 4)
         case .project(let project, let count):
             let isDragged = projectDrag.id == project.id
-            projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: count, isDragged: isDragged, isShelved: project.isShelved, magnifier: project.isShelved ? nil : magnifier).equatable())
+            ProjectRow(snapshot: project, count: count, isDragged: isDragged, isShelved: project.isShelved, magnifier: project.isShelved ? nil : magnifier)
+                .equatable()
+                .background { projectDeletePopoverAnchor(for: project.id) }
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
                 .modifier(SidebarRowFrameTracker(
                     id: project.id,
@@ -633,7 +698,7 @@ struct SidebarView: View {
                     onRemoved: { if magnifier.hoveredID == thread.id { magnifier.reset() } }
                 ))
         case .helper(let thread, let isLast):
-            archivePopover(for: thread, on: renamePopover(for: thread, on: deletePopover(for: thread, on: SidebarHelperRow(
+            SidebarHelperRow(
                 snapshot: thread,
                 isLast: isLast,
                 menuRequests: menuRequests,
@@ -651,18 +716,14 @@ struct SidebarView: View {
                         model.delete(thread.id)
                     }
                 }
-            ).equatable())))
+            )
+            .equatable()
+            .background { threadPopoverAnchors(for: thread) }
             .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
             .modifier(RidesWithDraggedParent(parentID: thread.parentThreadID, drag: drag))
         case .headCards(let parent, let heads):
             headCards(parent: parent, heads: heads, isNested: item.isNested)
-                .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
-                .modifier(RidesWithDraggedParent(parentID: parent.id, drag: drag))
-        case .helperStub(let parent, let helpers):
-            HelperStubRow(parentSnapshot: parent, helperSnapshots: helpers) { fold(parent.id) }
-                .equatable()
                 .padding(.leading, item.isNested ? ThreadRowMetrics.folderIndent : 0)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowHeights.note(item.id, $0) }
                 .modifier(RidesWithDraggedParent(parentID: parent.id, drag: drag))
@@ -677,6 +738,7 @@ struct SidebarView: View {
             isFirstInList: isFirstInList,
             inPopover: inPopover,
             onToggle: {
+                holdRowFramesForSlide()
                 withAnimation(Chrome.panelSlide) {
                     switch section {
                     case .projects: model.settings.sidebarProjectsCollapsed.toggle()
@@ -754,29 +816,47 @@ struct SidebarView: View {
         magnifier.set(hovered: hit, neighbors: neighbors)
     }
 
+    /// Suppresses per-frame row frame reports during `Chrome.panelSlide` and flushes once
+    /// after the slide settles so hover magnification and drag immediately read final frames.
+    private func holdRowFramesForSlide() {
+        let duration: Duration = reduceMotion ? .milliseconds(220) : .milliseconds(450)
+        magnifier.reset()
+        rowFrames.beginHold(for: duration)
+        projectFrames.beginHold(for: duration)
+    }
+
+    private func endRowFrameHold() {
+        rowFrames.endHold()
+        projectFrames.endHold()
+    }
+
+    private func buildHelpersByParent(from liveThreads: [ChatThread]) -> [UUID: [ChatThread]] {
+        var grouped: [UUID: [ChatThread]] = [:]
+        // Heads count while they are still in the lead's panel too (see
+        // `AppModel.helpers(of:)`).
+        for thread in liveThreads where !thread.isArchived && (!thread.isInPanel || thread.isHydraHead) {
+            guard let parentID = thread.parentThreadID else { continue }
+            grouped[parentID, default: []].append(thread)
+        }
+        // Newest first, like the threads around them (see `AppModel.helpers(of:)`).
+        return grouped.mapValues { $0.sorted { $0.createdAt > $1.createdAt } }
+    }
+
     /// Every helper by the thread it hangs under, worked out once for the whole list. Asking
     /// the model per row walked the library once per row, so a long list did that work for
     /// every row in it; the rows are handed their own helpers instead. Kept while the
     /// placements stand: a render that moved no thread reuses the last grouping.
-    private func helpersByParent(placements: UInt64) -> [UUID: [ChatThread]] {
+    private func helpersByParent(placements: UInt64, liveThreads: [ChatThread]) -> [UUID: [ChatThread]] {
         itemCache.helpers(for: placements) {
-            var grouped: [UUID: [ChatThread]] = [:]
-            // Heads count while they are still in the lead's panel too (see
-            // `AppModel.helpers(of:)`).
-            for thread in model.threadsUnobserved where !thread.isArchived && (!thread.isInPanel || thread.isHydraHead) {
-                guard let parentID = thread.parentThreadID else { continue }
-                grouped[parentID, default: []].append(thread)
-            }
-            // Newest first, like the threads around them (see `AppModel.helpers(of:)`).
-            return grouped.mapValues { $0.sorted { $0.createdAt > $1.createdAt } }
+            buildHelpersByParent(from: liveThreads)
         }
     }
 
-    /// Same filtering and sidebar order as `AppModel.threads(in:)`, reading `threadsUnobserved`
-    /// so revision-keyed cache builders never re-subscribe `SidebarView.body` to `threadsRevision`.
-    private func unobservedThreads(in affiliation: ThreadAffiliation, candidates: [ChatThread]? = nil) -> [ChatThread] {
-        let source = candidates ?? model.threadsUnobserved.filter { $0.projectID == affiliation.projectID }
-        let shown = source.filter { $0.isStandaloneListCandidate && (affiliation != .standalone || !$0.isHelper) }
+    /// Same filtering and sidebar order as `AppModel.threads(in:)`, operating on pre-filtered
+    /// non-archived candidates so revision-keyed cache builders never re-scan `threadsUnobserved`
+    /// or re-subscribe `SidebarView.body` to `threadsRevision`.
+    private func unobservedThreads(in affiliation: ThreadAffiliation, candidates: [ChatThread]) -> [ChatThread] {
+        let shown = candidates.filter { $0.isStandaloneListCandidate && (affiliation != .standalone || !$0.isHelper) }
         let shownIDs = Set(shown.map(\.id))
         return shown
             .filter { $0.parentThreadID.map { !shownIDs.contains($0) } ?? true }
@@ -795,12 +875,16 @@ struct SidebarView: View {
     /// The two sections, built only when placements, projects or task attention change. A
     /// title or a head's progress note reaches its row through the model's per-thread cell
     /// (see `SidebarThreadRow.thread`) without the list being built again.
-    private func listItems(placements: UInt64, helpers: [UUID: [ChatThread]]) -> [SidebarItem] {
+    private func listItems(placements: UInt64, helpers: [UUID: [ChatThread]], liveThreads: [ChatThread]) -> [SidebarItem] {
         let currentFocus = model.settings.sidebarActivityView
         let (tasks, taskIDs): ([ChatThread], Set<UUID>) = currentFocus
             ? ([], [])
-            : itemCache.tasks(for: placements) { unobservedThreads(in: .standalone) }
-        let parentsShowingHeads: Set<UUID> = currentFocus ? [] : model.parentsWithRunningHeads
+            : itemCache.tasks(for: placements) {
+                unobservedThreads(
+                    in: .standalone,
+                    candidates: liveThreads.filter { $0.projectID == nil && $0.isStandaloneListCandidate && !$0.isHelper }
+                )
+            }
         let attention: Set<UUID>
         if currentFocus {
             attention = []
@@ -821,6 +905,9 @@ struct SidebarView: View {
             if let confirmedID = (isDeletePopoverShown ? confirmedDeletion?.threadID : nil) {
                 retained.insert(confirmedID)
             }
+            retained.formUnion(mountedDeletePopoverIDs)
+            retained.formUnion(mountedArchivePopoverIDs)
+            retained.formUnion(mountedRenamePopoverIDs)
             retainedFocusIDs = retained
         } else {
             focusExpiryRevision = 0
@@ -828,21 +915,21 @@ struct SidebarView: View {
         }
         let key = SidebarItemCache.Key(
             placements: placements,
-            projects: model.projects,
-            reordersProjects: projectDrag.id != nil,
+            projects: currentFocus ? [] : model.projects,
+            reordersProjects: currentFocus ? false : projectDrag.id != nil,
             currentFocus: currentFocus,
             focusExpiryRevision: focusExpiryRevision,
             retainedFocusIDs: retainedFocusIDs,
-            projectsCollapsed: model.settings.sidebarProjectsCollapsed,
-            tasksCollapsed: model.settings.sidebarTasksCollapsed,
-            attention: attention,
-            parentsShowingHeads: parentsShowingHeads
+            projectsCollapsed: currentFocus ? false : model.settings.sidebarProjectsCollapsed,
+            tasksCollapsed: currentFocus ? false : model.settings.sidebarTasksCollapsed,
+            attention: attention
         )
-        let items = itemCache.items(for: key) {
+        let now = Date.now
+        let items = itemCache.items(for: key, now: now) {
             if key.currentFocus {
                 let selection = CurrentFocus.select(
-                    from: model.threadsUnobserved,
-                    now: Date.now,
+                    from: liveThreads,
+                    now: now,
                     retainedIDs: key.retainedFocusIDs
                 ) {
                     CurrentFocus.Entry(
@@ -869,7 +956,7 @@ struct SidebarView: View {
             }
             var items = [SidebarItem(id: "section-projects", kind: .section(.projects))]
             if !key.projectsCollapsed {
-                items.append(contentsOf: projectItems(helpers: helpers, parentsShowingHeads: parentsShowingHeads))
+                items.append(contentsOf: projectItems(helpers: helpers, liveThreads: liveThreads))
                 if model.projects.isEmpty {
                     items.append(SidebarItem(id: "empty-projects", kind: .empty("No projects yet")))
                 }
@@ -879,8 +966,7 @@ struct SidebarView: View {
                 let taskItems = activityItems(
                     tasks: tasks,
                     helpers: helpers,
-                    attentionIDs: attention,
-                    parentsShowingHeads: parentsShowingHeads
+                    attentionIDs: attention
                 )
                 if taskItems.isEmpty {
                     items.append(SidebarItem(id: "empty-tasks", kind: .empty("No tasks yet")))
@@ -894,25 +980,16 @@ struct SidebarView: View {
         return items
     }
 
-    /// Also decides the row's fold chevron, so a chat whose heads are all hidden has none.
-    private func visibleHelpers(under parentID: UUID, _ helpers: [ChatThread], parentsShowingHeads: Set<UUID>) -> [ChatThread] {
-        guard !parentsShowingHeads.contains(parentID) else { return helpers }
-        return helpers.filter { !$0.isHydraHead }
-    }
-
-    /// The helpers under a thread: one small row each, or a single line naming them while
-    /// they are folded away.
+    /// The helpers under a thread: one small row each for plain helpers and a card of
+    /// glyphs for Hydra heads, hidden while the parent is folded unless `ignoresFold` is set.
     private func helperItems(
         under thread: ChatThread,
         helpers: [ChatThread],
-        parentsShowingHeads: Set<UUID>,
-        isNested: Bool = false
+        isNested: Bool = false,
+        ignoresFold: Bool = false
     ) -> [SidebarItem] {
-        let helpers = visibleHelpers(under: thread.id, helpers, parentsShowingHeads: parentsShowingHeads)
         guard !helpers.isEmpty else { return [] }
-        if thread.foldsHelpers {
-            return [SidebarItem(id: "helpers-\(thread.id)", kind: .helperStub(parent: thread, helpers: helpers), isNested: isNested)]
-        }
+        if !ignoresFold, thread.foldsHelpers { return [] }
         let plain = helpers.filter { !$0.isHydraHead }
         let heads = Self.orderedHeads(helpers.filter(\.isHydraHead))
         let showsHeads = !heads.isEmpty
@@ -938,6 +1015,7 @@ struct SidebarView: View {
 
     private func fold(_ parentID: UUID?) {
         guard let parentID else { return }
+        holdRowFramesForSlide()
         withAnimation(Chrome.panelSlide) { model.toggleHelpersFold(parentID) }
     }
 
@@ -960,11 +1038,11 @@ struct SidebarView: View {
 
     // MARK: Project layout
 
-    private func projectItems(helpers: [UUID: [ChatThread]], parentsShowingHeads: Set<UUID>) -> [SidebarItem] {
+    private func projectItems(helpers: [UUID: [ChatThread]], liveThreads: [ChatThread]) -> [SidebarItem] {
         var items: [SidebarItem] = []
         let active = model.projects.filter { !$0.isShelved }
         var byProject: [UUID: [ChatThread]] = [:]
-        for thread in model.threadsUnobserved {
+        for thread in liveThreads where thread.isStandaloneListCandidate {
             guard let projectID = thread.projectID else { continue }
             byProject[projectID, default: []].append(thread)
         }
@@ -980,10 +1058,10 @@ struct SidebarView: View {
                 let own = helpers[thread.id] ?? []
                 items.append(SidebarItem(
                     id: SidebarItem.id(for: thread),
-                    kind: .thread(thread, projectName: nil, projectIcon: nil, peers: nil, hasHelpers: !visibleHelpers(under: thread.id, own, parentsShowingHeads: parentsShowingHeads).isEmpty),
+                    kind: .thread(thread, projectName: nil, projectIcon: nil, peers: nil, hasHelpers: !own.isEmpty),
                     isNested: true
                 ))
-                items.append(contentsOf: helperItems(under: thread, helpers: own, parentsShowingHeads: parentsShowingHeads, isNested: true))
+                items.append(contentsOf: helperItems(under: thread, helpers: own, isNested: true))
             }
         }
         return items
@@ -995,7 +1073,9 @@ struct SidebarView: View {
         }
         .popover(isPresented: $isShelfPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
             ShelfPopover(maxHeight: max(240, sidebarHeight.value * 0.8), revealThreadID: $shelfRevealThreadID) { project, count in
-                projectDeletePopover(for: project.id, inShelf: true, on: ProjectRow(snapshot: project, count: count, isShelved: true).equatable())
+                ProjectRow(snapshot: project, count: count, isShelved: true)
+                    .equatable()
+                    .background { projectDeletePopoverAnchor(for: project.id, inShelf: true) }
             } threadRow: { thread in
                 threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: false, isNested: true)
             }
@@ -1008,24 +1088,23 @@ struct SidebarView: View {
     private func activityItems(
         tasks: [ChatThread],
         helpers: [UUID: [ChatThread]],
-        attentionIDs: Set<UUID>,
-        parentsShowingHeads: Set<UUID>
+        attentionIDs: Set<UUID>
     ) -> [SidebarItem] {
         let attention = Self.placed(tasks.filter { attentionIDs.contains($0.id) })
         let rest = tasks.filter { !attentionIDs.contains($0.id) }
         var items: [SidebarItem] = []
         if !attention.isEmpty {
             items.append(SidebarItem(id: "attention", kind: .header("Needs attention", isFirst: true)))
-            items.append(contentsOf: activityThreadItems(attention, helpers: helpers, parentsShowingHeads: parentsShowingHeads))
+            items.append(contentsOf: activityThreadItems(attention, helpers: helpers))
         }
         // Pinned threads sit above the day groups, in the activity sort's order.
         let pinned = Self.placed(rest.filter(\.isPinned))
         if !pinned.isEmpty {
             items.append(SidebarItem(id: "day-Pinned", kind: .header("Pinned", isFirst: items.isEmpty)))
-            items.append(contentsOf: activityThreadItems(pinned, helpers: helpers, parentsShowingHeads: parentsShowingHeads))
+            items.append(contentsOf: activityThreadItems(pinned, helpers: helpers))
         }
         for group in Self.activityGroups(rest.filter { !$0.isPinned }) {
-            items.append(contentsOf: activityThreadItems(group.threads, helpers: helpers, parentsShowingHeads: parentsShowingHeads))
+            items.append(contentsOf: activityThreadItems(group.threads, helpers: helpers))
         }
         return items
     }
@@ -1034,16 +1113,15 @@ struct SidebarView: View {
     /// to another place within its own group; its helpers follow it.
     private func activityThreadItems(
         _ threads: [ChatThread],
-        helpers: [UUID: [ChatThread]],
-        parentsShowingHeads: Set<UUID>
+        helpers: [UUID: [ChatThread]]
     ) -> [SidebarItem] {
         let peers = threads.map(\.id)
         return threads.flatMap { thread in
             let own = helpers[thread.id] ?? []
             return [SidebarItem(
                 id: thread.id.uuidString,
-                kind: .thread(thread, projectName: nil, projectIcon: nil, peers: peers, hasHelpers: !visibleHelpers(under: thread.id, own, parentsShowingHeads: parentsShowingHeads).isEmpty)
-            )] + helperItems(under: thread, helpers: own, parentsShowingHeads: parentsShowingHeads)
+                kind: .thread(thread, projectName: nil, projectIcon: nil, peers: peers, hasHelpers: !own.isEmpty)
+            )] + helperItems(under: thread, helpers: own)
         }
     }
 
@@ -1099,7 +1177,8 @@ struct SidebarView: View {
     // MARK: Search
 
     @ViewBuilder
-    private func searchList(helpers: [UUID: [ChatThread]]) -> some View {
+    private func searchList() -> some View {
+        let helpers = buildHelpersByParent(from: placementCache.liveThreads(for: model))
         let results = searchResults(helpers: helpers)
         if results.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
@@ -1113,15 +1192,16 @@ struct SidebarView: View {
             .padding(.horizontal, 8)
             .padding(.top, 14)
         } else {
-            let parentsShowingHeads = model.parentsWithRunningHeads
             ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
                 if index > 0, result.project != nil {
                     Color.clear.frame(height: Chrome.groupGap)
                 }
                 if let project = result.project {
-                    projectDeletePopover(for: project.id, on: ProjectRow(snapshot: project, count: result.count, togglesExpansion: false).equatable())
+                    ProjectRow(snapshot: project, count: result.count, togglesExpansion: false)
+                        .equatable()
+                        .background { projectDeletePopoverAnchor(for: project.id) }
                     ForEach(result.threads, id: \.id) { thread in
-                        threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: !visibleHelpers(under: thread.id, helpers[thread.id] ?? [], parentsShowingHeads: parentsShowingHeads).isEmpty, isNested: true)
+                        threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: !(helpers[thread.id] ?? []).isEmpty, isNested: true)
                     }
                 } else {
                     sectionHeader(.tasks, isFirstInList: index == 0)
@@ -1129,8 +1209,8 @@ struct SidebarView: View {
                         let matchedIDs = Set(result.threads.map(\.id))
                         ForEach(result.threads.filter { !$0.isHelper && !$0.isHydraHead }, id: \.id) { thread in
                             let own = (helpers[thread.id] ?? []).filter { matchedIDs.contains($0.id) }
-                            threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: !visibleHelpers(under: thread.id, own, parentsShowingHeads: parentsShowingHeads).isEmpty)
-                            ForEach(helperItems(under: thread, helpers: own, parentsShowingHeads: parentsShowingHeads)) { item in
+                            threadRow(thread, projectName: nil, projectIcon: nil, hasHelpers: !own.isEmpty)
+                            ForEach(helperItems(under: thread, helpers: own, ignoresFold: true)) { item in
                                 itemView(item)
                             }
                         }
@@ -1193,12 +1273,12 @@ struct SidebarView: View {
     private func searchResults(helpers: [UUID: [ChatThread]]) -> [SidebarSearchResult] {
         let bodyMatchedIDs: Set<UUID> = (inPopover && presentation == .standard) ? popoverBodyMatchedIDs : []
         let key = SidebarItemCache.SearchKey(
-            threads: model.threads,
-            projects: model.projects,
             query: query,
+            threadsRevision: model.threadsRevision,
+            projectsRevision: model.projectsRevision,
             bodyMatchedIDs: bodyMatchedIDs
         )
-        return itemCache.search(for: key) { titles in
+        return itemCache.search(for: key, model: model) { titles in
             let needle = query.lowercased()
             func matchesThread(_ thread: ChatThread) -> Bool {
                 (titles[thread.id]?.contains(needle) ?? thread.displayTitle.lowercased().contains(needle))
@@ -1353,7 +1433,8 @@ struct SidebarView: View {
         guard let thread = model.thread(id) else { return ([], nil) }
         if thread.affiliation == .standalone {
             let placements = threadPlacements
-            for item in listItems(placements: placements, helpers: helpersByParent(placements: placements)) {
+            let liveThreads = placementCache.liveThreads
+            for item in listItems(placements: placements, helpers: helpersByParent(placements: placements, liveThreads: liveThreads), liveThreads: liveThreads) {
                 if case .thread(let thread, _, _, let peers, _) = item.kind, thread.id == id, let peers {
                     return (peers, peers)
                 }
@@ -1375,27 +1456,23 @@ struct SidebarView: View {
         return lhs.isPinned || Calendar.current.isDate(lhs.updatedAt, inSameDayAs: rhs.updatedAt)
     }
 
-    /// Each peer's slot: its row, the helper rows or folded line under it, and the list's
+    /// Each peer's slot: its row, any unfolded helper rows under it, and the list's
     /// spacing after each.
     private func slotHeights(for order: [UUID]) -> [UUID: CGFloat] {
-        let grouped = helpersByParent(placements: threadPlacements)
-        let parentsShowingHeads = model.parentsWithRunningHeads
+        let placements = threadPlacements
+        let grouped = helpersByParent(placements: placements, liveThreads: placementCache.liveThreads)
         var heights: [UUID: CGFloat] = [:]
         for id in order {
             var height = (rowHeights.values[id.uuidString] ?? Chrome.rowHeight) + 1
-            let helpers = visibleHelpers(under: id, grouped[id] ?? [], parentsShowingHeads: parentsShowingHeads)
-            if !helpers.isEmpty {
-                if model.thread(id)?.foldsHelpers == true {
-                    height += (rowHeights.values["helpers-\(id)"] ?? ThreadRowMetrics.helperHeight) + 1
-                } else {
-                    for helper in helpers where !helper.isHydraHead {
-                        height += (rowHeights.values[helper.id.uuidString] ?? ThreadRowMetrics.helperHeight) + 1
-                    }
-                    let headCount = helpers.count(where: \.isHydraHead)
-                    if headCount > 0 {
-                        let rows = (headCount + 5) / 6
-                        height += (rowHeights.values["heads-\(id)"] ?? ThreadRowMetrics.headCardHeight(rows: rows)) + 1
-                    }
+            let helpers = grouped[id] ?? []
+            if !helpers.isEmpty, model.thread(id)?.foldsHelpers != true {
+                for helper in helpers where !helper.isHydraHead {
+                    height += (rowHeights.values[helper.id.uuidString] ?? ThreadRowMetrics.helperHeight) + 1
+                }
+                let headCount = helpers.count(where: \.isHydraHead)
+                if headCount > 0 {
+                    let rows = (headCount + 5) / 6
+                    height += (rowHeights.values["heads-\(id)"] ?? ThreadRowMetrics.headCardHeight(rows: rows)) + 1
                 }
             }
             heights[id] = height
@@ -1427,7 +1504,7 @@ struct SidebarView: View {
         // A thread with helpers under it gets the fold button.
         // `.equatable()` skips the parent's re-evaluation for rows whose value inputs did
         // not change; the row still observes the model's per-thread cells inside its body.
-        return archivePopover(for: thread, on: renamePopover(for: thread, on: deletePopover(for: thread, on: SidebarThreadRow(
+        SidebarThreadRow(
             snapshot: thread,
             projectName: projectName,
             projectIcon: projectIcon,
@@ -1455,7 +1532,9 @@ struct SidebarView: View {
                     model.delete(thread.id)
                 }
             }
-        ).equatable())))
+        )
+        .equatable()
+        .background { threadPopoverAnchors(for: thread) }
     }
 }
 
@@ -1647,8 +1726,6 @@ private struct SidebarItem: Identifiable {
         case helper(ChatThread, isLast: Bool)
         /// The parent's Hydra heads as glyph cards, ending the connector.
         case headCards(parent: ChatThread, heads: [ChatThread])
-        /// A parent's folded helpers, as one line that unfolds them.
-        case helperStub(parent: ChatThread, helpers: [ChatThread])
     }
 
     let id: String
@@ -1766,9 +1843,9 @@ private struct ProjectRow: View, Equatable {
     @State private var isHovering = false
     @State private var isMenuPresented = false
     @State private var iconEditor = ProjectIconEditorRequest()
+    @State private var isIconPopoverMounted = false
 
     var body: some View {
-        @Bindable var iconEditor = iconEditor
         let project = self.project
         let accessoryWidth: CGFloat = isShelved ? 60 : 40
         let showsActions = (isHovering || isMenuPresented) && !isDragged
@@ -1862,9 +1939,19 @@ private struct ProjectRow: View, Equatable {
         }
         .scaleEffect(isDragged ? 1.02 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragged)
-        .popover(isPresented: $iconEditor.isPresented, arrowEdge: .bottom) {
-            if let projectID = iconEditor.projectID, projectID == snapshot.id {
-                ProjectIconPicker(icon: Self.iconBinding(for: projectID, model: model))
+        .background {
+            if iconEditor.isPresented || isIconPopoverMounted {
+                DeferredPopoverAnchor(
+                    isRequested: iconEditor.isPresented,
+                    arrowEdge: .bottom,
+                    onDismissRequest: { iconEditor.isPresented = false },
+                    onAppear: { isIconPopoverMounted = true },
+                    onDisappear: { isIconPopoverMounted = false }
+                ) {
+                    if let projectID = iconEditor.projectID, projectID == snapshot.id {
+                        ProjectIconPicker(icon: Self.iconBinding(for: projectID, model: model))
+                    }
+                }
             }
         }
         // Snapshots only: the menu builder must not capture the row, so the AppKit menu it
@@ -2052,7 +2139,7 @@ private enum ThreadRowMetrics {
 
 /// A helper under the thread it was spawned from: one small line, joined to its parent by a
 /// dotted connector that runs down the rows and ends at the last. The connector folds the
-/// helpers away; the folded line (HelperStubRow) unfolds them.
+/// helpers away; the parent row's fold chevron unfolds them.
 private struct SidebarHelperRow: View, Equatable {
     @Environment(AppModel.self) private var model
     /// The helper as the list last built it; `thread` below is the live record.
@@ -2426,110 +2513,7 @@ private extension View {
     }
 }
 
-/// A parent's folded helpers as one small line: the connector's stub, a chevron and their
-/// count, with a pulse when any of them is still working. Clicking it unfolds them.
-private struct HelperStubRow: View, Equatable {
-    @Environment(AppModel.self) private var model
-    /// The parent as the list last built it; `parent` below is the live record.
-    let parentSnapshot: ChatThread
-    /// Handed in by the list, which groups every helper once per pass; the body reads each
-    /// one's live record through the model's per-thread cell.
-    let helperSnapshots: [ChatThread]
-    let action: () -> Void
-
-    static func == (lhs: HelperStubRow, rhs: HelperStubRow) -> Bool {
-        lhs.parentSnapshot.id == rhs.parentSnapshot.id
-            && lhs.helperSnapshots.elementsEqual(rhs.helperSnapshots) {
-                $0.id == $1.id && $0.isHydraHead == $1.isHydraHead && $0.hydra?.status == $1.hydra?.status
-            }
-    }
-
-    /// The row reads its parent through the model's per-thread cell, so a change to it
-    /// re-renders this row alone and a change to any other thread does not reach it. The
-    /// snapshot is the fallback for a thread that has just been deleted.
-    private var parent: ChatThread { model.thread(parentSnapshot.id) ?? parentSnapshot }
-
-    var body: some View {
-        // Each helper's live record, read once per render through its own cell.
-        let helpers = helperSnapshots.map { model.thread($0.id) ?? $0 }
-        let count = helpers.count
-        // A head counts by its Hydra status, as its icon does when unfolded: it stays running
-        // while it prepares a backup or waits to retry, even with an idle runtime.
-        let running = helpers.count { helper in
-            if helper.isHydraHead, helper.hydra?.status == .running { return true }
-            let runtime = model.existingRuntime(for: helper.id)
-            return runtime?.isRunning == true || !(runtime?.backgroundTasks.isEmpty ?? true)
-        }
-        // A team of heads is called that; merges alone stay "helpers".
-        let isHeads = helpers.allSatisfy(\.isHydraHead)
-        HelperStubFace(count: count, running: running, isHeads: isHeads, action: action)
-    }
-}
-
-private struct HelperStubFace: View {
-    let count: Int
-    /// How many of them are still working; folded, the line says so in words, since the
-    /// spinner alone cannot tell one at work from all of them.
-    let running: Int
-    let isHeads: Bool
-    let action: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 0) {
-                HelperConnectorShape(endsHere: true)
-                    .stroke(HelperConnector.color(hovering: isHovering), style: HelperConnector.style)
-                    .frame(width: ThreadRowMetrics.connectorWidth, height: ThreadRowMetrics.helperHeight)
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .bold))
-                    Text(verbatim: label)
-                        .font(.ui(.subheadline))
-                    Spacer(minLength: 4)
-                    if running > 0 {
-                        MiniSpinner(cellSize: 2.4)
-                            .padding(.trailing, 4)
-                    }
-                }
-                .foregroundStyle(Chrome.secondaryText.opacity(isHovering ? 1 : 0.85))
-                .padding(.leading, 6)
-                .padding(.trailing, Chrome.rowHorizontalPadding)
-                .frame(height: ThreadRowMetrics.helperHeight)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background {
-                    shape.fill(isHovering ? Chrome.overlay(0.06) : Color.clear)
-                }
-                .contentShape(shape)
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            guard isHovering != hovering else { return }
-            withAnimation(Chrome.hover) { isHovering = hovering }
-        }
-        .help(Text(verbatim: count == 1 ? Chrome.localized(isHeads ? "Show the sub-agent" : "Show the helper") : String(format: Chrome.localized(isHeads ? "Show %d sub-agents" : "Show %d helpers"), count)))
-        .accessibilityLabel(Text(verbatim: accessibilityText))
-    }
-}
-
-private extension HelperStubFace {
-    /// "3 sub-agents", or "3 sub-agents · 2 running" while some of several are at work.
-    var label: String {
-        if count == 1 { return Chrome.localized(isHeads ? "1 sub-agent" : "1 helper") }
-        if running > 0 { return String(format: Chrome.localized(isHeads ? "%d sub-agents · %d running" : "%d helpers · %d running"), count, running) }
-        return String(format: Chrome.localized(isHeads ? "%d sub-agents" : "%d helpers"), count)
-    }
-
-    var accessibilityText: String {
-        if count == 1 { return Chrome.localized(isHeads ? "1 folded sub-agent" : "1 folded helper") }
-        if running > 0 { return String(format: Chrome.localized(isHeads ? "%d folded sub-agents, %d running" : "%d folded helpers, %d running"), count, running) }
-        return String(format: Chrome.localized(isHeads ? "%d folded sub-agents" : "%d folded helpers"), count)
-    }
-}
-
-/// A helper row or the folded line under a thread being dragged moves with it, lifted the
+/// A helper row under a thread being dragged moves with it, lifted the
 /// same way, so the thread and its helpers travel as one block.
 private struct RidesWithDraggedParent: ViewModifier {
     let parentID: UUID?
@@ -2738,18 +2722,29 @@ private struct SidebarThreadInteraction<Label: View>: View {
 
     @State private var isHovering = false
     @State private var isMenuPresented = false
-    /// The tag's drawn width: the title runs up to the tag it has, not to the widest one could be.
-    @State private var tagWidth = SidebarTagLabel.maxWidth
 
     var body: some View {
         let showsActions = (isHovering || isMenuPresented) && !isDragged
         let showsFold = showsActions && onToggleFold != nil
         let actionClearance: CGFloat = 32 + (onToggleFold != nil ? 20 : 0)
-        let restingClearance: CGFloat = isDetailed ? 18 : (tag != nil ? tagWidth + 10 : 52)
-        let clearance = max(actionClearance, restingClearance)
+        let nonTagClearance = max(actionClearance, isDetailed ? 18 : 52)
         let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
         Button(action: onSelect) {
-            label.padding(.trailing, clearance)
+            SidebarTrailingClearanceLayout(
+                hasTag: tag != nil,
+                minTrailingClearance: actionClearance,
+                fixedClearance: nonTagClearance,
+                maxTagWidth: SidebarTagLabel.maxWidth,
+                tagGap: 10,
+                tagTrailingPadding: Chrome.rowHorizontalPadding
+            ) {
+                label
+                if let tag {
+                    SidebarTagLabel(text: tag, date: updatedAt)
+                        .opacity(showsActions ? 0 : 1)
+                        .allowsHitTesting(!showsActions)
+                }
+            }
             .background {
                 // Only the fill animates with selection; the row's place is never animated from here.
                 shape
@@ -2765,16 +2760,12 @@ private struct SidebarThreadInteraction<Label: View>: View {
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
-            Group {
-                if let tag {
-                    SidebarTagLabel(text: tag, date: updatedAt) { tagWidth = $0 }
-                } else if !isDetailed {
-                    RelativeTimeLabel(date: updatedAt)
-                }
+            if tag == nil, !isDetailed {
+                RelativeTimeLabel(date: updatedAt)
+                    .padding(.trailing, 6)
+                    .opacity(showsActions ? 0 : 1)
+                    .allowsHitTesting(!showsActions)
             }
-            .padding(.trailing, 6)
-            .opacity(showsActions ? 0 : 1)
-            .allowsHitTesting(!showsActions)
         }
         .overlay(alignment: .trailing) {
             if showsActions || isMenuPresented {
@@ -3183,14 +3174,18 @@ private struct SidebarScrollHitTesting: ViewModifier {
 }
 
 /// An unchanged placement revision skips building placements altogether. On a placement
-/// revision bump, comparing the new `ThreadPlacement` array directly against the cache avoids
-/// false-positive rebuilds; a monotonically increasing generation lets `SidebarItemCache`
-/// compare a single `UInt64` instead of walking the full `[ThreadPlacement]` array on every body.
+/// revision bump, archived threads are skipped and the non-archived threads are collected
+/// once so every sidebar builder reuses that slice. Comparing the new `ThreadPlacement`
+/// array against the cache avoids false-positive rebuilds; a monotonically increasing
+/// generation lets `SidebarItemCache` compare a single `UInt64` instead of walking the
+/// full `[ThreadPlacement]` array on every body.
 private final class PlacementCache {
     private weak var source: AppModel?
     private var revision: UInt64?
     private var cached: [ThreadPlacement] = []
+    private var foldedParentsWithHeads: Set<UUID> = []
     private var currentGeneration: UInt64 = 0
+    private(set) var liveThreads: [ChatThread] = []
 
     @MainActor
     func generation(for model: AppModel) -> UInt64 {
@@ -3199,11 +3194,41 @@ private final class PlacementCache {
         let modelChanged = source !== model
         source = model
         revision = nextRevision
-        let next = model.threadsUnobserved.map(ThreadPlacement.init)
-        if !modelChanged, next == cached { return currentGeneration }
+        let threads = model.threadsUnobserved
+        var nextLive: [ChatThread] = []
+        var expandedParents: Set<UUID> = []
+        for index in threads.indices where !threads[index].isArchived {
+            let thread = threads[index]
+            nextLive.append(thread)
+            if !thread.foldsHelpers {
+                expandedParents.insert(thread.id)
+            }
+        }
+        liveThreads = nextLive
+        var next: [ThreadPlacement] = []
+        next.reserveCapacity(nextLive.count)
+        var nextFoldedParentsWithHeads: Set<UUID> = []
+        for thread in nextLive {
+            if thread.isHydraHead,
+               let parentID = thread.parentThreadID, !expandedParents.contains(parentID) {
+                nextFoldedParentsWithHeads.insert(parentID)
+                continue
+            }
+            next.append(ThreadPlacement(thread))
+        }
+        if !modelChanged, next == cached, nextFoldedParentsWithHeads == foldedParentsWithHeads {
+            return currentGeneration
+        }
         cached = next
+        foldedParentsWithHeads = nextFoldedParentsWithHeads
         currentGeneration &+= 1
         return currentGeneration
+    }
+
+    @MainActor
+    func liveThreads(for model: AppModel) -> [ChatThread] {
+        _ = generation(for: model)
+        return liveThreads
     }
 }
 
@@ -3234,7 +3259,7 @@ private struct ThreadPlacement: Equatable {
         projectID = thread.projectID
         parentThreadID = thread.parentThreadID
         isArchived = thread.isArchived
-        isInPanel = thread.isInPanel
+        isInPanel = thread.isHydraHead ? false : thread.isInPanel
         isPinned = thread.isPinned
         sortOrder = thread.sortOrder
         activityOrder = thread.activityOrder
@@ -3264,30 +3289,33 @@ private final class SidebarItemCache {
         var tasksCollapsed: Bool
         /// The tasks heading their section under "Needs attention".
         var attention: Set<UUID>
-        /// Parents whose cards or folded summaries include heads.
-        var parentsShowingHeads: Set<UUID>
     }
 
     struct SearchKey: Equatable {
-        var threads: [ChatThread]
-        var projects: [Project]
         var query: String
+        var threadsRevision: UInt64
+        var projectsRevision: UInt64
         var bodyMatchedIDs: Set<UUID>
     }
 
-    private var key: Key?
-    private var built: [SidebarItem] = []
+    private var normalKey: Key?
+    private var normalItems: [SidebarItem] = []
+    private var focusKey: Key?
+    private var focusItems: [SidebarItem] = []
     private(set) var nextFocusExpiry: Date?
     private var helpersFor: UInt64?
     private var helpers: [UUID: [ChatThread]] = [:]
     private var tasksFor: UInt64?
     private var standaloneTasks: [ChatThread] = []
     private var standaloneTaskIDs: Set<UUID> = []
+    private weak var searchSource: AppModel?
     private var searchKey: SearchKey?
     private var found: [SidebarSearchResult] = []
     /// Each thread's title lowercased once, for the search to match against; a thread
     /// keeps its entry until its title changes.
-    private var titlesFor: [ChatThread]?
+    private weak var titlesSource: AppModel?
+    private var titlesRevision: UInt64?
+    private var rawTitles: [UUID: String] = [:]
     private var titles: [UUID: String] = [:]
     private var projectsRevision: UInt64?
     private var projectsExpanded: [Bool] = []
@@ -3306,13 +3334,29 @@ private final class SidebarItemCache {
         return projectsExpandedRevision
     }
 
-    func items(for wanted: Key, build: () -> (items: [SidebarItem], nextFocusExpiry: Date?)) -> [SidebarItem] {
-        if wanted == key { return built }
-        let result = build()
-        built = result.items
-        nextFocusExpiry = result.nextFocusExpiry
-        key = wanted
-        return built
+    func items(
+        for wanted: Key,
+        now: Date = .now,
+        build: () -> (items: [SidebarItem], nextFocusExpiry: Date?)
+    ) -> [SidebarItem] {
+        if wanted.currentFocus {
+            if wanted == focusKey, !CurrentFocus.hasExpired(nextFocusExpiry, at: now) {
+                return focusItems
+            }
+            let result = build()
+            focusItems = result.items
+            nextFocusExpiry = result.nextFocusExpiry
+            focusKey = wanted
+            return focusItems
+        } else {
+            if wanted == normalKey {
+                return normalItems
+            }
+            let result = build()
+            normalItems = result.items
+            normalKey = wanted
+            return normalItems
+        }
     }
 
     func tasks(for placements: UInt64, find: () -> [ChatThread]) -> ([ChatThread], Set<UUID>) {
@@ -3332,28 +3376,46 @@ private final class SidebarItemCache {
         return helpers
     }
 
-    func search(for wanted: SearchKey, find: ([UUID: String]) -> [SidebarSearchResult]) -> [SidebarSearchResult] {
-        if wanted == searchKey { return found }
-        found = find(lowercasedTitles(for: wanted.threads))
+    @MainActor
+    func search(
+        for wanted: SearchKey,
+        model: AppModel,
+        find: ([UUID: String]) -> [SidebarSearchResult]
+    ) -> [SidebarSearchResult] {
+        if searchSource === model, wanted == searchKey { return found }
+        found = find(lowercasedTitles(for: model))
+        searchSource = model
         searchKey = wanted
         return found
     }
 
-    private func lowercasedTitles(for threads: [ChatThread]) -> [UUID: String] {
-        if threads == titlesFor { return titles }
-        var next: [UUID: String] = [:]
-        next.reserveCapacity(threads.count)
+    @MainActor
+    private func lowercasedTitles(for model: AppModel) -> [UUID: String] {
+        let rev = model.threadsRevision
+        if titlesSource === model, titlesRevision == rev { return titles }
+        let threads = model.threadsUnobserved
+        var nextRaw: [UUID: String] = [:]
+        var nextLower: [UUID: String] = [:]
+        nextRaw.reserveCapacity(threads.count)
+        nextLower.reserveCapacity(threads.count)
+        let untitled = ChatThread.untitled
+        let lowercasedUntitled = AppText.localized(untitled).lowercased()
+        let canReuse = titlesSource === model
         // Only a title that changed is lowercased again; the rest carry over.
-        let previous = titlesFor.map { Dictionary($0.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first }) } ?? [:]
         for thread in threads {
-            if previous[thread.id] == thread.title, let kept = titles[thread.id] {
-                next[thread.id] = kept
+            nextRaw[thread.id] = thread.title
+            if canReuse, rawTitles[thread.id] == thread.title, let kept = titles[thread.id] {
+                nextLower[thread.id] = kept
+            } else if thread.title == untitled {
+                nextLower[thread.id] = lowercasedUntitled
             } else {
-                next[thread.id] = thread.displayTitle.lowercased()
+                nextLower[thread.id] = thread.title.lowercased()
             }
         }
-        titles = next
-        titlesFor = threads
+        rawTitles = nextRaw
+        titles = nextLower
+        titlesSource = model
+        titlesRevision = rev
         return titles
     }
 }
@@ -3423,15 +3485,122 @@ final class MinuteClock {
     }
 }
 
+/// Holds the rows' frame reports through the slides that the list's own body does not start.
+private struct SlideHoldReaction: ViewModifier {
+    let currentFocus: Bool
+    let expandedProjectsRevision: UInt64
+    let isReordering: Bool
+    let hold: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: currentFocus) { _, _ in hold() }
+            .onChange(of: expandedProjectsRevision) { _, _ in
+                if !isReordering { hold() }
+            }
+    }
+}
+
+/// Mounts a SwiftUI `.popover` on a `Color.clear` background with the enclosing row's
+/// exact bounds only while requested or until the popover's `onDisappear` runs, so rows at
+/// rest carry zero `.popover` modifiers and dismissal never reads a binding on a torn-down view.
+private struct DeferredPopoverAnchor<PopoverContent: View>: View {
+    let isRequested: Bool
+    let arrowEdge: Edge
+    let onDismissRequest: () -> Void
+    let onAppear: () -> Void
+    let onDisappear: () -> Void
+    @ViewBuilder let content: () -> PopoverContent
+
+    @State private var isPresented = false
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .popover(
+                isPresented: Binding(
+                    get: { isPresented },
+                    set: { newValue in
+                        isPresented = newValue
+                        if !newValue { onDismissRequest() }
+                    }
+                ),
+                arrowEdge: arrowEdge
+            ) {
+                content()
+                    .onAppear { onAppear() }
+                    .onDisappear { onDisappear() }
+            }
+            .onAppear {
+                if isRequested, !isPresented {
+                    isPresented = true
+                }
+            }
+            .onChange(of: isRequested) { _, requested in
+                if isPresented != requested {
+                    isPresented = requested
+                }
+            }
+    }
+}
+
+/// Lays out a sidebar thread row and its optional Current focus tag in a single pass,
+/// reserving only the tag's actual drawn width (up to `maxTagWidth`) or `minTrailingClearance`
+/// so the title runs right up to short tags without a second `onGeometryChange` layout pass.
+private struct SidebarTrailingClearanceLayout: Layout {
+    let hasTag: Bool
+    let minTrailingClearance: CGFloat
+    let fixedClearance: CGFloat
+    let maxTagWidth: CGFloat
+    let tagGap: CGFloat
+    let tagTrailingPadding: CGFloat
+
+    private func metrics(subviews: Subviews, height: CGFloat?) -> (clearance: CGFloat, tagSize: CGSize) {
+        guard hasTag, subviews.count >= 2 else {
+            return (fixedClearance, .zero)
+        }
+        let tagSize = subviews[1].sizeThatFits(ProposedViewSize(width: maxTagWidth, height: height))
+        let drawnWidth = min(tagSize.width, maxTagWidth)
+        let tagInnerPadding = Chrome.rowHorizontalPadding - 6
+        let clearance = max(minTrailingClearance, drawnWidth + tagInnerPadding + tagGap)
+        return (clearance, tagSize)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let label = subviews.first else { return .zero }
+        let (clearance, tagSize) = metrics(subviews: subviews, height: proposal.height)
+        let labelWidth = proposal.width.map { max(0, $0 - clearance) }
+        let labelSize = label.sizeThatFits(ProposedViewSize(width: labelWidth, height: proposal.height))
+        let width = proposal.width ?? (labelSize.width + max(clearance, min(tagSize.width, maxTagWidth) + tagTrailingPadding))
+        let height = hasTag && subviews.count >= 2 ? max(labelSize.height, tagSize.height) : labelSize.height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let label = subviews.first else { return }
+        let (clearance, _) = metrics(subviews: subviews, height: bounds.height)
+        let labelWidth = max(0, bounds.width - clearance)
+        label.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: labelWidth, height: bounds.height)
+        )
+        guard hasTag, subviews.count >= 2 else { return }
+        subviews[1].place(
+            at: CGPoint(x: bounds.maxX - tagTrailingPadding, y: bounds.midY),
+            anchor: .trailing,
+            proposal: ProposedViewSize(width: maxTagWidth, height: bounds.height)
+        )
+    }
+}
+
 /// The project or task a thread belongs to, at the trailing end of its row in current focus.
 /// The time it was last active moves to the tooltip.
 private struct SidebarTagLabel: View {
     static let maxWidth: CGFloat = 76
     let text: String
     let date: Date
-    /// The drawn width, padding included. Read from the text, not the frame: a `maxWidth`
-    /// frame offered the whole row grows to its limit, which would reserve 76pt for any tag.
-    let onWidth: (CGFloat) -> Void
 
     var body: some View {
         Text(verbatim: text)
@@ -3439,9 +3608,6 @@ private struct SidebarTagLabel: View {
             .foregroundStyle(Chrome.secondaryText.opacity(0.8))
             .lineLimit(1)
             .truncationMode(.tail)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0 + Chrome.rowHorizontalPadding - 6) }
-            .frame(maxWidth: Self.maxWidth, alignment: .trailing)
-            .padding(.trailing, Chrome.rowHorizontalPadding - 6)
             .help(Text(verbatim: "\(text) · \(RelativeTime.short(date, now: MinuteClock.shared.now))"))
     }
 }

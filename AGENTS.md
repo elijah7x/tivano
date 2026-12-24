@@ -44,6 +44,9 @@
 - `Tivano/App` (entry, model, runtime, window, captures, control, quick chat, token usage, views) reaches all.
 - Place new code in the lowest layer whose dependencies it needs; split upward dependencies into an extension
   above (see `App/HydraCookbook+Resolve.swift`). No test target; verification uses `python3 scripts/verify.py`.
+- `runtime/tivano-code` is the TypeScript sidecar that runs Tivano Code on Pi (built with Bun by
+  `scripts/build_tivano_code_runtime.sh`, contract in `docs/architecture/tivano-code-runtime.md`, checked by
+  `scripts/tivano_code_runtime_checks.py`); it must never load user or project Pi extensions.
 
 ## Checks
 
@@ -109,11 +112,19 @@
   Keychain, library locks, control sockets, and the updater. Never auto-import production data or share
   stores with Droppy Code (`docs/shared-library.md`).
 - **Merging, committing & remote boundaries:** Daily changes land on local `main` by default; NEVER run
-  `git commit` or `git push` without explicit authorization. When landing user-facing changes, update
-  `## [Unreleased]` in `CHANGELOG.md` and optionally advance the local Dev version (`python3 scripts/set_version.py
-  dev patch` or `x.y.z`) to distinguish incremental builds. "Merge" and "package" authorize local work only —
+  `git commit` or `git push` without explicit authorization. When landing code changes on `main`, advance
+  the local Dev version by default (`python3 scripts/set_version.py dev patch` or `x.y.z`) so each merge
+  has a distinct visible version, and update `## [Unreleased]` in `CHANGELOG.md` for user-facing changes.
+  "Merge" and "package" authorize local work only —
   pushing, PRs, creating/pushing/deleting `preview` or `beta`, or publishing require separate explicit authorization.
   Never rewrite history, force-push unprompted, or bypass the pre-push guard.
+- **Version stepping (shared by all Hushwood products):** Step the last number (`dev patch`) once for every
+  merge of code into `main`, including fixes and small features; docs, CI and script-only changes do not step
+  it. The middle number (accumulated changes, or a clearly visible feature or large change such as the 3.5 base
+  switch) and the first number (framework or look substantially reworked, or a flagship feature) are the
+  maintainer's decision: suggest them, never step them unasked. A release ships the current Dev version, a
+  released version is never reused, and never release with only a higher build. Rebuild the same version only
+  when it is unreleased and its code is unchanged after packaging or notarization failed.
 - **Releasing:** Explicit "发版" authorizes `scripts/ship.sh [x.y.z]` (uses the current `config/dev.xcconfig`
   version by default or an explicit `x.y.z`; creates the `Prepare` commit on `main`, builds and notarizes the
   DMG, fast-forward pushes `origin/main`, tags `vX.Y.Z`, and publishes the GitHub Release and static update

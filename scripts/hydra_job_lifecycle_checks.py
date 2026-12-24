@@ -1705,15 +1705,186 @@ def check_earlier_head_files_base(runtime_hydra_code, failures):
         )
 
 
+def check_hydra_disabled_delegation_handling(runtime_code, turns_code, prompts_raw, failures):
+    # Guards the Hydra-off notice constants, per-session notice state helpers, and nil-launch
+    # delegation block refusal when sub-agents are turned off mid-chat.
+    if prompts_raw is None:
+        failures.append('could not inspect HydraPrompts+V2.swift for disabled notice and refusal')
+    else:
+        notice = extract_swift_string_constant(prompts_raw, 'v2DisabledNotice')
+        if not notice or not notice.strip():
+            failures.append('HydraPrompts+V2.swift is missing non-empty static let v2DisabledNotice string literal')
+        else:
+            if not notice.startswith('[Hydra]'):
+                failures.append('v2DisabledNotice must start with "[Hydra]"')
+            if 'Sub-agents are turned off' not in notice:
+                failures.append('v2DisabledNotice must contain "Sub-agents are turned off"')
+            notice_body = (notice[len('[Hydra]'):] if notice.startswith('[Hydra]') else notice).lower()
+            has_hydra = '```hydra' in notice_body or ('hydra' in notice_body and ('block' in notice_body or 'fence' in notice_body))
+            has_chimera = '```chimera' in notice_body or ('chimera' in notice_body and ('block' in notice_body or 'fence' in notice_body))
+            if not (has_hydra and has_chimera):
+                failures.append('v2DisabledNotice must mention both hydra and chimera blocks/fences')
+            if not notice.endswith('\n\n---\n\n'):
+                failures.append(r'v2DisabledNotice must end with "\n\n---\n\n"')
+
+        refusal = extract_swift_string_constant(prompts_raw, 'v2DisabledRefusal')
+        if not refusal or not refusal.strip():
+            failures.append('HydraPrompts+V2.swift is missing non-empty static let v2DisabledRefusal string literal')
+        else:
+            lines = [line.strip() for line in refusal.splitlines() if line.strip()]
+            expected_first = '[Hydra] No heads went out: sub-agents are turned off for this chat.'
+            if not lines or lines[0] != expected_first:
+                failures.append(f'v2DisabledRefusal first line must be {expected_first!r}')
+            elif len(lines) < 2:
+                failures.append('v2DisabledRefusal must include a second line telling the model not to output a delegation block')
+            else:
+                second = lines[1].lower()
+                mentions_blocks = (
+                    ('hydra' in second and 'chimera' in second and ('block' in second or 'fence' in second))
+                    or 'delegation block' in second
+                )
+                mentions_negation = any(tok in second for tok in ('do not', "don't", 'never', 'without', 'no '))
+                mentions_self = any(tok in second for tok in ('yourself', 'itself', 'directly'))
+                if not (mentions_blocks and mentions_negation and mentions_self):
+                    failures.append(
+                        'v2DisabledRefusal second line must tell the model not to output a hydra or chimera block '
+                        'and to complete the work itself'
+                    )
+
+    lifecycle = declaration(turns_code, 'struct HydraLifecycleState',
+                            'ThreadRuntime.HydraLifecycleState', failures)
+    if lifecycle is not None and find_code(lifecycle, 'disabledNotice = HydraDisabledNoticeState()') < 0:
+        failures.append(
+            'HydraLifecycleState in ThreadRuntime+HydraTurns.swift must declare '
+            'var disabledNotice = HydraDisabledNoticeState()'
+        )
+
+    declaration(turns_code, 'func threadHasPriorHydraHistory(',
+                'ThreadRuntime.threadHasPriorHydraHistory()', failures)
+
+    install = declaration(turns_code, 'func installHydraDisabledNoticeState(',
+                          'ThreadRuntime.installHydraDisabledNoticeState()', failures)
+    if install is not None and find_code(install, 'sessionInstalled(') < 0:
+        failures.append('installHydraDisabledNoticeState() must call sessionInstalled(')
+
+    prepend = declaration(turns_code, 'func prependHydraDisabledNoticeIfNeeded(',
+                          'ThreadRuntime.prependHydraDisabledNoticeIfNeeded()', failures)
+    if prepend is not None:
+        if find_code(prepend, 'shouldPrependNotice(') < 0:
+            failures.append('prependHydraDisabledNoticeIfNeeded() must check shouldPrependNotice(')
+        if find_code(prepend, 'HydraPrompts.v2DisabledNotice') < 0:
+            failures.append('prependHydraDisabledNoticeIfNeeded() must reference HydraPrompts.v2DisabledNotice')
+
+    commit = declaration(turns_code, 'func commitHydraDisabledNoticeState(',
+                         'ThreadRuntime.commitHydraDisabledNoticeState()', failures)
+    if commit is not None:
+        if find_code(commit, 'hydraLifecycle.disabledNotice') < 0:
+            failures.append('commitHydraDisabledNoticeState() must update hydraLifecycle.disabledNotice')
+        if find_code(commit, 'hydraLifecycle.failedTurnID != turnID') < 0:
+            failures.append('commitHydraDisabledNoticeState() must skip committing when hydraLifecycle.failedTurnID == turnID')
+        clears_refusal = (
+            find_code(commit, 'deferredRefusals') >= 0
+            and find_code(commit, 'HydraPrompts.v2DisabledRefusal') >= 0
+            and any(find_code(commit, op) >= 0 for op in ('removeAll', 'filter', 'remove('))
+            and find_code(commit, 'deferredRefusals.append(') < 0
+        )
+        if not clears_refusal:
+            failures.append(
+                'commitHydraDisabledNoticeState() must clear HydraPrompts.v2DisabledRefusal from deferredRefusals'
+            )
+    note_failed = declaration(turns_code, 'func noteHydraTurnFailed(', 'ThreadRuntime.noteHydraTurnFailed()', failures)
+    if note_failed is not None and find_code(note_failed, 'revertFailedDisabledNotice()') < 0:
+        failures.append('noteHydraTurnFailed() must roll back disabledNotice via revertFailedDisabledNotice()')
+    reconcile_revert = declaration(
+        turns_code,
+        'func reconcileHydraDisabledNoticeAfterRevert(',
+        'ThreadRuntime.reconcileHydraDisabledNoticeAfterRevert()',
+        failures,
+    )
+    if reconcile_revert is not None and find_code(reconcile_revert, 'resetForRevert()') < 0:
+        failures.append('reconcileHydraDisabledNoticeAfterRevert() must call resetForRevert()')
+
+    start = declaration(runtime_code, 'func startTurn(', 'ThreadRuntime.startTurn()', failures)
+    if start is not None:
+        launch_if = find_code(start, 'if let launch = app.hydraLaunch(for: thread) {')
+        if launch_if < 0:
+            failures.append('could not locate if let launch = app.hydraLaunch(for: thread) { in startTurn()')
+        else:
+            launch_open = start.find('{', launch_if)
+            launch_block = block_from(start, launch_open)
+            if launch_block is None:
+                failures.append('could not close if let launch = app.hydraLaunch(for: thread) { in startTurn()')
+            else:
+                after_launch = launch_open + len(launch_block)
+                else_match = re.match(r'else\{', start[after_launch:])
+                else_block = block_from(start, after_launch + else_match.end() - 1) if else_match else None
+                if else_block is None or find_code(else_block, 'prependHydraDisabledNoticeIfNeeded(') < 0:
+                    failures.append(
+                        'startTurn() must call prependHydraDisabledNoticeIfNeeded( in the else branch of '
+                        'if let launch = app.hydraLaunch(for: thread)'
+                    )
+        send_pos = find_code(start, 'try await session.send(TurnInput(')
+        commit_pos = find_code(start, 'commitHydraDisabledNoticeState(')
+        if commit_pos < 0:
+            failures.append('startTurn() must call commitHydraDisabledNoticeState( after send succeeds')
+        elif send_pos < 0:
+            failures.append('could not locate try await session.send(TurnInput( in startTurn()')
+        elif commit_pos <= send_pos:
+            failures.append('startTurn() must call commitHydraDisabledNoticeState( after try await session.send(TurnInput(')
+
+    ensure = declaration(runtime_code, 'func ensureSession(', 'ThreadRuntime.ensureSession()', failures)
+    if ensure is not None and find_code(ensure, 'installHydraDisabledNoticeState(') < 0:
+        failures.append('ensureSession() must call installHydraDisabledNoticeState(')
+
+    revert_fn = declaration(runtime_code, 'func revert(', 'ThreadRuntime.revert()', failures)
+    if revert_fn is not None and find_code(revert_fn, 'reconcileHydraDisabledNoticeAfterRevert(') < 0:
+        failures.append('revert() must call reconcileHydraDisabledNoticeAfterRevert(')
+
+    handle_fn = declaration(runtime_code, 'func handle(', 'ThreadRuntime.handle()', failures)
+    if handle_fn is not None and find_code(handle_fn, 'noteHydraTurnFailed(') < 0:
+        failures.append('handle() must call noteHydraTurnFailed( on failed turnCompleted events')
+
+    spawn = declaration(runtime_code, 'func spawnDelegatedHeads(', 'ThreadRuntime.spawnDelegatedHeads()', failures)
+    if spawn is not None:
+        nil_branch = None
+        guard_launch = re.search(r'guard let \w+=app\.hydraLaunch\(for:thread\)else\{', spawn)
+        if guard_launch is not None:
+            nil_branch = block_from(spawn, guard_launch.end() - 1)
+        else:
+            if_launch = re.search(r'if let \w+=app\.hydraLaunch\(for:thread\)\{', spawn)
+            if if_launch is not None:
+                then_open = if_launch.end() - 1
+                then_block = block_from(spawn, then_open)
+                if then_block is not None:
+                    after_then = then_open + len(then_block)
+                    else_match = re.match(r'else\{', spawn[after_then:])
+                    if else_match is not None:
+                        nil_branch = block_from(spawn, after_then + else_match.end() - 1)
+        if nil_branch is None:
+            failures.append(
+                'spawnDelegatedHeads() must handle app.hydraLaunch(for: thread) == nil in its own guard/if else branch'
+            )
+        else:
+            for token in (
+                'threadHasPriorHydraHistory(',
+                'HydraPrompts.hasDelegationBlock(',
+                'HydraPrompts.withoutDelegationBlock(',
+                'refuseBlock(HydraPrompts.v2DisabledRefusal',
+            ):
+                if find_code(nil_branch, token) < 0:
+                    failures.append(f'spawnDelegatedHeads() nil-launch branch must call {token}')
+
+
 def main():
     failures = []
     runtime = RUNTIME.read_text(encoding='utf-8')
     runtime_hydra = RUNTIME_HYDRA.read_text(encoding='utf-8')
     hydra2 = HYDRA2.read_text(encoding='utf-8')
+    prompts_raw = PROMPTS.read_text(encoding='utf-8')
     check_thread_runtime(runtime, failures)
     check_thread_runtime_hydra(runtime_hydra, failures)
     check_app_model_hydra2(hydra2, failures)
-    check_hydra_prompts(PROMPTS.read_text(encoding='utf-8'), failures)
+    check_hydra_prompts(prompts_raw, failures)
     check_background_hold(runtime, runtime_hydra, failures)
     check_begin_hydra_job(hydra2, failures)
 
@@ -1741,6 +1912,7 @@ def main():
     check_absolute_claim_rewrite_and_checkout_same(claims_raw, claims_code, runtime_hydra_code, failures)
     check_continue_failed_head_claims(hydra2, hydra2_code, runtime_code, failures)
     check_earlier_head_files_base(runtime_hydra_code, failures)
+    check_hydra_disabled_delegation_handling(runtime_code, turns_code, prompts_raw, failures)
 
     if failures:
         for failure in failures:

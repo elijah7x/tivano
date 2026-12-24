@@ -2,13 +2,45 @@ import Foundation
 import Synchronization
 
 /// A provider's subscription limits: each rolling window, how much of it is used and when it resets.
+/// `Window.percent` stores the consumed percentage (`0...100`) internally, while UI displays remaining headroom.
 struct PlanLimits: Sendable, Equatable {
     struct Window: Sendable, Equatable, Identifiable {
+        enum Kind: Sendable, Equatable {
+            case quota
+            case credits(remaining: Int)
+        }
+
         var id: String
         var title: String
         var percent: Double
         var resetsAt: Date?
         var detail: String? = nil
+        var kind: Kind = .quota
+
+        var remainingFraction: Double {
+            guard !percent.isNaN else { return 0 }
+            return min(max(1 - percent / 100, 0), 1)
+        }
+
+        var remainingPercent: Double {
+            remainingFraction * 100
+        }
+
+        var isIdle: Bool {
+            kind == .quota && !id.contains("extra") && resetsAt == nil && !percent.isNaN && percent <= 0
+        }
+
+        var remainingPercentText: String {
+            Self.compactRemainingPercentText(remainingFraction: remainingFraction)
+        }
+
+        static func compactRemainingPercentText(remainingFraction: Double) -> String {
+            let clamped = remainingFraction.isNaN ? 0 : min(max(remainingFraction, 0), 1)
+            if clamped > 0.0 && clamped < 0.01 {
+                return "<1%"
+            }
+            return "\(Int((clamped * 100.0).rounded()))%"
+        }
     }
 
     var planName: String?
@@ -231,17 +263,6 @@ enum PlanLimitsReader {
     /// Reads existing credentials and usage only. Normal Claude sessions own token refresh.
     static func readClaude(executable: URL, environment: [String: String]) async -> PlanLimits? {
         guard !CaptureRun.isEnabled else { return nil }
-        let managed = environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "1"
-        let account = ProviderAccountStore.load().accounts.first {
-            $0.provider == .claude && (managed ? $0.home == environment["CLAUDE_CONFIG_DIR"] : $0.isDefault)
-        }
-        guard !managed || account != nil,
-              account?.requiresClaudeActivation != true,
-              account?.requiresClaudeCleanup != true else { return nil }
-        let accountID: UUID?
-        do { accountID = try ProviderAccounts.beginClaudeCredentialRead(environment: environment) }
-        catch { return failure(ProviderAccounts.safeClaudeError(error), kind: .unavailable) }
-        defer { if let accountID { ProviderAccounts.endRead(accountID) } }
         return await readClaudeUsageEndpoint(executable: executable, environment: environment)
     }
 
@@ -290,7 +311,7 @@ enum PlanLimitsReader {
             return parseClaudeUsage(json, limits: json["limits"]?.array ?? [], planName: login.planName)
                 ?? failure("The provider reported no usage windows for this account.", kind: .noWindows)
         } catch let error as ClaudeCredentialError {
-            return failure(ProviderAccounts.safeClaudeError(error), kind: .unavailable)
+            return failure(error.localizedDescription, kind: .unavailable)
         } catch {
             return failure(error.localizedDescription, kind: .unavailable)
         }
@@ -298,7 +319,7 @@ enum PlanLimitsReader {
 
     /// The stored Claude Code login: `.credentials.json`, or the macOS Keychain item the CLI writes.
     private static func claudeLogin(environment: [String: String]) async throws -> ClaudeLogin? {
-        guard let data = try await ProviderAccountStore.claudeCredentials(environment: environment) else { return nil }
+        guard let data = try await ClaudeAccountCredentials.readUnattended(environment: environment) else { return nil }
         return parseLogin(data)
     }
 

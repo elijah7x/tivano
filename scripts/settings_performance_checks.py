@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Offline static checks for Settings performance invariants.
+"""Offline static checks for Settings and composer menu performance invariants.
 
-Enforces three invariants across ConversationSettingsPage, CodexVoicePreview, and
-ChimeraPresetsSection:
+Enforces invariants across ConversationSettingsPage, CodexVoicePreview,
+ChimeraPresetsSection, SettingsView, AppearanceSettingsPage, and EffortSlider:
 1. `CodexVoicePreviewController` exposes a process-lifetime `.shared` holder, reuses its
    loaded catalog while `loadedFingerprint` matches, clears cached preview audio under
    `.memoryPressure`, and supports deferred loading; `ConversationSettingsPage` no longer
@@ -14,6 +14,14 @@ ChimeraPresetsSection:
    `@Binding` to every row; column hover lives in `ChimeraColumnHover` backed by
    `ObservedValue<Bool>` and is read only by `ChimeraColumnHeaderButton` and
    `ChimeraRoutingDotButton`, while `.task(id: catalogTargetProviders)` stays intact.
+4. `SettingsPageScroll` uses `LazyVStack` for non-sticky-sidebar pages (keeping `VStack`
+   for `.providers` and `.models`), avoids recreating `ScrollView` via `.id(page)`, scopes
+   `.id(displayedPage)` to `pageStack`, and resets `scrollPosition` in an unanimated
+   transaction when changing pages.
+5. `AppearanceSplitCircleButton` applies `mode = mode.next` outside `withAnimation` and
+   animates only its split-circle glyph locally with `.animation(..., value: mode)`.
+6. `ModelTeamList.body` works out its groups (`blocks()`) exactly once per pass and sizes the
+   list from that result with fixed row heights.
 """
 from __future__ import annotations
 
@@ -28,6 +36,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONVERSATION_PAGE = 'Tivano/App/Views/Settings/ConversationSettingsPage.swift'
 CODEX_VOICE_PREVIEW = 'Tivano/App/Runtime/CodexVoicePreview.swift'
 CHIMERA_PRESETS = 'Tivano/App/Views/Settings/ChimeraPresetsSection.swift'
+SETTINGS_VIEW = 'Tivano/App/Views/Settings/SettingsView.swift'
+APPEARANCE_PAGE = 'Tivano/App/Views/Settings/AppearanceSettingsPage.swift'
+MODEL_TEAM_LIST = 'Tivano/App/Views/Composer/ModelTeamList.swift'
 
 
 def strip_comments_and_mask_strings(source: str) -> tuple[str, str]:
@@ -514,10 +525,306 @@ def check_chimera_presets_section(failures: list[str]) -> None:
             )
 
 
+def verify_negative_control(
+    label: str,
+    raw: str,
+    old: str,
+    new: str,
+    checker,
+    failures: list[str],
+) -> None:
+    if old not in raw:
+        failures.append(f'negative control anchor missing ({label})')
+        return
+    mutated = raw.replace(old, new, 1)
+    if mutated == raw:
+        failures.append(f'negative control made no change ({label})')
+        return
+    code, masked = strip_comments_and_mask_strings(mutated)
+    if not checker(code, masked):
+        failures.append(f'negative control not caught: {label}')
+
+
+def evaluate_settings_page_scroll(code: str, masked: str) -> list[str]:
+    failures: list[str] = []
+    try:
+        _, _, scroll_struct_code, scroll_struct_masked = find_block(
+            code,
+            masked,
+            r'\bstruct\s+SettingsPageScroll\s*:\s*View\s*\{',
+            'struct SettingsPageScroll: View',
+        )
+        _, _, body_code, body_masked = find_block(
+            scroll_struct_code,
+            scroll_struct_masked,
+            r'\bvar\s+body\s*:\s*some\s+View\s*\{',
+            'SettingsPageScroll.body',
+        )
+        _, _, lazy_flag_code, lazy_flag_masked = find_block(
+            scroll_struct_code,
+            scroll_struct_masked,
+            r'\bvar\s+usesLazyPageStack\s*:\s*Bool\s*\{',
+            'SettingsPageScroll.usesLazyPageStack',
+        )
+        _, _, stack_code, stack_masked = find_block(
+            scroll_struct_code,
+            scroll_struct_masked,
+            r'\bvar\s+pageStack\s*:\s*some\s+View\s*\{',
+            'SettingsPageScroll.pageStack',
+        )
+        _, _, page_scroll_code, page_scroll_masked = find_block(
+            scroll_struct_code,
+            scroll_struct_masked,
+            r'\bvar\s+pageScroll\s*:\s*some\s+View\s*\{',
+            'SettingsPageScroll.pageScroll',
+        )
+        _, scroll_end, scroll_body_code, scroll_body_masked = find_block(
+            page_scroll_code,
+            page_scroll_masked,
+            r'\bScrollView\s*\{',
+            'SettingsPageScroll.pageScroll ScrollView',
+        )
+    except ValueError as exc:
+        failures.append(f'{SETTINGS_VIEW}: {exc}')
+        return failures
+
+    if not re.search(r'\.providers\b', lazy_flag_masked) or not re.search(r'\.models\b', lazy_flag_masked):
+        failures.append(
+            f'{SETTINGS_VIEW}: SettingsPageScroll.usesLazyPageStack must exclude `.providers` and `.models`'
+        )
+    if not re.search(
+        r'\bLazyVStack\s*\(\s*alignment\s*:\s*\.leading\s*,\s*spacing\s*:\s*Chrome\s*\.\s*pageSectionSpacing\s*\)',
+        stack_masked,
+    ):
+        failures.append(
+            f'{SETTINGS_VIEW}: SettingsPageScroll.pageStack must use `LazyVStack(alignment: .leading, '
+            'spacing: Chrome.pageSectionSpacing)`'
+        )
+    if not re.search(
+        r'\bVStack\s*\(\s*alignment\s*:\s*\.leading\s*,\s*spacing\s*:\s*Chrome\s*\.\s*pageSectionSpacing\s*\)',
+        stack_masked,
+    ):
+        failures.append(
+            f'{SETTINGS_VIEW}: SettingsPageScroll.pageStack must keep eager `VStack` for sticky-sidebar pages'
+        )
+    if not re.search(r'\bpageStack\s*\.\s*id\s*\(\s*displayedPage\s*\)', scroll_body_masked):
+        failures.append(
+            f'{SETTINGS_VIEW}: SettingsPageScroll must attach `.id(displayedPage)` to `pageStack` inside ScrollView'
+        )
+
+    scroll_tail_masked = page_scroll_masked[scroll_end + 1:]
+    if re.search(r'\.\s*id\s*\(\s*(?:page|displayedPage)\s*\)', scroll_tail_masked):
+        failures.append(
+            f'{SETTINGS_VIEW}: SettingsPageScroll must not recreate ScrollView with `.id(page)`'
+        )
+
+    try:
+        _, _, tx_code, tx_masked = find_block(
+            body_code,
+            body_masked,
+            r'\bwithTransaction\s*\(\s*Transaction\s*\(\s*animation\s*:\s*nil\s*\)\s*\)\s*\{',
+            'SettingsPageScroll.body unanimated page-switch transaction',
+        )
+    except ValueError as exc:
+        failures.append(f'{SETTINGS_VIEW}: {exc}')
+    else:
+        if not re.search(
+            r'\bscrollPosition\s*\.\s*scrollTo\s*\(\s*(?:edge\s*:\s*\.top|y\s*:\s*0)\s*\)',
+            tx_masked,
+        ):
+            failures.append(
+                f'{SETTINGS_VIEW}: SettingsPageScroll page switch must reset `scrollPosition` to top '
+                'inside the unanimated transaction'
+            )
+        if not re.search(r'\bdisplayedPage\s*=\s*newPage\b', tx_masked):
+            failures.append(
+                f'{SETTINGS_VIEW}: SettingsPageScroll page switch must assign `displayedPage = newPage` '
+                'together with the scroll reset'
+            )
+
+    return failures
+
+
+def check_settings_page_scroll(failures: list[str]) -> None:
+    loaded = read_swift(SETTINGS_VIEW, failures)
+    if loaded is None:
+        return
+    raw, code, masked = loaded
+    failures.extend(evaluate_settings_page_scroll(code, masked))
+
+    verify_negative_control(
+        'SettingsPageScroll eager VStack only',
+        raw,
+        'LazyVStack(alignment: .leading, spacing: Chrome.pageSectionSpacing)',
+        'VStack(alignment: .leading, spacing: Chrome.pageSectionSpacing)',
+        evaluate_settings_page_scroll,
+        failures,
+    )
+    verify_negative_control(
+        'SettingsPageScroll .id(page) on ScrollView',
+        raw,
+        '.scrollDisabled(keepsakeOverlayShown)\n        .scrollIndicators(.never)',
+        '.scrollDisabled(keepsakeOverlayShown)\n        .scrollIndicators(.never)\n        .id(page)',
+        evaluate_settings_page_scroll,
+        failures,
+    )
+    verify_negative_control(
+        'SettingsPageScroll missing scroll reset on page change',
+        raw,
+        'scrollPosition.scrollTo(edge: .top)',
+        '_ = scrollPosition',
+        evaluate_settings_page_scroll,
+        failures,
+    )
+    verify_negative_control(
+        'SettingsPageScroll missing .id(displayedPage) on pageStack',
+        raw,
+        'pageStack\n                .id(displayedPage)',
+        'pageStack',
+        evaluate_settings_page_scroll,
+        failures,
+    )
+
+
+def evaluate_appearance_split_circle(code: str, masked: str) -> list[str]:
+    failures: list[str] = []
+    try:
+        _, _, button_struct_code, button_struct_masked = find_block(
+            code,
+            masked,
+            r'\bstruct\s+AppearanceSplitCircleButton\s*:\s*View\s*\{',
+            'struct AppearanceSplitCircleButton: View',
+        )
+        _, _, body_code, body_masked = find_block(
+            button_struct_code,
+            button_struct_masked,
+            r'\bvar\s+body\s*:\s*some\s+View\s*\{',
+            'AppearanceSplitCircleButton.body',
+        )
+        _, _, action_code, action_masked = find_block(
+            body_code,
+            body_masked,
+            r'\bButton\s*\{',
+            'AppearanceSplitCircleButton Button action',
+        )
+    except ValueError as exc:
+        failures.append(f'{APPEARANCE_PAGE}: {exc}')
+        return failures
+
+    if not re.search(r'\bmode\s*=\s*mode\s*\.\s*next\b', action_masked):
+        failures.append(
+            f'{APPEARANCE_PAGE}: AppearanceSplitCircleButton must apply `mode = mode.next` in Button action'
+        )
+    if re.search(r'\bwithAnimation\b', action_masked):
+        failures.append(
+            f'{APPEARANCE_PAGE}: AppearanceSplitCircleButton must not wrap `mode = mode.next` in `withAnimation`'
+        )
+    has_local_mode_animation = False
+    for match in re.finditer(r'\.\s*animation\s*\(', body_masked):
+        open_paren = match.end() - 1
+        try:
+            close_paren = find_matching_delim(body_masked, open_paren, '(', ')', '.animation(...)')
+        except ValueError as exc:
+            failures.append(f'{APPEARANCE_PAGE}: {exc}')
+            return failures
+        if re.search(r'\bvalue\s*:\s*mode\b', body_masked[open_paren:close_paren + 1]):
+            has_local_mode_animation = True
+            break
+    if not has_local_mode_animation:
+        failures.append(
+            f'{APPEARANCE_PAGE}: AppearanceSplitCircleButton must animate only its glyph with `.animation(..., value: mode)`'
+        )
+    return failures
+
+
+def check_appearance_split_circle(failures: list[str]) -> None:
+    loaded = read_swift(APPEARANCE_PAGE, failures)
+    if loaded is None:
+        return
+    raw, code, masked = loaded
+    failures.extend(evaluate_appearance_split_circle(code, masked))
+
+    verify_negative_control(
+        'AppearanceSplitCircleButton wraps mode in withAnimation',
+        raw,
+        'mode = mode.next',
+        'withAnimation(.snappy(duration: 0.2)) { mode = mode.next }',
+        evaluate_appearance_split_circle,
+        failures,
+    )
+    verify_negative_control(
+        'AppearanceSplitCircleButton drops local glyph animation',
+        raw,
+        '.animation(.snappy(duration: 0.2), value: mode)',
+        '',
+        evaluate_appearance_split_circle,
+        failures,
+    )
+
+
+def evaluate_model_team_list(code: str, masked: str) -> list[str]:
+    failures: list[str] = []
+    try:
+        _, _, list_code, list_masked = find_block(
+            code,
+            masked,
+            r'\bstruct\s+ModelTeamList\s*:\s*View\s*\{',
+            'struct ModelTeamList: View',
+        )
+        _, _, _, body_masked = find_block(
+            list_code,
+            list_masked,
+            r'\bvar\s+body\s*:\s*some\s+View\s*\{',
+            'ModelTeamList.body',
+        )
+    except ValueError as exc:
+        failures.append(f'{MODEL_TEAM_LIST}: {exc}')
+        return failures
+
+    body_calls = re.findall(r'\bblocks\s*\(\s*\)', body_masked)
+    if len(body_calls) != 1:
+        failures.append(
+            f'{MODEL_TEAM_LIST}: ModelTeamList.body must call `blocks()` exactly once, found {len(body_calls)}'
+        )
+    if not re.search(r'\.frame\(\s*height:\s*min\(\s*height\s*,\s*Self\.maxHeight\s*\)\s*\)', body_masked):
+        failures.append(
+            f'{MODEL_TEAM_LIST}: ModelTeamList.body must size its list from the rows it already worked out'
+        )
+    return failures
+
+
+def check_model_team_list(failures: list[str]) -> None:
+    loaded = read_swift(MODEL_TEAM_LIST, failures)
+    if loaded is None:
+        return
+    raw, code, masked = loaded
+    failures.extend(evaluate_model_team_list(code, masked))
+
+    verify_negative_control(
+        'ModelTeamList.body works out its groups more than once',
+        raw,
+        'let entries = blocks.flatMap(\\.entries)',
+        'let entries = self.blocks().flatMap(\\.entries)',
+        evaluate_model_team_list,
+        failures,
+    )
+    verify_negative_control(
+        'ModelTeamList.body measures its rows instead of using their fixed heights',
+        raw,
+        '.frame(height: min(height, Self.maxHeight))',
+        '.frame(maxHeight: Self.maxHeight)',
+        evaluate_model_team_list,
+        failures,
+    )
+
+
 def main() -> int:
     failures: list[str] = []
     check_codex_voice_preview(failures)
     check_chimera_presets_section(failures)
+    check_settings_page_scroll(failures)
+    check_appearance_split_circle(failures)
+    check_model_team_list(failures)
 
     if failures:
         for failure in failures:
@@ -529,7 +836,10 @@ def main() -> int:
         '(process-lifetime deferred CodexVoicePreviewController.shared, '
         'conditional RowScrollGeometry probe under pendingScrollToMe, '
         'card-level trackWidth without per-row GeometryReader, '
-        'ObservedValue-backed ChimeraColumnHover leaf isolation)'
+        'ObservedValue-backed ChimeraColumnHover leaf isolation, '
+        'lazy SettingsPageScroll with reused ScrollView, '
+        'glyph-only AppearanceSplitCircleButton animation, '
+        'single-pass ModelTeamList groups with negative controls)'
     )
     return 0
 

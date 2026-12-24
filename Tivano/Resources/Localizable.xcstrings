@@ -793,41 +793,6 @@
         }
       }
     },
-    "%@ could not reach the network after %lld attempts. Check the connection, then try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ n’a pas pu joindre le réseau après %lld tentatives. Vérifiez la connexion, puis réessayez."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ は %lld 回試行しましたがネットワークに接続できませんでした。接続を確認してからやり直してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 %lld회 시도 후에도 네트워크에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 尝试 %lld 次后仍连不上网络。请检查网络后重试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 嘗試 %lld 次後仍無法連線至網路。請檢查網路連線後重試。"
-          }
-        }
-      }
-    },
     "%@ couldn't pick this conversation back up (%@). It starts a new one here, without the messages above.": {
       "extractionState": "manual",
       "localizations": {
@@ -1167,13 +1132,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 推理强度"
+            "value": "%@强度"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 推理強度"
+            "value": "%@強度"
           }
         }
       }
@@ -1526,37 +1491,37 @@
         }
       }
     },
-    "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": {
+    "%@ is waiting for your answer. Click to reply.": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ attend votre réponse. Ouvrez-le depuis le panneau des sous-agents pour répondre."
+            "value": "%@ attend votre réponse. Cliquez pour répondre."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ が回答を待っています。サブエージェントパネルから開いて返信してください。"
+            "value": "%@ が回答を待っています。クリックして返信できます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 답변을 기다리고 있습니다. 하위 에이전트 패널에서 열어 답변하세요."
+            "value": "%@에서 답변을 기다리고 있습니다. 클릭하여 답변하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 在等你回答，可在子代理面板中打开它作答。"
+            "value": "%@ 在等你回答，点此作答。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 正在等待你的回覆，請從子代理面板開啟並回覆。"
+            "value": "%@ 正在等待你的回覆，點此作答。"
           }
         }
       }
@@ -1771,41 +1736,6 @@
         }
       }
     },
-    "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ a perdu la connexion pendant sa réponse. Celle-ci a été coupée et redémarre."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ は応答中に接続が切れました。その返答は中断されたため、応答をやり直しています。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 응답 중 연결이 끊겼습니다. 이전 응답이 중단되어 이번 응답을 다시 시작합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在回答时断开了连接。那条回复已中断，这次回答会重新开始。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在回覆時中斷了連線。該則回覆已中斷，系統正在重新產生這次的回應。"
-          }
-        }
-      }
-    },
     "%@ more than the previous period": {
       "extractionState": "manual",
       "localizations": {
@@ -1981,6 +1911,17 @@
         }
       }
     },
+    "%@ of %@ calls remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 次调用"
+          }
+        }
+      }
+    },
     "%@ of %@ credits": {
       "extractionState": "manual",
       "localizations": {
@@ -2012,6 +1953,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "已用 %@ / %@ 額度"
+          }
+        }
+      }
+    },
+    "%@ of %@ credits remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 额度"
+          }
+        }
+      }
+    },
+    "%@ of %@ requests remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ 次请求"
+          }
+        }
+      }
+    },
+    "%@ of %@ tokens remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@，共 %@ token"
           }
         }
       }
@@ -2069,41 +2043,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 或自托管域名"
-          }
-        }
-      }
-    },
-    "%@ paused after %lld rounds of tool calls in one turn. Say “continue” to pick up where it left off.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ s’est mis en pause après %lld séries d’appels d’outils en un tour. Dites « continuer » pour reprendre."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ は 1 ターン内でツール呼び出しを %lld ラウンド行ったため一時停止しました。再開するには「続行」と入力してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 한 턴에 %lld라운드 연속 도구를 호출한 뒤 일시 중지했습니다. 이어서 진행하려면 “계속”을 입력하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 一轮内连续调用了 %lld 轮工具后暂停。回复“继续”，它就会接着做。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在單一回合內連續呼叫 %lld 輪工具後已暫停。回覆「繼續」即可接續先前進度。"
           }
         }
       }
@@ -2353,6 +2292,17 @@
         }
       }
     },
+    "%@ remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %@"
+          }
+        }
+      }
+    },
     "%@ reported open points": {
       "extractionState": "manual",
       "localizations": {
@@ -2419,6 +2369,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 回傳了狀態碼 %lld。"
+          }
+        }
+      }
+    },
+    "A tool %@ started never finished, so Tivano stopped the turn after 30 quiet minutes. Check that the reply above is complete.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un outil lancé par %@ ne s’est jamais terminé ; Tivano a arrêté le tour après 30 minutes de silence. Vérifiez que la réponse ci-dessus est complète."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が開始したツールが終了せず、30 分間出力がなかったため、Tivano がターンを停止しました。上の返信が最後まで書かれているか確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 시작한 도구가 끝나지 않고 30분 동안 아무 출력도 없어 Tivano가 턴을 중지했습니다. 위 답변이 완전한지 확인하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 启动的一个工具一直没有结束，静默 30 分钟后，Tivano 停止了这一轮。请确认上面的回复是否完整。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 啟動的一個工具一直沒有結束，靜默 30 分鐘後，Tivano 停止了本輪。請確認上方的回覆是否完整。"
           }
         }
       }
@@ -2664,6 +2649,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 意外停止了。"
+          }
+        }
+      }
+    },
+    "%@ tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ token"
           }
         }
       }
@@ -4510,146 +4506,6 @@
         }
       }
     },
-    "%d folded helpers": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d assistants repliés"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "折りたたまれたヘルパー %d 件"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접힌 도우미 %d개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个已折叠的助手"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個已收合的助手"
-          }
-        }
-      }
-    },
-    "%d folded helpers, %d running": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d assistants repliés, %d en cours"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "折りたたまれたヘルパー %d 件、%d 件が実行中"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접힌 도우미 %d개, %d개 실행 중"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个已折叠的助手，%d 个在运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個已收合的助手，%d 個在執行"
-          }
-        }
-      }
-    },
-    "%d folded sub-agents": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d sous-agents repliés"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個の折りたたまれたサブエージェント"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접힌 하위 에이전트 %d개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个已折叠的子代理"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個已摺疊的子代理"
-          }
-        }
-      }
-    },
-    "%d folded sub-agents, %d running": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d sous-agents repliés, %d en cours"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個の折りたたまれたサブエージェント、%d 個が実行中"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접힌 하위 에이전트 %d개, %d개 실행 중"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个已折叠的子代理，%d 个在运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個已摺疊的子代理，%d 個在執行"
-          }
-        }
-      }
-    },
     "%d follow-ups": {
       "extractionState": "manual",
       "localizations": {
@@ -4681,76 +4537,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%d 則追問"
-          }
-        }
-      }
-    },
-    "%d helpers": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d assistants"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個のヘルパー"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "도우미 %d개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个助手"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個助手"
-          }
-        }
-      }
-    },
-    "%d helpers · %d running": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d assistants · %d en cours"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個のヘルパー · %d 個が実行中"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "도우미 %d개 · %d개 실행 중"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个助手 · %d 个在运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個助手 · %d 個在執行"
           }
         }
       }
@@ -5070,6 +4856,76 @@
         }
       }
     },
+    "%d sub-agents finished working": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d sous-agents ont terminé"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 個のサブエージェントが作業を完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 %d개 작업 완료"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 个子代理已完成工作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 個子代理已完成工作"
+          }
+        }
+      }
+    },
+    "%d sub-agents finished, %d failed or stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d sous-agents ont terminé, %2$d en échec ou arrêtés"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 個のサブエージェントが完了、%2$d 個が失敗または停止"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 %1$d개 완료, %2$d개 실패 또는 중지"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 个子代理已结束，%2$d 个失败或被停止"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 個子代理已結束，%2$d 個失敗或被停止"
+          }
+        }
+      }
+    },
     "%d sub-agents landed": {
       "extractionState": "manual",
       "localizations": {
@@ -5206,41 +5062,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%d 個子代理運作中 · 顯示或隱藏子代理面板"
-          }
-        }
-      }
-    },
-    "%d sub-agents · %d running": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d sous-agents · %d en cours"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個のサブエージェント · %d 個が実行中"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트 %d개 · %d개 실행 중"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个子代理 · %d 个在运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個子代理 · %d 個在執行"
           }
         }
       }
@@ -6217,6 +6038,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "駁回 %lld"
+          }
+        }
+      }
+    },
+    "%lld remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %lld"
           }
         }
       }
@@ -7253,76 +7085,6 @@
         }
       }
     },
-    "1 folded helper": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 assistant replié"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "折りたたまれたヘルパー 1 件"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접힌 도우미 1개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 个已折叠的助手"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 個已收合的助手"
-          }
-        }
-      }
-    },
-    "1 folded sub-agent": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 sous-agent replié"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 個の折りたたまれたサブエージェント"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접힌 하위 에이전트 1개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 个已折叠的子代理"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 個已摺疊的子代理"
-          }
-        }
-      }
-    },
     "1 follow-up": {
       "extractionState": "manual",
       "localizations": {
@@ -7389,41 +7151,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 個子代理"
-          }
-        }
-      }
-    },
-    "1 helper": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 assistant"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 個のヘルパー"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "도우미 1개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 个助手"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 個助手"
           }
         }
       }
@@ -7986,6 +7713,17 @@
         }
       }
     },
+    "24-hour limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 小时额度"
+          }
+        }
+      }
+    },
     "3 days": {
       "extractionState": "manual",
       "localizations": {
@@ -8017,6 +7755,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "3 天"
+          }
+        }
+      }
+    },
+    "3-hour limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 小时额度"
+          }
+        }
+      }
+    },
+    "30-day limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 天额度"
           }
         }
       }
@@ -8133,6 +7893,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "7 天"
+          }
+        }
+      }
+    },
+    "7-day limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 天额度"
           }
         }
       }
@@ -8460,41 +8231,6 @@
         }
       }
     },
-    "A file path must not contain a null character.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un chemin de fichier ne doit pas contenir de caractère nul."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファイルパスに NULL 文字を含めることはできません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "파일 경로에는 null 문자를 포함할 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件路径不能包含空字符。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "檔案路徑不得包含空字元（null）。"
-          }
-        }
-      }
-    },
     "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.": {
       "extractionState": "manual",
       "localizations": {
@@ -8705,6 +8441,17 @@
         }
       }
     },
+    "A reader for the AI era: agents create, you focus on reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 时代的阅读器，智能体创作，你专注阅读"
+          }
+        }
+      }
+    },
     "A rebase or merge is underway in the checkout, or its Git state could not be read.": {
       "extractionState": "manual",
       "localizations": {
@@ -8771,76 +8518,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新啟動會中斷等待用量額度重設的作業。若要立即更新，請先在該對話的輸入框中停止等待。"
-          }
-        }
-      }
-    },
-    "A saved lead and sub-agent combo; sub-agents run the combo's models.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Une combinaison enregistrée d’agent principal et de sous-agents ; les sous-agents utilisent les modèles de la combinaison."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存されたリードとサブエージェントのコンボです。サブエージェントはコンボで指定されたモデルで動作します。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "저장된 리드 및 하위 에이전트 콤보입니다. 하위 에이전트는 콤보에 지정된 모델을 사용합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用已保存的主代理与子代理的模型搭配，子代理运行搭配指定的模型。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已儲存的主代理與子代理的模型搭配；子代理會執行搭配指定的模型。"
-          }
-        }
-      }
-    },
-    "A search pattern must not contain a null character.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un motif de recherche ne doit pas contenir de caractère nul."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "検索パターンに NULL 文字を含めることはできません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "검색 패턴에는 null 문자를 포함할 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索模式不能包含空字符。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜尋模式不得包含空字元（null）。"
           }
         }
       }
@@ -8996,6 +8673,17 @@
         }
       }
     },
+    "A styled Token dashboard to review and share your spend": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风格化的 Token 看板，回顾和分享你的投入"
+          }
+        }
+      }
+    },
     "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.": {
       "extractionState": "manual",
       "localizations": {
@@ -9062,6 +8750,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法讀取子代理的歷史紀錄，尚未將其工作標記為完成：%@。"
+          }
+        }
+      }
+    },
+    "AI credits": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 额度"
           }
         }
       }
@@ -11329,6 +11028,41 @@
         }
       }
     },
+    "Agent engine behind Tivano Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moteur d'agent de Tivano Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code のエージェントエンジン"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code의 에이전트 엔진"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 的智能体引擎"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 的智慧代理引擎"
+          }
+        }
+      }
+    },
     "Agent mode": {
       "extractionState": "manual",
       "localizations": {
@@ -12145,6 +11879,41 @@
         }
       }
     },
+    "Also %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aussi %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동일한 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同样用 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同樣用 %@"
+          }
+        }
+      }
+    },
     "Also with thanks": {
       "extractionState": "manual",
       "localizations": {
@@ -12296,6 +12065,17 @@
         }
       }
     },
+    "An elegant, zen-minded macOS cleaner and uninstaller": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
+          }
+        }
+      }
+    },
     "An enabled marketplace or ACP plugin could not activate. Check required host services and installed dependencies.": {
       "extractionState": "manual",
       "localizations": {
@@ -12362,6 +12142,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "外部控制請求處理中"
+          }
+        }
+      }
+    },
+    "An open-source studio crafting small, thoughtful tools to make everyday creation simpler and calmer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一间专注打磨小而美工具的开源工作室，愿让日常创作更简单、更惬意。"
           }
         }
       }
@@ -13797,41 +13588,6 @@
         }
       }
     },
-    "Approve for turn": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approuver pour ce tour"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このターンで承認"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이번 턴에서 승인"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本轮批准"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在本輪核准"
-          }
-        }
-      }
-    },
     "Approve on your Mac": {
       "extractionState": "manual",
       "localizations": {
@@ -13968,6 +13724,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "已核准"
+          }
+        }
+      }
+    },
+    "Approved under full access: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approuvé avec l’accès complet : %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フルアクセスのため自動で許可しました：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 액세스로 자동 승인됨: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已按完全访问自动同意：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已依完全存取自動同意：%@"
           }
         }
       }
@@ -15066,6 +14857,41 @@
         }
       }
     },
+    "At work, switch when they finish": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Au travail, modifiable ensuite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業中。完了後に切り替え可能"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 중, 끝나면 전환 가능"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中，结束后可切换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中，結束後可切換"
+          }
+        }
+      }
+    },
     "Attach": {
       "extractionState": "manual",
       "localizations": {
@@ -15766,6 +15592,17 @@
         }
       }
     },
+    "Automatic updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新"
+          }
+        }
+      }
+    },
     "Automatically archive head sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.": {
       "extractionState": "manual",
       "localizations": {
@@ -16154,34 +15991,10 @@
     "Back to %@": {
       "extractionState": "manual",
       "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retour à %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ に戻る"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@(으)로 돌아가기"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "回到 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "返回 %@"
+            "value": "返回 %@ 更新内容"
           }
         }
       }
@@ -17462,6 +17275,41 @@
         }
       }
     },
+    "Built on Pi": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basé sur Pi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pi ベース"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pi 기반"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基于 Pi 构建"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基於 Pi 打造"
+          }
+        }
+      }
+    },
     "Built-in terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -17878,41 +17726,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "快取寫入"
-          }
-        }
-      }
-    },
-    "Call %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appeler %1$@ %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ %2$@ を呼び出す"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ %2$@ 호출"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "调用 %@ %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "呼叫 %1$@ %2$@"
           }
         }
       }
@@ -18337,6 +18150,17 @@
         }
       }
     },
+    "Capture and stage fleeting ideas, then pass them to your ADE": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时截取灵感暂存，稍后传递给你的 ADE"
+          }
+        }
+      }
+    },
     "Carbon leads the design, and Hydrogen carries out the everyday work.": {
       "extractionState": "manual",
       "localizations": {
@@ -18403,6 +18227,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "卡片"
+          }
+        }
+      }
+    },
+    "Change %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifier %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を変更"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 변경"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改 %@"
           }
         }
       }
@@ -19430,6 +19289,17 @@
         }
       }
     },
+    "Checked %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次检查：%@"
+          }
+        }
+      }
+    },
     "Checked %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -19461,6 +19331,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "上次檢查：%@。"
+          }
+        }
+      }
+    },
+    "Checked just now": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刚刚检查"
           }
         }
       }
@@ -25524,6 +25405,17 @@
         }
       }
     },
+    "Contact": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "联系作者"
+          }
+        }
+      }
+    },
     "Content font size": {
       "extractionState": "manual",
       "localizations": {
@@ -26502,6 +26394,17 @@
         }
       }
     },
+    "Copy address": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制地址"
+          }
+        }
+      }
+    },
     "Copy all": {
       "extractionState": "manual",
       "localizations": {
@@ -26894,17 +26797,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "内置"
-          }
-        }
-      }
-    },
-    "Could not access Tivano Code conversation history: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取 Tivano Code 对话历史：%@"
           }
         }
       }
@@ -27578,17 +27470,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法重新命名分支"
-          }
-        }
-      }
-    },
-    "Could not save Tivano Code conversation history: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法保存 Tivano Code 对话历史：%@"
           }
         }
       }
@@ -28707,6 +28588,17 @@
         }
       }
     },
+    "Credits & licenses": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "致谢与许可"
+          }
+        }
+      }
+    },
     "Cue": {
       "extractionState": "manual",
       "localizations": {
@@ -28714,6 +28606,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "脉络"
+          }
+        }
+      }
+    },
+    "Curate and manage your aesthetic assets so agents share your design sense": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沉淀与管理你的审美资产，让智能体懂你的设计理念"
           }
         }
       }
@@ -29187,6 +29090,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "适合日常编码与前端主力模型"
+          }
+        }
+      }
+    },
+    "Daily limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日额度"
           }
         }
       }
@@ -30769,6 +30683,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "預設"
+          }
+        }
+      }
+    },
+    "Default (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par défaut (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルト（%@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본값(%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认（%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設（%@）"
           }
         }
       }
@@ -33414,6 +33363,17 @@
         }
       }
     },
+    "Downloading update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载更新…"
+          }
+        }
+      }
+    },
     "Downloading version %@…": {
       "extractionState": "manual",
       "localizations": {
@@ -33445,6 +33405,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在下載版本 %@…"
+          }
+        }
+      }
+    },
+    "Downloading…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载…"
           }
         }
       }
@@ -33795,6 +33766,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Droppy Code by Jordy Spruit (Droppy)"
+          }
+        }
+      }
+    },
+    "Droppy Code · Open-source notices": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Droppy Code · 开源声明"
           }
         }
       }
@@ -34388,41 +34370,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "編輯"
-          }
-        }
-      }
-    },
-    "Edit %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modifier %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ を編集"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 편집"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编辑 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "編輯 %@"
           }
         }
       }
@@ -35123,41 +35070,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "推理強度與快速模式即時生效"
-          }
-        }
-      }
-    },
-    "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le niveau de raisonnement défini dans une combinaison reste inchangé. Si aucun niveau n’est indiqué et que le sous-agent utilise le même fournisseur que l’agent principal, il conserve le niveau standard (généralement moyen) ; si l’agent principal utilise un niveau inférieur, le sous-agent en hérite."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コンボで設定された推論レベルは影響を受けません。推論レベルが指定されておらず、サブエージェントがリードと同じプロバイダーを使用している場合、サブエージェントは標準の推論レベル（通常は「中」）に保たれます。リードがより低い推論レベルを使用している場合は、それを引き継ぎます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "콤보에 설정된 추론 강도는 영향을 받지 않습니다. 추론 강도가 지정되지 않았고 하위 에이전트가 리드와 같은 제공자를 사용하는 경우 하위 에이전트는 표준 추론 강도(보통 '중간')를 유지하며, 리드가 더 낮은 추론 강도를 사용하면 이를 그대로 따릅니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型搭配中設定的推理強度不受影響。未指定推理強度且子代理與主代理使用同一供應商時，子代理會維持標準推理強度（通常為「中」）；若主代理使用較低的推理強度，子代理則會沿用。"
           }
         }
       }
@@ -37104,6 +37016,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在拉取模型…"
+          }
+        }
+      }
+    },
+    "File not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到文件"
           }
         }
       }
@@ -40737,6 +40660,41 @@
         }
       }
     },
+    "Hide each sub-agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer chaque sous-agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各サブエージェントを隠す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "각 하위 에이전트 숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起子代理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起子代理"
+          }
+        }
+      }
+    },
     "Hide earlier versions": {
       "extractionState": "manual",
       "localizations": {
@@ -41396,6 +41354,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "托管选项"
+          }
+        }
+      }
+    },
+    "Hourly": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每小时"
+          }
+        }
+      }
+    },
+    "Hourly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每小时额度"
           }
         }
       }
@@ -43128,6 +43108,17 @@
         }
       }
     },
+    "Installing update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在安装更新…"
+          }
+        }
+      }
+    },
     "Installs Tivano %@ and relaunches": {
       "extractionState": "manual",
       "localizations": {
@@ -44200,6 +44191,41 @@
         }
       }
     },
+    "Keep this combo in Settings › Sub-agent Modes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conserver cette combinaison dans Réglages › Modes de sous-agents."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンボを「設定 › サブエージェントモード」に保存します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 콤보를 설정 › 하위 에이전트 모드에 저장합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存到「设置 › 子代理模式」，以后可以直接选用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存到「設定 › 子代理模式」，之後可以直接選用。"
+          }
+        }
+      }
+    },
     "Keep toolbox open": {
       "extractionState": "manual",
       "localizations": {
@@ -44312,17 +44338,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "將所有執行中的子代理集中於同一個懸浮面板；可從面板左上角選單切換檢視，或手動將個別子代理單獨彈出。"
-          }
-        }
-      }
-    },
-    "Keeps key tool outputs verbatim during long Tivano Code sessions instead of summarizing away details you still need.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Tivano Code 的长对话中完整保留关键工具输出，避免仍需用到的细节在压缩摘要时丢失。"
           }
         }
       }
@@ -45929,6 +45944,17 @@
         }
       }
     },
+    "Lightweight menu bar account switcher for multi-model providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻菜单栏，多模型服务商轻巧切号"
+          }
+        }
+      }
+    },
     "Line": {
       "extractionState": "manual",
       "localizations": {
@@ -46964,41 +46990,6 @@
         }
       }
     },
-    "Lower the default reasoning effort for sub-agents": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Réduire l’intensité de raisonnement par défaut des sous-agents"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェントの既定の推論レベルを下げる"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트의 기본 추론 강도 낮추기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "降低子代理的默认推理强度"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "調降子代理的預設推理強度"
-          }
-        }
-      }
-    },
     "MCP HTTP error (status %lld)": {
       "extractionState": "manual",
       "localizations": {
@@ -47402,6 +47393,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "手動"
+          }
+        }
+      }
+    },
+    "Manual install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动安装"
           }
         }
       }
@@ -49872,6 +49874,17 @@
         }
       }
     },
+    "Monthly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每月额度"
+          }
+        }
+      }
+    },
     "Monthly · MCP tools": {
       "extractionState": "manual",
       "localizations": {
@@ -51091,6 +51104,17 @@
         }
       }
     },
+    "New in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 新增内容"
+          }
+        }
+      }
+    },
     "New line": {
       "extractionState": "manual",
       "localizations": {
@@ -51273,41 +51297,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "新增任務"
-          }
-        }
-      }
-    },
-    "New temporary combo": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nouvelle combinaison temporaire"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しい一時コンボ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "새 임시 콤보"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建临时模型搭配"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新增臨時模型搭配"
           }
         }
       }
@@ -51971,41 +51960,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近 30 天没有对话记录。"
-          }
-        }
-      }
-    },
-    "No combos match": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aucune combinaison correspondante"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一致するコンボがありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "일치하는 콤보 없음"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有匹配的模型搭配"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "沒有符合的模型搭配"
           }
         }
       }
@@ -53973,6 +53927,22 @@
         }
       }
     },
+    "No usage windows were reported for this account.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No usage windows were reported for this account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该账号未返回可用额度窗口。"
+          }
+        }
+      }
+    },
     "No verified release feed is available for this installation. Its update status is unknown.": {
       "extractionState": "manual",
       "localizations": {
@@ -54420,6 +54390,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "並非所有任務皆已派出\n該批次 %2$d 項任務中有 %1$d 項已交給子代理，最後 %3$d 項尚未派出：待這些子代理回報後可再次請求。"
+          }
+        }
+      }
+    },
+    "Not in your list": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hors de votre liste"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リスト外"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록에 없음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名单之外"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名單之外"
           }
         }
       }
@@ -55212,6 +55217,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "已關閉。僅可使用 agent 命令與本機 App 加入的草稿。"
+          }
+        }
+      }
+    },
+    "Off. The lead works alone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivé. L’agent principal travaille seul."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ。リードエージェントが単独で作業します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "꺼짐. 리드 에이전트가 혼자 작업합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭，主代理独自完成。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已關閉，由主代理獨自完成。"
           }
         }
       }
@@ -56194,6 +56234,17 @@
         }
       }
     },
+    "Open Parent Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开所在文件夹"
+          }
+        }
+      }
+    },
     "Open Settings": {
       "extractionState": "manual",
       "localizations": {
@@ -57109,6 +57160,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟你的群組，並選擇專案所屬的頂層群組"
+          }
+        }
+      }
+    },
+    "Open-source tools": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源作品"
           }
         }
       }
@@ -58096,72 +58158,13 @@
         }
       }
     },
-    "Other models · New chats only": {
+    "Other open-source tools": {
       "extractionState": "manual",
       "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autres modèles · Nouvelles conversations"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "その他のモデル · 新規チャットのみ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기타 모델 · 새 대화 전용"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "其他模型 · 仅新对话"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 僅限新對話"
-          }
-        }
-      }
-    },
-    "Other models · Switch with handoff": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autres modèles · Basculer avec relais"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "その他のモデル · 引き継ぎで切り替え"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기타 모델 · 인계 후 전환"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 接力切换"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他模型 · 交接切換"
+            "value": "其他开源作品"
           }
         }
       }
@@ -60104,6 +60107,17 @@
         }
       }
     },
+    "Preparing update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备更新…"
+          }
+        }
+      }
+    },
     "Preparing voice…": {
       "extractionState": "manual",
       "localizations": {
@@ -61310,6 +61324,17 @@
         }
       }
     },
+    "Pure native macOS ADE, making creation smoother and calmer": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 纯原生 ADE，让创造更舒心、更惬意"
+          }
+        }
+      }
+    },
     "Push": {
       "extractionState": "manual",
       "localizations": {
@@ -61921,6 +61946,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "已執行 SQL 查詢"
+          }
+        }
+      }
+    },
+    "Ran a script": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Script exécuté"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スクリプトを実行しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스크립트 실행됨"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已运行脚本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已執行指令碼"
           }
         }
       }
@@ -63602,6 +63662,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "剩餘額度"
+          }
+        }
+      }
+    },
+    "Remaining plan limits": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐剩余额度"
+          }
+        }
+      }
+    },
+    "Remaining plan limits · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐剩余额度 · %@"
           }
         }
       }
@@ -65594,6 +65676,17 @@
         }
       }
     },
+    "Restarting Tivano…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启 Tivano…"
+          }
+        }
+      }
+    },
     "Restore": {
       "extractionState": "manual",
       "localizations": {
@@ -67173,6 +67266,41 @@
         }
       }
     },
+    "Running a script": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécution d’un script"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スクリプトを実行中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스크립트 실행 중"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在运行脚本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在執行指令碼"
+          }
+        }
+      }
+    },
     "Running background tasks": {
       "extractionState": "manual",
       "localizations": {
@@ -67615,6 +67743,41 @@
         }
       }
     },
+    "Runtime for the Tivano Code engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Environnement d'exécution du moteur Tivano Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code エンジンのランタイム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 엔진의 런타임"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 引擎的运行环境"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 引擎的執行環境"
+          }
+        }
+      }
+    },
     "SQL query": {
       "extractionState": "manual",
       "localizations": {
@@ -67756,17 +67919,6 @@
       }
     },
     "Same model": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同模型"
-          }
-        }
-      }
-    },
-    "Same-model": {
       "extractionState": "manual",
       "localizations": {
         "fr": {
@@ -67937,6 +68089,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "儲存並連線"
+          }
+        }
+      }
+    },
+    "Save combo": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistrer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンボを保存"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "콤보 저장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存为搭配"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存為搭配"
           }
         }
       }
@@ -68221,6 +68408,41 @@
         }
       }
     },
+    "Search all models": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechercher dans tous les modèles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのモデルを検索"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 모델 검색"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索全部模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋全部模型"
+          }
+        }
+      }
+    },
     "Search archived chats": {
       "extractionState": "manual",
       "localizations": {
@@ -68291,41 +68513,6 @@
         }
       }
     },
-    "Search failed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Échec de la recherche."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "検索に失敗しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "검색에 실패했습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索失败。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜尋失敗。"
-          }
-        }
-      }
-    },
     "Search files, chats, or skills…": {
       "extractionState": "manual",
       "localizations": {
@@ -68333,41 +68520,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索文件、对话或技能…"
-          }
-        }
-      }
-    },
-    "Search for “%@”": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rechercher « %@ »"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」を検索"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” 검색"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索“%@”"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜尋「%@」"
           }
         }
       }
@@ -68438,41 +68590,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜尋伺服器"
-          }
-        }
-      }
-    },
-    "Search stopped because a line exceeds 1 MiB. Results are incomplete.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recherche interrompue : une ligne dépasse 1 Mio. Les résultats sont incomplets."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 MiB を超える行が見つかったため検索を停止しました。結果は不完全です。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 MiB를 초과하는 줄이 있어 검색이 중단되었습니다. 결과가 완전하지 않습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "遇到超过 1 MiB 的单行内容，搜索已中止，结果不完整。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "因單行內容超過 1 MiB，搜尋已停止，結果不完整。"
           }
         }
       }
@@ -70319,6 +70436,28 @@
         }
       }
     },
+    "Session limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话额度"
+          }
+        }
+      }
+    },
+    "Session usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话用量"
+          }
+        }
+      }
+    },
     "Set up %@ to add this combo.": {
       "extractionState": "manual",
       "localizations": {
@@ -70466,17 +70605,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在「设置 › 主模型和子代理」中配置模型搭配。"
-          }
-        }
-      }
-    },
-    "Set up combos in Settings › Sub-agent Modes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在「设置 › 子代理模式」中配置模型搭配。"
           }
         }
       }
@@ -71216,76 +71344,6 @@
         }
       }
     },
-    "Show %d helpers": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher %d assistants"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 個のヘルパーを表示"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "도우미 %d개 표시"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示 %d 个助手"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示 %d 個助手"
-          }
-        }
-      }
-    },
-    "Show %d sub-agents": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher %d sous-agents"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 件のサブエージェントを表示"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트 %d개 표시"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示 %d 个子代理"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示 %d 個子代理"
-          }
-        }
-      }
-    },
     "Show %lld earlier messages": {
       "extractionState": "manual",
       "localizations": {
@@ -71772,6 +71830,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "顯示各 CLI 的可執行檔路徑及自訂路徑輸入框。"
+          }
+        }
+      }
+    },
+    "Show each sub-agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher chaque sous-agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各サブエージェントを表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "각 하위 에이전트 표시"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开每个子代理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開每個子代理"
           }
         }
       }
@@ -72347,41 +72440,6 @@
         }
       }
     },
-    "Show the helper": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher l’assistant"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルパーを表示"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "도우미 표시"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示该助手"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示此助手"
-          }
-        }
-      }
-    },
     "Show the image": {
       "extractionState": "manual",
       "localizations": {
@@ -72599,41 +72657,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看审查原文"
-          }
-        }
-      }
-    },
-    "Show the sub-agent": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher le sous-agent"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェントを表示"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트 표시"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示该子代理"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示該子代理"
           }
         }
       }
@@ -74192,6 +74215,28 @@
         }
       }
     },
+    "Signature & SHA-256 verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成签名与 SHA-256 校验"
+          }
+        }
+      }
+    },
+    "Signature verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成签名校验"
+          }
+        }
+      }
+    },
     "Signed and notarized disk image": {
       "extractionState": "manual",
       "localizations": {
@@ -74223,6 +74268,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "已簽署並公證的磁碟映像檔"
+          }
+        }
+      }
+    },
+    "Signed disk image · Signature & SHA-256 checked on install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名磁盘映像 · 安装时校验签名与 SHA-256"
+          }
+        }
+      }
+    },
+    "Signed disk image · Signature checked on install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名磁盘映像 · 安装时校验签名"
           }
         }
       }
@@ -74400,13 +74467,13 @@
         }
       }
     },
-    "Silently assists across long sessions, large reviews, and visual checks using your configured decision model.": {
+    "Silently assists across large reviews and visual checks using your configured decision model.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用你配置的决策模型，在长对话、大规模审查与视觉检查中静默提供辅助。"
+            "value": "使用你配置的决策模型，在大规模审查与视觉检查中静默提供辅助。"
           }
         }
       }
@@ -75094,6 +75161,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "指定模型"
+          }
+        }
+      }
+    },
+    "Splits the work into roles, each on a model that suits it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Répartit le travail en rôles, chacun sur le modèle adapté."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業を役割に分け、それぞれに合うモデルを選びます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업을 역할로 나누고 각각에 맞는 모델을 고릅니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按任务分角色，各选合适的模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按任務分角色，各選合適的模型。"
           }
         }
       }
@@ -76061,6 +76163,17 @@
         }
       }
     },
+    "Still checks for updates in the background; you choose when to download and install.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台仍会检查新版本，由你决定何时下载并安装。"
+          }
+        }
+      }
+    },
     "Still off on the server's side. %@": {
       "extractionState": "manual",
       "localizations": {
@@ -76527,6 +76640,41 @@
         }
       }
     },
+    "Stopped by Tivano: 30 minutes of thinking without any edits or tool calls.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêté par Tivano : 30 minutes de réflexion sans aucune modification ni appel d’outil."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano により停止：編集やツール呼び出しがないまま 30 分間思考が続きました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano에 의해 중지됨: 편집이나 도구 호출 없이 30분 동안 생각만 계속했습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由 Tivano 停止：连续思考 30 分钟且没有编辑或工具调用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由 Tivano 停止：連續思考 30 分鐘且沒有編輯或工具呼叫。"
+          }
+        }
+      }
+    },
     "Stopped or interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -76923,6 +77071,17 @@
         }
       }
     },
+    "Studio inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作室邮箱"
+          }
+        }
+      }
+    },
     "Sub-agent": {
       "extractionState": "manual",
       "localizations": {
@@ -77105,6 +77264,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "已達子代理並行上限（%d）\n1 個任務正在排隊：同時最多執行 %d 個子代理。執行中的子代理完成後會自動派出。"
+          }
+        }
+      }
+    },
+    "Sub-agent reasoning effort": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intensité de raisonnement des sous-agents"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェントの推論レベル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트 추론 강도"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理推理强度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理推理強度"
           }
         }
       }
@@ -77630,6 +77824,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "子代理已開啟。此對話負責統籌，將獨立部分交給多個子代理平行處理，而非全部自行完成。"
+          }
+        }
+      }
+    },
+    "Sub-agents are turned off for this chat, and the lead had been told so already.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les sous-agents sont désactivés pour cette discussion, et l’agent principal en a déjà été informé."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットではサブエージェントがオフになっており、リードにはすでに通知されています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 대화에서는 하위 에이전트가 꺼져 있으며, 리드에게도 이미 전달되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此对话已关闭子代理，且此前已告知过它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此對話已關閉子代理，且先前已告知過它。"
           }
         }
       }
@@ -78914,6 +79143,41 @@
         }
       }
     },
+    "Switch to this model with sub-agents off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passer à ce modèle, sans sous-agents."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このモデルに切り替え、サブエージェントをオフにします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 모델로 전환하고 하위 에이전트를 끕니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换到这个模型，并关闭子代理。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "換到這個模型，並關閉子代理。"
+          }
+        }
+      }
+    },
     "Switch when no sub-agents are at work.": {
       "extractionState": "manual",
       "localizations": {
@@ -79922,76 +80186,6 @@
         }
       }
     },
-    "That path is not a regular file.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce chemin n’est pas un fichier ordinaire."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このパスは通常のファイルではありません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "해당 경로는 일반 파일이 아닙니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该路径不是普通文件。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "該路徑不是一般檔案。"
-          }
-        }
-      }
-    },
-    "That path is outside the project. Stay inside %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce chemin se trouve en dehors du projet. Restez dans %@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "そのパスはプロジェクト外にあります。%@ の範囲内に指定してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "해당 경로는 프로젝트 밖에 있습니다. %@ 내부의 경로를 지정하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该路径位于项目之外。请限定在 %@ 内。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "該路徑位於專案之外。請限定在 %@ 內。"
-          }
-        }
-      }
-    },
     "That repository was not found, or your account cannot see it.": {
       "extractionState": "manual",
       "localizations": {
@@ -80058,41 +80252,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此重設已使用過。"
-          }
-        }
-      }
-    },
-    "That search regular expression is invalid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cette expression régulière de recherche n’est pas valide."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "検索用の正規表現が無効です。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "검색 정규 표현식이 유효하지 않습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该搜索正则表达式无效。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "該搜尋正規表示式無效。"
           }
         }
       }
@@ -80909,6 +81068,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "MCP 回應超過 16 MiB。"
+          }
+        }
+      }
+    },
+    "The MCP tool call was cancelled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP 工具调用已取消。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime did not answer when it started.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时启动时未响应。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime did not open the session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时未能打开会话。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime does not match this version of Tivano.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时与此版本的 Tivano 不匹配。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime is missing from this copy of Tivano.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Tivano 副本中缺少 Tivano Code 运行时。"
+          }
+        }
+      }
+    },
+    "The Tivano Code runtime reported an error.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行时报告了一个错误。"
           }
         }
       }
@@ -82044,41 +82269,6 @@
         }
       }
     },
-    "The current model splits the work and sends sub-agents on the same model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le modèle actuel répartit le travail et envoie des sous-agents sur le même modèle."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "現在のモデルが作業を分割し、同じモデルのサブエージェントに実行させます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "현재 모델이 작업을 나누어 같은 모델의 하위 에이전트에게 맡깁니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前模型拆分任务，并派出同一模型的子代理执行。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目前模型會拆分任務，並派出使用相同模型的子代理執行。"
-          }
-        }
-      }
-    },
     "The default branch diverged; the checkout was kept for manual synchronization.": {
       "extractionState": "manual",
       "localizations": {
@@ -82987,76 +83177,6 @@
         }
       }
     },
-    "The lead is told this, so it sends this kind of work to the heads. For example: fast, for mechanical edits; or front-end.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cette indication est transmise à l’agent principal afin qu’il confie ce type de tâche aux sous-agents. Par exemple : rapide, pour des retouches mécaniques ; ou front-end."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この説明がリードに伝えられ、該当する作業をサブエージェントへ振り分ける判断に使われます。例：「高速で機械的な編集向け」や「フロントエンド担当」。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 설명이 리드에게 전달되어 해당하는 작업을 서브에이전트에게 맡깁니다. 예: 빠름(단순 수정용) 또는 프런트엔드."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理会收到这段说明，从而把这类工作交给子代理。例如：速度快，适合机械性修改；或前端。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理會收到這段說明，並據此將此類工作交給子代理。例如：速度快，適合機械式修改；或前端。"
-          }
-        }
-      }
-    },
-    "The lead is told this, so it sends this kind of work to the sub-agents. For example: fast, for mechanical edits; or front-end.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cette indication est transmise à l’agent principal afin qu’il confie ce type de tâche aux sous-agents. Par exemple : rapide, pour des retouches mécaniques ; ou front-end."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この説明がリードに伝えられ、該当する作業をサブエージェントへ振り分ける判断に使われます。例：「高速で機械的な編集向け」や「フロントエンド担当」。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 설명이 리드에게 전달되어 해당하는 작업을 하위 에이전트에게 맡깁니다. 예: 빠름(단순 수정용) 또는 프런트엔드."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理会收到这段说明，从而把这类工作交给子代理。例如：速度快，适合机械性修改；或前端。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理會收到這段說明，並據此將此類工作交給子代理。例如：速度快，適合機械式修改；或前端。"
-          }
-        }
-      }
-    },
     "The lead keeps parallel sub-agents small (1–4) and picks only what the task needs.": {
       "extractionState": "manual",
       "localizations": {
@@ -83156,76 +83276,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "主模型自主决定并发数量：小任务少派，可清晰拆分的任务并行派出 4–8 个子代理。"
-          }
-        }
-      }
-    },
-    "The lead's effort · sub-agents keep their own": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intensité de l’agent principal · chaque sous-agent garde la sienne"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リードの推論レベル · サブエージェントは各設定を維持"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "리드 강도 · 하위 에이전트는 각자 설정 유지"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理强度 · 子代理沿用各自强度"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理強度 · 子代理沿用各自強度"
-          }
-        }
-      }
-    },
-    "The lead's effort · sub-agents run at %@ effort": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intensité de l’agent principal · sous-agents à l’intensité %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リードの推論レベル · サブエージェントは %@ で実行"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "리드 강도 · 하위 에이전트는 %@ 강도로 실행"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理强度 · 子代理以 %@ 强度运行"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理強度 · 子代理以 %@ 強度執行"
           }
         }
       }
@@ -83856,6 +83906,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "原始的 Copilot 對話無法使用。"
+          }
+        }
+      }
+    },
+    "The original Tivano Code conversation is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原来的 Tivano Code 对话不可用。"
           }
         }
       }
@@ -85079,41 +85140,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "伺服器傳回錯誤，但未提供訊息。"
-          }
-        }
-      }
-    },
-    "The server sent a stream line larger than 16 MB.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le serveur a envoyé une ligne de flux dépassant 16 Mo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サーバーが 16 MB を超えるストリーム行を送信しました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "서버가 16 MB를 초과하는 스트림 줄을 보냈습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务器返回的流数据单行超过 16 MB。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "伺服器傳回的串流單行資料超過 16 MB。"
           }
         }
       }
@@ -87611,6 +87637,41 @@
         }
       }
     },
+    "This is outside the project folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet emplacement est en dehors du dossier du projet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトフォルダの外にあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프로젝트 폴더 밖에 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该路径在项目文件夹之外。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此路徑在專案資料夾之外。"
+          }
+        }
+      }
+    },
     "This key from an earlier version is still stored unencrypted because the Keychain refused it (%@). Enter it again to retry.": {
       "extractionState": "manual",
       "localizations": {
@@ -87863,41 +87924,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此模型需要較新版本的 %@。正在更新，完成後會重新傳送你的訊息。"
-          }
-        }
-      }
-    },
-    "This model splits the work and hands parts to sub-agents running the same model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce modèle répartit le travail et confie les tâches à des sous-agents utilisant le même modèle."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このモデルが作業を分割し、同じモデルで動作するサブエージェントに各パートを割り当てます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 모델이 작업을 나누어 같은 모델을 사용하는 하위 에이전트에게 각 부분을 맡깁니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由当前模型拆分任务，交给同一模型的子代理执行。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由目前模型拆分工作，並將各部分交給使用相同模型的子代理執行。"
           }
         }
       }
@@ -89307,6 +89333,228 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano Code"
+          }
+        }
+      }
+    },
+    "Tivano Code cannot rewind while busy or without a removed prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 正忙或没有要移除的消息，无法回退。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not apply the permission mode.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法应用权限模式。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not change its thinking level.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法更改思考级别。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not rewind the conversation. It was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法回退对话。对话已保留。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not start: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法启动：%@"
+          }
+        }
+      }
+    },
+    "Tivano Code could not switch to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法切换到 %@。"
+          }
+        }
+      }
+    },
+    "Tivano Code could not switch to %@: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 无法切换到 %@：%@"
+          }
+        }
+      }
+    },
+    "Tivano Code exited with status %d%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 已退出，状态码为 %d%@"
+          }
+        }
+      }
+    },
+    "Tivano Code has no message matching the one to rewind to. The conversation was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中没有与回退目标匹配的消息。对话已保留。"
+          }
+        }
+      }
+    },
+    "Tivano Code holds fewer messages than the conversation shows, so the point to rewind to is unclear. The conversation was kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中的消息比界面显示的少，无法确定回退位置。对话已保留。"
+          }
+        }
+      }
+    },
+    "Tivano Code is retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 正在重试。"
+          }
+        }
+      }
+    },
+    "Tivano Code is still on the last turn.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 仍在处理上一轮。"
+          }
+        }
+      }
+    },
+    "Tivano Code no longer has this conversation; starting a new one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 中已不存在此对话；将开始新对话。"
+          }
+        }
+      }
+    },
+    "Tivano Code reported an error.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 报告了一个错误。"
+          }
+        }
+      }
+    },
+    "Tivano Code reported an extension error.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 报告了扩展错误。"
+          }
+        }
+      }
+    },
+    "Tivano Code runs on Pi, an open-source agent harness": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code s'appuie sur Pi, un moteur d'agent open source"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code は、オープンソースのエージェント基盤 Pi 上で動作します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code는 오픈 소스 에이전트 기반인 Pi에서 실행됩니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 运行在开源智能体框架 Pi 之上"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 執行於開源智慧代理框架 Pi 之上"
+          }
+        }
+      }
+    },
+    "Tivano Code sent a notification.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 发来了一条通知。"
+          }
+        }
+      }
+    },
+    "Tivano Code started without MCP tools: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tivano Code 启动时未加载 MCP 工具：%@"
           }
         }
       }
@@ -93274,6 +93522,17 @@
         }
       }
     },
+    "Update preferences": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新偏好"
+          }
+        }
+      }
+    },
     "Updated %@": {
       "extractionState": "manual",
       "localizations": {
@@ -93716,6 +93975,54 @@
         }
       }
     },
+    "Usage authentication failed. Re-sign in or run a turn to refresh credentials.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage authentication failed. Re-sign in or run a turn to refresh credentials."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度认证失败，请重新登录或发送一轮对话以刷新凭据。"
+          }
+        }
+      }
+    },
+    "Usage check is temporarily rate-limited.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage check is temporarily rate-limited."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度查询暂时受到频率限制。"
+          }
+        }
+      }
+    },
+    "Usage is temporarily unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage is temporarily unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度暂时不可用。"
+          }
+        }
+      }
+    },
     "Usage limit": {
       "extractionState": "manual",
       "localizations": {
@@ -94053,6 +94360,41 @@
         }
       }
     },
+    "Use alone": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser seul"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "単独で使用"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "단독 사용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自使用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "單獨使用"
+          }
+        }
+      }
+    },
     "Use as wallpaper": {
       "extractionState": "manual",
       "localizations": {
@@ -94281,17 +94623,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅用于当前对话，不会保存到「设置 › 主模型和子代理」。"
-          }
-        }
-      }
-    },
-    "Used by this chat only, not saved to Settings › Sub-agent Modes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅用于当前对话，不会保存到「设置 › 子代理模式」。"
           }
         }
       }
@@ -94725,6 +95056,17 @@
         }
       }
     },
+    "Verifying update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在校验更新…"
+          }
+        }
+      }
+    },
     "Version": {
       "extractionState": "manual",
       "localizations": {
@@ -94830,6 +95172,17 @@
         }
       }
     },
+    "Version %@ available": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发现新版本 %@"
+          }
+        }
+      }
+    },
     "Version %@ is ready and will install automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -94861,6 +95214,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "版本 %@ 已就緒，將會自動安裝。"
+          }
+        }
+      }
+    },
+    "Version %@ is ready to install": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本 %@ 已就绪，可安装"
           }
         }
       }
@@ -95016,6 +95380,17 @@
         }
       }
     },
+    "View %@ notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@ 更新内容"
+          }
+        }
+      }
+    },
     "View all %@": {
       "extractionState": "manual",
       "localizations": {
@@ -95086,6 +95461,17 @@
         }
       }
     },
+    "View new in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@ 本次更新"
+          }
+        }
+      }
+    },
     "View token usage": {
       "extractionState": "manual",
       "localizations": {
@@ -95128,6 +95514,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "视觉"
+          }
+        }
+      }
+    },
+    "Visit website": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Website"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访问官网"
           }
         }
       }
@@ -96633,6 +97036,50 @@
         }
       }
     },
+    "Weekly limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周额度"
+          }
+        }
+      }
+    },
+    "Weekly · Opus": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · Opus"
+          }
+        }
+      }
+    },
+    "Weekly · Sonnet": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · Sonnet"
+          }
+        }
+      }
+    },
+    "Weekly · Sonnet only": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周 · 仅 Sonnet"
+          }
+        }
+      }
+    },
     "Weekly · all models": {
       "extractionState": "manual",
       "localizations": {
@@ -96745,41 +97192,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "我們要建構什麼？"
-          }
-        }
-      }
-    },
-    "What the sub-agents are good at": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Points forts des sous-agents"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェントが得意なこと"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트의 강점"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理擅长什么"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理擅長什麼"
           }
         }
       }
@@ -98193,41 +98605,6 @@
         }
       }
     },
-    "Write %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Écrire %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ に書き込み"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에 쓰기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "写入 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "寫入 %@"
-          }
-        }
-      }
-    },
     "Write a commit message from these changes": {
       "extractionState": "manual",
       "localizations": {
@@ -98259,6 +98636,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "根據這些變更撰寫提交訊息"
+          }
+        }
+      }
+    },
+    "Write email": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写信"
           }
         }
       }

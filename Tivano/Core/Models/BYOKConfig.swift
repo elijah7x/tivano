@@ -174,6 +174,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
     var detail: String? = nil
     var contextWindow: Int = 128_000
     var maxOutputTokens: Int = 16_384
+    var maxOutputTokensSource: String? = nil
     var supportsVision: Bool = false
     var reasoningEfforts: [String] = []
     var defaultEffort: String? = nil
@@ -189,6 +190,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         detail: String? = nil,
         contextWindow: Int = 128_000,
         maxOutputTokens: Int = 16_384,
+        maxOutputTokensSource: String? = nil,
         supportsVision: Bool = false,
         reasoningEfforts: [String] = [],
         defaultEffort: String? = nil,
@@ -203,6 +205,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         self.detail = detail
         self.contextWindow = contextWindow
         self.maxOutputTokens = maxOutputTokens
+        self.maxOutputTokensSource = maxOutputTokensSource
         self.supportsVision = supportsVision
         self.reasoningEfforts = reasoningEfforts
         self.defaultEffort = defaultEffort
@@ -220,6 +223,7 @@ struct ModelSpec: Codable, Hashable, Identifiable, Sendable {
         detail = container.value(.detail, default: nil)
         contextWindow = container.value(.contextWindow, default: 128_000)
         maxOutputTokens = container.value(.maxOutputTokens, default: 16_384)
+        maxOutputTokensSource = container.value(.maxOutputTokensSource, default: nil)
         supportsVision = container.value(.supportsVision, default: false)
         reasoningEfforts = container.value(.reasoningEfforts, default: [])
         defaultEffort = container.value(.defaultEffort, default: nil)

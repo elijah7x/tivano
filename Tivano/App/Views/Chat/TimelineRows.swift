@@ -108,16 +108,27 @@ struct UserMessageRow: View {
         }
     }
 
-    private func promptPreview(_ text: String) -> String {
-        if let cached = revealBox?.presentation.previews[entry.id] { return cached }
-        let lines = text.split(separator: "\n", maxSplits: 8, omittingEmptySubsequences: false)
-        let firstLines = lines.prefix(8).joined(separator: "\n")
-        var preview = String(firstLines.prefix(600))
-        if preview.count < firstLines.count, let boundary = preview.lastIndex(where: { $0.isWhitespace }) {
+    static func makePromptPreview(_ text: String, lineLimit: Int = 8, characterLimit: Int = 600) -> String {
+        let lines = text.split(separator: "\n", maxSplits: lineLimit, omittingEmptySubsequences: false)
+        let firstLines = lines.prefix(lineLimit).joined(separator: "\n")
+        var preview = String(firstLines.prefix(characterLimit))
+        if preview.count < firstLines.count,
+           let boundary = preview.lastIndex(where: { $0.isWhitespace }),
+           boundary >= preview.index(preview.startIndex, offsetBy: (characterLimit * 2) / 3) {
             preview = String(preview[..<boundary])
         }
-        if preview != text { preview = preview.trimmingCharacters(in: .whitespacesAndNewlines) + "…" }
-        revealBox?.presentation.previews[entry.id] = preview
+        if preview != text {
+            preview = preview.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+        }
+        return preview
+    }
+
+    private func promptPreview(_ text: String) -> String {
+        if let cached = revealBox?.presentation.previews[entry.id], cached.source == text {
+            return cached.preview
+        }
+        let preview = Self.makePromptPreview(text)
+        revealBox?.presentation.previews[entry.id] = CachedPromptPreview(source: text, preview: preview)
         return preview
     }
 
@@ -307,6 +318,9 @@ struct UserMessageRow: View {
             }
             .onChange(of: isEditing) { _, editing in syncEditor(editing) }
             .onDisappear { editor.close() }
+            #if DEBUG
+            .onAppear { SendProbe.appeared(message.text) }
+            #endif
         }
     }
 
@@ -376,8 +390,8 @@ struct HydraReportRow: View {
         }
 
         private static let cacheLimit = 128
-        private static let cacheCostLimit = 32 * 1_024 * 1_024
-        private static let cacheEntryCostLimit = 8 * 1_024 * 1_024
+        private static let cacheCostLimit = 3 * 1_024 * 1_024
+        private static let cacheEntryCostLimit = 1 * 1_024 * 1_024
         private static var sharedCache = RecentCache<String, Parsed>(
             limit: cacheLimit, costLimit: cacheCostLimit, entryCostLimit: cacheEntryCostLimit
         )
@@ -411,7 +425,7 @@ struct HydraReportRow: View {
                 digest: HydraReportDigest.parse(text),
                 outcomes: HydraReportRow.reportOutcomes(in: text)
             )
-            Self.sharedCache.insert(built, for: text, cost: max(64, text.utf8.count))
+            Self.sharedCache.insert(built, for: text, cost: max(64, text.utf8.count * 3))
             lastText = text
             lastParsed = built
             return built
@@ -451,11 +465,18 @@ struct HydraReportRow: View {
         // a link on the pill, and the chevron stays only for what the note says after it.
         let link = personas.isEmpty ? Self.leadingURL(in: body) : nil
         let details = link == nil ? body : Self.withoutFirstLine(body)
+        // A note about one head (it waits for an answer) opens that head's chat.
+        let headToOpen = personas.isEmpty && details.isEmpty
+            ? message.hydraHeadIDs?.values.first.flatMap { model.thread($0)?.id } : nil
         // The link is a control of its own beside the button, never inside its label: a
         // link nested in a button takes the button's clicks on macOS, and the text
         // stopped opening the popover.
         HStack(spacing: 8) {
             Button {
+                if let headToOpen {
+                    model.openThread(headToOpen)
+                    return
+                }
                 guard !details.isEmpty else { return }
                 if !isShowingReport {
                     headIDs = Self.resolveHeadIDs(
@@ -490,13 +511,16 @@ struct HydraReportRow: View {
                         Image(systemName: "chevron.right")
                             .font(.chat(.caption2, weight: .semibold))
                             .foregroundStyle(Chrome.secondaryText)
+                    } else if headToOpen != nil {
+                        EnterChatMark(size: 11, lineWidth: 1.5)
+                            .foregroundStyle(.tint)
                     }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(details.isEmpty)
-            .help(Text(verbatim: details.isEmpty ? "" : Chrome.localized("Show the message")))
+            .disabled(details.isEmpty && headToOpen == nil)
+            .help(Text(verbatim: details.isEmpty ? (headToOpen == nil ? "" : title) : Chrome.localized("Show the message")))
             .badgePopover(isPresented: $isShowingReport) {
                 // Reports from heads draw the digest; every other note keeps the markdown view.
                 if !personas.isEmpty {
@@ -761,6 +785,8 @@ struct HydraHeadsWorkingRow: View {
     let heads: [Int]
     let runtime: ThreadRuntime
 
+    @State private var isExpanded = false
+
     var body: some View {
         // Read through this thread's own cells (`helpers(of:)` holds every unarchived head,
         // in the panel or not), the same list as `hydraTeam(of:)` without its scan of
@@ -774,16 +800,26 @@ struct HydraHeadsWorkingRow: View {
         // Every pill starts at the same left edge, glyphs in one column, whatever its
         // width: trailing alignment hung each narrower pill off the widest one's right
         // edge, and a head coming or going moved them all.
+        // Two or more finished heads fold into one group pill, so a batch of dozens never
+        // fills the stream with a pill each; the reader expands it for each head's own pill.
+        let grouped = finished.count > 1
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(finished, id: \.info.index) { entry in
-                FinishedHeadPill(
-                    head: entry.info,
-                    modelBadge: HydraPopoverModelBadge.resolve(for: entry.thread, registry: model.providers)
-                )
-                .transition(.settleGlide)
+            if grouped {
+                FinishedHeadsGroupPill(heads: finished.map(\.info), isExpanded: $isExpanded)
+            }
+            if !grouped || isExpanded {
+                ForEach(finished, id: \.info.index) { entry in
+                    FinishedHeadPill(
+                        head: entry.info,
+                        modelBadge: HydraPopoverModelBadge.resolve(for: entry.thread, registry: model.providers)
+                    )
+                    .padding(.leading, grouped ? 14 : 0)
+                    .transition(.settleGlide)
+                }
             }
         }
         .animation(.smooth(duration: 0.3), value: finished.map(\.info.index))
+        .animation(.smooth(duration: 0.25), value: isExpanded)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 96)
     }
@@ -801,6 +837,59 @@ struct HydraHeadsWorkingRow: View {
             guard let batch = info.batchID else { return (info.finishedAt ?? .distantPast) >= since }
             return running.contains { $0.batchID == batch }
         }
+    }
+}
+
+/// Several heads finished while their batch still works, as one pill: up to three glyphs
+/// with their outcome marks, how many are done (and how many failed or stopped, so a
+/// failure never hides behind "finished"), and a chevron that unfolds each head's own pill.
+private struct FinishedHeadsGroupPill: View {
+    let heads: [HydraHeadInfo]
+    @Binding var isExpanded: Bool
+
+    private static let glyphLimit = 3
+
+    var body: some View {
+        let troubled = heads.filter { $0.status == .failed || $0.status == .stopped }.count
+        let title = troubled == 0
+            ? String(format: Chrome.localized("%d sub-agents finished working"), heads.count)
+            : String(format: Chrome.localized("%d sub-agents finished, %d failed or stopped"), heads.count, troubled)
+        let shown = heads.suffix(Self.glyphLimit)
+        let extra = heads.count - shown.count
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                HStack(spacing: -4) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, head in
+                        HydraGlyph(persona: head.persona, size: 18, status: head.status)
+                    }
+                }
+                Text(verbatim: title)
+                    .foregroundColor(Chrome.primaryText.opacity(0.9))
+                    .font(.chat(.callout, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if extra > 0 {
+                    Text(verbatim: "+\(extra)")
+                        .font(.chat(.caption, weight: .semibold))
+                        .foregroundStyle(Chrome.secondaryText)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.chat(.caption2, weight: .semibold))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            }
+            .padding(.leading, TimelineMetrics.pillLeading)
+            .padding(.trailing, TimelineMetrics.pillTrailing)
+            .padding(.vertical, TimelineMetrics.pillVertical)
+            .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: TimelineMetrics.pillRadius, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: Chrome.localized(isExpanded ? "Hide each sub-agent" : "Show each sub-agent")))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: title))
     }
 }
 
@@ -1168,16 +1257,41 @@ struct HydraDelegationBlock: View {
     /// The block read as far as it has streamed, by source: the reader is a single linear
     /// pass over the body and reads partial blocks on purpose, so every flush is cached
     /// and a finished block is the same card on every evaluation.
-    @MainActor private static var readingCache = RecentCache<String, HydraPrompts.StreamedDelegations>(limit: 200)
+    private static let readingCacheLimit = 200
+    private static let readingCacheCostLimit = 2 * 1_024 * 1_024
+    private static let readingCacheEntryCostLimit = 512 * 1_024
+    @MainActor private static var readingCache = RecentCache<String, HydraPrompts.StreamedDelegations>(
+        limit: readingCacheLimit,
+        costLimit: readingCacheCostLimit,
+        entryCostLimit: readingCacheEntryCostLimit
+    )
+    @MainActor private static var readingMemoryPressureObserver: (any NSObjectProtocol)?
+
+    @MainActor
+    private static func armReadingMemoryPressureIfNeeded() {
+        guard readingMemoryPressureObserver == nil else { return }
+        readingMemoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                readingCache = RecentCache(
+                    limit: readingCacheLimit,
+                    costLimit: readingCacheCostLimit,
+                    entryCostLimit: readingCacheEntryCostLimit
+                )
+            }
+        }
+    }
 
     /// The entries whose briefs have closed so far, in the block's order, and whether the
     /// block itself has closed. The card reads the block as it streams and lists each
     /// head as its brief closes; nothing until the first entry's brace has closed.
     @MainActor
     private static func reading(of json: String) -> HydraPrompts.StreamedDelegations {
+        armReadingMemoryPressureIfNeeded()
         if let cached = readingCache.value(for: json) { return cached }
         let reading = HydraPrompts.streamedDelegations(inBody: json[...])
-        readingCache.insert(reading, for: json)
+        readingCache.insert(reading, for: json, cost: max(64, json.utf8.count * 3))
         return reading
     }
 }
@@ -2132,14 +2246,39 @@ private struct ToolDetailView: View {
 /// Parsed per-file diffs for expanded tool rows. Parsing runs once per distinct diff,
 /// so opening and closing a row is instant no matter how large the patch is.
 private enum DiffDetailCache {
-    @MainActor private static var cache = RecentCache<String, DiffFile>(limit: 60)
+    private static let cacheLimit = 60
+    private static let cacheCostLimit = 4 * 1_024 * 1_024
+    private static let cacheEntryCostLimit = 1 * 1_024 * 1_024
+    @MainActor private static var cache = RecentCache<String, DiffFile>(
+        limit: cacheLimit,
+        costLimit: cacheCostLimit,
+        entryCostLimit: cacheEntryCostLimit
+    )
+    @MainActor private static var memoryPressureObserver: (any NSObjectProtocol)?
+
+    @MainActor
+    private static func armMemoryPressureIfNeeded() {
+        guard memoryPressureObserver == nil else { return }
+        memoryPressureObserver = NotificationCenter.default.addObserver(
+            forName: .memoryPressure, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                cache = RecentCache(
+                    limit: cacheLimit,
+                    costLimit: cacheCostLimit,
+                    entryCostLimit: cacheEntryCostLimit
+                )
+            }
+        }
+    }
 
     @MainActor
     static func file(diff: String, path: String) -> DiffFile {
+        armMemoryPressureIfNeeded()
         let key = path + "\n" + diff
         if let hit = cache.value(for: key) { return hit }
         let parsed = DiffParser.parseHunks(diff, path: path)
-        cache.insert(parsed, for: key)
+        cache.insert(parsed, for: key, cost: max(64, (path.utf8.count + diff.utf8.count) * 4))
         return parsed
     }
 }
@@ -2169,6 +2308,7 @@ enum ToolPresentation {
         "create pull request": ("Creating a pull request", "Created a pull request"),
         "generate image": ("Generating an image", "Generated an image"),
         "sql query": ("Running a SQL query", "Ran a SQL query"),
+        "run script": ("Running a script", "Ran a script"),
         "stop shell": ("Stopping the shell task", "Stopped the shell task"),
         "monitor command": ("Monitoring the command", "Monitored the command"),
         "review": ("Reviewing the change", "Reviewed the change"),
@@ -2585,7 +2725,7 @@ struct TurnFinishedBlock: View {
     /// reading it here keeps the block observing it.
     @MainActor
     private final class DerivedCache {
-        private var key: [(id: ObjectIdentifier, hasImages: Bool, hasText: Bool)] = []
+        private var key: [(id: ObjectIdentifier, hasImages: Bool, deliversPicture: Bool, hasText: Bool)] = []
         private var expanded = false
         private var stepLimit = 0
         private var derived: Derived?
@@ -2595,7 +2735,7 @@ struct TurnFinishedBlock: View {
                 return derived
             }
             let next = Derived(content: content, expanded: expanded, stepLimit: stepLimit)
-            key = content.map { (ObjectIdentifier($0), TimelineGroup.hasImages($0), Self.hasText($0)) }
+            key = content.map { (ObjectIdentifier($0), $0.hasImages, $0.deliversPicture, Self.hasText($0)) }
             self.expanded = expanded
             self.stepLimit = stepLimit
             self.derived = next
@@ -2607,7 +2747,8 @@ struct TurnFinishedBlock: View {
             for (index, entry) in content.enumerated() {
                 let cached = key[index]
                 guard ObjectIdentifier(entry) == cached.id,
-                      TimelineGroup.hasImages(entry) == cached.hasImages,
+                      entry.hasImages == cached.hasImages,
+                      entry.deliversPicture == cached.deliversPicture,
                       Self.hasText(entry) == cached.hasText else {
                     return false
                 }
@@ -2635,9 +2776,11 @@ struct TurnFinishedBlock: View {
         var conversation: [TimelineEntry] = []
         var hasEdits = false
         var hasResponse = false
-        /// Image results stay above the response, outside the steps fold.
+        /// Pictures the turn delivered stay above the response, outside the steps fold.
+        /// Screenshots tools took along the way fold with their steps, unless the turn
+        /// said nothing and they are all it has to show.
         var imageEntries: [TimelineEntry] = []
-        /// Heads without image results stay below the response, folded or not.
+        /// Heads stay below the response, folded or not.
         var headEntries: [TimelineEntry] = []
         /// The turn's steps, built only while they are showing. The conversation,
         /// images and heads stay outside the steps fold.
@@ -2672,10 +2815,10 @@ struct TurnFinishedBlock: View {
                     }
                 case .tool:
                     guard case .tool(let call) = entry.item.content else { continue }
-                    if call.images?.isEmpty == false {
-                        imageEntries.append(entry)
-                    } else if call.kind == .agent {
+                    if call.kind == .agent {
                         headEntries.append(entry)
+                    } else if call.images?.isEmpty == false {
+                        imageEntries.append(entry)
                     }
                     if !call.edits.isEmpty { hasEdits = true }
                 default:
@@ -2683,6 +2826,7 @@ struct TurnFinishedBlock: View {
                 }
             }
             hasResponse = !conversation.isEmpty
+            if hasResponse { imageEntries.removeAll { !$0.deliversPicture } }
             if expanded {
                 let shown = Set((conversation + imageEntries).map(ObjectIdentifier.init))
                 var stepIndices: [Int] = []
@@ -2700,7 +2844,9 @@ struct TurnFinishedBlock: View {
                 hiddenStepCount = max(0, stepIndices.count - stepLimit)
                 if !stepIndices.isEmpty {
                     let windowStart = stepIndices[hiddenStepCount]
-                    detailGroups = TimelineGroup.build(Array(content[windowStart...]), showReasoning: false).filter {
+                    let pictures = Set(imageEntries.map(ObjectIdentifier.init))
+                    let steps = content[windowStart...].filter { !pictures.contains(ObjectIdentifier($0)) }
+                    detailGroups = TimelineGroup.build(steps, showReasoning: false).filter {
                         switch $0 {
                         case .heads: false
                         case .single(let entry):
@@ -2925,11 +3071,18 @@ private struct TurnStepGroupRow: View {
 
 @MainActor
 private enum HydraReviewCache {
+    private static let itemsCacheLimit = 64
+    private static let itemsCacheCostLimit = 1 * 1_024 * 1_024
+    private static let itemsCacheEntryCostLimit = 512 * 1_024
+    private static let inlineCacheLimit = 256
+    private static let inlineCacheCostLimit = 2 * 1_024 * 1_024
+    private static let inlineCacheEntryCostLimit = 256 * 1_024
+
     private static var itemsCache = RecentCache<String, [HydraReviewVerdicts.Item]>(
-        limit: 64, costLimit: 4_194_304, entryCostLimit: 1_048_576
+        limit: itemsCacheLimit, costLimit: itemsCacheCostLimit, entryCostLimit: itemsCacheEntryCostLimit
     )
     private static var inlineCache = RecentCache<String, AttributedString>(
-        limit: 256, costLimit: 2_097_152, entryCostLimit: 131_072
+        limit: inlineCacheLimit, costLimit: inlineCacheCostLimit, entryCostLimit: inlineCacheEntryCostLimit
     )
     private static var memoryPressureObserver: (any NSObjectProtocol)?
 
@@ -2939,8 +3092,8 @@ private enum HydraReviewCache {
             forName: .memoryPressure, object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                itemsCache = RecentCache(limit: 64, costLimit: 4_194_304, entryCostLimit: 1_048_576)
-                inlineCache = RecentCache(limit: 256, costLimit: 2_097_152, entryCostLimit: 131_072)
+                itemsCache = RecentCache(limit: itemsCacheLimit, costLimit: itemsCacheCostLimit, entryCostLimit: itemsCacheEntryCostLimit)
+                inlineCache = RecentCache(limit: inlineCacheLimit, costLimit: inlineCacheCostLimit, entryCostLimit: inlineCacheEntryCostLimit)
             }
         }
     }
@@ -2949,7 +3102,7 @@ private enum HydraReviewCache {
         armMemoryPressureIfNeeded()
         if let cached = itemsCache.value(for: reply) { return cached }
         let parsed = HydraReviewVerdicts.items(reply)
-        itemsCache.insert(parsed, for: reply, cost: max(64, reply.utf8.count))
+        itemsCache.insert(parsed, for: reply, cost: max(64, reply.utf8.count * 3))
         return parsed
     }
 
@@ -2958,7 +3111,7 @@ private enum HydraReviewCache {
         if let cached = inlineCache.value(for: text) { return cached }
         let built = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-        inlineCache.insert(built, for: text, cost: max(64, text.utf8.count * 2))
+        inlineCache.insert(built, for: text, cost: max(64, text.utf8.count * 12))
         return built
     }
 }

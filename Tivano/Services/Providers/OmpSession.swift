@@ -37,6 +37,7 @@ final class OmpSession: PiRPCSession {
     /// A title asked for with `/rename` is on its way; omp's one line about how it went (it
     /// follows the title, or stands in for it) is not shown.
     private var isRenaming = false
+    private var commandOutputCounter = 0
 
     private struct Failure {
         var errorID: Int?
@@ -118,7 +119,7 @@ final class OmpSession: PiRPCSession {
         return (arguments, environment)
     }
 
-    override func completeStartup(process: StdioProcess) async throws {
+    override func completeStartup(process: any RPCChannel) async throws {
         // The gate is what keeps omp's tools in check: omp runs without it only if it did not
         // load the extension, and then nothing is let through, so the session does not start.
         let commandsResponse = await request(["type": .string("get_available_commands")])
@@ -203,7 +204,7 @@ final class OmpSession: PiRPCSession {
         }
     }
 
-    override func prepareTurn(_ input: TurnInput, preparation: UUID, process: StdioProcess) async throws -> Bool {
+    override func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool {
         do {
             try await selectModel(input.model, preparation: preparation)
         } catch {
@@ -361,7 +362,8 @@ final class OmpSession: PiRPCSession {
                 isRenaming = false
                 return
             }
-            let id = "\(launchID)-c-\(turnCounter)"
+            commandOutputCounter += 1
+            let id = "\(launchID)-c-\(turnCounter)-\(commandOutputCounter)"
             onEvent?(.messageDelta(id: id, text: text))
             onEvent?(.messageCompleted(id: id, text: text))
         case "session_info_update":

@@ -37,7 +37,7 @@ enum CurrentFocus {
         entry: (Item) -> Entry
     ) -> (items: [Item], nextExpiry: Date?) {
         var matched: [(item: Item, entry: Entry)] = []
-        matched.reserveCapacity(items.count)
+        matched.reserveCapacity(min(items.count, 64))
         var earliestExpiringUpdatedAt: Date?
 
         for item in items {

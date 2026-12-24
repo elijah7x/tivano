@@ -194,6 +194,9 @@ struct ToolCall: Codable, Hashable, Sendable {
     var edits: [FileEdit] = []
     /// Pictures the tool made or returned, kept in app storage. Nil on rows recorded before.
     var images: [Attachment]?
+    /// Whether those pictures are a result the agent sent or generated, not a step's
+    /// screenshot. Nil on rows recorded before the provider said which.
+    var deliversImages: Bool?
     var startedAt = Date.now
     var finishedAt: Date?
 
@@ -346,6 +349,12 @@ struct TurnRecord: Codable, Identifiable, Hashable, Sendable {
     /// This turn's work has landed on the branch: the auto-merge took it, and the next one
     /// starts from what came after it.
     var hydraMerged = false
+    /// Compact-reply reminder (`on` / `off`) committed when this turn was sent, if any.
+    var compactReplyReminder: String? = nil
+    /// Thread `compactReplyTranscriptOverride` immediately before this turn committed its reminder.
+    var compactReplyPreviousOverride: String? = nil
+    /// Provider session ID active when this turn committed its compact-reply reminder.
+    var compactReplyReminderSessionID: String? = nil
 }
 
 extension TurnRecord {
@@ -367,6 +376,9 @@ extension TurnRecord {
         touchedPaths = container.value(.touchedPaths, default: nil)
         tokenSpends = container.value(.tokenSpends, default: nil)
         hydraMerged = container.value(.hydraMerged, default: false)
+        compactReplyReminder = container.value(.compactReplyReminder, default: nil)
+        compactReplyPreviousOverride = container.value(.compactReplyPreviousOverride, default: nil)
+        compactReplyReminderSessionID = container.value(.compactReplyReminderSessionID, default: nil)
     }
 }
 
@@ -377,6 +389,14 @@ struct ContextUsage: Codable, Hashable, Sendable {
     var fraction: Double? {
         guard let windowTokens, windowTokens > 0 else { return nil }
         return Double(usedTokens) / Double(windowTokens)
+    }
+
+    /// A fraction as a whole percentage. A provider's numbers can put it past what an
+    /// `Int` holds, and converting that directly would quit the app.
+    static func percent(_ fraction: Double, rounded: Bool = false) -> Int {
+        guard !fraction.isNaN else { return 0 }
+        let percent = min(max(fraction * 100, 0), 1_000_000)
+        return Int(rounded ? percent.rounded() : percent)
     }
 }
 

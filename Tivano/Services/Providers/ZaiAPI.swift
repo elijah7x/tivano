@@ -211,14 +211,14 @@ enum ZaiAPI {
         for entry in entries {
             let type = entry["type"]?.string ?? ""
             let usage = entry["usage"]?.double ?? 0
-            let current = entry["currentValue"]?.double ?? 0
+            let current = entry["currentValue"]?.double
             var percent: Double
             if let reported = entry["percentage"]?.double {
                 percent = reported
-            } else if usage > 0 {
+            } else if let current, usage > 0 {
                 percent = current / usage * 100
             } else {
-                percent = 0
+                continue
             }
             percent = min(max(percent, 0), 100)
             let resetsAt = entry["nextResetTime"]?.double.map { Date(timeIntervalSince1970: $0 / 1_000) }
@@ -241,21 +241,35 @@ enum ZaiAPI {
                 } else {
                     title = "Weekly"
                 }
+                let detail: String?
+                if usage > 0, let current {
+                    let remaining = max(0, usage - current)
+                    detail = String(format: AppText.localized("%@ of %@ credits remaining"), formatCount(remaining), formatCount(usage))
+                } else {
+                    detail = nil
+                }
                 windows.append(PlanLimits.Window(
                     id: "credit-\(creditIndex)",
                     title: title,
                     percent: percent,
                     resetsAt: resetsAt,
-                    detail: String(format: AppText.localized("%@ of %@ credits"), formatCount(current), formatCount(usage))
+                    detail: detail
                 ))
                 creditIndex += 1
             case "TIME_LIMIT":
+                let detail: String?
+                if usage > 0, let current {
+                    let remaining = max(0, usage - current)
+                    detail = String(format: AppText.localized("%@ of %@ calls remaining"), formatCount(remaining), formatCount(usage))
+                } else {
+                    detail = nil
+                }
                 windows.append(PlanLimits.Window(
                     id: "tools-\(toolsIndex)",
                     title: "Monthly · MCP tools",
                     percent: percent,
                     resetsAt: resetsAt,
-                    detail: String(format: AppText.localized("%@ of %@ calls"), formatCount(current), formatCount(usage))
+                    detail: detail
                 ))
                 toolsIndex += 1
             default:

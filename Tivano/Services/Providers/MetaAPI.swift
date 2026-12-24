@@ -1,8 +1,7 @@
 import Foundation
 
 /// Minimal HTTP client for api.meta.ai.
-/// Tivano Code talks to `/v1/responses` via `OpenAIResponsesTransport` and replays
-/// encrypted reasoning items across turns; this covers the lightweight calls
+/// Tivano Code's turns go to `/v1/responses` through its runtime; this covers the lightweight calls
 /// (key validation, model catalog) the registry needs.
 ///
 /// Reference: https://dev.meta.ai/docs/protocols/responses

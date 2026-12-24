@@ -9,7 +9,8 @@ Repeatable offline benchmark referee for the [owner commission on sub-agent scal
 | In-app probe & window driver | `Tivano/App/Captures/ScaleProbe.swift` + minimal hooks in `Tivano/App/AppDelegate.swift` | Debug-only, isolated-run-only probe activated by `TIVANO_SCALE_PROBE_OUTPUT` and windowed replay mode activated by `TIVANO_SCALE_WINDOW=1`. Records `RLIMIT_NOFILE` soft/hard limits in the NDJSON `header` line. A background thread pings `DispatchQueue.main.async` every 5 ms (single in-flight guard) and records 0.5 ms fine buckets up to 50 ms, coarse buckets up to 5 s, max, exact stall counters (`>= 16, 33, 50, 100, 250, 1000 ms`), and per-stall events (`>= 33 ms`) into a pre-reserved 64-entry buffer (dropping on overflow so the main-thread ping closure never allocates). Appends 1 Hz NDJSON snapshots (`phys_footprint`, RSS, open FDs via `PROC_PIDLISTFDS`, Mach thread count, `stalls`, `stalls_dropped`, `rotations_ms`, `rotations_dropped`) from a background serial queue, plus a final `summary` line flushing pending stalls/rotations on termination (`willTerminateNotification`, `SIGTERM`, or `atexit`). When `TIVANO_SCALE_WINDOW=1` is set in `--control-replay`, keeps `.regular` activation policy, opens the normal `ThreadWindow` (`RootView`) at `1600 × 1000` with the sidebar expanded (brought to front once at launch), and rotates selection across lead threads every `TIVANO_SCALE_ROTATE_SECONDS` seconds (default 5 s), recording a rotation timestamp (pre-reserved 16-entry buffer) whenever `model.openThread` actually switches threads. When `TIVANO_SCALE_WINDOW` is unset, leaves existing `.accessory` replay checks completely unchanged. |
 | Fake lead | `scripts/fixtures/hydra_scale/scale_lead.py` | Offline Claude Code `stream-json` lead (lock-free, no network). On the first prompt emits a ` ```hydra ` delegation block of `M` tasks: a configurable writer fraction owning `scale/<lead>-<i>.txt` and the remainder read-only (`files: []`). On the follow-up carrying settled reports, replies briefly with no delegation. |
 | Fake head | `scripts/fixtures/hydra_scale/scale_head.py` | Offline sub-agent speaking Codex `app-server` JSON-RPC by default (also supports Claude `stream-json` and ACP JSON-RPC 2.0). Deterministic with `--seed`. Streams 1–12 word `agentMessage` deltas at `R` deltas/s for `D` seconds, emits a tool call with `N` output lines every `T` seconds, writes `scale/<lead>-<i>.txt` inside its working directory for writer tasks, and finishes with the Hydra v2 three-line report trailer. |
-| Benchmark runner | `scripts/perf/hydra_scale_bench.py` + `scripts/perf/hydra_scale_support.py` | Python 3.9 stdlib-only orchestrator wrapping `scripts/blackbox_replay` without modifying any replay referee. Builds and verifies the bundle, generates a fresh ~200-file temporary git repo, launches with isolated storage/defaults/home and `RLIMIT_NOFILE=256`, supports `--window` (default) and `--headless`, runs the 5 benchmark phases, collects 1 Hz external process-tree/FD/`vm_stat`/load metrics, extracts per-sub-agent timings and failure flags, writes `summary.json` + `summary.md`, refuses `--compare` across mismatched modes, and enforces owner-commission thresholds with `--enforce`. |
+| Fake OpenAI endpoint | `scripts/fixtures/hydra_scale/scale_openai_endpoint.py` | Stateless loopback `ThreadingHTTPServer` (`127.0.0.1`, ephemeral port) serving OpenAI Chat Completions SSE (`/v1/chat/completions`) and `/v1/models` for `--head-provider tivanoCode`. Mirrors `scale_head.py`'s load shape and determinism from `SCALE_HEAD` brief lines, derives round state from `role == "tool"` messages in the request, and picks the `bash`/`write` tools from the request's `tools` array. |
+| Benchmark runner | `scripts/perf/hydra_scale_bench.py` + `scripts/perf/hydra_scale_support.py` | Python 3.9 stdlib-only orchestrator wrapping `scripts/blackbox_replay` without modifying any replay referee. Builds and verifies the bundle, generates a fresh ~200-file temporary git repo, launches with isolated storage/defaults/home and `RLIMIT_NOFILE=256`, supports `--window` (default) and `--headless`, runs the 5 benchmark phases, collects 1 Hz external process-tree/FD/`vm_stat`/load metrics (including `tivano-code-runtime` helper RSS/count/clean-quit checks), extracts per-sub-agent timings and failure flags, writes `summary.json` + `summary.md`, refuses `--compare` across mismatched modes, and enforces owner-commission thresholds with `--enforce`. |
 
 ## Prerequisites on the Build Host
 
@@ -106,7 +107,32 @@ Useful variants:
 
 - **Override defaults**:
   - Defaults: `--window --rotate-seconds 5 --leads 12 --heads 10 --head-provider codex --rate 40 --duration 45 --tool-every 5 --tool-lines 20 --writers 0.3 --stagger-ms 250 --timeout 900 --idle-seconds 30 --settle-seconds 60 --nofile 256 --seed 42`.
-  - Alternate sub-agent providers: `--head-provider claude`, `antigravity`, or `kimi`.
+  - Alternate sub-agent providers: `--head-provider claude`, `antigravity`, `kimi`, or `tivanoCode`.
+
+## Tivano Code Mode (Bundled Pi Runtime)
+
+Pass `--head-provider tivanoCode` to run Hydra heads over HTTP against the loopback fake OpenAI Chat Completions endpoint (`scripts/fixtures/hydra_scale/scale_openai_endpoint.py`, zero external network, zero Keychain access). Tivano Code heads always run on the bundled `tivano-code-runtime`; there is no engine switch. The harness starts the fake endpoint on `127.0.0.1` (ephemeral port), stops it on every exit path, and seeds `replay-seed.json` with:
+
+- `byokEndpoints`: one enabled `openAIChat` endpoint (`id: "scale"`) pointing at `http://127.0.0.1:<port>/v1` with `auth: {"kind": "none"}` and model `scale-1` (`128000` context window, `16384` max output tokens).
+- `hydraPairs`: `workerProvider: "tivanoCode"` and `workerModel: "scale/scale-1"` (plus `lastModels.tivanoCode = "scale/scale-1"`).
+- `defaultRuntimeMode`: `"fullAccess"` (Hydra heads are also instantiated with `.fullAccess` in `AppModel.insertHydraHead`, so heads never prompt for tool approval).
+
+Bundle verification refuses to run unless `Contents/Helpers/tivano-code-runtime` (or `TIVANO_CODE_RUNTIME`) is present and executable. The external 1 Hz monitor and `summary.json` / `summary.md` track `tivano-code-runtime` separately (peak and settled RSS, peak and settle process count, unique PIDs observed, and whether any runtime process survived clean quit before the harness's `killpg` cleanup).
+
+```sh
+python3 scripts/perf/hydra_scale_bench.py \
+  --window \
+  --source . \
+  --label tivano-code \
+  --run-id tc-window-r1 \
+  --head-provider tivanoCode \
+  --compare build.noindex/hydra-scale/tc-classic-window-r1/summary.json \
+  --enforce
+```
+
+- **Codemode (`--tivano-code-scripts`)**: sub-agents run their shell steps as `codemode` scripts that call `tools.bash`; `summary.json` counts them as `script_calls_emitted`. The step count and output match the plain run, so the two compare directly.
+- **Comparing an older summary**: a summary whose `config.tivano_code_engine` is `classic` still compares in a `--compare` run of the same mode and workload shape; the comparison table labels that baseline as `tivanoCode` (`classic`). Newer summaries record no engine field.
+- **Headless**: use `--headless` instead of `--window` for the same run without a window.
 
 ## Phases and Isolation
 

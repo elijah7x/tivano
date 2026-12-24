@@ -38,6 +38,7 @@ enum MarkdownTableSolver {
         var availableWidth: CGFloat
         var columnSpacing: CGFloat
         var plan: MarkdownTableColumnPlan
+        var cost: Int
     }
 
     @MainActor
@@ -48,8 +49,28 @@ enum MarkdownTableSolver {
     )
 
     private static let streamingSlotLimit = 48
+    private static let streamingCostLimit = 512 * 1024
+    private static let streamingEntryCostLimit = 128 * 1024
     @MainActor
     private static var streamingSlots: [StreamingSlot] = []
+    @MainActor
+    private static var streamingSlotsCost = 0
+
+    private static func streamingSlotCost(key: StreamingSlotKey, columnCount: Int) -> Int {
+        let headerBytes = key.header.reduce(0) { $0 + $1.utf8.count + 24 }
+        return max(64, key.scope.utf8.count + headerBytes + columnCount * 32)
+    }
+
+    @MainActor
+    private static func appendStreamingSlot(_ slot: StreamingSlot) {
+        guard slot.cost <= streamingEntryCostLimit else { return }
+        while !streamingSlots.isEmpty && (streamingSlots.count >= streamingSlotLimit || streamingSlotsCost + slot.cost > streamingCostLimit) {
+            let removed = streamingSlots.removeFirst()
+            streamingSlotsCost = max(0, streamingSlotsCost - removed.cost)
+        }
+        streamingSlots.append(slot)
+        streamingSlotsCost += slot.cost
+    }
 
     @MainActor
     static func clearCache() {
@@ -59,6 +80,12 @@ enum MarkdownTableSolver {
             entryCostLimit: 64 * 1024
         )
         streamingSlots.removeAll()
+        streamingSlotsCost = 0
+    }
+
+    @MainActor
+    static func trimOlderGeneration() {
+        metricsCache.dropOlderGeneration()
     }
 
     @MainActor
@@ -314,7 +341,11 @@ enum MarkdownTableSolver {
     ) -> MarkdownTableColumnPlan {
         let key = StreamingSlotKey(scope: scopeKey ?? "", header: header)
         if !streaming {
-            streamingSlots.removeAll { $0.key == key }
+            streamingSlots.removeAll { slot in
+                guard slot.key == key else { return false }
+                streamingSlotsCost = max(0, streamingSlotsCost - slot.cost)
+                return true
+            }
             return solveColumns(
                 minimums: minimums,
                 maximums: maximums,
@@ -326,6 +357,7 @@ enum MarkdownTableSolver {
 
         if let existingIndex = streamingSlots.lastIndex(where: { $0.key == key }) {
             var slot = streamingSlots.remove(at: existingIndex)
+            streamingSlotsCost = max(0, streamingSlotsCost - slot.cost)
             let count = max(slot.minimums.count, max(minimums.count, maximums.count))
             var mergedMin = [CGFloat](repeating: 0, count: count)
             var mergedMax = [CGFloat](repeating: 0, count: count)
@@ -374,7 +406,8 @@ enum MarkdownTableSolver {
                 }
             }
 
-            streamingSlots.append(slot)
+            slot.cost = streamingSlotCost(key: key, columnCount: count)
+            appendStreamingSlot(slot)
             return slot.plan
         }
 
@@ -385,10 +418,8 @@ enum MarkdownTableSolver {
             availableWidth: availableWidth,
             columnSpacing: columnSpacing
         )
-        if streamingSlots.count >= streamingSlotLimit {
-            streamingSlots.removeFirst()
-        }
-        streamingSlots.append(
+        let slotCost = streamingSlotCost(key: key, columnCount: max(minimums.count, maximums.count))
+        appendStreamingSlot(
             StreamingSlot(
                 key: key,
                 minimums: minimums,
@@ -397,7 +428,8 @@ enum MarkdownTableSolver {
                 rowCount: rowCount,
                 availableWidth: availableWidth,
                 columnSpacing: columnSpacing,
-                plan: plan
+                plan: plan,
+                cost: slotCost
             )
         )
         return plan

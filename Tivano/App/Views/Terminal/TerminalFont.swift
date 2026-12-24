@@ -1,43 +1,167 @@
 import AppKit
+import CoreGraphics
 import CoreText
+import Darwin
 
 /// The font the embedded terminal draws with: the running terminal's configured font,
 /// so a Starship prompt's Nerd Font glyphs render instead of landing as empty boxes.
 @MainActor
 enum TerminalFont {
+    private struct FileModTime: Equatable, Sendable {
+        let sec: Int
+        let nsec: Int
+    }
+
+    private struct GhosttyFontSpec: Sendable {
+        let name: String
+        let size: CGFloat
+    }
+
+    private struct GhosttySnapshot: Sendable {
+        let stamp: [FileModTime?]
+        let specs: [GhosttyFontSpec]
+    }
+
+    private static let anyInput = CGEventType(rawValue: ~0)!
+    private static var cachedByFallbackSize: [CGFloat: NSFont] = [:]
+    private static var cachedGhosttyStamp: [FileModTime?]?
+    private static var didScheduleWarmUp = false
+
     /// The configured terminal font that carries the icons, or the closest thing to it.
     static func preferred(fallbackSize: CGFloat = 12) -> NSFont {
-        let configured = configuredFonts()
+        let urls = ghosttyConfigURLs
+        let stamp = ghosttyConfigStamp(urls: urls)
+        if cachedGhosttyStamp == stamp, let cached = cachedByFallbackSize[fallbackSize] {
+            return cached
+        }
+        if cachedGhosttyStamp != stamp {
+            cachedByFallbackSize.removeAll()
+            cachedGhosttyStamp = stamp
+        }
+        let font = resolvePreferred(fallbackSize: fallbackSize, preloadedGhosttySpecs: nil)
+        cachedByFallbackSize[fallbackSize] = font
+        return font
+    }
+
+    /// Starts one low-priority warm-up a few seconds after launch so the first terminal
+    /// open hits the process cache instead of paying initial font-catalog discovery.
+    static func scheduleWarmUp(fallbackSize: CGFloat = 12) {
+        guard !didScheduleWarmUp else { return }
+        didScheduleWarmUp = true
+        let urls = ghosttyConfigURLs
+        Task(priority: .utility) { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            let preloaded = await loadGhosttySnapshotOffMain(urls: urls)
+            guard !Task.isCancelled else { return }
+            if cachedGhosttyStamp == preloaded.stamp, cachedByFallbackSize[fallbackSize] != nil {
+                return
+            }
+            // NSFontManager and NSWorkspace stay on the main actor; wait until the reader
+            // has been idle for 2 s so the first font-catalog lookup never hitches input.
+            while !Task.isCancelled,
+                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < 2 {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard !Task.isCancelled else { return }
+            let currentStamp = ghosttyConfigStamp(urls: urls)
+            if cachedGhosttyStamp == currentStamp, cachedByFallbackSize[fallbackSize] != nil {
+                return
+            }
+            let specs: [GhosttyFontSpec]? = (currentStamp == preloaded.stamp) ? preloaded.specs : nil
+            if cachedGhosttyStamp != currentStamp {
+                cachedByFallbackSize.removeAll()
+                cachedGhosttyStamp = currentStamp
+            }
+            cachedByFallbackSize[fallbackSize] = resolvePreferred(
+                fallbackSize: fallbackSize,
+                preloadedGhosttySpecs: specs
+            )
+        }
+    }
+
+    private static func resolvePreferred(
+        fallbackSize: CGFloat,
+        preloadedGhosttySpecs: [GhosttyFontSpec]?
+    ) -> NSFont {
+        var availableFamilies: [String]?
+        let configured = configuredFonts(
+            preloadedGhosttySpecs: preloadedGhosttySpecs,
+            availableFamilies: &availableFamilies
+        )
         for font in configured where hasNerdGlyphs(font) {
-            if let sibling = nerdSibling(of: font) { return sibling }
+            if let sibling = nerdSibling(of: font, availableFamilies: &availableFamilies) { return sibling }
             if isTerminalFont(font) { return font }
         }
         if let first = configured.first {
-            return nerdSibling(of: first) ?? firstInstalledNerdFont(size: first.pointSize)
+            return nerdSibling(of: first, availableFamilies: &availableFamilies)
+                ?? firstInstalledNerdFont(size: first.pointSize, availableFamilies: &availableFamilies)
                 ?? (isTerminalFont(first) ? first : NSFont.monospacedSystemFont(ofSize: first.pointSize, weight: .regular))
         }
-        return firstInstalledNerdFont(size: fallbackSize)
+        return firstInstalledNerdFont(size: fallbackSize, availableFamilies: &availableFamilies)
             ?? NSFont.monospacedSystemFont(ofSize: fallbackSize, weight: .regular)
+    }
+
+    private static func fontFamilies(cache: inout [String]?) -> [String] {
+        if let cache { return cache }
+        let loaded = NSFontManager.shared.availableFontFamilies
+        cache = loaded
+        return loaded
     }
 
     /// Each terminal's configured font, the running terminals first so the one in front of
     /// the user is the one matched.
-    private static func configuredFonts() -> [NSFont] {
-        let readers: [(bundleID: String, font: () -> NSFont?)] = [
-            ("com.mitchellh.ghostty", ghosttyFont),
-            ("com.googlecode.iterm2", iTermFont),
-            ("com.apple.Terminal", terminalFont),
-        ]
+    private static func configuredFonts(
+        preloadedGhosttySpecs: [GhosttyFontSpec]?,
+        availableFamilies: inout [String]?
+    ) -> [NSFont] {
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        return (readers.filter { running.contains($0.bundleID) } + readers.filter { !running.contains($0.bundleID) })
-            .compactMap { $0.font() }
+        let order = [
+            "com.mitchellh.ghostty",
+            "com.googlecode.iterm2",
+            "com.apple.Terminal",
+        ]
+        let prioritized = order.filter { running.contains($0) } + order.filter { !running.contains($0) }
+        return prioritized.compactMap { bundleID in
+            switch bundleID {
+            case "com.mitchellh.ghostty":
+                return ghosttyFont(preloadedSpecs: preloadedGhosttySpecs, availableFamilies: &availableFamilies)
+            case "com.googlecode.iterm2":
+                return iTermFont()
+            case "com.apple.Terminal":
+                return terminalFont()
+            default:
+                return nil
+            }
+        }
     }
 
     // MARK: - Terminals
 
     /// Ghostty's `font-family` and `font-size`, from its Application Support or XDG config.
-    private static func ghosttyFont() -> NSFont? {
-        for url in ghosttyConfigURLs {
+    private static func ghosttyFont(
+        preloadedSpecs: [GhosttyFontSpec]?,
+        availableFamilies: inout [String]?
+    ) -> NSFont? {
+        let specs = preloadedSpecs ?? parseGhosttySpecs(urls: ghosttyConfigURLs)
+        for spec in specs {
+            if let font = resolve(spec.name, size: spec.size, availableFamilies: &availableFamilies) {
+                return font
+            }
+        }
+        return nil
+    }
+
+    @concurrent
+    private static func loadGhosttySnapshotOffMain(urls: [URL]) async -> GhosttySnapshot {
+        let stamp = ghosttyConfigStamp(urls: urls)
+        let specs = parseGhosttySpecs(urls: urls)
+        return GhosttySnapshot(stamp: stamp, specs: specs)
+    }
+
+    private nonisolated static func parseGhosttySpecs(urls: [URL]) -> [GhosttyFontSpec] {
+        var specs: [GhosttyFontSpec] = []
+        for url in urls {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             var name: String?
             var size: CGFloat = 12
@@ -57,9 +181,19 @@ enum TerminalFont {
                     break
                 }
             }
-            if let name, !name.isEmpty, let font = resolve(name, size: size) { return font }
+            if let name, !name.isEmpty {
+                specs.append(GhosttyFontSpec(name: name, size: size))
+            }
         }
-        return nil
+        return specs
+    }
+
+    private nonisolated static func ghosttyConfigStamp(urls: [URL]) -> [FileModTime?] {
+        urls.map { url in
+            var st = stat()
+            guard stat(url.path(percentEncoded: false), &st) == 0 else { return nil }
+            return FileModTime(sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec)
+        }
     }
 
     private static var ghosttyConfigURLs: [URL] {
@@ -124,15 +258,16 @@ enum TerminalFont {
     }
 
     /// Prefer the Mono sibling, whose patched icons fit a single terminal cell.
-    private static func nerdSibling(of font: NSFont) -> NSFont? {
+    private static func nerdSibling(of font: NSFont, availableFamilies: inout [String]?) -> NSFont? {
         guard let family = font.familyName else { return nil }
         var base = normalized(family)
         for suffix in ["nfm", "nfp", "nf"] where base.hasSuffix(suffix) {
             base.removeLast(suffix.count)
             break
         }
+        let families = fontFamilies(cache: &availableFamilies)
         for suffix in ["nfm", "nf"] {
-            if let family = NSFontManager.shared.availableFontFamilies.first(where: { normalized($0) == base + suffix }),
+            if let family = families.first(where: { normalized($0) == base + suffix }),
                let candidate = NSFont(name: family, size: font.pointSize),
                isTerminalFont(candidate), hasNerdGlyphs(candidate) {
                 return candidate
@@ -141,8 +276,8 @@ enum TerminalFont {
         return nil
     }
 
-    private static func firstInstalledNerdFont(size: CGFloat) -> NSFont? {
-        let families = NSFontManager.shared.availableFontFamilies.sorted()
+    private static func firstInstalledNerdFont(size: CGFloat, availableFamilies: inout [String]?) -> NSFont? {
+        let families = fontFamilies(cache: &availableFamilies).sorted()
         for suffix in ["nfm", "nf"] {
             for family in families where normalized(family).hasSuffix(suffix) {
                 if let font = NSFont(name: family, size: size), isTerminalFont(font), hasNerdGlyphs(font) {
@@ -155,10 +290,10 @@ enum TerminalFont {
 
     /// A font by the name a terminal config uses, tolerating the abbreviations terminals
     /// allow: "Geist Mono NF" is installed as "GeistMono Nerd Font".
-    private static func resolve(_ name: String, size: CGFloat) -> NSFont? {
+    private static func resolve(_ name: String, size: CGFloat, availableFamilies: inout [String]?) -> NSFont? {
         if let font = NSFont(name: name, size: size) { return font }
         let target = normalized(name)
-        guard let family = NSFontManager.shared.availableFontFamilies.first(where: { normalized($0) == target }) else {
+        guard let family = fontFamilies(cache: &availableFamilies).first(where: { normalized($0) == target }) else {
             return nil
         }
         return NSFont(name: family, size: size)

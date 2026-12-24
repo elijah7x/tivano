@@ -203,6 +203,8 @@ enum Storage {
         case .claude, .automatic: .claude
         }
     }
+    /// The seeding itself reads model settings outside this harness; here it only marks the chat.
+    func seedSameModelEffort(_ thread: inout ChatThread) { thread.sameModelEfforts = ["seeded": "low"] }
     /* APPMODEL_PRODUCTION */
     /* HYDRA_PRODUCTION */
 }
@@ -280,6 +282,7 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
                   "per-chat --hydra off creates a supervised thread with sub-agents disabled")
         request.hydra = true
         let unpaired = try app.createExternalThread(request, provider: .codex)
+        try check(unpaired.sameModelEfforts == ["seeded": "low"], "an external chat starts its same-model sub-agents like any new chat")
         try check(unpaired.hydraEnabled && unpaired.hydraPairID == nil && unpaired.runtimeMode == .supervised
                   && app.committed?.threads.contains(where: { $0.id == unpaired.id && $0.hydraEnabled }) == true,
                   "per-chat --hydra on works directly without a global switch or configured pair and stays supervised")
@@ -429,8 +432,6 @@ enum ProviderEvent { case turnStarted(providerTurnID: String?), turnCompleted(st
             (ProviderError.notInstalled(.codex), "not_installed"),
             (ProviderError.notInstalled(.tivanoCode), "authentication"),
             (ProviderError.notRunning, "provider_or_transport"),
-            (ClaudeAccountValidationError.settingsConflict, "authentication"),
-            (ClaudeAccountValidationError.identityChanged, "provider_or_transport"),
             (ResetCreditError.codexUnavailable, "not_installed"),
             (ClaudeCredentialError.invalidCredential, "authentication")
         ]

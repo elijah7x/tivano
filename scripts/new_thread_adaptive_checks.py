@@ -32,7 +32,8 @@ EPHEMERAL_RUNNER = "Tivano/App/Control/EphemeralAgentRunner.swift"
 SETTINGS_VIEW = "Tivano/App/Views/Settings/SettingsView.swift"
 CONVERSATION_SETTINGS = "Tivano/App/Views/Settings/ConversationSettingsPage.swift"
 QUICK_CHAT_VIEW = "Tivano/App/QuickChat/QuickChatView.swift"
-EFFORT_SLIDER = "Tivano/App/Views/Composer/EffortSlider.swift"
+MODEL_TEAM_ACTIONS = "Tivano/App/Views/Composer/ModelTeamActions.swift"
+MODEL_TEAM_PANEL = "Tivano/App/Views/Composer/ModelTeamPanel.swift"
 
 COVERED_FILES = (
     APP_SETTINGS,
@@ -45,7 +46,8 @@ COVERED_FILES = (
     SETTINGS_VIEW,
     CONVERSATION_SETTINGS,
     QUICK_CHAT_VIEW,
-    EFFORT_SLIDER,
+    MODEL_TEAM_ACTIONS,
+    MODEL_TEAM_PANEL,
 )
 
 SHIMS_SWIFT = r'''import Foundation
@@ -1230,45 +1232,47 @@ def check_quick_chat_view(code: str, masked: str, failures: list[str]) -> None:
         )
 
 
-def check_effort_slider(code: str, masked: str, failures: list[str]) -> None:
-    rel = EFFORT_SLIDER
-    section = extract_block(
-        code, masked, r"(?m)^\s*private\s+struct\s+SubagentsCardSection\b[^{]*\{", "SubagentsCardSection", rel, failures
+def check_model_team_actions(code: str, masked: str, failures: list[str]) -> None:
+    rel = MODEL_TEAM_ACTIONS
+    mode = extract_block(
+        code, masked, r"(?m)^\s*func\s+crewMode\(of\s+thread:\s*ChatThread\)[^{]*\{", "crewMode(of:)", rel, failures
     )
-    if section is None:
-        return
-    s_code, s_masked, _, _ = section
-
-    require_regex(
-        s_code,
-        r"\bif\s+model\.settings\.hydraDefaultEnabled\s*\|\|\s*model\.settings\.isChimeraDefaultEnabled\s*\{",
-        f"{rel}: SubagentsCardSection must check model.settings.hydraDefaultEnabled || model.settings.isChimeraDefaultEnabled",
-        failures,
-    )
-
-    row_matches = list(re.finditer(r'SubagentModeRow\s*\(\s*title:\s*"Adaptive sub-agents"', s_code))
-    if len(row_matches) != 1:
-        failures.append(
-            f'{rel}: expected exactly 1 SubagentModeRow(title: "Adaptive sub-agents"), found {len(row_matches)}'
+    if mode is not None:
+        require_regex(
+            mode[0],
+            r"\bif\s+model\.chimeraIsOn\(thread\)\s*\{\s*return\s+\.adaptive\s*\}",
+            f"{rel}: crewMode(of:) must report a chat in Chimera as Adaptive",
+            failures,
         )
+    adaptive = extract_block(
+        code, masked, r"(?m)^\s*func\s+useAdaptive\(\)\s*\{", "useAdaptive()", rel, failures
+    )
+    if adaptive is None:
         return
-    open_paren = s_masked.find("(", row_matches[0].start())
-    try:
-        close_paren = find_matching_delim(s_masked, open_paren, "(", ")", f"{rel} Adaptive sub-agents SubagentModeRow")
-    except ValueError as exc:
-        failures.append(f"{rel}: {exc}")
-        return
-    row_code = s_code[row_matches[0].start():close_paren + 1]
+    a_code = adaptive[0]
     require_regex(
-        row_code,
+        a_code,
         r"\bmodel\.setChimera\(\s*true\s*,\s*for:\s*thread\.id\s*\)",
-        f"{rel}: Adaptive sub-agents row action must call model.setChimera(true, for: thread.id)",
+        f"{rel}: useAdaptive() must call model.setChimera(true, for: thread.id)",
         failures,
     )
     require_regex(
-        row_code,
+        a_code,
         r"\bif\s+!hasHistory\s*,\s*let\s+modelID\s*=\s*thread\.model\s*\{\s*model\.settings\.noteNewChatChoice\(\s*\.model\(\s*ModelPin\(\s*provider:\s*thread\.provider\s*,\s*modelID:\s*modelID\s*\)\s*\)\s*\)\s*\}",
-        f"{rel}: Adaptive sub-agents row action must note lead model choice on empty new chats",
+        f"{rel}: useAdaptive() must note lead model choice on empty new chats",
+        failures,
+    )
+
+
+def check_model_team_panel(code: str, masked: str, failures: list[str]) -> None:
+    rel = MODEL_TEAM_PANEL
+    segments = re.findall(r'\bsegment\(\s*\.adaptive\s*,\s*title:\s*"Adaptive"', code)
+    if len(segments) != 1:
+        failures.append(f"{rel}: expected exactly 1 Adaptive segment, found {len(segments)}")
+    require_regex(
+        code,
+        r"\bcase\s+\.adaptive\s*:\s*actions\.useAdaptive\(\)",
+        f"{rel}: choosing Adaptive must call actions.useAdaptive()",
         failures,
     )
 
@@ -1286,7 +1290,8 @@ def check_structure(sources: dict[str, str]) -> list[str]:
         (SETTINGS_VIEW, check_settings_view),
         (CONVERSATION_SETTINGS, check_conversation_settings_page),
         (QUICK_CHAT_VIEW, check_quick_chat_view),
-        (EFFORT_SLIDER, check_effort_slider),
+        (MODEL_TEAM_ACTIONS, check_model_team_actions),
+        (MODEL_TEAM_PANEL, check_model_team_panel),
     )
     for rel, checker in checkers:
         raw = sources.get(rel)
@@ -1434,16 +1439,24 @@ def run_negative_controls(sources: dict[str, str]) -> None:
             "case nil:",
         ),
         (
-            EFFORT_SLIDER,
-            "omitting isChimeraDefaultEnabled in SubagentsCardSection default badge",
-            "if model.settings.hydraDefaultEnabled || model.settings.isChimeraDefaultEnabled {",
-            "if model.settings.hydraDefaultEnabled {",
+            MODEL_TEAM_ACTIONS,
+            "a chat in Chimera not shown as Adaptive in the model panel",
+            "if model.chimeraIsOn(thread) { return .adaptive }",
+            "if model.chimeraIsOn(thread) { return .same }",
         ),
         (
-            EFFORT_SLIDER,
-            "omitting noteNewChatChoice on empty new chat when selecting Adaptive sub-agents",
-            "model.settings.noteNewChatChoice(.model(ModelPin(provider: thread.provider, modelID: modelID)))",
-            "_ = modelID",
+            MODEL_TEAM_ACTIONS,
+            "omitting noteNewChatChoice on empty new chat when choosing Adaptive",
+            """        model.setChimera(true, for: thread.id)
+        if !hasHistory, let modelID = thread.model {""",
+            """        model.setChimera(true, for: thread.id)
+        if let modelID = thread.model {""",
+        ),
+        (
+            MODEL_TEAM_PANEL,
+            "the Adaptive segment turning on another mode",
+            "case .adaptive: actions.useAdaptive()",
+            "case .adaptive: actions.useSameModel()",
         ),
     )
 

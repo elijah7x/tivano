@@ -118,8 +118,9 @@ Debug versions between public releases: when landing changes on `main`, advance
 Dev's version with `python3 scripts/set_version.py dev patch` (or an explicit
 `x.y.z`) to distinguish each build, and use `scripts/quick_run.sh` (only when
 explicitly requested) for temporary visual checks instead of installing Dev into
-`/Applications`. Packaging alone does not invent a new version or synchronize
-editions; version changes are explicit and the setter increments that edition's
+`/Applications`. The last number steps on every merge of code; the maintainer
+decides when to step the middle or first number (see `AGENTS.md`). Packaging
+alone does not invent a new version or synchronize editions; version changes are explicit and the setter increments that edition's
 internal build number.
 
 Build numbers (`CURRENT_PROJECT_VERSION`, shipped as `CFBundleVersion`) count
@@ -245,8 +246,8 @@ packaging never changes it.
   e.g. `integrate-preview` or `integrate-beta`.)
 - Landing changes on `main`: include a `## [Unreleased]` CHANGELOG entry for
   user-facing changes — written in the same concise Release-note prose style
-  defined below — and optionally advance the local Dev version
-  (`python3 scripts/set_version.py dev patch` or `<x.y.z>`) to distinguish
+  defined below — and, for code changes, advance the local Dev version
+  (`python3 scripts/set_version.py dev patch`) to distinguish
   incremental local builds. A local merge never packages or pushes; afterwards
   ask the owner before discarding a task worktree.
 - GitHub pushes and history: local edits, merges, and package requests never
@@ -350,6 +351,45 @@ atos -o <dSYM>/Contents/Resources/DWARF/Tivano -l <load address> <addresses>
 For local Preview or helper stacks, substitute `Tivano Preview` or
 `tivano-control` for the DWARF binary name inside the corresponding `.dSYM`
 bundle.
+
+## Tivano Code runtime
+
+Tivano Code's engine ships as a compiled standalone helper binary,
+`Contents/Helpers/tivano-code-runtime`, alongside `tivano-control`. It embeds
+the Bun runtime and the pinned `@earendil-works/pi-*` SDK packages, adding
+roughly 75 MB to the `.app` bundle.
+
+**Bun requirement:** Bun must be installed on both the owner host and the build
+host to build `Release` and `Preview` packages (and to run the runtime checks).
+`scripts/build_tivano_code_runtime.sh` builds the binary from
+`runtime/tivano-code/` into `build.noindex/tivano-code-runtime/tivano-code-runtime`.
+
+**Embed build phase:** The `Tivano` target runs
+`scripts/embed_tivano_code_runtime.sh` in its `"Embed Tivano Code runtime"`
+post-build script phase (`ENABLE_USER_SCRIPT_SANDBOXING = NO` on the `Tivano`
+target so the phase can read `runtime/tivano-code` and write `build.noindex`).
+The phase invokes `scripts/build_tivano_code_runtime.sh`, copies the binary into
+`Contents/Helpers/tivano-code-runtime` when missing or stale, and signs it
+before Xcode seals the `.app` bundle.
+
+**Signing and entitlements:** When code signing is enabled, the embed phase
+signs `Contents/Helpers/tivano-code-runtime` with the build's Developer ID
+Application identity, hardened runtime (`--options runtime`), secure timestamp
+(`--timestamp`), and `config/tivano-code-runtime.entitlements`. That plist
+grants only `com.apple.security.cs.allow-jit` and
+`com.apple.security.cs.allow-unsigned-executable-memory`, which Bun's
+JavaScriptCore JIT requires under the hardened runtime while keeping those
+entitlements off the main `Tivano` app binary. Ad hoc signing (`-`) is rejected.
+
+**Debug fallback:** In `Release` and `Preview`, a missing Bun installation,
+runtime build error, or ad hoc signing identity fails the build. In `Debug`,
+the embed phase emits a build warning, removes any stale embedded copy, and
+lets the build succeed; Tivano Code then reports that its runtime is missing.
+
+**Updating Pi and verification:** Follow `runtime/tivano-code/README.md` to
+bump the pinned Pi packages (and update `THIRD_PARTY_NOTICES.md` when bundled
+dependencies or licenses change). `scripts/tivano_code_runtime_checks.py` (run
+through `python3 scripts/verify.py`) must pass before merging or releasing.
 
 ## Edition data
 

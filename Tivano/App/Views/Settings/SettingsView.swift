@@ -13,7 +13,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case experimental
     case extensions
     case about
-    case credits
+    case hushwood
 
     var id: String { rawValue }
 
@@ -29,8 +29,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .tokenUsage: "Token usage"
         case .experimental: "Experimental"
         case .extensions: "Extensions"
-        case .about: "Version"
-        case .credits: "Credits"
+        case .about: "About"
+        case .hushwood: "hushwood"
         }
     }
 
@@ -47,7 +47,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .experimental: "flask"
         case .extensions: "square.grid.2x2"
         case .about: "info.circle"
-        case .credits: "tag"
+        case .hushwood: "leaf"
         }
     }
 
@@ -64,7 +64,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .experimental: Color(red: 0.49, green: 0.42, blue: 0.86)
         case .extensions: Color(red: 0.45, green: 0.47, blue: 0.88)
         case .about: Color(red: 0.204, green: 0.780, blue: 0.349)
-        case .credits: Color(red: 0.204, green: 0.780, blue: 0.349)
+        case .hushwood: Chrome.secondaryText
         }
     }
 
@@ -152,27 +152,28 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         ]
         case .about: [
             "about", "version", "update", "updates", "software update", "auto-update", "release", "changelog", "channel", "stability", "stable", "preview", "beta",
-            "版本", "关于", "更新", "通道", "稳定性", "稳定版", "预览版", "测试版",
-            "版本", "關於", "更新", "通道", "穩定版", "預覽版", "測試版",
-            "バージョン", "情報", "アップデート", "更新", "チャネル", "安定版", "プレビュー", "ベータ",
-            "버전", "정보", "업데이트", "채널", "안정", "프리뷰", "베타",
-            "version", "à propos", "mise à jour", "mises à jour", "canal", "stable", "aperçu", "bêta",
+            "credits", "acknowledgements", "thanks", "license", "licenses", "third-party", "droppy", "zeron", "swiftterm", "orbs", "trademark", "keepsake", "keepsakes", "early supporter",
+            "版本", "关于", "更新", "通道", "稳定性", "稳定版", "预览版", "测试版", "致谢", "许可", "许可证", "开源", "信物", "纪念物",
+            "版本", "關於", "更新", "通道", "穩定版", "預覽版", "測試版", "致謝", "授權條款", "許可證", "開源", "信物", "紀念物", "早期支持者",
+            "バージョン", "情報", "アップデート", "更新", "チャネル", "安定版", "プレビュー", "ベータ", "クレジット", "謝辞", "ライセンス", "オープンソース", "記念品", "初期サポーター",
+            "버전", "정보", "업데이트", "채널", "안정", "프리뷰", "베타", "크레딧", "감사의 글", "라이선스", "오픈 소스", "기념품", "초기 후원자",
+            "version", "à propos", "mise à jour", "mises à jour", "canal", "stable", "aperçu", "bêta", "crédits", "remerciements", "licence", "licences", "souvenir", "souvenirs", "premiers soutiens",
         ]
-        case .credits: [
-            "credits", "acknowledgements", "thanks", "license", "licenses", "droppy", "zeron", "swiftterm", "orbs", "trademark", "keepsake", "keepsakes", "early supporter",
-            "致谢", "许可证", "开源", "信物",
-            "致謝", "授權條款", "許可證", "開源", "信物", "紀念物", "早期支持者",
-            "クレジット", "謝辞", "ライセンス", "オープンソース", "記念品", "初期サポーター",
-            "크레딧", "감사의 글", "라이선스", "오픈 소스", "기념품", "초기 후원자",
-            "crédits", "remerciements", "licence", "licences", "souvenir", "souvenirs", "premiers soutiens",
+        case .hushwood: [
+            "hushwood", "studio", "open-source", "tools", "tivano", "beread", "haustyle", "token taken", "jing", "markode", "turna",
+            "工作室", "开源作品",
         ]
         }
     }
 
+    static var menuPages: [SettingsPage] {
+        allCases.filter { $0 != .hushwood }
+    }
+
     static func filtered(matching rawQuery: String) -> [SettingsPage] {
         let query = rawQuery.trimmed
-        guard !query.isEmpty else { return allCases }
-        return allCases.filter { page in
+        guard !query.isEmpty else { return menuPages }
+        return menuPages.filter { page in
             ([page.title] + page.keywords).contains { key in
                 [key, Chrome.localized(key)].contains {
                     $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
@@ -248,7 +249,7 @@ struct SettingsSidebar: View {
 
     private var visiblePages: [SettingsPage] {
         let settings = model.settings
-        return SettingsPage.filtered(matching: "").filter { page in
+        return SettingsPage.menuPages.filter { page in
             switch page {
             case .connections: settings.extensionsConnectionsEnabled
             case .tokenUsage: settings.extensionsTokenUsageEnabled
@@ -285,20 +286,75 @@ struct SettingsSidebar: View {
                 if phase == .interacting { scrollTracker.note() } else { scrollTracker.coast() }
             }
             .scrollIndicators(.never)
+
+            SettingsHushwoodFooterButton(
+                isSelected: page == .hushwood
+            ) {
+                navigation.page = .hushwood
+            }
+            .padding(.horizontal, Chrome.listInset)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background { WindowDragArea() }
         .onAppear {
             let pages = self.visiblePages
-            if !pages.contains(navigation.page), let first = pages.first {
+            if navigation.page != .hushwood, !pages.contains(navigation.page), let first = pages.first {
                 navigation.page = first
             }
         }
         .onDisappear { scrollTracker.end() }
         .onChange(of: visiblePages) { _, pages in
-            guard !pages.isEmpty, !pages.contains(page), let first = pages.first else { return }
+            guard page != .hushwood, !pages.isEmpty, !pages.contains(page), let first = pages.first else { return }
             navigation.page = first
         }
+    }
+}
+
+private struct SettingsHushwoodFooterButton: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Chrome.rowCornerRadius, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image("HushwoodBrandSeal")
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 17, height: 17)
+                Image("HushwoodWordmark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(height: 12.5)
+            }
+            .foregroundStyle(Chrome.primaryText.opacity(isSelected ? 0.96 : (isHovering ? 0.88 : 0.56)))
+            .padding(.horizontal, Chrome.rowHorizontalPadding)
+            .frame(height: Chrome.rowHeight + 2)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .background {
+            shape
+                .fill(isSelected ? Chrome.overlay(0.10) : (isHovering ? Chrome.overlay(0.045) : .clear))
+                .animation(Chrome.hover, value: isHovering)
+                .animation(Chrome.hover, value: isSelected)
+        }
+        .animation(Chrome.hover, value: isHovering)
+        .animation(Chrome.hover, value: isSelected)
+        .onHover { hovering in
+            guard isHovering != hovering else { return }
+            isHovering = hovering
+        }
+        .padding(.leading, SettingsSidebarMetrics.textLeading - Chrome.rowHorizontalPadding)
+        .accessibilityLabel(Text(verbatim: "hushwood"))
+        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 }
 
@@ -452,13 +508,14 @@ private struct SettingsPageList: View {
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: SettingsSidebarMetrics.rowSpacing) {
                         ForEach(Array(pages.enumerated()), id: \.element.id) { index, item in
+                            let showsUpdateDot = item == .about && UpdateChecker.shared.updateAvailable
                             SettingsPlainSidebarRow(
                                 page: item,
                                 isSelected: selected == item,
                                 hoverDistance: hoveredIndex.map { abs($0 - index) },
                                 showsDangerDot: item == .conversation && LidSleepController.shared.isSleepDisabled,
-                                showsUpdateDot: item == .about && UpdateChecker.shared.updateAvailable,
-                                showsKeepsakeDot: item == .credits && hasUnseenKeepsakes
+                                showsUpdateDot: showsUpdateDot,
+                                showsKeepsakeDot: item == .about && !showsUpdateDot && hasUnseenKeepsakes
                             ) {
                                 select(item)
                             }
@@ -625,6 +682,8 @@ private struct SettingsPageScroll: View {
     @State private var keepsakeOverlayShown = false
     let page: SettingsPage
     let contentReady: Bool
+    @State private var displayedPage: SettingsPage
+    @State private var ignoringProgrammaticScrollReset = false
     @State private var archiveFilter = ArchiveFilter()
     @State private var appliedArchiveSearchRevision: UInt64 = 0
     @State private var scrollChrome = ChromeScrollModel()
@@ -632,21 +691,36 @@ private struct SettingsPageScroll: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = SettingsScrollTracker()
 
+    init(page: SettingsPage, contentReady: Bool) {
+        self.page = page
+        self.contentReady = contentReady
+        _displayedPage = State(initialValue: page)
+    }
+
     var body: some View {
         pageScroll
         .onDisappear { scrollTracker.end() }
-        .onChange(of: page, initial: true) {
-            scrollChrome.update(travel: 0)
-            stickyContext.travel = 0
-            let navigation = SettingsNavigation.shared
-            if page == .archive, let pendingQuery = navigation.consumePendingArchiveSearchQuery() {
-                appliedArchiveSearchRevision = navigation.archiveSearchRevision
-                archiveFilter = ArchiveFilter(query: pendingQuery)
-            } else if page != .archive {
-                navigation.clearPendingArchiveSearch()
-                archiveFilter = ArchiveFilter()
-            } else if appliedArchiveSearchRevision != navigation.archiveSearchRevision {
-                archiveFilter = ArchiveFilter()
+        .onChange(of: page, initial: true) { _, newPage in
+            if displayedPage == newPage {
+                scrollChrome.update(travel: 0)
+                stickyContext.travel = 0
+                stickyContext.scrollRequest = nil
+                applyArchiveFilter(for: newPage)
+            } else {
+                let wasScrolled = abs(stickyContext.travel) > 0.5
+                // Reset the reused scroll view's position and swap the page stack in one
+                // unanimated transaction so a lazy page is never laid out past its end.
+                withTransaction(Transaction(animation: nil)) {
+                    scrollTracker.end()
+                    ignoringProgrammaticScrollReset = wasScrolled
+                    scrollChrome.update(travel: 0)
+                    stickyContext.travel = 0
+                    stickyContext.scrollRequest = nil
+                    keepsakeOverlayShown = false
+                    applyArchiveFilter(for: newPage)
+                    scrollPosition.scrollTo(edge: .top)
+                    displayedPage = newPage
+                }
             }
         }
         .onChange(of: SettingsNavigation.shared.archiveSearchRevision) { _, revision in
@@ -659,29 +733,63 @@ private struct SettingsPageScroll: View {
         }
     }
 
+    private func applyArchiveFilter(for targetPage: SettingsPage) {
+        let navigation = SettingsNavigation.shared
+        if targetPage == .archive, let pendingQuery = navigation.consumePendingArchiveSearchQuery() {
+            appliedArchiveSearchRevision = navigation.archiveSearchRevision
+            archiveFilter = ArchiveFilter(query: pendingQuery)
+        } else if targetPage != .archive {
+            navigation.clearPendingArchiveSearch()
+            archiveFilter = ArchiveFilter()
+        } else if appliedArchiveSearchRevision != navigation.archiveSearchRevision {
+            archiveFilter = ArchiveFilter()
+        }
+    }
+
     private var contentTopInset: CGFloat {
         Chrome.chromeTopPadding + Chrome.capsuleHeight + 16
     }
 
-    private var pageScroll: some View {
-        ScrollView {
+    /// Providers and Models own `StickySidebarRow` and their own inner `LazyVStack` (plus
+    /// `ScrollViewReader` on Models), so they keep an eager outer stack while the remaining
+    /// multi-section pages defer off-screen sections lazily.
+    private var usesLazyPageStack: Bool {
+        displayedPage != .providers && displayedPage != .models
+    }
+
+    @ViewBuilder
+    private var pageStack: some View {
+        if usesLazyPageStack {
+            LazyVStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
+                if contentReady {
+                    pageContent
+                }
+            }
+        } else {
             VStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
                 if contentReady {
                     pageContent
                 }
             }
-            .environment(\.chromeSectionHeaderSpacing, Chrome.pageSectionHeaderSpacing)
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, Chrome.contentHorizontalPadding * 2)
-            .frame(maxWidth: .infinity)
-            .padding(.top, contentTopInset)
-            .padding(.bottom, Chrome.contentHorizontalPadding * 2)
-            .coordinateSpace(.named(SettingsStickyCoordinates.space))
-            .environment(\.settingsStickyContext, stickyContext)
-            .onChange(of: contentTopInset, initial: true) { _, inset in
-                stickyContext.topInset = inset + 8
-            }
-            .allowsHitTesting(!scrollTracker.isFrozen)
+        }
+    }
+
+    private var pageScroll: some View {
+        ScrollView {
+            pageStack
+                .id(displayedPage)
+                .environment(\.chromeSectionHeaderSpacing, Chrome.pageSectionHeaderSpacing)
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, Chrome.contentHorizontalPadding * 2)
+                .frame(maxWidth: .infinity)
+                .padding(.top, contentTopInset)
+                .padding(.bottom, Chrome.contentHorizontalPadding * 2)
+                .coordinateSpace(.named(SettingsStickyCoordinates.space))
+                .environment(\.settingsStickyContext, stickyContext)
+                .onChange(of: contentTopInset, initial: true) { _, inset in
+                    stickyContext.topInset = inset + 8
+                }
+                .allowsHitTesting(!scrollTracker.isFrozen)
         }
         .scrollPosition($scrollPosition)
         .onChange(of: stickyContext.scrollRequest) { _, request in
@@ -697,19 +805,32 @@ private struct SettingsPageScroll: View {
         // The expanded keepsake is placed at the card's frame; scrolling would separate them.
         .scrollDisabled(keepsakeOverlayShown)
         .scrollIndicators(.never)
-        .id(page)
-        .onScrollGeometryChange(for: CGFloat.self, of: Self.travel) { _, travel in
-            scrollTracker.note()
+        .onScrollGeometryChange(for: CGFloat.self, of: Self.travel) { oldTravel, travel in
+            if ignoringProgrammaticScrollReset {
+                if abs(travel) <= 0.5 {
+                    ignoringProgrammaticScrollReset = false
+                } else if travel > oldTravel {
+                    ignoringProgrammaticScrollReset = false
+                    scrollTracker.note()
+                }
+            } else {
+                scrollTracker.note()
+            }
             scrollChrome.update(travel: travel)
             stickyContext.travel = travel
         }
         .onScrollPhaseChange { _, phase in
-            if phase == .interacting { scrollTracker.note() } else { scrollTracker.coast() }
+            if phase == .interacting {
+                ignoringProgrammaticScrollReset = false
+                scrollTracker.note()
+            } else {
+                scrollTracker.coast()
+            }
         }
         .chromeEdgeFade(scrollChrome)
         .overlay(alignment: .top) {
             if pageHasChromeControls {
-                SettingsPageChrome(page: page)
+                SettingsPageChrome(page: displayedPage)
                     .opacity(keepsakeOverlayShown ? 0 : 1)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: keepsakeOverlayShown)
             }
@@ -717,12 +838,12 @@ private struct SettingsPageScroll: View {
     }
 
     private var pageHasChromeControls: Bool {
-        page == .providers || page == .models || page == .hydra || page == .connections || page == .about
+        displayedPage == .providers || displayedPage == .models || displayedPage == .hydra || displayedPage == .connections
     }
 
     @ViewBuilder
     private var pageContent: some View {
-        switch page {
+        switch displayedPage {
         case .appearance: AppearanceSettingsPage()
         case .conversation: ConversationSettingsPage()
         case .providers: ProvidersSettingsPage(query: "")
@@ -734,7 +855,7 @@ private struct SettingsPageScroll: View {
         case .experimental: ExperimentalSettingsPage()
         case .extensions: ExtensionsSettingsPage()
         case .about: VersionSettingsPage()
-        case .credits: CreditsSettingsPage()
+        case .hushwood: HushwoodStudioPage()
         }
     }
 
@@ -751,9 +872,6 @@ private struct SettingsPageChrome: View {
             Spacer(minLength: 0)
             if page == .providers {
                 ProvidersRefreshButton()
-            }
-            if page == .about {
-                AboutUpdateChromeAccessory()
             }
         }
         .frame(minHeight: Chrome.capsuleHeight)
@@ -1528,10 +1646,6 @@ private struct ProviderSettingsSection: View {
                     if updateState != nil {
                         cliManagementRows(registry: registry, status: status, showsSignIn: showsSignIn)
                     }
-                    if ProviderAccounts.supportedProviders.contains(provider), status.isInstalled {
-                        ChromeRowDivider()
-                        ProviderAccountsSection(provider: provider)
-                    }
                 }
                 .modifier(ProviderCardTopAlignment(enabled: alignsCardTop))
             }
@@ -1717,21 +1831,13 @@ private struct ProviderSettingsSection: View {
                 signInDetail(registry: registry)
             }
             ChromeRow(title: "Sign in", detail: rowDetail) {
-                let managedClaudeAccount = provider == .claude
-                    ? registry.accounts.activeAccount(for: .claude).flatMap { $0.isDefault ? nil : $0 }
-                    : nil
-                if provider == .dsh || managedClaudeAccount != nil {
-                    let isSigningInHere = provider == .dsh
-                        ? registry.signingIn == .dsh
-                        : (signInTask != nil || managedClaudeAccount.map { registry.accounts.states[$0.id]?.isSigningIn == true } == true)
+                if provider == .dsh {
                     HStack(spacing: 8) {
-                        if isSigningInHere {
+                        if registry.signingIn == .dsh {
                             ProgressView().controlSize(.mini)
-                            if provider == .dsh {
-                                Button("Cancel") { signInTask?.cancel() }
-                                    .chromePillButton()
-                                    .disabled(signInTask == nil)
-                            }
+                            Button("Cancel") { signInTask?.cancel() }
+                                .chromePillButton()
+                                .disabled(signInTask == nil)
                         } else {
                             Button {
                                 signInError = nil
@@ -1743,7 +1849,7 @@ private struct ProviderSettingsSection: View {
                                 Text(verbatim: Chrome.localized("Sign in"))
                             }
                             .chromePillButton()
-                            .disabled(registry.signingIn != nil || managedClaudeAccount.map { registry.accounts.isBusy($0) } == true)
+                            .disabled(registry.signingIn != nil)
                         }
                     }
                 } else {
@@ -1891,11 +1997,16 @@ struct ArchiveFilter: Equatable {
         matchesSearch(thread) || bodyMatchedIDs.contains(thread.id)
     }
 
-    func apply(to archived: [ChatThread], known: Set<UUID>) -> [ChatThread] {
+    func matchesSearch(_ thread: ChatThread, textMatchedIDs: Set<UUID>, bodyMatchedIDs: Set<UUID> = []) -> Bool {
+        trimmedQuery.isEmpty || textMatchedIDs.contains(thread.id) || bodyMatchedIDs.contains(thread.id)
+    }
+
+    func apply(to archived: [ChatThread], known: Set<UUID>, textMatchedIDs: Set<UUID>? = nil) -> [ChatThread] {
         archived.filter { thread in
             let matchesType = chatType == .all || (chatType == .heads ? thread.isHydraHead : !thread.isHydraHead)
             let matchesProject = project == .all || project == Self.scope(of: thread, known: known)
-            return matchesType && matchesProject && matchesSearch(thread)
+            let matchesText = textMatchedIDs.map { trimmedQuery.isEmpty || $0.contains(thread.id) } ?? matchesSearch(thread)
+            return matchesType && matchesProject && matchesText
         }
     }
 }

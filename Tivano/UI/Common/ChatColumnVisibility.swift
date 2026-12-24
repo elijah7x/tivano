@@ -41,6 +41,23 @@ final class ChatColumnVisibility {
     nonisolated(unsafe) static let alwaysShown = ChatColumnVisibility(isShown: true)
 }
 
+/// Whether a newly built or recycled column is still on its first frame, so the timeline
+/// mounts only a screenful slice and expands 90 ms later. Handed down once as a constant
+/// environment object so flipping `isActive` invalidates only the timeline observers that
+/// read it rather than the whole column.
+@Observable
+final class ChatColumnInitialFrame {
+    var isActive: Bool
+
+    init(isActive: Bool = false) {
+        self.isActive = isActive
+    }
+
+    /// Default outside a hosted column (quick chat, floating pod, panels): settled. Never written.
+    nonisolated(unsafe) static let settled = ChatColumnInitialFrame(isActive: false)
+}
+
 extension EnvironmentValues {
     @Entry var chatColumnVisibility: ChatColumnVisibility = .alwaysShown
+    @Entry var chatColumnInitialFrame: ChatColumnInitialFrame = .settled
 }

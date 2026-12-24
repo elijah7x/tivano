@@ -20,8 +20,7 @@ struct FloatingOrbPodView: View {
                 .modifier(
                     HostedEnvironment(
                         model: model,
-                        liveResize: controller.podLiveResize,
-                        isLayoutActive: controller.isPodVisible
+                        liveResize: controller.podLiveResize
                     )
                 )
                 .preferredColorScheme(model.settings.effectiveColorScheme)
@@ -263,7 +262,10 @@ private struct FloatingOrbPodBackdrop: View {
             }
         }
         .clipShape(shape)
-        .allowsHitTesting(false)
+        // Keep the backdrop hit-testable (matching `WindowBackdrop`): on a borderless non-opaque
+        // panel (`isOpaque = false`, `backgroundColor = .clear`), `.allowsHitTesting(false)` removes
+        // Liquid Glass / translucent pixels from WindowServer's event shape and lets wheel/trackpad
+        // scroll events over assistant prose fall straight through to windows behind the pod.
         .onReceive(NotificationCenter.default.publisher(for: ThemeManager.didChange)) { _ in
             themeRevision &+= 1
         }
@@ -545,6 +547,8 @@ private struct FloatingOrbEmptyPodBody: View {
                 .clipped()
 
                 Button {
+                    composerController.commitPendingText()
+                    guard canSend else { return }
                     controller.sendFromEmptyState()
                 } label: {
                     Image(systemName: "arrow.up")
@@ -570,6 +574,7 @@ private struct FloatingOrbEmptyPodBody: View {
     private func handleKey(_ key: ComposerKey) -> Bool {
         switch key {
         case .submit:
+            composerController.commitPendingText()
             guard canSend else { return true }
             controller.sendFromEmptyState()
             return true

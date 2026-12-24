@@ -30,6 +30,7 @@ Interactive entries:
   --blank-home [--no-providers]     Empty first-launch home (default)
   --mention-demo                    Seeded composer with inline @file mention chips
   --review-demo                     Seeded folded Hydra independent-review card
+  --model-picker-demo               Model panel with invented combos, groups and models
   --subagent-pill-demo              In-stream sub-agent pill demo
   --split-reply-demo                Two replies split by a tool call
   --hydra-panels-preview            Floating/docked Hydra panels layout

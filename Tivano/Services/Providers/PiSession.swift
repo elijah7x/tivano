@@ -17,8 +17,11 @@ import Foundation
 /// of them, Auto-accept edits waves file changes through, Auto also passes shell
 /// commands that only read, and Full access returns before asking. Plan mode is
 /// read-only from the extension's own prompt, with nothing extra loaded.
+///
+/// Not final: Tivano Code (`TivanoCodeSession`) speaks the same events and
+/// gate, and reuses this class's tool rows, approvals and usage handling.
 @MainActor
-final class PiSession: PiRPCSession {
+class PiSession: PiRPCSession {
     private static let config = Config(
         displayName: "Pi",
         approveValue: "Allow",
@@ -34,7 +37,12 @@ final class PiSession: PiRPCSession {
     )
 
     init(configuration: SessionConfiguration) {
-        super.init(config: Self.config, configuration: configuration)
+        super.init(config: PiSession.config, configuration: configuration)
+    }
+
+    /// For an engine that speaks Pi's protocol under its own name and strings.
+    override init(config: Config, configuration: SessionConfiguration) {
+        super.init(config: config, configuration: configuration)
     }
 
     // MARK: - Lifecycle Hooks
@@ -67,7 +75,7 @@ final class PiSession: PiRPCSession {
         return (arguments, environment)
     }
 
-    override func completeStartup(process: StdioProcess) async throws {
+    override func completeStartup(process: any RPCChannel) async throws {
         let state = await request(["type": .string("get_state")])
         applySessionState(state["data"] ?? state)
         onEvent?(.sessionReady(sessionID: self.sessionID ?? ""))
@@ -76,12 +84,12 @@ final class PiSession: PiRPCSession {
         emitCommands(commandsResponse["data"] ?? commandsResponse)
     }
 
-    override func prepareTurn(_ input: TurnInput, preparation: UUID, process: StdioProcess) async throws -> Bool {
+    override func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool {
         runtimeMode = input.runtimeMode
         interactionMode = input.interactionMode
         try writeGate(finalReport: input.isFinalReport)
         if let wanted = input.model, !wanted.isEmpty, wanted != model, let slash = wanted.firstIndex(of: "/") {
-            process.send(["type": .string("set_model"), "provider": .string(String(wanted[..<slash])), "modelId": .string(String(wanted[wanted.index(after: slash)...]))])
+            process.send(["type": .string("set_model"), "provider": .string(String(wanted[..<slash])), "modelId": .string(String(wanted[wanted.index(after: slash)...]))], completion: nil)
             model = wanted
             // The context window was read with the model Pi started on; the usage panel's
             // fraction wants the one it runs on now.
@@ -92,7 +100,7 @@ final class PiSession: PiRPCSession {
             }
         }
         if let wanted = input.effort, !wanted.isEmpty, wanted != effort, PiCLI.thinkingLevels.contains(wanted) {
-            process.send(["type": .string("set_thinking_level"), "level": .string(wanted)])
+            process.send(["type": .string("set_thinking_level"), "level": .string(wanted)], completion: nil)
             effort = wanted
         }
         return true
@@ -156,7 +164,7 @@ final class PiSession: PiRPCSession {
         let output = usage["output"]?.int ?? usage["outputTokens"]?.int ?? 0
         let cacheRead = usage["cacheRead"]?.int ?? usage["cacheReadTokens"]?.int ?? 0
         let cacheWrite = usage["cacheWrite"]?.int ?? usage["cacheWriteTokens"]?.int ?? 0
-        let used = total ?? (input + output + cacheRead + cacheWrite)
+        let used = total ?? input.addingClamped(output).addingClamped(cacheRead).addingClamped(cacheWrite)
         if used > 0 { onEvent?(.usage(ContextUsage(usedTokens: used, windowTokens: contextWindow))) }
     }
 
@@ -174,6 +182,7 @@ final class PiSession: PiRPCSession {
         case "read": .read
         case "edit", "write": .edit
         case "grep", "find", "ls": .search
+        case "web_fetch", "web_search": .web
         case _ where name.hasPrefix("mcp__"): .mcp
         default: .other
         }
@@ -192,17 +201,34 @@ final class PiSession: PiRPCSession {
         case "ls":
             title = args["path"]?.string ?? "."
             detail = nil
+        case "web_fetch":
+            title = args["url"]?.string ?? "Fetch page"
+            detail = nil
+        case "web_search":
+            title = args["query"]?.string ?? "Search the web"
+            detail = nil
         case _ where name.hasPrefix("mcp__"):
             let parts = name.split(separator: "__", omittingEmptySubsequences: true)
             let server = parts.count > 1 ? String(parts[1]) : "MCP"
             let tool = parts.count > 2 ? parts[2...].joined(separator: "__") : name
             title = "\(server) · \(tool)"
             detail = args.isNull || args.compactString == "{}" ? nil : args.prettyString
+        case "codemode":
+            // The timeline words this title itself (`actionTitles`); the calls the script makes
+            // arrive as rows of their own.
+            title = "Run script"
+            detail = args["code"]?.string?.trimmed
         default:
             title = name
             detail = args.isNull || args.compactString == "{}" ? nil : args.prettyString
         }
         return ToolCall(kind: kind, title: title, detail: detail)
+    }
+
+    /// A codemode result opens with its status and wall time, which the row already shows.
+    override func formatToolOutput(_ output: String, isError: Bool) -> String {
+        guard let header = output.prefixMatch(of: /Script (?:completed|failed)\nWall time [0-9.]+ seconds\nOutput:\n/) else { return output }
+        return String(output[header.range.upperBound...]).trimmed
     }
 
     override func isDeclinedToolOutput(_ output: String) -> Bool {
@@ -215,9 +241,22 @@ final class PiSession: PiRPCSession {
         switch name {
         case "edit":
             guard let path = args["path"]?.string else { return nil }
-            let old = args["oldText"]?.string ?? ""
-            let new = args["newText"]?.string ?? ""
-            return [Self.unifiedDiff(path: path, old: old, new: new, omitEmptyLines: true)]
+            // Vendor fix (Pi 1.x): `edit` takes `{path, edits: [{oldText, newText}]}`, several
+            // replacements in one call. The row shows one diff for the file with every
+            // replacement in order; the older top-level `oldText`/`newText` form still reads.
+            if let entries = args["edits"]?.array, !entries.isEmpty,
+               entries.contains(where: { $0["oldText"] != nil || $0["newText"] != nil }) {
+                let replacements = entries.map { (old: $0["oldText"]?.string ?? "", new: $0["newText"]?.string ?? "") }
+                return [Self.combinedDiff(path: path, replacements: replacements)]
+            }
+            if args["oldText"] != nil || args["newText"] != nil {
+                let old = args["oldText"]?.string ?? ""
+                let new = args["newText"]?.string ?? ""
+                return [Self.unifiedDiff(path: path, old: old, new: new, omitEmptyLines: true)]
+            }
+            guard !isError, let patch = details["patch"]?.string?.trimmed, !patch.isEmpty else { return nil }
+            let stats = ToolTitles.diffStats(patch)
+            return [FileEdit(path: path, diff: patch, additions: stats.additions, deletions: stats.deletions)]
         case "write":
             guard let path = args["path"]?.string, let content = args["content"]?.string else { return nil }
             let before = editSnapshots.text(id)
@@ -226,6 +265,19 @@ final class PiSession: PiRPCSession {
         default:
             return nil
         }
+    }
+
+    /// One diff for several replacements in a file: each replacement's old lines, then its
+    /// new lines, in order, without empty lines (as `unifiedDiff(omitEmptyLines:)` writes one).
+    static func combinedDiff(path: String, replacements: [(old: String, new: String)]) -> FileEdit {
+        var body: [String] = []
+        for replacement in replacements {
+            body += replacement.old.components(separatedBy: "\n").filter { !$0.isEmpty }.map { "-\($0)" }
+            body += replacement.new.components(separatedBy: "\n").filter { !$0.isEmpty }.map { "+\($0)" }
+        }
+        let diff = (["--- a/\(path)", "+++ b/\(path)"] + body).joined(separator: "\n")
+        let stats = ToolTitles.diffStats(diff)
+        return FileEdit(path: path, diff: diff, additions: stats.additions, deletions: stats.deletions)
     }
 
     override func handleSelect(id: String, params: JSONValue) {
@@ -241,17 +293,28 @@ final class PiSession: PiRPCSession {
         }
         let toolName = payload["toolName"]?.string ?? "tool"
         let input = payload["input"] ?? .null
-        let kind: ApprovalRequest.Kind = kindString == "command" ? .command : kindString == "fileChange" ? .fileChange : .tool
+        // Tivano Code's runtime also asks before a file tool leaves the project (`outsideRead`,
+        // `outsideChange`). Both are extra access, granted apart from edits inside the project;
+        // unattended runs approve file changes but never extra access.
+        let outside = kindString == "outsideRead" || kindString == "outsideChange"
+        let kind: ApprovalRequest.Kind = outside ? .permissions
+            : kindString == "command" ? .command : kindString == "fileChange" ? .fileChange : .tool
         let callTitle: String
         let callDetail: String?
         switch kind {
+        case .permissions:
+            let path = ((payload["outsidePath"]?.string ?? input["path"]?.string ?? toolName) as NSString).abbreviatingWithTildeInPath
+            callTitle = String(
+                format: kindString == "outsideRead" ? AppText.localized("Read %@") : AppText.localized("Change %@"), path
+            )
+            callDetail = nil
         case .command:
             callTitle = ToolTitles.unwrapShell(input["command"]?.string ?? toolName)
             callDetail = input["command"]?.string
         case .fileChange:
             callTitle = ToolTitles.relativePath(input["path"]?.string ?? toolName, to: workingDirectory)
             callDetail = input["path"]?.string
-        case .tool, .permissions, .plan:
+        case .tool, .plan:
             callTitle = toolName
             callDetail = input.isNull || input.compactString == "{}" ? nil : input.prettyString
         }
@@ -260,12 +323,14 @@ final class PiSession: PiRPCSession {
             kind: kind,
             title: callTitle,
             detail: callDetail,
+            reason: outside ? AppText.localized("This is outside the project folder.") : nil,
             options: [
                 .init(id: "allow", title: "Approve", role: .approve),
                 .init(id: "always", title: "Approve for session", role: .approveAlways),
                 .init(id: "deny", title: "Decline", role: .decline),
             ],
-            toolItemID: payload["toolCallId"]?.string
+            toolItemID: payload["toolCallId"]?.string,
+            grantScope: outside ? kindString : nil
         )
         onEvent?(.approval(pendingApprovals[id]!))
     }

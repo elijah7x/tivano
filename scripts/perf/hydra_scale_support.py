@@ -74,6 +74,23 @@ HEAD_PROVIDER_PROTOCOLS: Dict[str, str] = {
     "kimi": "acp",
 }
 
+HEAD_PROVIDER_CHOICES: Tuple[str, ...] = tuple(
+    sorted(set(HEAD_PROVIDER_BINARY_NAMES.keys()) | {"tivanoCode"})
+)
+TIVANO_CODE_SCALE_ENDPOINT_ID = "scale"
+TIVANO_CODE_SCALE_MODEL_ID = "scale-1"
+TIVANO_CODE_SCALE_MODEL_REF = f"{TIVANO_CODE_SCALE_ENDPOINT_ID}/{TIVANO_CODE_SCALE_MODEL_ID}"
+TIVANO_CODE_RUNTIME_NAME = "tivano-code-runtime"
+_COMPARABLE_SHAPE_KEYS: Tuple[str, ...] = (
+    "leads",
+    "heads",
+    "rate",
+    "duration",
+    "tool_every",
+    "tool_lines",
+    "writers",
+)
+
 _TEAM_ID_RE = re.compile(r"^\s*DEVELOPMENT_TEAM\s*=\s*([A-Z0-9]{10})\s*$", re.MULTILINE)
 _FRAC_SEC_RE = re.compile(r"\.(\d+)")
 _EMFILE_RE = re.compile(r"too many open files|\bemfile\b|errno\s*=\s*24", re.IGNORECASE)
@@ -250,12 +267,29 @@ def verify_dev_bundle(
     *,
     require_probe: bool = True,
     require_window: bool = False,
+    require_tivano_code_runtime: bool = False,
 ) -> Tuple[Path, Path]:
     reason = _validate_dev_app_reason(app_bundle)
     if reason is not None:
         raise RuntimeError(f"App bundle rejected ({reason}): {app_bundle}")
 
     app_exec, cli_exec = _app_binaries(app_bundle)
+    if require_tivano_code_runtime:
+        override = os.environ.get("TIVANO_CODE_RUNTIME", "").strip()
+        override_ok = (
+            override.startswith("/")
+            and Path(override).is_file()
+            and os.access(override, os.X_OK)
+        )
+        bundled_runtime = app_bundle / "Contents" / "Helpers" / TIVANO_CODE_RUNTIME_NAME
+        bundled_ok = bundled_runtime.is_file() and os.access(str(bundled_runtime), os.X_OK)
+        if not (override_ok or bundled_ok):
+            raise RuntimeError(
+                f"Tivano Code runtime is missing: {bundled_runtime} is not executable "
+                "(and TIVANO_CODE_RUNTIME is unset). Embed tivano-code-runtime in the app "
+                "bundle or point TIVANO_CODE_RUNTIME at it."
+            )
+
     if require_probe or require_window:
         app_bytes, app_err = _executable_payload_bytes(app_exec)
         if app_err is not None:
@@ -319,6 +353,7 @@ def build_optimized_dev_app(
     *,
     require_probe: bool = True,
     require_window: bool = False,
+    require_tivano_code_runtime: bool = False,
 ) -> Tuple[Path, Path, Path, Dict[str, Any]]:
     source_dir = source_dir.expanduser().resolve()
     team_id, identity_hash = resolve_signing_identity(source_dir)
@@ -403,6 +438,7 @@ def build_optimized_dev_app(
         team_id,
         require_probe=require_probe,
         require_window=require_window,
+        require_tivano_code_runtime=require_tivano_code_runtime,
     )
     meta = {
         "mode": "built",
@@ -424,6 +460,7 @@ def resolve_scale_app(
     *,
     require_probe: bool = True,
     require_window: bool = False,
+    require_tivano_code_runtime: bool = False,
 ) -> Tuple[Path, Path, Path, Dict[str, Any]]:
     if explicit_app is not None:
         candidate = explicit_app.expanduser().resolve()
@@ -433,6 +470,7 @@ def resolve_scale_app(
             team_id,
             require_probe=require_probe,
             require_window=require_window,
+            require_tivano_code_runtime=require_tivano_code_runtime,
         )
         meta = {
             "mode": "explicit_app",
@@ -447,6 +485,7 @@ def resolve_scale_app(
         build_root,
         require_probe=require_probe,
         require_window=require_window,
+        require_tivano_code_runtime=require_tivano_code_runtime,
     )
 
 
@@ -590,6 +629,7 @@ def write_replay_seed(
     head_provider: str,
     provider_bins: Dict[str, Path],
     windowed: bool = True,
+    tivano_code_base_url: Optional[str] = None,
 ) -> str:
     pair_id = str(uuid.uuid4()).upper()
     pair_entry: Dict[str, Any] = {
@@ -622,6 +662,51 @@ def write_replay_seed(
         "hydraPairs": [pair_entry],
         "providerBinaryPaths": {pid: str(path) for pid, path in provider_bins.items()},
     }
+    if head_provider == "tivanoCode":
+        if not tivano_code_base_url:
+            raise ValueError("tivano_code_base_url is required when head_provider == 'tivanoCode'")
+        pair_entry["workerModel"] = TIVANO_CODE_SCALE_MODEL_REF
+        seed_payload["byokEndpoints"] = [
+            {
+                "id": TIVANO_CODE_SCALE_ENDPOINT_ID,
+                "name": "Scale Fake OpenAI",
+                "baseURL": tivano_code_base_url,
+                "wireProtocol": "openAIChat",
+                "autoRouteProtocol": False,
+                "auth": {"kind": "none"},
+                "compat": {
+                    "maxTokensField": "maxTokens",
+                    "systemRole": "system",
+                    "supportsStreamUsage": True,
+                    "thinkingFormat": "none",
+                    "reasoningReplay": "none",
+                    "supportsToolStream": False,
+                    "supportsPromptCache": False,
+                    "requiresStrictToolOrdering": False,
+                    "supportsParallelToolCalls": True,
+                    "extraHeaders": {},
+                    "useBearerAuth": False,
+                },
+                "models": [
+                    {
+                        "id": TIVANO_CODE_SCALE_MODEL_ID,
+                        "name": "Scale 1",
+                        "contextWindow": 128_000,
+                        "maxOutputTokens": 16_384,
+                        "supportsVision": False,
+                        "reasoningEfforts": [],
+                        "isDefault": True,
+                        "isCustom": True,
+                    }
+                ],
+                "isEnabled": True,
+                "autoDiscoverModels": True,
+            }
+        ]
+        # Hydra heads are also hardcoded to runtimeMode = .fullAccess in AppModel.insertHydraHead;
+        # seeding defaultRuntimeMode makes the approval-free expectation explicit.
+        seed_payload["defaultRuntimeMode"] = "fullAccess"
+        seed_payload["lastModels"] = {"tivanoCode": TIVANO_CODE_SCALE_MODEL_REF}
     if not windowed:
         seed_payload["weatherWindow"] = False
         seed_payload["weatherWindowMode"] = "off"
@@ -675,6 +760,13 @@ class ScaleAppRunner(AppRunner):
         env["CFFIXED_USER_HOME"] = str(self.replay_home)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["TIVANO_SCALE_PROBE_OUTPUT"] = str(self.probe_output)
+        for no_proxy_key in ("NO_PROXY", "no_proxy"):
+            existing_np = env.get(no_proxy_key, "").strip()
+            parts = [p.strip() for p in existing_np.split(",") if p.strip()]
+            for loopback in ("127.0.0.1", "localhost"):
+                if loopback not in parts:
+                    parts.append(loopback)
+            env[no_proxy_key] = ",".join(parts)
         if self.windowed:
             env["TIVANO_SCALE_WINDOW"] = "1"
             env["TIVANO_SCALE_ROTATE_SECONDS"] = str(self.rotate_seconds)
@@ -712,16 +804,35 @@ class ScaleAppRunner(AppRunner):
         )
         return log_path
 
-    def clean_quit(self, timeout: float = 30.0) -> Dict[str, Any]:
+    def clean_quit(
+        self,
+        timeout: float = 30.0,
+        observed_runtime_pids: Optional[Sequence[int]] = None,
+    ) -> Dict[str, Any]:
         """Requests graceful AppKit termination so library saves and ScaleProbe flushes summary."""
+        tracked_runtime_pids: Set[int] = {int(p) for p in (observed_runtime_pids or ()) if int(p) > 1}
         if self.proc is None:
-            return {"method": "not_running", "returncode": None, "clean": True}
+            leftover = _find_runtime_processes(tracked_runtime_pids, pgid=None)
+            return {
+                "method": "not_running",
+                "returncode": None,
+                "clean": True,
+                "runtime_left_after_clean_quit": bool(leftover),
+                "leftover_runtime_pids_after_clean_quit": [r["pid"] for r in leftover],
+            }
 
         pid = self.proc.pid
         already = self.proc.poll()
         if already is not None:
+            leftover = _find_runtime_processes(tracked_runtime_pids, pgid=pid)
             self._close_handles()
-            return {"method": "already_exited", "returncode": already, "clean": already == 0}
+            return {
+                "method": "already_exited",
+                "returncode": already,
+                "clean": already == 0,
+                "runtime_left_after_clean_quit": bool(leftover),
+                "leftover_runtime_pids_after_clean_quit": [r["pid"] for r in leftover],
+            }
 
         method = "nsrunningapplication_terminate"
         jxa = (
@@ -763,6 +874,13 @@ class ScaleAppRunner(AppRunner):
                     pass
                 rc = self.proc.wait(timeout=10.0)
 
+        # Observe whether any tivano-code-runtime helper outlived the app's own clean-quit
+        # shutdown BEFORE the harness's killpg safety sweep masks a leak.
+        if method == "nsrunningapplication_terminate":
+            time.sleep(0.25)
+        leftover_runtime = _find_runtime_processes(tracked_runtime_pids, pgid=pid)
+        leftover_pids = [r["pid"] for r in leftover_runtime]
+
         # Ensure no stray children from the isolated session outlive the app.
         try:
             os.killpg(pid, signal.SIGTERM)
@@ -773,11 +891,26 @@ class ScaleAppRunner(AppRunner):
         except PermissionError:
             pass
 
+        for stray_pid in leftover_pids:
+            try:
+                os.kill(stray_pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                continue
+        if leftover_pids:
+            time.sleep(0.2)
+            for stray_pid in leftover_pids:
+                try:
+                    os.kill(stray_pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    continue
+
         self._close_handles()
         return {
             "method": method,
             "returncode": rc,
             "clean": method == "nsrunningapplication_terminate" and rc == 0,
+            "runtime_left_after_clean_quit": bool(leftover_pids),
+            "leftover_runtime_pids_after_clean_quit": leftover_pids,
         }
 
     def _close_handles(self) -> None:
@@ -822,6 +955,84 @@ class ScaleControlCLI(ControlCLI):
 # ---------------------------------------------------------------------------
 
 
+_LIBPROC: Any = None
+_RUSAGE_INFO_V2 = 2
+_RI_PHYS_FOOTPRINT_OFFSET = 72  # rusage_info_v2: 16-byte uuid, then uint64 fields; ri_phys_footprint is the 8th
+
+
+def _phys_footprint_bytes(pid: int) -> Optional[int]:
+    """The process's physical footprint (what Activity Monitor shows as Memory), via proc_pid_rusage.
+
+    RSS keeps pages the allocator has already freed (MADV_FREE) until the system reclaims them, so a
+    garbage-collected helper reads far higher in RSS than it costs; footprint matches the app's own probe.
+    """
+    global _LIBPROC
+    try:
+        import ctypes
+        if _LIBPROC is None:
+            _LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        buf = ctypes.create_string_buffer(512)
+        if _LIBPROC.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(_RUSAGE_INFO_V2), buf) != 0:
+            return None
+        return int.from_bytes(buf.raw[_RI_PHYS_FOOTPRINT_OFFSET:_RI_PHYS_FOOTPRINT_OFFSET + 8], "little")
+    except (OSError, AttributeError):
+        return None
+
+
+def _is_tivano_code_runtime_comm(comm: str) -> bool:
+    name = os.path.basename(comm.strip())
+    return name == TIVANO_CODE_RUNTIME_NAME
+
+
+def _find_runtime_processes(
+    observed_pids: Set[int],
+    pgid: Optional[int],
+) -> List[Dict[str, Any]]:
+    """Lists any surviving `tivano-code-runtime` processes belonging to this isolated run."""
+    if not observed_pids and pgid is None:
+        return []
+    try:
+        proc = subprocess.run(
+            ["ps", "-axo", "pid=,ppid=,pgid=,rss=,comm="],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+
+    found: List[Dict[str, Any]] = []
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 4)
+        if len(parts) < 5:
+            continue
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+            row_pgid = int(parts[2])
+            rss_kb = int(parts[3])
+        except ValueError:
+            continue
+        comm = parts[4].strip()
+        if not _is_tivano_code_runtime_comm(comm):
+            continue
+        if pid in observed_pids or (pgid is not None and row_pgid == pgid):
+            found.append(
+                {
+                    "pid": pid,
+                    "ppid": ppid,
+                    "pgid": row_pgid,
+                    "rss_bytes": rss_kb * 1024,
+                    "comm": comm,
+                }
+            )
+    found.sort(key=lambda item: item["pid"])
+    return found
+
+
 def _sample_process_tree(root_pid: int) -> Dict[str, Any]:
     proc = subprocess.run(
         ["ps", "-axo", "pid=,ppid=,rss=,comm="],
@@ -838,10 +1049,15 @@ def _sample_process_tree(root_pid: int) -> Dict[str, Any]:
             "tree_process_count": 0,
             "descendant_rss_bytes": 0,
             "tree_rss_bytes": 0,
+            "tivano_code_runtime_count": 0,
+            "tivano_code_runtime_rss_bytes": 0,
+            "tivano_code_runtime_phys_footprint_bytes": 0,
+            "tivano_code_runtime_pids": [],
         }
 
     children_by_ppid: Dict[int, List[int]] = {}
     rss_by_pid: Dict[int, int] = {}
+    comm_by_pid: Dict[int, str] = {}
     for line in proc.stdout.splitlines():
         parts = line.strip().split(None, 3)
         if len(parts) < 3:
@@ -853,6 +1069,7 @@ def _sample_process_tree(root_pid: int) -> Dict[str, Any]:
         except ValueError:
             continue
         rss_by_pid[pid] = rss_kb * 1024
+        comm_by_pid[pid] = parts[3].strip() if len(parts) >= 4 else ""
         children_by_ppid.setdefault(ppid, []).append(pid)
 
     if root_pid not in rss_by_pid:
@@ -863,6 +1080,10 @@ def _sample_process_tree(root_pid: int) -> Dict[str, Any]:
             "tree_process_count": 0,
             "descendant_rss_bytes": 0,
             "tree_rss_bytes": 0,
+            "tivano_code_runtime_count": 0,
+            "tivano_code_runtime_rss_bytes": 0,
+            "tivano_code_runtime_phys_footprint_bytes": 0,
+            "tivano_code_runtime_pids": [],
         }
 
     visited: Set[int] = {root_pid}
@@ -878,6 +1099,11 @@ def _sample_process_tree(root_pid: int) -> Dict[str, Any]:
 
     app_rss = rss_by_pid.get(root_pid, 0)
     desc_rss = sum(rss_by_pid.get(p, 0) for p in descendants)
+    runtime_pids = sorted(
+        p for p in descendants if _is_tivano_code_runtime_comm(comm_by_pid.get(p, ""))
+    )
+    runtime_rss = sum(rss_by_pid.get(p, 0) for p in runtime_pids)
+    runtime_phys = sum(_phys_footprint_bytes(p) or 0 for p in runtime_pids)
     return {
         "app_alive": True,
         "app_rss_bytes": app_rss,
@@ -885,6 +1111,10 @@ def _sample_process_tree(root_pid: int) -> Dict[str, Any]:
         "tree_process_count": 1 + len(descendants),
         "descendant_rss_bytes": desc_rss,
         "tree_rss_bytes": app_rss + desc_rss,
+        "tivano_code_runtime_count": len(runtime_pids),
+        "tivano_code_runtime_rss_bytes": runtime_rss,
+        "tivano_code_runtime_phys_footprint_bytes": runtime_phys,
+        "tivano_code_runtime_pids": runtime_pids,
     }
 
 
@@ -960,6 +1190,7 @@ class ExternalMonitor:
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._latest: Optional[Dict[str, Any]] = None
+        self._observed_runtime_pids: Set[int] = set()
         self._thread: Optional[threading.Thread] = None
         self._started_mono = 0.0
 
@@ -977,6 +1208,10 @@ class ExternalMonitor:
     def latest_sample(self) -> Optional[Dict[str, Any]]:
         with self._lock:
             return dict(self._latest) if self._latest is not None else None
+
+    def observed_runtime_pids(self) -> List[int]:
+        with self._lock:
+            return sorted(self._observed_runtime_pids)
 
     def _loop(self) -> None:
         seq = 0
@@ -1007,6 +1242,10 @@ class ExternalMonitor:
                     "tree_process_count": tree["tree_process_count"],
                     "descendant_rss_bytes": tree["descendant_rss_bytes"],
                     "tree_rss_bytes": tree["tree_rss_bytes"],
+                    "tivano_code_runtime_count": tree["tivano_code_runtime_count"],
+                    "tivano_code_runtime_rss_bytes": tree["tivano_code_runtime_rss_bytes"],
+                    "tivano_code_runtime_phys_footprint_bytes": tree["tivano_code_runtime_phys_footprint_bytes"],
+                    "tivano_code_runtime_pids": tree["tivano_code_runtime_pids"],
                     "app_open_fds": fd_count,
                     "vm_free_bytes": vm.get("free_bytes"),
                     "vm_reclaimable_bytes": vm.get("reclaimable_bytes"),
@@ -1017,6 +1256,8 @@ class ExternalMonitor:
                 handle.flush()
                 with self._lock:
                     self._latest = record
+                    for rt_pid in tree["tivano_code_runtime_pids"]:
+                        self._observed_runtime_pids.add(int(rt_pid))
 
                 next_tick += self.interval_sec
                 delay = next_tick - time.monotonic()
@@ -1402,9 +1643,38 @@ def analyze_scale_probe(probe_path: Path, phases: Dict[str, Any]) -> Dict[str, A
     }
 
 
-def analyze_external_monitor(ext_path: Path, phases: Dict[str, Any]) -> Dict[str, Any]:
+def analyze_external_monitor(
+    ext_path: Path,
+    phases: Dict[str, Any],
+    *,
+    quit_info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    left_after_quit: Optional[bool] = None
+    leftover_pids: List[int] = []
+    if isinstance(quit_info, dict):
+        if "runtime_left_after_clean_quit" in quit_info:
+            left_after_quit = bool(quit_info.get("runtime_left_after_clean_quit"))
+        raw_leftover = quit_info.get("leftover_runtime_pids_after_clean_quit")
+        if isinstance(raw_leftover, list):
+            leftover_pids = [int(p) for p in raw_leftover if isinstance(p, int)]
+
     if not ext_path.is_file():
-        return {"present": False, "path": str(ext_path), "sample_count": 0}
+        return {
+            "present": False,
+            "path": str(ext_path),
+            "sample_count": 0,
+            "tivano_code_runtime": {
+                "peak_process_count": 0,
+                "final_settle_process_count": 0,
+                "observed_unique_pids": 0,
+                "peak_rss_bytes": None,
+                "settled_rss_bytes": None,
+                "peak_phys_footprint_bytes": None,
+                "settled_phys_footprint_bytes": None,
+                "left_after_clean_quit": left_after_quit,
+                "leftover_pids_after_clean_quit": leftover_pids,
+            },
+        }
 
     samples: List[Dict[str, Any]] = []
     for raw_line in ext_path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -1422,6 +1692,29 @@ def analyze_external_monitor(ext_path: Path, phases: Dict[str, Any]) -> Dict[str
     desc_counts = [int(r["descendant_count"]) for r in samples if isinstance(r.get("descendant_count"), int)]
     tree_rss = [int(r["tree_rss_bytes"]) for r in samples if isinstance(r.get("tree_rss_bytes"), int)]
     app_rss = [int(r["app_rss_bytes"]) for r in samples if isinstance(r.get("app_rss_bytes"), int)]
+    rt_counts = [
+        int(r["tivano_code_runtime_count"])
+        for r in samples
+        if isinstance(r.get("tivano_code_runtime_count"), int)
+    ]
+    rt_rss = [
+        int(r["tivano_code_runtime_rss_bytes"])
+        for r in samples
+        if isinstance(r.get("tivano_code_runtime_rss_bytes"), int)
+    ]
+    rt_phys = [
+        int(r["tivano_code_runtime_phys_footprint_bytes"])
+        for r in samples
+        if isinstance(r.get("tivano_code_runtime_phys_footprint_bytes"), int)
+    ]
+    observed_rt_pids: Set[int] = set()
+    for row in samples:
+        raw_pids = row.get("tivano_code_runtime_pids")
+        if isinstance(raw_pids, list):
+            for p in raw_pids:
+                if isinstance(p, int):
+                    observed_rt_pids.add(p)
+
     fds = [int(r["app_open_fds"]) for r in samples if isinstance(r.get("app_open_fds"), int)]
     vm_free = [int(r["vm_free_bytes"]) for r in samples if isinstance(r.get("vm_free_bytes"), int)]
     vm_reclaim = [int(r["vm_reclaimable_bytes"]) for r in samples if isinstance(r.get("vm_reclaimable_bytes"), int)]
@@ -1433,15 +1726,42 @@ def analyze_external_monitor(ext_path: Path, phases: Dict[str, Any]) -> Dict[str
 
     settle_t0 = phases.get("settle_started_unix")
     settle_t1 = phases.get("settle_ended_unix")
-    settle_desc = [
-        int(r["descendant_count"])
+    settle_samples = [
+        r
         for r in samples
         if isinstance(settle_t0, (int, float))
         and isinstance(settle_t1, (int, float))
         and isinstance(r.get("ts_unix"), (int, float))
         and settle_t0 <= float(r["ts_unix"]) <= settle_t1
-        and isinstance(r.get("descendant_count"), int)
     ]
+    settle_desc = [
+        int(r["descendant_count"])
+        for r in settle_samples
+        if isinstance(r.get("descendant_count"), int)
+    ]
+    settle_rt_counts = [
+        int(r["tivano_code_runtime_count"])
+        for r in settle_samples
+        if isinstance(r.get("tivano_code_runtime_count"), int)
+    ]
+    settle_rt_rss = [
+        float(r["tivano_code_runtime_rss_bytes"])
+        for r in settle_samples
+        if isinstance(r.get("tivano_code_runtime_rss_bytes"), int)
+    ]
+    settled_rt_rss: Optional[float] = None
+    if settle_rt_rss:
+        tail_len = max(1, int(math.ceil(len(settle_rt_rss) * 0.25)))
+        settled_rt_rss = median(settle_rt_rss[-tail_len:])
+    settle_rt_phys = [
+        float(r["tivano_code_runtime_phys_footprint_bytes"])
+        for r in settle_samples
+        if isinstance(r.get("tivano_code_runtime_phys_footprint_bytes"), int)
+    ]
+    settled_rt_phys: Optional[float] = None
+    if settle_rt_phys:
+        tail_len = max(1, int(math.ceil(len(settle_rt_phys) * 0.25)))
+        settled_rt_phys = median(settle_rt_phys[-tail_len:])
 
     return {
         "present": True,
@@ -1457,6 +1777,17 @@ def analyze_external_monitor(ext_path: Path, phases: Dict[str, Any]) -> Dict[str
         "min_vm_reclaimable_bytes": min(vm_reclaim) if vm_reclaim else None,
         "peak_load_1m": round(max(load1), 3) if load1 else None,
         "mean_load_1m": round(sum(load1) / len(load1), 3) if load1 else None,
+        "tivano_code_runtime": {
+            "peak_process_count": max(rt_counts) if rt_counts else 0,
+            "final_settle_process_count": settle_rt_counts[-1] if settle_rt_counts else 0,
+            "observed_unique_pids": len(observed_rt_pids),
+            "peak_rss_bytes": max(rt_rss) if rt_rss else None,
+            "settled_rss_bytes": int(round(settled_rt_rss)) if settled_rt_rss is not None else None,
+            "peak_phys_footprint_bytes": max(rt_phys) if rt_phys else None,
+            "settled_phys_footprint_bytes": int(round(settled_rt_phys)) if settled_rt_phys is not None else None,
+            "left_after_clean_quit": left_after_quit,
+            "leftover_pids_after_clean_quit": leftover_pids,
+        },
     }
 
 
@@ -1571,6 +1902,7 @@ def analyze_subagents(
     cli_history_fallbacks: Dict[str, List[Dict[str, Any]]],
     expected_heads_per_lead: int,
     log_paths: Sequence[str],
+    workspace_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     all_threads = load_all_library_threads(storage_dir)
     cli_heads_by_id: Dict[str, Dict[str, Any]] = {
@@ -1625,6 +1957,9 @@ def analyze_subagents(
     status_counts: Dict[str, int] = {}
     writer_expected = 0
     writer_landed = 0
+    writer_files_on_disk = 0
+    completed_with_report_count = 0
+    report_format_ok_count = 0
     infra_failed_heads = 0
     flag_counts = {"too_many_open_files": 0, "http_503": 0, "timeout": 0}
     all_failure_samples: List[Dict[str, Any]] = []
@@ -1685,6 +2020,11 @@ def analyze_subagents(
 
         landing = hydra.get("landing") if isinstance(hydra.get("landing"), dict) else None
         landing_files = landing.get("files") if isinstance(landing, dict) and isinstance(landing.get("files"), list) else []
+        landed_paths = [
+            str(entry["path"])
+            for entry in landing_files
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry["path"]
+        ]
         landing_error = landing.get("error") if isinstance(landing, dict) else None
         landing_patch = landing.get("patchPath") if isinstance(landing, dict) else None
         landed_ok = bool(
@@ -1693,6 +2033,31 @@ def analyze_subagents(
         )
         if is_writer and landed_ok:
             writer_landed += 1
+
+        owned_files_on_disk: Optional[bool] = None
+        if is_writer and workspace_dir is not None:
+            check_paths = [str(p) for p in owned_files if isinstance(p, str) and p] or landed_paths
+            owned_files_on_disk = bool(check_paths) and all(
+                (workspace_dir / rel).is_file() for rel in check_paths
+            )
+            if owned_files_on_disk:
+                writer_files_on_disk += 1
+
+        head_provider_id = lib_row.get("provider") or cli_row.get("provider") or job_head.get("provider")
+        provider_session_id = lib_row.get("providerSessionID") or cli_row.get("providerSessionID")
+
+        summary_text_raw = hydra.get("summary")
+        has_report = isinstance(summary_text_raw, str) and bool(summary_text_raw.strip())
+        if isinstance(job_head.get("followedReportFormat"), bool):
+            followed_report_format: Optional[bool] = bool(job_head["followedReportFormat"])
+        elif status == "completed":
+            followed_report_format = isinstance(hydra.get("reportNotes"), dict)
+        else:
+            followed_report_format = None
+        if status == "completed" and has_report:
+            completed_with_report_count += 1
+        if status == "completed" and followed_report_format is True:
+            report_format_ok_count += 1
 
         failure_texts: List[str] = list(disk_failure_texts)
         if status != "completed":
@@ -1793,10 +2158,15 @@ def analyze_subagents(
                 "parent_thread_id": parent_id or None,
                 "lead_tag": lead_rec.get("lead_tag"),
                 "name": job_head.get("name"),
-                "provider": lib_row.get("provider") or cli_row.get("provider") or job_head.get("provider"),
+                "provider": head_provider_id,
+                "provider_session_id": provider_session_id,
                 "is_writer": is_writer,
                 "owned_files": owned_files,
+                "landed_paths": landed_paths,
+                "owned_files_on_disk": owned_files_on_disk,
                 "status": status,
+                "has_report": has_report,
+                "followed_report_format": followed_report_format,
                 "delegated_unix": delegated_ts,
                 "created_unix": created_ts,
                 "queued_unix": queued_ts,
@@ -1833,12 +2203,15 @@ def analyze_subagents(
         "expected_total": expected_total,
         "observed_total": len(subagent_records),
         "completed_count": status_counts.get("completed", 0),
+        "completed_with_report_count": completed_with_report_count,
+        "report_format_ok_count": report_format_ok_count,
         "failed_count": status_counts.get("failed", 0),
         "stopped_count": status_counts.get("stopped", 0),
         "running_count": status_counts.get("running", 0),
         "status_counts": status_counts,
         "writer_expected": writer_expected,
         "writer_landed": writer_landed,
+        "writer_files_on_disk": writer_files_on_disk if workspace_dir is not None else None,
         "infra_failed_heads": infra_failed_heads,
         "head_flag_counts": flag_counts,
         "app_log_flags": log_flags,
@@ -1992,6 +2365,7 @@ def assert_comparable_modes(
     *,
     base_label: str = "baseline",
     candidate_label: str = "candidate",
+    candidate_config: Optional[Dict[str, Any]] = None,
 ) -> str:
     base_mode = summary_mode(base)
     if base_mode not in ("window", "headless"):
@@ -2009,6 +2383,28 @@ def assert_comparable_modes(
             f"but {candidate_label} mode is {candidate_mode!r}. "
             "Compare window runs only against window baselines, and headless only against headless."
         )
+    base_cfg = base.get("config")
+    if isinstance(base_cfg, dict) and isinstance(candidate_config, dict):
+        if (
+            base_cfg.get("head_provider") == "tivanoCode"
+            and candidate_config.get("head_provider") == "tivanoCode"
+        ):
+            mismatches: List[str] = []
+            for key in _COMPARABLE_SHAPE_KEYS:
+                b_val = base_cfg.get(key)
+                c_val = candidate_config.get(key)
+                if b_val is None or c_val is None:
+                    continue
+                if isinstance(b_val, (int, float)) and isinstance(c_val, (int, float)):
+                    if abs(float(b_val) - float(c_val)) > 1e-6:
+                        mismatches.append(f"{key} ({b_val} vs {c_val})")
+                elif b_val != c_val:
+                    mismatches.append(f"{key} ({b_val!r} vs {c_val!r})")
+            if mismatches:
+                raise SystemExit(
+                    f"Refusing to compare Tivano Code runs with different workload shapes "
+                    f"({base_label} vs {candidate_label}): {', '.join(mismatches)}."
+                )
     return base_mode
 
 
@@ -2043,13 +2439,35 @@ def _fmt_stall_bucket(bucket: Optional[Dict[str, Any]]) -> str:
     )
 
 
+def _fmt_provider_engine(cfg: Dict[str, Any]) -> str:
+    provider = str(cfg.get("head_provider") or "unknown")
+    engine = cfg.get("tivano_code_engine")
+    # Older summaries recorded the replaced engine; keep labeling it beside the provider.
+    if provider == "tivanoCode" and isinstance(engine, str) and engine.strip():
+        return f"`{provider}` (`{engine.strip()}`)"
+    return f"`{provider}`"
+
+
+def _fmt_runtime_left_after_quit(rt: Dict[str, Any]) -> str:
+    left = rt.get("left_after_clean_quit")
+    if left is None:
+        return "n/a"
+    if left:
+        pids = rt.get("leftover_pids_after_clean_quit") or []
+        return f"YES ({', '.join(str(p) for p in pids)})" if pids else "YES"
+    return "no"
+
+
 def render_comparison_markdown(base: Dict[str, Any], candidate: Dict[str, Any]) -> str:
     mode = assert_comparable_modes(
         base,
         summary_mode(candidate),
         base_label=str(base.get("run_id") or "baseline"),
         candidate_label=str(candidate.get("run_id") or "candidate"),
+        candidate_config=candidate.get("config") if isinstance(candidate.get("config"), dict) else None,
     )
+    b_cfg = base.get("config") or {}
+    c_cfg = candidate.get("config") or {}
     b_probe = base.get("scale_probe") or {}
     c_probe = candidate.get("scale_probe") or {}
     b_lat = b_probe.get("latency") or {}
@@ -2060,21 +2478,41 @@ def render_comparison_markdown(base: Dict[str, Any], candidate: Dict[str, Any]) 
     c_res = c_probe.get("resources") or {}
     b_ext = base.get("external_monitor") or {}
     c_ext = candidate.get("external_monitor") or {}
+    b_rt = b_ext.get("tivano_code_runtime") or {}
+    c_rt = c_ext.get("tivano_code_runtime") or {}
     b_sub = base.get("subagents_summary") or {}
     c_sub = candidate.get("subagents_summary") or {}
     b_thr = base.get("thresholds") or {}
     c_thr = candidate.get("thresholds") or {}
 
-    base_label = str((base.get("config") or {}).get("label") or base.get("run_id") or "baseline")
-    cand_label = str((candidate.get("config") or {}).get("label") or candidate.get("run_id") or "candidate")
+    base_label = str(b_cfg.get("label") or base.get("run_id") or "baseline")
+    cand_label = str(c_cfg.get("label") or candidate.get("run_id") or "candidate")
 
-    rows: List[Tuple[str, str, str, str]] = [
-        (
-            "RLIMIT_NOFILE at start (soft / hard)",
-            f"{b_res.get('rlimit_nofile_soft', 'n/a')} / {b_res.get('rlimit_nofile_hard', 'n/a')}",
-            f"{c_res.get('rlimit_nofile_soft', 'n/a')} / {c_res.get('rlimit_nofile_hard', 'n/a')}",
-            _fmt_delta(b_res.get("rlimit_nofile_soft"), c_res.get("rlimit_nofile_soft"), "FDs"),
-        ),
+    show_tivano_code_rows = (
+        b_cfg.get("head_provider") == "tivanoCode"
+        or c_cfg.get("head_provider") == "tivanoCode"
+        or int(b_rt.get("peak_process_count") or 0) > 0
+        or int(c_rt.get("peak_process_count") or 0) > 0
+    )
+
+    rows: List[Tuple[str, str, str, str]] = []
+    if show_tivano_code_rows:
+        rows.append(
+            (
+                "Head provider / engine",
+                _fmt_provider_engine(b_cfg),
+                _fmt_provider_engine(c_cfg),
+                "—",
+            )
+        )
+    rows.extend(
+        [
+            (
+                "RLIMIT_NOFILE at start (soft / hard)",
+                f"{b_res.get('rlimit_nofile_soft', 'n/a')} / {b_res.get('rlimit_nofile_hard', 'n/a')}",
+                f"{c_res.get('rlimit_nofile_soft', 'n/a')} / {c_res.get('rlimit_nofile_hard', 'n/a')}",
+                _fmt_delta(b_res.get("rlimit_nofile_soft"), c_res.get("rlimit_nofile_soft"), "FDs"),
+            ),
         (
             "Main-thread p50",
             format_ms(b_lat.get("p50_ms")),
@@ -2193,6 +2631,48 @@ def render_comparison_markdown(base: Dict[str, Any], candidate: Dict[str, Any]) 
             f"{c_ext.get('peak_tree_process_count', 'n/a')} / {format_mib(c_ext.get('peak_tree_rss_bytes'))}",
             _fmt_delta(b_ext.get("peak_tree_rss_bytes"), c_ext.get("peak_tree_rss_bytes"), "MiB", MIB),
         ),
+        *(
+            [
+                (
+                    "tivano-code-runtime count (peak / settle)",
+                    f"{b_rt.get('peak_process_count', 'n/a')} / {b_rt.get('final_settle_process_count', 'n/a')}",
+                    f"{c_rt.get('peak_process_count', 'n/a')} / {c_rt.get('final_settle_process_count', 'n/a')}",
+                    _fmt_delta(b_rt.get("peak_process_count"), c_rt.get("peak_process_count"), "procs"),
+                ),
+                (
+                    "tivano-code-runtime peak RSS",
+                    format_mib(b_rt.get("peak_rss_bytes")),
+                    format_mib(c_rt.get("peak_rss_bytes")),
+                    _fmt_delta(b_rt.get("peak_rss_bytes"), c_rt.get("peak_rss_bytes"), "MiB", MIB),
+                ),
+                (
+                    "tivano-code-runtime settled RSS",
+                    format_mib(b_rt.get("settled_rss_bytes")),
+                    format_mib(c_rt.get("settled_rss_bytes")),
+                    _fmt_delta(b_rt.get("settled_rss_bytes"), c_rt.get("settled_rss_bytes"), "MiB", MIB),
+                ),
+                (
+                    "tivano-code-runtime peak footprint",
+                    format_mib(b_rt.get("peak_phys_footprint_bytes")),
+                    format_mib(c_rt.get("peak_phys_footprint_bytes")),
+                    _fmt_delta(b_rt.get("peak_phys_footprint_bytes"), c_rt.get("peak_phys_footprint_bytes"), "MiB", MIB),
+                ),
+                (
+                    "tivano-code-runtime settled footprint",
+                    format_mib(b_rt.get("settled_phys_footprint_bytes")),
+                    format_mib(c_rt.get("settled_phys_footprint_bytes")),
+                    _fmt_delta(b_rt.get("settled_phys_footprint_bytes"), c_rt.get("settled_phys_footprint_bytes"), "MiB", MIB),
+                ),
+                (
+                    "tivano-code-runtime left after clean quit",
+                    _fmt_runtime_left_after_quit(b_rt),
+                    _fmt_runtime_left_after_quit(c_rt),
+                    "—",
+                ),
+            ]
+            if show_tivano_code_rows
+            else []
+        ),
         (
             "Sub-agents completed / expected",
             f"{b_sub.get('completed_count', 'n/a')} / {b_sub.get('expected_total', 'n/a')}",
@@ -2241,7 +2721,8 @@ def render_comparison_markdown(base: Dict[str, Any], candidate: Dict[str, Any]) 
             "PASS" if c_thr.get("all_passed") else f"FAIL ({', '.join(c_thr.get('failed') or [])})",
             "—",
         ),
-    ]
+        ]
+    )
 
     lines = [
         f"## A/B Comparison ({mode} mode): `{base_label}` vs `{cand_label}`",
@@ -2272,6 +2753,11 @@ def render_summary_markdown(summary: Dict[str, Any], comparison_md: Optional[str
         if mode == "window" and cfg.get("rotate_seconds") is not None
         else ""
     )
+    provider_note = (
+        f"`{cfg.get('head_provider')}` / engine `{cfg.get('tivano_code_engine')}`"
+        if cfg.get("head_provider") == "tivanoCode" and cfg.get("tivano_code_engine")
+        else f"`{cfg.get('head_provider')}`"
+    )
     verdict = "PASS" if thr.get("all_passed") else "FAIL"
     lines: List[str] = [
         f"# Hydra Scale Benchmark Summary — `{summary.get('run_id')}` ({verdict})",
@@ -2280,7 +2766,7 @@ def render_summary_markdown(summary: Dict[str, Any], comparison_md: Optional[str
         "",
         f"- **Mode**: `{mode}`{rotate_note} | **Label**: `{cfg.get('label')}` | **Source**: `{cfg.get('source_dir')}`",
         f"- **App**: `{cfg.get('app_bundle')}`",
-        f"- **Shape**: `{cfg.get('leads')}` leads × `{cfg.get('heads')}` sub-agents (`{cfg.get('head_provider')}`), "
+        f"- **Shape**: `{cfg.get('leads')}` leads × `{cfg.get('heads')}` sub-agents ({provider_note}), "
         f"rate `{cfg.get('rate')}` deltas/s, duration `{cfg.get('duration')}` s, tool every `{cfg.get('tool_every')}` s "
         f"(`{cfg.get('tool_lines')}` lines), writers `{cfg.get('writers')}`, stagger `{cfg.get('stagger_ms')}` ms, "
         f"child `RLIMIT_NOFILE={cfg.get('nofile')}`, seed `{cfg.get('seed')}`",
@@ -2353,6 +2839,18 @@ def render_summary_markdown(summary: Dict[str, Any], comparison_md: Optional[str
             bg_cell = _fmt_stall_bucket(_stall_bucket(probe, phase_name, "background"))
             lines.append(f"| `{phase_name}` | {sw_cell} | {bg_cell} |")
 
+    rt = ext.get("tivano_code_runtime") or {}
+    writer_disk_str = (
+        f" (on disk `{sub.get('writer_files_on_disk')}` / `{sub.get('writer_expected')}`)"
+        if sub.get("writer_files_on_disk") is not None
+        else ""
+    )
+    report_str = (
+        f", with report `{sub.get('completed_with_report_count')}` "
+        f"(v2 trailer ok `{sub.get('report_format_ok_count')}`)"
+        if sub.get("completed_with_report_count") is not None
+        else ""
+    )
     lines.extend(
         [
             "",
@@ -2362,6 +2860,14 @@ def render_summary_markdown(summary: Dict[str, Any], comparison_md: Optional[str
             f"(peak `{ext.get('peak_descendant_count')}` descendants, final settle `{ext.get('final_settle_descendant_count')}`)",
             f"- **RSS**: peak tree `{format_mib(ext.get('peak_tree_rss_bytes'))}`, "
             f"peak app `{format_mib(ext.get('peak_app_rss_bytes'))}`",
+            f"- **`tivano-code-runtime` helper**: peak `{rt.get('peak_process_count', 0)}` / "
+            f"settle `{rt.get('final_settle_process_count', 0)}` processes "
+            f"(unique PIDs `{rt.get('observed_unique_pids', 0)}`), "
+            f"peak RSS `{format_mib(rt.get('peak_rss_bytes'))}`, "
+            f"settled RSS `{format_mib(rt.get('settled_rss_bytes'))}`, "
+            f"peak footprint `{format_mib(rt.get('peak_phys_footprint_bytes'))}`, "
+            f"settled footprint `{format_mib(rt.get('settled_phys_footprint_bytes'))}`, "
+            f"left after clean quit `{_fmt_runtime_left_after_quit(rt)}`",
             f"- **Open FDs (lsof)**: peak `{ext.get('peak_app_open_fds')}`",
             f"- **Host memory & load**: min `vm_stat` free `{format_mib(ext.get('min_vm_free_bytes'))}` "
             f"(reclaimable `{format_mib(ext.get('min_vm_reclaimable_bytes'))}`), "
@@ -2370,9 +2876,13 @@ def render_summary_markdown(summary: Dict[str, Any], comparison_md: Optional[str
             "## Sub-Agent Outcomes & Start Latency",
             "",
             f"- **Counts**: observed `{sub.get('observed_total')}` / expected `{sub.get('expected_total')}` — "
-            f"completed `{sub.get('completed_count')}`, failed `{sub.get('failed_count')}`, "
+            f"completed `{sub.get('completed_count')}`{report_str}, failed `{sub.get('failed_count')}`, "
             f"stopped `{sub.get('stopped_count')}`, running `{sub.get('running_count')}`",
-            f"- **Writers landed**: `{sub.get('writer_landed')}` / `{sub.get('writer_expected')}`",
+            f"- **Writers landed**: `{sub.get('writer_landed')}` / `{sub.get('writer_expected')}`{writer_disk_str}",
+        ]
+    )
+    lines.extend(
+        [
             f"- **Admitted start latency**: p50 `{format_sec((sub.get('admitted_start_latency') or {}).get('p50_s'))}`, "
             f"p95 `{format_sec((sub.get('admitted_start_latency') or {}).get('p95_s'))}`, "
             f"max `{format_sec((sub.get('admitted_start_latency') or {}).get('max_s'))}`",

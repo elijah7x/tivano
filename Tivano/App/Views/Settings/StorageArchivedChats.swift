@@ -1,8 +1,13 @@
 import SwiftUI
 
 private struct ArchiveSearchTaskKey: Equatable {
-    let threadsRevision: UInt64
+    let archivedRevision: UInt64
     let indexRevision: UInt64
+    let query: String
+}
+
+private struct ArchiveTextSearchTaskKey: Equatable {
+    let archivedRevision: UInt64
     let query: String
 }
 
@@ -14,8 +19,12 @@ struct StorageFindChatSection: View {
     let onShowAll: () -> Void
 
     @State private var debouncedQuery: String
+    @State private var textMatchedIDs: Set<UUID> = []
+    @State private var textMatchedQuery = ""
+    @State private var textMatchGeneration: UInt64 = 0
     @State private var ftsResult: ThreadSearchResult = .empty
     @State private var ftsQuery = ""
+    @State private var ftsGeneration: UInt64 = 0
     @State private var indexRevision: UInt64 = ThreadSearchIndex.shared.revision
     @State private var pendingDeletion: ArchivePendingDeletion?
     @State private var listModel = ArchiveListModel()
@@ -28,16 +37,20 @@ struct StorageFindChatSection: View {
 
     var body: some View {
         let archived = listModel.archived(for: model)
-        let queryFilter = ArchiveFilter(query: debouncedQuery)
-        let trimmedQuery = queryFilter.trimmedQuery
-        let hasQuery = !trimmedQuery.isEmpty
-        let ftsReady = hasQuery && ftsQuery == trimmedQuery
+        let trimmedQuery = debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep the previous rows on screen until the off-main-actor search for the new query finishes.
+        let displayedQuery = trimmedQuery.isEmpty ? "" : textMatchedQuery
+        let hasQuery = !displayedQuery.isEmpty
+        let ftsReady = hasQuery && ftsQuery == displayedQuery
         let activeFTSResult = ftsReady ? ftsResult : .empty
+        let activeTextMatchedIDs: Set<UUID> = hasQuery ? textMatchedIDs : []
         let result = listModel.quickSelection(
             for: model,
-            queryFilter: queryFilter,
-            hasQuery: hasQuery,
-            ftsResult: activeFTSResult
+            displayedQuery: displayedQuery,
+            textMatchedIDs: activeTextMatchedIDs,
+            textMatchGeneration: hasQuery ? textMatchGeneration : 0,
+            ftsResult: activeFTSResult,
+            ftsGeneration: ftsReady ? ftsGeneration : 0
         )
 
         ChromeSection(title: "Find a chat") {
@@ -56,7 +69,7 @@ struct StorageFindChatSection: View {
                             ArchiveChatRow(
                                 title: title,
                                 detail: ArchiveFormatting.projectDetail(for: thread, projectsByID: projectsByID),
-                                searchQuery: ftsReady ? trimmedQuery : "",
+                                searchQuery: ftsReady ? displayedQuery : "",
                                 threadID: thread.id,
                                 indexRevision: indexRevision,
                                 prefetchedSnippet: ftsReady ? activeFTSResult.snippets[thread.id] : nil,
@@ -97,20 +110,44 @@ struct StorageFindChatSection: View {
             guard !trimmedQuery.isEmpty else { return }
             indexRevision = ThreadSearchIndex.shared.revision
         }
+        .task(id: ArchiveTextSearchTaskKey(
+            archivedRevision: model.archivedSearchRevision,
+            query: trimmedQuery
+        )) {
+            guard !trimmedQuery.isEmpty else {
+                if !textMatchedIDs.isEmpty || !textMatchedQuery.isEmpty {
+                    textMatchedIDs = []
+                    textMatchedQuery = ""
+                    textMatchGeneration &+= 1
+                }
+                return
+            }
+            guard let matched = await ArchiveSearchTextCache.shared.matchingIDs(for: trimmedQuery, in: model) else {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            textMatchedIDs = matched
+            textMatchedQuery = trimmedQuery
+            textMatchGeneration &+= 1
+        }
         .task(id: ArchiveSearchTaskKey(
-            threadsRevision: model.threadsRevision,
+            archivedRevision: model.archivedSearchRevision,
             indexRevision: trimmedQuery.isEmpty ? 0 : indexRevision,
             query: trimmedQuery
         )) {
             guard !trimmedQuery.isEmpty else {
-                ftsResult = .empty
-                ftsQuery = ""
+                if !ftsResult.orderedIDs.isEmpty || !ftsQuery.isEmpty {
+                    ftsResult = .empty
+                    ftsQuery = ""
+                    ftsGeneration &+= 1
+                }
                 return
             }
             let scopeIDs = Set(archived.map(\.id))
             guard !scopeIDs.isEmpty else {
                 ftsResult = .empty
                 ftsQuery = trimmedQuery
+                ftsGeneration &+= 1
                 return
             }
             let searched = await ThreadSearchIndex.shared.search(
@@ -122,6 +159,7 @@ struct StorageFindChatSection: View {
             guard !Task.isCancelled else { return }
             ftsResult = searched
             ftsQuery = trimmedQuery
+            ftsGeneration &+= 1
         }
     }
 }
@@ -134,8 +172,12 @@ struct ArchivedChatsPage: View {
     let onBack: () -> Void
 
     @State private var debouncedQuery: String
+    @State private var textMatchedIDs: Set<UUID> = []
+    @State private var textMatchedQuery = ""
+    @State private var textMatchGeneration: UInt64 = 0
     @State private var bodyMatchedIDs: Set<UUID> = []
     @State private var bodyMatchedQuery = ""
+    @State private var bodyMatchGeneration: UInt64 = 0
     @State private var indexRevision: UInt64 = ThreadSearchIndex.shared.revision
     @State private var pendingDeletion: ArchivePendingDeletion?
     @State private var listModel = ArchiveListModel()
@@ -150,16 +192,32 @@ struct ArchivedChatsPage: View {
         let data = listModel.data(for: model)
         let optionScopes = data.options.map(\.value)
         let effectiveProject = (filter.project == .all || optionScopes.contains(filter.project)) ? filter.project : .all
-        let effectiveFilter = ArchiveFilter(query: debouncedQuery, chatType: filter.chatType, project: effectiveProject)
-        let trimmedQuery = effectiveFilter.trimmedQuery
-        let activeBodyMatchedIDs: Set<UUID> = (!trimmedQuery.isEmpty && bodyMatchedQuery == trimmedQuery) ? bodyMatchedIDs : []
-        let (groups, shownIDs) = listModel.filtered(data, by: effectiveFilter, bodyMatchedIDs: activeBodyMatchedIDs)
+        let trimmedQuery = debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep the previous rows on screen until the off-main-actor search for the new query finishes.
+        let displayedQuery = trimmedQuery.isEmpty ? "" : textMatchedQuery
+        let displayedFilter = ArchiveFilter(query: displayedQuery, chatType: filter.chatType, project: effectiveProject)
+        let hasDisplayedQuery = !displayedQuery.isEmpty
+        let activeTextMatchedIDs: Set<UUID> = hasDisplayedQuery ? textMatchedIDs : []
+        let bodyReady = hasDisplayedQuery && bodyMatchedQuery == displayedQuery
+        let activeBodyMatchedIDs: Set<UUID> = bodyReady ? bodyMatchedIDs : []
+        let (groups, shownIDs) = listModel.filtered(
+            data,
+            by: displayedFilter,
+            textMatchedIDs: activeTextMatchedIDs,
+            textMatchGeneration: hasDisplayedQuery ? textMatchGeneration : 0,
+            bodyMatchedIDs: activeBodyMatchedIDs,
+            bodyMatchGeneration: bodyReady ? bodyMatchGeneration : 0
+        )
+        // While a typed query is still to be searched, the rows are the last query's, or every
+        // archived chat: nothing may be deleted by them.
+        let isSettled = filter.query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedQuery
+            && (trimmedQuery.isEmpty || (textMatchedQuery == trimmedQuery && bodyMatchedQuery == trimmedQuery))
 
         VStack(alignment: .leading, spacing: Chrome.sectionSpacing) {
             ChromeTextButton(symbol: "chevron.left", title: "Storage", help: "Storage", action: onBack)
             ChromeSection(
                 title: "Archived chats",
-                trailing: data.isEmpty ? nil : AnyView(ArchiveBulkDeleteButton(threadIDs: shownIDs, isFiltered: effectiveFilter.isActive))
+                trailing: data.isEmpty ? nil : AnyView(ArchiveBulkDeleteButton(threadIDs: shownIDs, isFiltered: displayedFilter.isActive, isSettled: isSettled))
             ) {
                 ArchiveSectionNote(text: data.isEmpty
                     ? "Chats you archive leave the sidebar and wait here. Nothing is archived yet."
@@ -194,7 +252,7 @@ struct ArchivedChatsPage: View {
                                     ArchiveChatRow(
                                         title: row.title,
                                         detail: row.dateDetail,
-                                        searchQuery: trimmedQuery,
+                                        searchQuery: displayedQuery,
                                         threadID: row.id,
                                         indexRevision: indexRevision,
                                         onRestore: { model.unarchive(row.id) },
@@ -221,14 +279,37 @@ struct ArchivedChatsPage: View {
             guard !trimmedQuery.isEmpty else { return }
             indexRevision = ThreadSearchIndex.shared.revision
         }
+        .task(id: ArchiveTextSearchTaskKey(
+            archivedRevision: model.archivedSearchRevision,
+            query: trimmedQuery
+        )) {
+            guard !trimmedQuery.isEmpty, !data.allIDs.isEmpty else {
+                if !textMatchedIDs.isEmpty || !textMatchedQuery.isEmpty {
+                    textMatchedIDs = []
+                    textMatchedQuery = ""
+                    textMatchGeneration &+= 1
+                }
+                return
+            }
+            guard let matched = await ArchiveSearchTextCache.shared.matchingIDs(for: trimmedQuery, in: model) else {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            textMatchedIDs = matched
+            textMatchedQuery = trimmedQuery
+            textMatchGeneration &+= 1
+        }
         .task(id: ArchiveSearchTaskKey(
-            threadsRevision: model.threadsRevision,
+            archivedRevision: model.archivedSearchRevision,
             indexRevision: trimmedQuery.isEmpty ? 0 : indexRevision,
             query: trimmedQuery
         )) {
             guard !trimmedQuery.isEmpty, !data.allIDs.isEmpty else {
-                bodyMatchedIDs = []
-                bodyMatchedQuery = ""
+                if !bodyMatchedIDs.isEmpty || !bodyMatchedQuery.isEmpty {
+                    bodyMatchedIDs = []
+                    bodyMatchedQuery = ""
+                    bodyMatchGeneration &+= 1
+                }
                 return
             }
             let result = await ThreadSearchIndex.shared.search(
@@ -240,6 +321,7 @@ struct ArchivedChatsPage: View {
             guard !Task.isCancelled else { return }
             bodyMatchedIDs = Set(result.orderedIDs)
             bodyMatchedQuery = trimmedQuery
+            bodyMatchGeneration &+= 1
         }
         .onChange(of: optionScopes, initial: true) { _, scopes in
             if filter.project != .all, !scopes.contains(filter.project) {
@@ -276,14 +358,16 @@ private struct ArchiveSnapshot {
 private final class ArchiveListModel {
     private struct QuickSelectionKey: Equatable {
         let threadsRevision: UInt64
-        let trimmedQuery: String
-        let ftsOrderedIDs: [UUID]
+        let displayedQuery: String
+        let textMatchGeneration: UInt64
+        let ftsGeneration: UInt64
     }
 
     private struct FilteredKey: Equatable {
         let dataRevision: UInt64
         let filter: ArchiveFilter
-        let bodyMatchedIDs: Set<UUID>
+        let textMatchGeneration: UInt64
+        let bodyMatchGeneration: UInt64
     }
 
     private weak var source: AppModel?
@@ -339,23 +423,27 @@ private final class ArchiveListModel {
 
     func quickSelection(
         for model: AppModel,
-        queryFilter: ArchiveFilter,
-        hasQuery: Bool,
-        ftsResult: ThreadSearchResult
+        displayedQuery: String,
+        textMatchedIDs: Set<UUID>,
+        textMatchGeneration: UInt64,
+        ftsResult: ThreadSearchResult,
+        ftsGeneration: UInt64
     ) -> (shown: [ChatThread], totalCount: Int) {
         let archivedThreads = archived(for: model)
+        let hasQuery = !displayedQuery.isEmpty
         let orderedIDs = hasQuery ? ftsResult.orderedIDs : []
         let key = QuickSelectionKey(
             threadsRevision: model.threadsRevision,
-            trimmedQuery: queryFilter.trimmedQuery,
-            ftsOrderedIDs: orderedIDs
+            displayedQuery: displayedQuery,
+            textMatchGeneration: hasQuery ? textMatchGeneration : 0,
+            ftsGeneration: hasQuery ? ftsGeneration : 0
         )
         if quickSelectionKey == key { return cachedQuickSelection }
         let result: (shown: [ChatThread], totalCount: Int)
         if hasQuery {
             var matches: [ChatThread] = []
             var seen = Set<UUID>()
-            for thread in archivedThreads where queryFilter.matchesSearch(thread) {
+            for thread in archivedThreads where textMatchedIDs.contains(thread.id) {
                 if seen.insert(thread.id).inserted {
                     matches.append(thread)
                 }
@@ -431,14 +519,20 @@ private final class ArchiveListModel {
     func filtered(
         _ data: ArchiveSnapshot,
         by filter: ArchiveFilter,
-        bodyMatchedIDs: Set<UUID> = []
+        textMatchedIDs: Set<UUID> = [],
+        textMatchGeneration: UInt64 = 0,
+        bodyMatchedIDs: Set<UUID> = [],
+        bodyMatchGeneration: UInt64 = 0
     ) -> (groups: [ArchiveProjectGroup], shownIDs: Set<UUID>) {
         let normalized = ArchiveFilter(query: filter.trimmedQuery, chatType: filter.chatType, project: filter.project)
-        let effectiveBodyMatchedIDs = normalized.trimmedQuery.isEmpty ? Set<UUID>() : bodyMatchedIDs
+        let hasQuery = !normalized.trimmedQuery.isEmpty
+        let effectiveTextMatchedIDs = hasQuery ? textMatchedIDs : Set<UUID>()
+        let effectiveBodyMatchedIDs = hasQuery ? bodyMatchedIDs : Set<UUID>()
         let key = FilteredKey(
             dataRevision: data.revision,
             filter: normalized,
-            bodyMatchedIDs: effectiveBodyMatchedIDs
+            textMatchGeneration: hasQuery ? textMatchGeneration : 0,
+            bodyMatchGeneration: hasQuery ? bodyMatchGeneration : 0
         )
         if filteredKey == key { return cachedFiltered }
         let result: (groups: [ArchiveProjectGroup], shownIDs: Set<UUID>)
@@ -452,7 +546,11 @@ private final class ArchiveListModel {
                     let thread = row.thread
                     let matchesType = normalized.chatType == .all
                         || (normalized.chatType == .heads ? thread.isHydraHead : !thread.isHydraHead)
-                    return matchesType && normalized.matchesSearch(thread, bodyMatchedIDs: effectiveBodyMatchedIDs)
+                    return matchesType && normalized.matchesSearch(
+                        thread,
+                        textMatchedIDs: effectiveTextMatchedIDs,
+                        bodyMatchedIDs: effectiveBodyMatchedIDs
+                    )
                 }
                 guard !matching.isEmpty else { return nil }
                 for row in matching { shownIDs.insert(row.id) }
@@ -682,6 +780,7 @@ private struct ArchiveBulkDeleteButton: View {
     @Environment(AppModel.self) private var model
     let threadIDs: Set<UUID>
     let isFiltered: Bool
+    let isSettled: Bool
     @State private var pending: ArchiveBulkPendingDeletion?
 
     /// The chats a confirmation is about, handed to the popover with its presentation:
@@ -708,7 +807,7 @@ private struct ArchiveBulkDeleteButton: View {
             }
         }
         .chromePillButton()
-        .disabled(threadIDs.isEmpty)
+        .disabled(threadIDs.isEmpty || !isSettled)
         .help(Text(verbatim: helpText))
         .accessibilityLabel(Text(verbatim: helpText))
         .popover(item: $pending, arrowEdge: .bottom) { pending in

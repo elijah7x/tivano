@@ -24,12 +24,17 @@ enum CheckoutClaims {
         for path in paths { claims[root, default: [:]][path] = Claim(owner: owner, date: now) }
     }
 
-    static func deactivate(owner: UUID) {
-        inactiveOwners.insert(owner)
+    static func deactivate(owners: Set<UUID>) {
+        guard !owners.isEmpty else { return }
+        inactiveOwners.formUnion(owners)
         for root in Array(claims.keys) {
-            claims[root] = claims[root]?.filter { $0.value.owner != owner }
-            if claims[root]?.isEmpty == true { claims[root] = nil }
+            let remaining = claims[root]?.filter { !owners.contains($0.value.owner) }
+            claims[root] = remaining?.isEmpty == true ? nil : remaining
         }
+    }
+
+    static func deactivate(owner: UUID) {
+        deactivate(owners: [owner])
     }
 
     static func activate(owner: UUID) {
@@ -40,7 +45,7 @@ enum CheckoutClaims {
     /// their runtime was absent. Age does not revoke a live task's ownership.
     static func retainOwners(_ owners: Set<UUID>, root: String) {
         let previous = Set((claims[key(root)] ?? [:]).values.map(\.owner))
-        for owner in previous.subtracting(owners) { deactivate(owner: owner) }
+        deactivate(owners: previous.subtracting(owners))
         inactiveOwners.subtract(owners)
     }
 

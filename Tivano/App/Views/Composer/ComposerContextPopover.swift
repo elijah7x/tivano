@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Centralized icon definition for `ContextAddButton` using the custom 16×16 open-counter
-/// `@` vector glyph (D1, 1.5 stroke proportion).
+/// Centralized icon definition for `ContextAddButton` using the custom 16×16 concentric
+/// `@` vector glyph (1.4 stroke proportion).
 enum ContextTriggerGlyph {
     case openAt
 
@@ -12,7 +12,7 @@ enum ContextTriggerGlyph {
     func icon(size: CGFloat) -> some View {
         switch self {
         case .openAt:
-            // OpenAtShape inks 13/16 of its viewBox (r=5.75 + half 1.5 stroke); size it
+            // OpenAtShape inks 13.2/16 of its viewBox (r=5.9 + half 1.4 stroke); size it
             // with TypeScale (18pt in 28pt main composer, 19pt in 30pt Quick Chat at default
             // ui=14) so its inked diameter (~14.6pt) balances optically with the adjacent
             // permission shield and context ring without crowding the button frame or dot.
@@ -21,7 +21,7 @@ enum ContextTriggerGlyph {
             OpenAtShape()
                 .stroke(
                     style: StrokeStyle(
-                        lineWidth: 1.5 * (glyphSize / 16.0),
+                        lineWidth: 1.4 * (glyphSize / 16.0),
                         lineCap: .round,
                         lineJoin: .round
                     )
@@ -31,50 +31,30 @@ enum ContextTriggerGlyph {
     }
 }
 
-/// Exact 16×16 vector geometry for D1 ("开放式纤巧 @"):
-/// `<circle cx="7.9" cy="8.0" r="2.35"/>`
-/// `<path d="M10.25 5.65V8.8A1.75 1.75 0 0 0 13.75 8.8V8.0A5.75 5.75 0 1 0 11.38 12.65"/>`
+/// `@` on a 16×16 grid, built from circles alone: a ring and an open outer circle share
+/// one centre, and a half circle carries the line from one to the other. Every join is
+/// tangent, so the outline stays round, with no stem standing up from the ring.
 private struct OpenAtShape: Shape {
     func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: 8, y: 8)
+        let ring: CGFloat = 2.4
+        let outer: CGFloat = 5.9
+        let link = (outer - ring) / 2
+
         var path = Path()
+        path.addEllipse(in: CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2))
 
-        // Inner counter circle: <circle cx="7.9" cy="8.0" r="2.35"/>
-        path.addEllipse(in: CGRect(x: 7.9 - 2.35, y: 8.0 - 2.35, width: 4.7, height: 4.7))
-
-        // Stem: M10.25 5.65 V8.8
-        path.move(to: CGPoint(x: 10.25, y: 5.65))
-        path.addLine(to: CGPoint(x: 10.25, y: 8.8))
-
-        // Bottom U-turn: A1.75 1.75 0 0 0 13.75 8.8
-        // In SwiftUI's y-down space, `clockwise: true` decreases angle (counter-clockwise on screen), matching SVG sweep = 0.
+        // In SwiftUI's y-down space `clockwise: true` runs counter-clockwise on screen: under
+        // the gap to the outer circle, then over the top and round to the open lower right.
+        path.move(to: CGPoint(x: center.x + ring, y: center.y))
         path.addArc(
-            center: CGPoint(x: 12.0, y: 8.8),
-            radius: 1.75,
-            startAngle: .radians(.pi),
-            endAngle: .radians(0),
+            center: CGPoint(x: center.x + ring + link, y: center.y),
+            radius: link,
+            startAngle: .degrees(180),
+            endAngle: .degrees(0),
             clockwise: true
         )
-
-        // Right riser: V8.0
-        path.addLine(to: CGPoint(x: 13.75, y: 8.0))
-
-        // Outer open counter arc: A5.75 5.75 0 1 0 11.38 12.65 (SVG F.6.5 endpoint-to-center; large-arc = 1, sweep = 0 -> clockwise: true)
-        let p1x = 13.75, p1y = 8.0
-        let p2x = 11.38, p2y = 12.65
-        let outerRadius = 5.75
-        let dx = (p1x - p2x) / 2
-        let dy = (p1y - p2y) / 2
-        let d2 = dx * dx + dy * dy
-        let coef = sqrt(max(0, (outerRadius * outerRadius - d2) / d2))
-        let cx = (p1x + p2x) / 2 + coef * dy
-        let cy = (p1y + p2y) / 2 - coef * dx
-        path.addArc(
-            center: CGPoint(x: cx, y: cy),
-            radius: outerRadius,
-            startAngle: .radians(atan2(p1y - cy, p1x - cx)),
-            endAngle: .radians(atan2(p2y - cy, p2x - cx)),
-            clockwise: true
-        )
+        path.addArc(center: center, radius: outer, startAngle: .degrees(0), endAngle: .degrees(52), clockwise: true)
 
         let transform = CGAffineTransform(
             a: rect.width / 16.0,
@@ -360,6 +340,246 @@ struct ComposerContextPopover: View {
         return keywords.contains { $0.hasPrefix(needle) }
     }
 
+    private static let recentPreferredWindow: TimeInterval = 12 * 3_600
+
+    private static func isRecentPreferred(
+        _ thread: ChatThread,
+        preferredProjectID: UUID?,
+        now: Date
+    ) -> Bool {
+        guard let preferredProjectID, thread.projectID == preferredProjectID else { return false }
+        return now.timeIntervalSince(thread.updatedAt) <= recentPreferredWindow
+    }
+
+    private static func threadComesBefore(
+        _ lhs: ChatThread,
+        _ rhs: ChatThread,
+        preferredProjectID: UUID?,
+        now: Date
+    ) -> Bool {
+        if lhs.updatedAt != rhs.updatedAt {
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        let lhsPreferred = isRecentPreferred(lhs, preferredProjectID: preferredProjectID, now: now)
+        let rhsPreferred = isRecentPreferred(rhs, preferredProjectID: preferredProjectID, now: now)
+        if lhsPreferred != rhsPreferred {
+            return lhsPreferred
+        }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
+    private static func insertBounded(
+        _ thread: ChatThread,
+        into top: inout [ChatThread],
+        limit: Int,
+        preferredProjectID: UUID?,
+        now: Date
+    ) {
+        guard limit > 0 else { return }
+        if top.count == limit, !threadComesBefore(thread, top[limit - 1], preferredProjectID: preferredProjectID, now: now) {
+            return
+        }
+        var insertIndex = top.count
+        while insertIndex > 0, threadComesBefore(thread, top[insertIndex - 1], preferredProjectID: preferredProjectID, now: now) {
+            insertIndex -= 1
+        }
+        if top.count == limit {
+            top.removeLast()
+        }
+        top.insert(thread, at: insertIndex)
+    }
+
+    private static func mergeEmptyQueryBuckets(
+        topPreferred: [ChatThread],
+        totalPreferred: Int,
+        topExternal: [ChatThread],
+        totalExternal: Int,
+        preferredProjectID: UUID?,
+        limit: Int,
+        now: Date
+    ) -> [ChatThread] {
+        if let preferredProjectID, totalPreferred > 0, totalExternal > 0, limit >= 2 {
+            let preferredQuota = min(totalPreferred, max(1, limit / 4))
+            let externalQuota = min(totalExternal, max(1, limit / 4))
+            let maxNonPreferred = max(0, limit - preferredQuota)
+            let maxPreferred = max(0, limit - externalQuota)
+            var selected: [ChatThread] = []
+            selected.reserveCapacity(min(limit, totalPreferred + totalExternal))
+            var preferredIndex = 0
+            var externalIndex = 0
+            var preferredCount = 0
+            var nonPreferredCount = 0
+            while selected.count < limit {
+                let canTakePreferred = preferredIndex < topPreferred.count && preferredCount < maxPreferred
+                let canTakeExternal = externalIndex < topExternal.count && nonPreferredCount < maxNonPreferred
+                if canTakePreferred && canTakeExternal {
+                    if threadComesBefore(
+                        topPreferred[preferredIndex],
+                        topExternal[externalIndex],
+                        preferredProjectID: preferredProjectID,
+                        now: now
+                    ) {
+                        selected.append(topPreferred[preferredIndex])
+                        preferredIndex += 1
+                        preferredCount += 1
+                    } else {
+                        selected.append(topExternal[externalIndex])
+                        externalIndex += 1
+                        nonPreferredCount += 1
+                    }
+                } else if canTakePreferred {
+                    selected.append(topPreferred[preferredIndex])
+                    preferredIndex += 1
+                    preferredCount += 1
+                } else if canTakeExternal {
+                    selected.append(topExternal[externalIndex])
+                    externalIndex += 1
+                    nonPreferredCount += 1
+                } else {
+                    break
+                }
+            }
+            return selected
+        }
+        return totalPreferred > 0 ? topPreferred : topExternal
+    }
+
+    @MainActor
+    private static func baseDetail(
+        for thread: ChatThread,
+        in model: AppModel,
+        projectsByID: [UUID: Project]
+    ) -> String {
+        var parts: [String] = []
+        if let projectID = thread.projectID {
+            if let projectName = projectsByID[projectID]?.name, !projectName.isEmpty {
+                parts.append(projectName)
+            }
+        } else {
+            parts.append(Chrome.localized("Standalone"))
+        }
+        let isRunning = model.existingRuntime(for: thread.id)?.isRunning == true || thread.lastStatus == .running
+        if isRunning {
+            parts.append(Chrome.localized("Running"))
+        } else if let turns = model.cueSnapshots[thread.id]?.finishedTurnCount, turns > 0 {
+            parts.append(turns == 1 ? Chrome.localized("1 turn") : String(format: Chrome.localized("%d turns"), turns))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Collects the unfiltered empty-query overview (primary quota-balanced list plus
+    /// current-project, standalone, and other-project top-ups) in a single pass over
+    /// `model.threads` without sorting the full thread list.
+    @MainActor
+    static func unfilteredOverviewThreads(
+        in model: AppModel,
+        excluding currentThreadID: UUID?,
+        preferredProjectID: UUID?,
+        limit: Int = 40,
+        topUpLimit: Int
+    ) -> [(thread: ChatThread, detail: String)] {
+        guard limit > 0 else { return [] }
+        let projectsByID = Dictionary(model.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let now = Date()
+
+        var totalPreferred = 0
+        var totalExternal = 0
+        var topPreferred: [ChatThread] = []
+        var topExternal: [ChatThread] = []
+        var topStandalone: [ChatThread] = []
+        var otherProjectTopThreads: [UUID: [ChatThread]] = [:]
+
+        for thread in model.threads {
+            guard isReferenceableThread(thread, excluding: currentThreadID) else { continue }
+            if let preferredProjectID, thread.projectID == preferredProjectID {
+                totalPreferred += 1
+                insertBounded(thread, into: &topPreferred, limit: limit, preferredProjectID: preferredProjectID, now: now)
+            } else {
+                totalExternal += 1
+                insertBounded(thread, into: &topExternal, limit: limit, preferredProjectID: preferredProjectID, now: now)
+                if let projectID = thread.projectID {
+                    if let name = projectsByID[projectID]?.name, !name.isEmpty {
+                        insertBounded(
+                            thread,
+                            into: &otherProjectTopThreads[projectID, default: []],
+                            limit: topUpLimit,
+                            preferredProjectID: preferredProjectID,
+                            now: now
+                        )
+                    }
+                } else {
+                    insertBounded(thread, into: &topStandalone, limit: topUpLimit, preferredProjectID: preferredProjectID, now: now)
+                }
+            }
+        }
+
+        guard totalPreferred + totalExternal > 0 else { return [] }
+
+        var selected = mergeEmptyQueryBuckets(
+            topPreferred: topPreferred,
+            totalPreferred: totalPreferred,
+            topExternal: topExternal,
+            totalExternal: totalExternal,
+            preferredProjectID: preferredProjectID,
+            limit: limit,
+            now: now
+        )
+
+        var seen = Set<UUID>()
+        seen.reserveCapacity(selected.count + topUpLimit * 3)
+        var hasPreferred = false
+        var hasStandalone = false
+        var hasOtherProject = false
+        for thread in selected {
+            seen.insert(thread.id)
+            if let preferredProjectID, thread.projectID == preferredProjectID {
+                hasPreferred = true
+            } else if thread.projectID == nil {
+                hasStandalone = true
+            } else {
+                hasOtherProject = true
+            }
+        }
+
+        if preferredProjectID != nil, !hasPreferred {
+            for thread in topPreferred.prefix(topUpLimit) where seen.insert(thread.id).inserted {
+                selected.append(thread)
+            }
+        }
+        if !hasStandalone {
+            for thread in topStandalone where seen.insert(thread.id).inserted {
+                selected.append(thread)
+            }
+        }
+        if !hasOtherProject {
+            var bestOther: (projectID: UUID, name: String, latest: Date, threads: [ChatThread])?
+            for (projectID, threads) in otherProjectTopThreads {
+                guard let latest = threads.first?.updatedAt,
+                      let name = projectsByID[projectID]?.name, !name.isEmpty else { continue }
+                let wins: Bool
+                if let current = bestOther {
+                    if latest != current.latest {
+                        wins = latest > current.latest
+                    } else {
+                        wins = name.localizedCaseInsensitiveCompare(current.name) == .orderedAscending
+                    }
+                } else {
+                    wins = true
+                }
+                if wins {
+                    bestOther = (projectID, name, latest, threads)
+                }
+            }
+            if let bestOther {
+                for thread in bestOther.threads where seen.insert(thread.id).inserted {
+                    selected.append(thread)
+                }
+            }
+        }
+
+        return selected.map { ($0, baseDetail(for: $0, in: model, projectsByID: projectsByID)) }
+    }
+
     @MainActor
     static func matchingThreads(
         query: String,
@@ -370,83 +590,45 @@ struct ComposerContextPopover: View {
         scope: ThreadScope = .all
     ) async -> [(thread: ChatThread, detail: String)] {
         guard limit > 0 else { return [] }
+        let projectsByID = Dictionary(model.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let now = Date()
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmedQuery.isEmpty {
+            let splitByPreferred = scope == .all && preferredProjectID != nil && limit >= 2
+            var totalPreferred = 0
+            var totalExternal = 0
+            var topPreferred: [ChatThread] = []
+            var topExternal: [ChatThread] = []
+            for thread in model.threads {
+                guard isReferenceableThread(thread, excluding: currentThreadID),
+                      matchesScope(thread, scope: scope, preferredProjectID: preferredProjectID) else { continue }
+                if splitByPreferred, thread.projectID == preferredProjectID {
+                    totalPreferred += 1
+                    insertBounded(thread, into: &topPreferred, limit: limit, preferredProjectID: preferredProjectID, now: now)
+                } else {
+                    totalExternal += 1
+                    insertBounded(thread, into: &topExternal, limit: limit, preferredProjectID: preferredProjectID, now: now)
+                }
+            }
+            guard totalPreferred + totalExternal > 0 else { return [] }
+            let selected = mergeEmptyQueryBuckets(
+                topPreferred: topPreferred,
+                totalPreferred: totalPreferred,
+                topExternal: topExternal,
+                totalExternal: totalExternal,
+                preferredProjectID: splitByPreferred ? preferredProjectID : nil,
+                limit: limit,
+                now: now
+            )
+            return selected.map { ($0, baseDetail(for: $0, in: model, projectsByID: projectsByID)) }
+        }
+
         let candidates = model.threads.filter { thread in
             isReferenceableThread(thread, excluding: currentThreadID)
                 && matchesScope(thread, scope: scope, preferredProjectID: preferredProjectID)
         }
         guard !candidates.isEmpty else { return [] }
-
-        let projectsByID = Dictionary(model.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let now = Date()
-
-        func baseDetail(for thread: ChatThread, projectsByID: [UUID: Project], now _: Date) -> String {
-            var parts: [String] = []
-            if let projectID = thread.projectID {
-                if let projectName = projectsByID[projectID]?.name, !projectName.isEmpty {
-                    parts.append(projectName)
-                }
-            } else {
-                parts.append(Chrome.localized("Standalone"))
-            }
-            let isRunning = model.existingRuntime(for: thread.id)?.isRunning == true || thread.lastStatus == .running
-            if isRunning {
-                parts.append(Chrome.localized("Running"))
-            } else if let turns = model.cueSnapshots[thread.id]?.finishedTurnCount, turns > 0 {
-                parts.append(turns == 1 ? Chrome.localized("1 turn") : String(format: Chrome.localized("%d turns"), turns))
-            }
-            return parts.joined(separator: " · ")
-        }
-
-        let recentPreferredWindow: TimeInterval = 12 * 3_600
-        func isRecentPreferred(_ thread: ChatThread) -> Bool {
-            guard let preferredProjectID, thread.projectID == preferredProjectID else { return false }
-            return now.timeIntervalSince(thread.updatedAt) <= recentPreferredWindow
-        }
-
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedQuery.isEmpty {
-            let sorted = candidates.sorted { lhs, rhs in
-                if lhs.updatedAt != rhs.updatedAt {
-                    return lhs.updatedAt > rhs.updatedAt
-                }
-                let lhsPreferred = isRecentPreferred(lhs)
-                let rhsPreferred = isRecentPreferred(rhs)
-                if lhsPreferred != rhsPreferred {
-                    return lhsPreferred
-                }
-                return lhs.id.uuidString < rhs.id.uuidString
-            }
-            if scope == .all, let preferredProjectID, limit >= 2 {
-                let totalPreferred = sorted.reduce(into: 0) { count, thread in
-                    if thread.projectID == preferredProjectID { count += 1 }
-                }
-                let totalExternal = sorted.count - totalPreferred
-                if totalPreferred > 0 && totalExternal > 0 {
-                    let preferredQuota = min(totalPreferred, max(1, limit / 4))
-                    let externalQuota = min(totalExternal, max(1, limit / 4))
-                    let maxNonPreferred = max(0, limit - preferredQuota)
-                    let maxPreferred = max(0, limit - externalQuota)
-                    var selected: [ChatThread] = []
-                    selected.reserveCapacity(min(limit, sorted.count))
-                    var preferredCount = 0
-                    var nonPreferredCount = 0
-                    for thread in sorted {
-                        guard selected.count < limit else { break }
-                        if thread.projectID == preferredProjectID {
-                            guard preferredCount < maxPreferred else { continue }
-                            selected.append(thread)
-                            preferredCount += 1
-                        } else {
-                            guard nonPreferredCount < maxNonPreferred else { continue }
-                            selected.append(thread)
-                            nonPreferredCount += 1
-                        }
-                    }
-                    return selected.map { ($0, baseDetail(for: $0, projectsByID: projectsByID, now: now)) }
-                }
-            }
-            return sorted.prefix(limit).map { ($0, baseDetail(for: $0, projectsByID: projectsByID, now: now)) }
-        }
 
         let needle = trimmedQuery.lowercased()
         let isStandaloneQuery = matchesStandaloneKeyword(needle)
@@ -472,13 +654,7 @@ struct ComposerContextPopover: View {
         }
         metadataMatches.sort { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score < rhs.score }
-            if lhs.thread.updatedAt != rhs.thread.updatedAt {
-                return lhs.thread.updatedAt > rhs.thread.updatedAt
-            }
-            let lhsPreferred = isRecentPreferred(lhs.thread)
-            let rhsPreferred = isRecentPreferred(rhs.thread)
-            if lhsPreferred != rhsPreferred { return lhsPreferred }
-            return lhs.thread.id.uuidString < rhs.thread.id.uuidString
+            return threadComesBefore(lhs.thread, rhs.thread, preferredProjectID: preferredProjectID, now: now)
         }
 
         let fts = await ThreadSearchIndex.shared.search(
@@ -508,7 +684,7 @@ struct ComposerContextPopover: View {
         for entry in titleMatches {
             guard results.count < limit else { break }
             guard seen.insert(entry.thread.id).inserted else { continue }
-            results.append((entry.thread, baseDetail(for: entry.thread, projectsByID: projectsByID, now: now)))
+            results.append((entry.thread, baseDetail(for: entry.thread, in: model, projectsByID: projectsByID)))
         }
 
         let contentOnlyFTSCount = fts.orderedIDs.reduce(into: 0) { count, id in
@@ -526,7 +702,7 @@ struct ComposerContextPopover: View {
         for entry in categoryMatches {
             if addedCategoryCount < categoryBudget {
                 guard results.count < limit, seen.insert(entry.thread.id).inserted else { continue }
-                let detail = cleanedSnippet(for: entry.thread.id) ?? baseDetail(for: entry.thread, projectsByID: projectsByID, now: now)
+                let detail = cleanedSnippet(for: entry.thread.id) ?? baseDetail(for: entry.thread, in: model, projectsByID: projectsByID)
                 results.append((entry.thread, detail))
                 addedCategoryCount += 1
             } else {
@@ -537,14 +713,14 @@ struct ComposerContextPopover: View {
         for threadID in fts.orderedIDs {
             guard results.count < limit else { break }
             guard seen.insert(threadID).inserted, let thread = candidatesByID[threadID] else { continue }
-            let detail = cleanedSnippet(for: threadID) ?? baseDetail(for: thread, projectsByID: projectsByID, now: now)
+            let detail = cleanedSnippet(for: threadID) ?? baseDetail(for: thread, in: model, projectsByID: projectsByID)
             results.append((thread, detail))
         }
 
         for entry in deferredCategoryMatches {
             guard results.count < limit else { break }
             guard seen.insert(entry.thread.id).inserted else { continue }
-            let detail = cleanedSnippet(for: entry.thread.id) ?? baseDetail(for: entry.thread, projectsByID: projectsByID, now: now)
+            let detail = cleanedSnippet(for: entry.thread.id) ?? baseDetail(for: entry.thread, in: model, projectsByID: projectsByID)
             results.append((entry.thread, detail))
         }
 
@@ -558,7 +734,9 @@ struct ComposerContextPopover: View {
         let showsRecents = model.settings.recentDownloadsPicker
         let commandKey = ProviderRegistry.commandKey(provider, directory: workingDirectory ?? "")
         let projectsByID = Dictionary(model.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let scopes = availableThreadScopes(projectsByID: projectsByID)
+        let scopes: [ThreadScope] = selectedTab == .chats
+            ? availableThreadScopes(projectsByID: projectsByID)
+            : [.all]
         let activeThreadScope: ThreadScope = {
             guard selectedTab == .chats else { return .all }
             return scopes.contains(selectedThreadScope) ? selectedThreadScope : .all
@@ -597,68 +775,27 @@ struct ComposerContextPopover: View {
             preferredProjectID: preferredProjectID
         )) {
             let isUnfilteredAll = trimmedQuery.isEmpty && (selectedTab == .all || (selectedTab == .chats && activeThreadScope == .all))
-            let limit = isUnfilteredAll ? 40 : (selectedTab == .chats ? 24 : 12)
-            var matched = await Self.matchingThreads(
-                query: trimmedQuery,
-                in: model,
-                excluding: currentThreadID,
-                preferredProjectID: preferredProjectID,
-                limit: limit,
-                scope: activeThreadScope
-            )
-            guard !Task.isCancelled else { return }
-
+            let matched: [(thread: ChatThread, detail: String)]
             if isUnfilteredAll {
-                var seen = Set(matched.map(\.thread.id))
-                let topUpLimit = selectedTab == .chats ? 6 : 1
-                if let preferredProjectID, !matched.contains(where: { $0.thread.projectID == preferredProjectID }) {
-                    let currentMatches = await Self.matchingThreads(
-                        query: "",
-                        in: model,
-                        excluding: currentThreadID,
-                        preferredProjectID: preferredProjectID,
-                        limit: topUpLimit,
-                        scope: .currentProject
-                    )
-                    guard !Task.isCancelled else { return }
-                    for item in currentMatches where seen.insert(item.thread.id).inserted {
-                        matched.append(item)
-                    }
-                }
-                if !matched.contains(where: { $0.thread.projectID == nil }) {
-                    let standaloneMatches = await Self.matchingThreads(
-                        query: "",
-                        in: model,
-                        excluding: currentThreadID,
-                        preferredProjectID: preferredProjectID,
-                        limit: topUpLimit,
-                        scope: .standalone
-                    )
-                    guard !Task.isCancelled else { return }
-                    for item in standaloneMatches where seen.insert(item.thread.id).inserted {
-                        matched.append(item)
-                    }
-                }
-                if !matched.contains(where: { $0.thread.projectID != nil && $0.thread.projectID != preferredProjectID }) {
-                    for case let .project(projectID, projectName) in scopes {
-                        let otherMatches = await Self.matchingThreads(
-                            query: "",
-                            in: model,
-                            excluding: currentThreadID,
-                            preferredProjectID: preferredProjectID,
-                            limit: topUpLimit,
-                            scope: .project(projectID, projectName)
-                        )
-                        guard !Task.isCancelled else { return }
-                        for item in otherMatches where seen.insert(item.thread.id).inserted {
-                            matched.append(item)
-                        }
-                        if matched.contains(where: { $0.thread.projectID != nil && $0.thread.projectID != preferredProjectID }) {
-                            break
-                        }
-                    }
-                }
+                matched = Self.unfilteredOverviewThreads(
+                    in: model,
+                    excluding: currentThreadID,
+                    preferredProjectID: preferredProjectID,
+                    limit: 40,
+                    topUpLimit: selectedTab == .chats ? 6 : 1
+                )
+            } else {
+                let limit = selectedTab == .chats ? 24 : 12
+                matched = await Self.matchingThreads(
+                    query: trimmedQuery,
+                    in: model,
+                    excluding: currentThreadID,
+                    preferredProjectID: preferredProjectID,
+                    limit: limit,
+                    scope: activeThreadScope
+                )
             }
+            guard !Task.isCancelled else { return }
 
             threadResults = matched.map { ThreadRowEntry(thread: $0.thread, detail: $0.detail) }
             hasLoadedThreads = true
@@ -1002,24 +1139,27 @@ struct ComposerContextPopover: View {
     // MARK: - Helpers
 
     private func availableThreadScopes(projectsByID: [UUID: Project]) -> [ThreadScope] {
-        let referenceable = model.threads.filter {
-            Self.isReferenceableThread($0, excluding: currentThreadID)
+        var hasStandalone = false
+        var latestByProject: [UUID: Date] = [:]
+        for thread in model.threads {
+            guard Self.isReferenceableThread(thread, excluding: currentThreadID) else { continue }
+            if let projectID = thread.projectID {
+                guard projectID != preferredProjectID else { continue }
+                if let existing = latestByProject[projectID] {
+                    if thread.updatedAt > existing { latestByProject[projectID] = thread.updatedAt }
+                } else {
+                    latestByProject[projectID] = thread.updatedAt
+                }
+            } else {
+                hasStandalone = true
+            }
         }
         var scopes: [ThreadScope] = [.all]
         if preferredProjectID != nil {
             scopes.append(.currentProject)
         }
-        if referenceable.contains(where: { $0.projectID == nil }) {
+        if hasStandalone {
             scopes.append(.standalone)
-        }
-        var latestByProject: [UUID: Date] = [:]
-        for thread in referenceable {
-            guard let projectID = thread.projectID, projectID != preferredProjectID else { continue }
-            if let existing = latestByProject[projectID] {
-                if thread.updatedAt > existing { latestByProject[projectID] = thread.updatedAt }
-            } else {
-                latestByProject[projectID] = thread.updatedAt
-            }
         }
         let otherProjects = latestByProject.compactMap { id, updatedAt -> (UUID, String, Date)? in
             guard let name = projectsByID[id]?.name, !name.isEmpty else { return nil }

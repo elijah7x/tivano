@@ -1,6 +1,10 @@
 import Foundation
 
 extension ThreadRuntime {
+    func usesCompactReportStyle(for thread: ChatThread?, app: AppModel) -> Bool {
+        thread.map { !$0.isHelper && app.settings.compactReplies } ?? false
+    }
+
     func compactReplyLaunchPrompt(
         for thread: ChatThread,
         app: AppModel
@@ -51,16 +55,43 @@ extension ThreadRuntime {
 
     func commitCompactReplyReminder(
         _ reminder: CompactReplyPolicy.PendingReminder,
+        turnID: UUID? = nil,
         thread: ChatThread,
         app: AppModel
     ) {
+        let currentThread = app.thread(threadID)
+        let previousOverride = currentThread?.compactReplyTranscriptOverride
+        let activeSessionID = currentThread?.providerSessionID ?? unsentSessionID
         compactReplyState.recordSent(reminder)
-        if !thread.provider.isAPIKeyBased {
-            app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue }
+        app.updateThread(threadID) { $0.compactReplyTranscriptOverride = reminder.rawValue }
+        if let targetTurnID = turnID ?? currentTurnID {
+            updateTurn(targetTurnID) {
+                $0.compactReplyReminder = reminder.rawValue
+                $0.compactReplyPreviousOverride = previousOverride
+                $0.compactReplyReminderSessionID = activeSessionID
+            }
         }
     }
 
     func clearCompactReplyTranscriptOverride(app: AppModel) {
         app.updateThread(threadID) { $0.compactReplyTranscriptOverride = nil }
+    }
+
+    func reconcileCompactReplyOverrideAfterRevert(removed: [TurnRecord], app: AppModel) {
+        guard let currentSessionID = app.thread(threadID)?.providerSessionID, !turns.isEmpty else {
+            clearCompactReplyTranscriptOverride(app: app)
+            return
+        }
+        guard let firstRemoved = removed.first(where: { turn in
+            turn.compactReplyReminder != nil
+                && (turn.compactReplyReminderSessionID == nil || turn.compactReplyReminderSessionID == currentSessionID)
+        }) else {
+            return
+        }
+        let restored = firstRemoved.compactReplyPreviousOverride
+            ?? turns.last(where: {
+                $0.compactReplyReminder != nil && $0.compactReplyReminderSessionID == currentSessionID
+            })?.compactReplyReminder
+        app.updateThread(threadID) { $0.compactReplyTranscriptOverride = restored }
     }
 }

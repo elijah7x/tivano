@@ -23,7 +23,7 @@ extension EphemeralAgentRunner {
                   let endpoint = byokEndpoints.first(where: { $0.id == ref.endpointID }) else {
                 return .unsupported
             }
-            return GeminiNativeTransport.supportsNativeVideo(
+            return GeminiFiles.supportsNativeVideo(
                 endpoint: endpoint,
                 modelID: ref.modelID,
                 supportsVision: option.supportsVision

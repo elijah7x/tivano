@@ -1,30 +1,23 @@
 #!/usr/bin/env bash
-# Package a built Tivano.app into the styled installer DMG.
+# Package a built app into its styled installer DMG.
 #
-# Stages the app + Applications symlink together with the pre-baked window
-# styling from release/dmg (background, .DS_Store, volume icon), then builds
-# a compressed ULMO (LZMA) image via a read-write intermediate so the volume root
-# can carry the custom-icon Finder flag. Signing/notarization stay with the
-# caller (release.sh).
+# Stages the app, an Applications alias with its own icon, and the pre-baked window
+# styling (background, .DS_Store, volume icon), then builds a compressed ULMO image
+# through a read-write intermediate so the volume root can carry the custom-icon flag.
+# Signing and notarization stay with the caller.
 #
-# Usage: package_dmg.sh --app <path/to/Tivano.app> --output <path/to/out.dmg>
+# Shared by every Hushwood app. Source: hushwood-studio, scripts/installer.
+#
+# Usage: package_dmg.sh --app <path/to/Name.app> --output <path/to/out.dmg>
 set -euo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-DMG_ASSET_DIR="$REPO_ROOT/release/dmg"
-BACKGROUND_ASSET="$DMG_ASSET_DIR/installer-background.tiff"
-# The baked .DS_Store is kept as base64 text so git and reviews treat it as source.
-DSSTORE_ASSET="$DMG_ASSET_DIR/installer-DS_Store.base64"
 
 error() { echo "package_dmg: $1" >&2; exit 1; }
 
 APP_PATH=""
 OUTPUT_PATH=""
-VOLNAME="Tivano"
-APP_BUNDLE_NAME="$VOLNAME.app"
-
 while [ $# -gt 0 ]; do
     case "$1" in
         --app) APP_PATH="${2:-}"; shift 2 ;;
@@ -32,86 +25,88 @@ while [ $# -gt 0 ]; do
         *) error "Unknown argument: $1" ;;
     esac
 done
-
-[ -n "$APP_PATH" ] && [ -n "$OUTPUT_PATH" ] || error "Usage: --app <Tivano.app> --output <out.dmg>"
+[ -n "$APP_PATH" ] && [ -n "$OUTPUT_PATH" ] || error "Usage: --app <Name.app> --output <out.dmg>"
 [ -d "$APP_PATH" ] || error "App bundle not found at $APP_PATH"
 
-# The pre-baked .DS_Store keys icon positions and the background alias by
-# name ("Tivano.app", volume "Tivano", "/.background.tiff"). Refuse anything
-# that would silently ship a broken-looking window; see release/dmg/README.md.
-[ "$(basename "$APP_PATH")" = "$APP_BUNDLE_NAME" ] || error "App bundle must be named $APP_BUNDLE_NAME (got $(basename "$APP_PATH"))"
-[ -f "$BACKGROUND_ASSET" ] || error "Missing installer background asset at $BACKGROUND_ASSET"
-[ -f "$DSSTORE_ASSET" ] || error "Missing installer .DS_Store asset at $DSSTORE_ASSET"
+ASSET_DIR="$SCRIPT_DIR/dmg"
+[ -d "$ASSET_DIR" ] || ASSET_DIR="$SCRIPT_DIR/../release/dmg"
+BACKGROUND_ASSET="$ASSET_DIR/installer-background.tiff"
+DSSTORE_ASSET="$ASSET_DIR/installer-DS_Store.base64"
+APPLICATIONS_ICON="$ASSET_DIR/applications-icon.png"
+ALIAS_TOOL="$ASSET_DIR/applications_alias.swift"
+for asset in "$BACKGROUND_ASSET" "$DSSTORE_ASSET" "$APPLICATIONS_ICON" "$ALIAS_TOOL"; do
+    [ -f "$asset" ] || error "Missing installer asset at $asset"
+done
 
-VOLUME_ICON_SOURCE="$APP_PATH/Contents/Resources/AppIcon.icns"
-[ -f "$VOLUME_ICON_SOURCE" ] || error "Missing app icon at $VOLUME_ICON_SOURCE (needed for the DMG volume icon)"
+APP_BUNDLE_NAME="$(basename "$APP_PATH")"
+VOLNAME="${APP_BUNDLE_NAME%.app}"
+ICON_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)"
+VOLUME_ICON_SOURCE="$APP_PATH/Contents/Resources/${ICON_NAME%.icns}.icns"
+[ -n "$ICON_NAME" ] && [ -f "$VOLUME_ICON_SOURCE" ] || error "Missing app icon at $VOLUME_ICON_SOURCE (needed for the DMG volume icon)"
 
-WORK_DIR="$(mktemp -d /tmp/tivano-dmg-XXXX)"
-ACTIVE_MOUNT_POINT=""
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/installer-dmg.XXXXXX")"
+MOUNT_POINT="$WORK_DIR/mnt"
+MOUNTED=0
+# Beside the output, so the final rename is atomic and a failed run keeps the previous DMG.
+PARTIAL_PATH="$(dirname "$OUTPUT_PATH")/.$(basename "$OUTPUT_PATH" .dmg).partial.$$.dmg"
 cleanup() {
-    if [ -n "$ACTIVE_MOUNT_POINT" ] && [ -d "$ACTIVE_MOUNT_POINT" ]; then
-        hdiutil detach "$ACTIVE_MOUNT_POINT" -force -quiet >/dev/null 2>&1 || true
+    if [ "$MOUNTED" -eq 1 ]; then
+        hdiutil detach "$MOUNT_POINT" -force -quiet >/dev/null 2>&1 || true
     fi
     rm -rf "$WORK_DIR"
+    rm -f "$PARTIAL_PATH"
 }
 trap cleanup EXIT
 
 STAGE_PATH="$WORK_DIR/dmg-root"
 DSSTORE_PATH="$WORK_DIR/DS_Store"
-RW_DMG_PATH="$WORK_DIR/tivano-rw.dmg"
-MOUNT_POINT="$WORK_DIR/mnt"
+RW_DMG_PATH="$WORK_DIR/rw.dmg"
 
-# Decoded before any disk-image work so a bad asset fails in a second, not a
-# minute. The alias inside must name the volume, or Finder shows a plain window.
+# Decoded before any disk-image work so a bad asset fails in a second, not a minute.
+# The layout keys everything by name; a mismatch would silently ship a plain window.
 base64 -d < "$DSSTORE_ASSET" > "$DSSTORE_PATH" || error "Failed to decode $DSSTORE_ASSET"
 LC_ALL=C grep -a -q -- "/Volumes/$VOLNAME" "$DSSTORE_PATH" \
-    || error "The installer .DS_Store does not point its background at /Volumes/$VOLNAME; re-bake it (see release/dmg/README.md)"
+    || error "The installer layout was not baked for \"$VOLNAME\"; re-bake it (see README.md beside the assets)"
 
-mkdir -p "$STAGE_PATH"
-# ditto, not cp: it keeps the bundle's signature, extended attributes and the
-# stapled notarization ticket intact.
+mkdir -p "$STAGE_PATH" "$MOUNT_POINT"
+# ditto, not cp: it keeps the bundle's signature, extended attributes and stapled ticket.
 ditto "$APP_PATH" "$STAGE_PATH/$APP_BUNDLE_NAME"
-ln -s /Applications "$STAGE_PATH/Applications"
+xcrun swift "$ALIAS_TOOL" "$APPLICATIONS_ICON" "$STAGE_PATH/Applications" || error "Failed to create the Applications alias"
 cp "$BACKGROUND_ASSET" "$STAGE_PATH/.background.tiff"
 cp "$VOLUME_ICON_SOURCE" "$STAGE_PATH/.VolumeIcon.icns"
 
 hdiutil create -volname "$VOLNAME" -srcfolder "$STAGE_PATH" -ov -format UDRW -fs HFS+ "$RW_DMG_PATH" >/dev/null \
     || error "Failed to create read-write image"
-
-mkdir -p "$MOUNT_POINT"
 hdiutil attach "$RW_DMG_PATH" -nobrowse -noverify -mountpoint "$MOUNT_POINT" >/dev/null \
     || error "Failed to mount read-write image"
-ACTIVE_MOUNT_POINT="$MOUNT_POINT"
+MOUNTED=1
 
-# The window layout .DS_Store is written on the live volume rather than piped
-# through -srcfolder, mirroring how dmgbuild/create-dmg apply it.
-cp "$DSSTORE_PATH" "$MOUNT_POINT/.DS_Store" || error "Failed to write the installer .DS_Store"
-
+cp "$DSSTORE_PATH" "$MOUNT_POINT/.DS_Store" || error "Failed to write the installer layout"
 # Volume root FinderInfo: finderFlags at byte offset 8, kHasCustomIcon = 0x0400.
 # This is what makes Finder honor /.VolumeIcon.icns for the mounted volume.
 xattr -wx com.apple.FinderInfo \
     "00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" \
     "$MOUNT_POINT" || error "Failed to set the volume custom-icon flag"
 
-detached=0
+# The alias is the install target: make sure it survived the copy as an alias with an icon.
+xattr "$MOUNT_POINT/Applications" | grep -c -e com.apple.FinderInfo -e com.apple.ResourceFork | grep -qx 2 \
+    || error "The Applications alias lost its Finder metadata"
+
 for _ in 1 2 3 4 5 6 7 8; do
     if hdiutil detach "$MOUNT_POINT" -quiet >/dev/null 2>&1; then
-        detached=1
+        MOUNTED=0
         break
     fi
     sleep 1
 done
-if [ "$detached" -ne 1 ]; then
+if [ "$MOUNTED" -eq 1 ]; then
     hdiutil detach "$MOUNT_POINT" -force >/dev/null 2>&1 || error "Failed to detach read-write image"
+    MOUNTED=0
 fi
-ACTIVE_MOUNT_POINT=""
 
-# ULMO is supported since macOS 10.15, below Tivano's macOS 26 minimum.
-# It preserves every byte and compresses the measured installer about 19%
-# smaller than the previous maximum-zlib UDZO image.
-rm -f "$OUTPUT_PATH"
-hdiutil convert "$RW_DMG_PATH" -format ULMO -ov -o "$OUTPUT_PATH" >/dev/null \
+hdiutil convert "$RW_DMG_PATH" -format ULMO -ov -o "$PARTIAL_PATH" >/dev/null \
     || error "Failed to convert image to ULMO"
-[ -f "$OUTPUT_PATH" ] || error "hdiutil convert did not produce $OUTPUT_PATH"
+[ -f "$PARTIAL_PATH" ] || error "hdiutil convert did not produce $PARTIAL_PATH"
+mv -f "$PARTIAL_PATH" "$OUTPUT_PATH"
 
 echo "Styled DMG packaged at $OUTPUT_PATH"

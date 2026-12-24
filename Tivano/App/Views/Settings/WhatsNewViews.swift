@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum WhatsNewSummary {
+enum WhatsNewSummary {
     @MainActor
     static func line(for whatsNew: WhatsNew) -> String {
         var parts: [String] = []
@@ -10,148 +10,182 @@ private enum WhatsNewSummary {
         for category in ReleaseNoteCategory.allCases {
             let count = whatsNew.count(for: category)
             guard count > 0 else { continue }
-            switch category {
-            case .newFeatures:
-                parts.append(String(localized: "\(count) new features"))
-            case .bugFixes:
-                parts.append(String(localized: "\(count) fixes"))
-            case .refinements:
-                parts.append(String(localized: "\(count) refinements"))
-            }
+            parts.append(countFragment(for: category, count: count))
         }
         return parts.joined(separator: " · ")
     }
-}
 
-/// One-time banner shown above Version information after an upgrade until the user views or dismisses it.
-struct WhatsNewBanner: View {
-    let whatsNew: WhatsNew
-    let onView: () -> Void
-    let onDismiss: () -> Void
+    @MainActor
+    static func line(for digest: UpdateReleaseNotesDigest) -> String {
+        var parts: [String] = []
+        for section in digest.sections {
+            let count = section.changeCount
+            guard count > 0 else { continue }
+            parts.append(countFragment(for: section.category, count: count))
+        }
+        return parts.joined(separator: " · ")
+    }
 
-    var body: some View {
-        ChromeCard {
-            HStack(alignment: .center, spacing: 12) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Chrome.overlay(0.08))
-                    .frame(width: 32, height: 32)
-                    .overlay {
-                        Image(systemName: "sparkles")
-                            .font(.ui(.body, weight: .medium))
-                            .foregroundStyle(Chrome.accent)
-                    }
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: String(format: Chrome.localized("Updated to %@"), whatsNew.displayVersion))
-                        .font(.ui(.body))
-                        .foregroundStyle(Chrome.primaryText)
-                    let summary = WhatsNewSummary.line(for: whatsNew)
-                    if !summary.isEmpty {
-                        Text(verbatim: summary)
-                            .font(.ui(.subheadline))
-                            .foregroundStyle(Chrome.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Spacer(minLength: 12)
-
-                HStack(spacing: 6) {
-                    Button(Chrome.localized("View"), action: onView)
-                        .chromePillButton()
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.ui(.caption, weight: .semibold))
-                            .foregroundStyle(Chrome.secondaryText)
-                            .frame(width: 24, height: 24)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .help(Text(verbatim: Chrome.localized("Dismiss")))
-                    .accessibilityLabel(Text(verbatim: Chrome.localized("Dismiss")))
-                }
-            }
-            .padding(.leading, 16)
-            .padding(.trailing, Chrome.rowControlTrailingPadding)
-            .padding(.vertical, 11)
+    private static func countFragment(for category: ReleaseNoteCategory, count: Int) -> String {
+        switch category {
+        case .newFeatures:
+            String(localized: "\(count) new features")
+        case .bugFixes:
+            String(localized: "\(count) fixes")
+        case .refinements:
+            String(localized: "\(count) refinements")
         }
     }
 }
 
-/// Expandable row in the Version information card showing grouped release notes for recent updates.
-struct WhatsNewRow: View {
-    let whatsNew: WhatsNew
-    @Binding var isExpanded: Bool
+struct ReleaseNotesSectionItem: Equatable, Identifiable {
+    let category: ReleaseNoteCategory
+    let bullets: [String]
+    let rollup: String?
+    let changeCount: Int
+
+    var id: ReleaseNoteCategory { category }
+
+    static func from(digest: UpdateReleaseNotesDigest) -> [ReleaseNotesSectionItem] {
+        digest.sections.map { section in
+            ReleaseNotesSectionItem(
+                category: section.category,
+                bullets: section.bullets,
+                rollup: section.rollup,
+                changeCount: section.changeCount
+            )
+        }
+    }
+
+    @MainActor
+    static func from(whatsNew: WhatsNew) -> [ReleaseNotesSectionItem] {
+        ReleaseNoteCategory.allCases.compactMap { category in
+            let bullets = whatsNew.bullets(for: category)
+            guard !bullets.isEmpty else { return nil }
+            return ReleaseNotesSectionItem(
+                category: category,
+                bullets: bullets,
+                rollup: nil,
+                changeCount: bullets.count
+            )
+        }
+    }
+}
+
+/// Full-width, cardless release notes reading stream shared by incoming updates and
+/// installed version notes. Shows a minimalist text-only underline filter bar whenever
+/// two or more categories are present.
+struct ReleaseNotesStreamView: View {
+    let sections: [ReleaseNotesSectionItem]
+    var fallbackMarkdown: String? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selectedCategory: ReleaseNoteCategory?
+    @Namespace private var filterUnderlineNamespace
 
-    private var toggleAnimation: Animation? {
-        reduceMotion ? nil : Chrome.panelSlide
+    private var visibleSections: [ReleaseNotesSectionItem] {
+        guard let selectedCategory else { return sections }
+        return sections.filter { $0.category == selectedCategory }
     }
 
-    private var nonEmptyCategories: [ReleaseNoteCategory] {
-        ReleaseNoteCategory.allCases.filter { whatsNew.count(for: $0) > 0 }
+    private var showsFilterBar: Bool {
+        sections.count >= 2
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(toggleAnimation) {
-                    isExpanded.toggle()
+        VStack(alignment: .leading, spacing: 14) {
+            if !sections.isEmpty {
+                if showsFilterBar {
+                    filterBar
                 }
-            } label: {
-                ChromeRow(
-                    title: String(format: Chrome.localized("What's new in %@"), whatsNew.displayVersion),
-                    detail: WhatsNewSummary.line(for: whatsNew),
-                    localizesDetail: false,
-                    localizesTitle: false
-                ) {
-                    Image(systemName: "chevron.right")
-                        .font(.ui(.caption, weight: .semibold))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(toggleAnimation, value: isExpanded)
-                        .frame(width: 20, height: 20)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(Text(verbatim: Chrome.localized(isExpanded ? "Expanded" : "Collapsed")))
-
-            ChromeReveal(isExpanded: isExpanded) {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(nonEmptyCategories) { category in
-                        categorySection(category, bullets: whatsNew.bullets(for: category))
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(visibleSections) { section in
+                        categoryBlock(section, showsHeading: selectedCategory == nil)
                     }
-                    footerLine
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
+            } else if let fallbackMarkdown, !fallbackMarkdown.isEmpty {
+                MarkdownView(text: fallbackMarkdown).equatable()
+                    .environment(\.markdownPointSize, TypeScale.shared.content(12.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .clipped()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: sections) { _, newSections in
+            if let selectedCategory, !newSections.contains(where: { $0.category == selectedCategory }) {
+                self.selectedCategory = nil
+            }
         }
     }
 
-    private func categorySection(_ category: ReleaseNoteCategory, bullets: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(category.cardTint)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
-                Text(verbatim: Chrome.localized(category.sectionTitle))
-                    .font(.ui(.callout, weight: .semibold))
-                    .foregroundStyle(Chrome.primaryText)
+    private var filterBar: some View {
+        HStack(spacing: 18) {
+            filterTab(
+                title: Chrome.localized("All"),
+                count: nil,
+                isSelected: selectedCategory == nil
+            ) {
+                selectCategory(nil)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(bullets.enumerated()), id: \.offset) { _, bullet in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+            ForEach(sections) { section in
+                filterTab(
+                    title: Chrome.localized(section.category.sectionTitle),
+                    count: section.changeCount,
+                    isSelected: selectedCategory == section.category
+                ) {
+                    selectCategory(section.category)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Chrome.overlay(0.065))
+                .frame(height: 1)
+        }
+    }
+
+    private func selectCategory(_ category: ReleaseNoteCategory?) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+            selectedCategory = category
+        }
+    }
+
+    private func filterTab(
+        title: String,
+        count: Int?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        ReleaseNotesFilterTab(
+            title: title,
+            count: count,
+            isSelected: isSelected,
+            underlineNamespace: filterUnderlineNamespace,
+            action: action
+        )
+    }
+
+    private func categoryBlock(_ section: ReleaseNotesSectionItem, showsHeading: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showsHeading {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(section.category.cardTint.opacity(0.85))
+                        .frame(width: 5.5, height: 5.5)
+                        .accessibilityHidden(true)
+                    Text(verbatim: Chrome.localized(section.category.sectionTitle))
+                        .font(.ui(.subheadline, weight: .semibold))
+                        .foregroundStyle(Chrome.primaryText.opacity(0.9))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(section.bullets.enumerated()), id: \.offset) { _, bullet in
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Circle()
-                            .fill(Chrome.overlay(0.3))
-                            .frame(width: 4, height: 4)
-                            .offset(y: -3)
+                            .fill(showsHeading ? Chrome.overlay(0.28) : section.category.cardTint.opacity(0.75))
+                            .frame(width: showsHeading ? 4 : 5.5, height: showsHeading ? 4 : 5.5)
+                            .offset(y: -2.5)
                             .accessibilityHidden(true)
                         Text(verbatim: bullet)
                             .font(.ui(.callout))
@@ -160,35 +194,64 @@ struct WhatsNewRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.leading, 16)
+                    .padding(.leading, showsHeading ? 12.5 : 0)
+                }
+
+                if let rollup = section.rollup, !rollup.isEmpty {
+                    Text(verbatim: rollup)
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(Chrome.secondaryText.opacity(0.78))
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, showsHeading ? 12.5 : 0)
+                        .padding(.top, 2)
                 }
             }
         }
     }
+}
 
-    private var footerLine: some View {
-        HStack(spacing: 6) {
-            if whatsNew.versionCount > 1, let oldest = whatsNew.oldestIncludedVersion {
-                Text(verbatim: String(localized: "Includes \(whatsNew.versionCount) versions since \(oldest)"))
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-                Text(verbatim: "·")
-                    .font(.ui(.subheadline))
-                    .foregroundStyle(Chrome.secondaryText)
-                    .accessibilityHidden(true)
-            }
-            Link(destination: UpdateChecker.projectURL.appending(path: "releases")) {
-                HStack(spacing: 3) {
-                    Text(verbatim: Chrome.localized("All release notes"))
-                    Image(systemName: "arrow.up.right")
-                        .font(.ui(.caption2, weight: .semibold))
+private struct ReleaseNotesFilterTab: View {
+    let title: String
+    let count: Int?
+    let isSelected: Bool
+    let underlineNamespace: Namespace.ID
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: title)
+                    .font(.ui(.subheadline, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(
+                        isSelected
+                            ? Chrome.primaryText
+                            : (isHovering ? Chrome.primaryText.opacity(0.84) : Chrome.secondaryText)
+                    )
+                if let count {
+                    Text(verbatim: "\(count)")
+                        .font(.ui(.caption).monospacedDigit())
+                        .foregroundStyle(Chrome.secondaryText.opacity(isSelected ? 0.78 : 0.52))
                 }
-                .font(.ui(.subheadline, weight: .medium))
-                .foregroundStyle(Chrome.accent)
             }
-            .buttonStyle(.plain)
-            .help(Text(verbatim: Chrome.localized("View all releases on GitHub")))
+            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Capsule(style: .continuous)
+                        .fill(Chrome.primaryText.opacity(0.86))
+                        .frame(height: 1.5)
+                        .matchedGeometryEffect(id: "releaseNotesFilterUnderline", in: underlineNamespace)
+                }
+            }
+            .contentShape(.rect)
         }
-        .padding(.top, 2)
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            guard isHovering != hovering else { return }
+            withAnimation(Chrome.hover) { isHovering = hovering }
+        }
+        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 }

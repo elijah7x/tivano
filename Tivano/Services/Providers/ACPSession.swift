@@ -57,6 +57,8 @@ final class ACPSession: ProviderSession {
     // with a bare end_turn and no content, so an empty turn is the only failure signal.
     var promptProducedOutput = false
     private var counter = 0
+    private let instanceID = String(UUID().uuidString.prefix(8))
+    private var promptSequence = 0
     private var pendingPermissions: [String: RPCID] = [:]
     private struct PendingPermissionOptions {
         var validIDs: Set<String>
@@ -402,6 +404,7 @@ final class ACPSession: ProviderSession {
         for (image, base64) in images {
             prompt.append(["type": "image", "mimeType": .string(image.mimeType), "data": .string(base64)])
         }
+        promptSequence += 1
         messageID = nil
         thoughtID = nil
         promptProducedOutput = false
@@ -1209,13 +1212,13 @@ final class ACPSession: ProviderSession {
                 promptProducedOutput = true
                 messageID = nil
                 thoughtID = nil
-                onEvent?(.toolUpdated(id: nextID("image"), update: ToolUpdate(title: AppText.localized("Image"), status: .completed, images: [image], kind: .other)))
+                onEvent?(.toolUpdated(id: nextID("image"), update: ToolUpdate(title: AppText.localized("Image"), status: .completed, images: [image], kind: .other, deliversImages: true)))
                 return
             }
             guard let text = update["content"]?["text"]?.string else { return }
             if !text.isEmpty { promptProducedOutput = true }
             thoughtID = nil
-            let id = update["messageId"]?.string.map { "message-\($0)" } ?? messageID ?? nextID("message")
+            let id = update["messageId"]?.string.map { scopedMessageID(from: $0) } ?? messageID ?? nextID("message")
             messageID = id
             onEvent?(.messageDelta(id: id, text: text))
         case "agent_thought_chunk":
@@ -1229,6 +1232,7 @@ final class ACPSession: ProviderSession {
             promptProducedOutput = true
             messageID = nil
             thoughtID = nil
+            clearToolCache(for: id)
             let update = mergeToolDetails(update)
             if Self.isTodoCall(update) {
                 todoToolCallIDs.insert(id)
@@ -1236,12 +1240,15 @@ final class ACPSession: ProviderSession {
                 if !steps.isEmpty { onEvent?(.todos(steps)) }
                 return
             }
-            let call = makeToolCall(update)
+            let edits = await diffs(update["content"])
+            guard !isStopping else { return }
+            let call = makeToolCall(update, edits: edits)
             toolKinds[id] = call.kind
             onEvent?(.toolStarted(id: id, call: call))
-            let initial = await makeToolUpdate(update)
+            let initial = await makeToolUpdate(update, edits: edits)
             guard !isStopping else { return }
             if initial.output != nil || initial.status != nil || initial.images != nil { onEvent?(.toolUpdated(id: id, update: initial)) }
+            if initial.status == .completed || initial.status == .failed { clearToolCache(for: id) }
         case "tool_call_update":
             guard let id = update["toolCallId"]?.string else { return }
             promptProducedOutput = true
@@ -1255,6 +1262,7 @@ final class ACPSession: ProviderSession {
             let result = await makeToolUpdate(update)
             guard !isStopping else { return }
             onEvent?(.toolUpdated(id: id, update: result))
+            if result.status == .completed || result.status == .failed { clearToolCache(for: id) }
         case "plan":
             let steps = Self.parseTodoItems(update["entries"])
             onEvent?(.todos(steps))
@@ -1668,12 +1676,16 @@ final class ACPSession: ProviderSession {
         return "\(prefix)-\(counter)-\(UUID().uuidString.prefix(8))"
     }
 
+    private func scopedMessageID(from rawMessageID: String) -> String {
+        "message-\(instanceID)-\(promptSequence)-\(rawMessageID)"
+    }
+
     /// Same row shapes as Claude's: the subject is the command, the path, the
     /// pattern or the URL, and the detail only qualifies it. ACP agents title
     /// calls freely ("Fetched https://…", "Search for 'x'", a bare "read"), so
     /// the subject comes from `rawInput` and `locations` first and the title
     /// is the fallback, with its leading verb dropped.
-    private func makeToolCall(_ update: JSONValue) -> ToolCall {
+    private func makeToolCall(_ update: JSONValue, edits: [FileEdit] = []) -> ToolCall {
         let kind = toolKind(update)
         let raw = update["rawInput"] ?? .null
         let location = update["locations"]?.array?.first?["path"]?.string.map { ToolTitles.relativePath($0, to: workingDirectory) }
@@ -1696,12 +1708,12 @@ final class ACPSession: ProviderSession {
             if let path, path != workingDirectory, path != call.title { call.detail = path }
         }
         if call.title.isEmpty { call.title = path ?? Self.fallbackTitle(kind) }
-        call.edits = diffs(update["content"])
+        call.edits = edits
         if let status = update["status"]?.string { call.status = Self.status(status) }
         return call
     }
 
-    private func makeToolUpdate(_ update: JSONValue) async -> ToolUpdate {
+    private func makeToolUpdate(_ update: JSONValue, edits precomputedEdits: [FileEdit]? = nil) async -> ToolUpdate {
         var result = ToolUpdate()
         result.kind = toolKind(update)
         let kind = result.kind ?? toolKinds[update["toolCallId"]?.string ?? ""] ?? .other
@@ -1716,7 +1728,13 @@ final class ACPSession: ProviderSession {
             if relative != workingDirectory { result.title = relative }
         }
         if let status = update["status"]?.string { result.status = Self.status(status) }
-        let edits = diffs(update["content"])
+        let edits: [FileEdit]
+        if let precomputedEdits {
+            edits = precomputedEdits
+        } else {
+            edits = await diffs(update["content"])
+            guard !isStopping else { return result }
+        }
         if !edits.isEmpty { result.edits = edits }
         var output = (update["content"]?.array ?? [])
             .compactMap { block -> String? in
@@ -1828,15 +1846,39 @@ final class ACPSession: ProviderSession {
         return bare.contains(title.lowercased())
     }
 
-    private func diffs(_ content: JSONValue?) -> [FileEdit] {
-        (content?.array ?? []).compactMap { block -> FileEdit? in
-            guard block["type"]?.string == "diff", let path = block["path"]?.string else { return nil }
-            return FileEdit(
-                path: ToolTitles.relativePath(path, to: workingDirectory),
-                old: block["oldText"]?.string ?? "",
-                new: block["newText"]?.string ?? ""
-            )
+    private struct PendingDiff: Sendable {
+        let path: String
+        let old: String
+        let new: String
+    }
+
+    private static let offMainDiffThreshold = 8_192
+
+    private func diffs(_ content: JSONValue?) async -> [FileEdit] {
+        var entries: [PendingDiff] = []
+        var totalBytes = 0
+        for block in content?.array ?? [] {
+            guard block["type"]?.string == "diff", let path = block["path"]?.string else { continue }
+            let relativePath = ToolTitles.relativePath(path, to: workingDirectory)
+            let old = block["oldText"]?.string ?? ""
+            let new = block["newText"]?.string ?? ""
+            totalBytes += old.utf8.count + new.utf8.count
+            entries.append(PendingDiff(path: relativePath, old: old, new: new))
         }
+        guard !entries.isEmpty else { return [] }
+        if totalBytes > Self.offMainDiffThreshold {
+            let batch = entries
+            return await Task.detached(priority: .userInitiated) {
+                batch.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+            }.value
+        }
+        return entries.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+    }
+
+    private func clearToolCache(for id: String) {
+        todoToolCallIDs.remove(id)
+        toolKinds.removeValue(forKey: id)
+        toolInputs.removeValue(forKey: id)
     }
 
     private func mergeToolDetails(_ update: JSONValue) -> JSONValue {

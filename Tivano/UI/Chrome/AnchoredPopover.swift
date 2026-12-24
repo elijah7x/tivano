@@ -93,9 +93,14 @@ private struct AnchoredPopoverModifier<PopoverContent: View>: ViewModifier {
             }
     }
 
+    /// Captures the two bindings, never `self`: this struct holds the coordinator through its
+    /// `@State`, so a closure over it kept the coordinator, and with it everything the popover's
+    /// content captures (a chat's whole runtime), alive for good.
     private func bindCallbacks() {
-        coordinator.onDismiss = { isPresented = false }
-        coordinator.onDidClose = { if !isPresented { isAnchorMounted = false } }
+        let presented = $isPresented
+        let anchorMounted = $isAnchorMounted
+        coordinator.onDismiss = { presented.wrappedValue = false }
+        coordinator.onDidClose = { if !presented.wrappedValue { anchorMounted.wrappedValue = false } }
     }
 
     private func makeRootContent() -> AnyView {

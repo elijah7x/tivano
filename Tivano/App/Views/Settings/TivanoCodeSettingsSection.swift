@@ -1,11 +1,18 @@
 import SwiftUI
 
-/// Settings card for Tivano Code (built-in BYOK engine), managing endpoints,
+/// Settings card for Tivano Code (the built-in BYOK agent, on Pi), managing endpoints,
 /// credentials, model discovery, manual models, and preset usage inline.
 struct TivanoCodeSettingsSection: View {
     @Environment(AppModel.self) private var model
     @State private var expandedEndpointIDs: Set<String> = []
     @State private var showsAddMenu = false
+
+    private static let foundation = ProviderFoundation(
+        provider: .pi,
+        title: "Built on Pi",
+        help: "Tivano Code runs on Pi, an open-source agent harness",
+        url: URL(string: "https://pi.dev")!
+    )
 
     var body: some View {
         let settings = model.settings
@@ -39,7 +46,8 @@ struct TivanoCodeSettingsSection: View {
     private func headerRow(endpoints: [BYOKEndpoint], settings: AppSettings) -> some View {
         ProviderCardHeader(
             provider: .tivanoCode,
-            subtitle: headerSummary(endpoints: endpoints, settings: settings)
+            subtitle: headerSummary(endpoints: endpoints, settings: settings),
+            foundation: Self.foundation
         ) {
             Button {
                 showsAddMenu.toggle()
@@ -631,7 +639,7 @@ private struct BYOKEndpointDrawer: View {
                                     updated.compat.supportsPromptCache = true
                                     updated.compat.thinkingFormat = .anthropic
                                     updated.compat.reasoningReplay = .anthropicSignature
-                                    updated.compat.useBearerAuth = supportsMultiProtocolRouting
+                                    updated.compat.useBearerAuth = (updated.presetKind == .commandCode)
                                 case .openAIResponses:
                                     updated.compat.thinkingFormat = .openAIReasoningEffort
                                     updated.compat.reasoningReplay = .openAIEncrypted

@@ -17,7 +17,6 @@ struct ExperimentalSettingsPage: View {
         DecisionWireFormat.allCases.map { ($0, $0.displayName) }
 
     private static let helpsItems: [String] = [
-        "Keeps key tool outputs verbatim during long Tivano Code sessions instead of summarizing away details you still need.",
         "Focuses large sub-agent reviews on higher-risk changes and flags subtle rule slips before work lands.",
         "Runs quick visual checks on interface screenshots when your configured decision model supports images.",
     ]
@@ -50,7 +49,7 @@ struct ExperimentalSettingsPage: View {
                 ChromeCard {
                     ChromeRow(
                         title: "Enable decision model",
-                        detail: "Silently assists across long sessions, large reviews, and visual checks using your configured decision model."
+                        detail: "Silently assists across large reviews and visual checks using your configured decision model."
                     ) {
                         SettingsSwitch(isOn: $settings.experimentalDecisionModelEnabled)
                             .accessibilityLabel(Text("Enable decision model"))

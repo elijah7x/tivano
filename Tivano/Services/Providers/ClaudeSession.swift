@@ -65,13 +65,7 @@ final class ClaudeSession: ProviderSession {
     }
 
     var isRunning: Bool { !isStopping && (process?.isRunning ?? false) }
-
-    var canReleaseForSignIn: Bool {
-        isStarted && !isStopping && !turnActive && preparationID == nil
-            && pendingTools.isEmpty && backgroundTasks.isEmpty && activeNativeTasks.isEmpty
-    }
-
-    var hasExitedForSignIn: Bool { hasClosed && process?.isRunning != true }
+    var lastOutputAt: Date? { process?.lastOutputAt }
 
     private var workingDirectory: String { configuration.workingDirectory.path }
 
@@ -103,13 +97,6 @@ final class ClaudeSession: ProviderSession {
     func start() async throws -> String {
         guard !CaptureRun.isEnabled else { throw ClaudeCredentialError.capture }
         guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
-        let accountID = configuration.claudeAccountID
-        if let accountID, !(await ProviderAccounts.beginProcessAsync(accountID)) {
-            throw ProviderError.failed(AppText.localized("This account is busy. Wait for its sessions and account checks to finish."))
-        }
-        var handedToReader = false
-        defer { if !handedToReader, let accountID { ProviderAccounts.endProcess(accountID) } }
-        try await validateAccountIdentity()
         let id = configuration.resumeID ?? UUID().uuidString.lowercased()
         let isForking = configuration.resumeID != nil && configuration.forkSession
         var arguments = [
@@ -174,9 +161,7 @@ final class ClaudeSession: ProviderSession {
         self.process = process
         try process.start()
         let messages = process.messages
-        handedToReader = true
         readTask = Task { [weak self] in
-            defer { if let accountID { ProviderAccounts.endProcess(accountID) } }
             for await message in messages {
                 if let self { await self.handle(message) }
             }
@@ -196,7 +181,7 @@ final class ClaudeSession: ProviderSession {
         return sessionID ?? id
     }
 
-    private static func models(in initialization: JSONValue) -> [ModelOption] {
+    static func models(in initialization: JSONValue) -> [ModelOption] {
         (initialization["models"]?.array ?? []).compactMap { entry -> ModelOption? in
             guard let value = entry["value"]?.string else { return nil }
             return ModelOption(
@@ -208,27 +193,6 @@ final class ClaudeSession: ProviderSession {
                 fastTier: entry["supportsFastMode"]?.bool == true ? "fast" : nil
             )
         }
-    }
-
-    private func validateAccountIdentity() async throws {
-        let managedFlag: String? = configuration.environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"]
-        guard managedFlag == "1" else { return }
-        guard let expected: ClaudeAccountIdentity = configuration.claudeIdentity else {
-            throw ClaudeAccountValidationError.identityUnavailable
-        }
-        guard let executable: URL = configuration.executable else {
-            throw ProviderError.notInstalled(.claude)
-        }
-        let environment: [String: String] = configuration.environment
-        let directory: URL = configuration.workingDirectory
-        let accountID: UUID? = configuration.claudeAccountID
-        let actual: ClaudeAccountIdentity = try await ProviderRegistry.claudeIdentity(
-            executable: executable,
-            environment: environment,
-            directory: directory,
-            reusingFor: accountID
-        )
-        guard expected.matches(actual) else { throw ClaudeAccountValidationError.identityChanged }
     }
 
     func send(_ input: TurnInput) async throws {
@@ -259,15 +223,8 @@ final class ClaudeSession: ProviderSession {
                 ["type": "image", "source": ["type": "base64", "media_type": .string(image.mimeType), "data": .string(base64)]]
             }
             content.append(["type": "text", "text": .string(input.text)])
-            try await validateAccountIdentity()
-            guard continuePreparation(preparation) else { return }
             preparationID = nil
             writeUserMessage(.array(content))
-        } catch ClaudeAccountValidationError.verificationFailed {
-            throw ClaudeAccountValidationError.verificationFailed
-        } catch let error as ClaudeAccountValidationError {
-            stop()
-            throw error
         } catch let error as ClaudeCredentialError {
             stop()
             throw error
@@ -305,9 +262,6 @@ final class ClaudeSession: ProviderSession {
 
     func compact() async throws {
         guard let process, process.isRunning else { throw ProviderError.notRunning }
-        do { try await validateAccountIdentity() }
-        catch ClaudeAccountValidationError.verificationFailed { throw ClaudeAccountValidationError.verificationFailed }
-        catch { stop(); throw error }
         guard isRunning else { throw ProviderError.notRunning }
         writeUserMessage("/compact")
     }
@@ -484,7 +438,7 @@ final class ClaudeSession: ProviderSession {
                 onEvent?(.requestResolved(id: requestID))
             }
         case "system":
-            handleSystem(message)
+            handleSystem(message, sink: parent.map(agentSink) ?? leadSink)
         case "stream_event":
             if let parent {
                 // The sink hands the event on at once, and what it reaches can come back
@@ -499,10 +453,12 @@ final class ClaudeSession: ProviderSession {
         case "assistant":
             if let parent {
                 var stream = agentStreams[parent] ?? StreamState()
-                handleAssistant(message, stream: &stream, sink: agentSink(parent))
+                await handleAssistant(message, stream: &stream, sink: agentSink(parent))
                 agentStreams[parent] = stream
             } else {
-                handleAssistant(message, stream: &mainStream, sink: leadSink)
+                var stream = mainStream
+                await handleAssistant(message, stream: &stream, sink: leadSink)
+                mainStream = stream
             }
         case "user":
             await handleToolResults(message, sink: parent.map(agentSink) ?? leadSink)
@@ -518,11 +474,11 @@ final class ClaudeSession: ProviderSession {
                 onEvent?(.usageLimit(resetsAt: resetsAt))
             }
         default:
-            break
+            emitStreamActivityIfEstimatedTokens(message, sink: parent.map(agentSink) ?? leadSink)
         }
     }
 
-    private func handleSystem(_ message: JSONValue) {
+    private func handleSystem(_ message: JSONValue, sink: (ProviderEvent) -> Void) {
         switch message["subtype"]?.string {
         case "init":
             if let id = message["session_id"]?.string, id != sessionID {
@@ -565,8 +521,45 @@ final class ClaudeSession: ProviderSession {
             agentStreams[agentID] = nil
             onEvent?(.agentFinished(agentID: agentID, status: status, summary: message["summary"]?.string))
         default:
-            break
+            emitStreamActivityIfEstimatedTokens(message, sink: sink)
         }
+    }
+
+    private static func isErrorOrWarningFrame(_ message: JSONValue) -> Bool {
+        if message["is_error"]?.bool == true || message["isApiErrorMessage"]?.bool == true {
+            return true
+        }
+        if let type = message["type"]?.string?.lowercased(),
+           type == "error" || type == "warning" || type == "api_retry"
+               || type.hasSuffix("_error") || type.hasSuffix("_warning")
+               || type.hasPrefix("error_") || type.hasPrefix("warning_") {
+            return true
+        }
+        if let subtype = message["subtype"]?.string?.lowercased(),
+           subtype == "api_retry" || subtype == "error" || subtype == "warning"
+               || subtype.hasSuffix("_error") || subtype.hasSuffix("_warning")
+               || subtype.hasPrefix("error_") || subtype.hasPrefix("warning_") {
+            return true
+        }
+        if let level = message["level"]?.string?.lowercased(),
+           level == "error" || level == "warning" || level == "warn" {
+            return true
+        }
+        if let severity = message["severity"]?.string?.lowercased(),
+           severity == "error" || severity == "warning" || severity == "warn" {
+            return true
+        }
+        if let error = message["error"], !error.isNull, error.bool != false, error.string?.isEmpty != true {
+            return true
+        }
+        return false
+    }
+
+    private func emitStreamActivityIfEstimatedTokens(_ message: JSONValue, sink: (ProviderEvent) -> Void) {
+        guard !Self.isErrorOrWarningFrame(message) else { return }
+        let estimated = message["estimated_tokens"]?.int
+        guard estimated != nil || message["estimated_tokens_delta"]?.int != nil else { return }
+        sink(.streamActivity(thinkingTokens: estimated))
     }
 
     /// A subagent task: the head it stands for is keyed by the spawning tool call, which
@@ -607,38 +600,72 @@ final class ClaudeSession: ProviderSession {
         case "message_start":
             stream.currentMessageID = event["message"]?["id"]?.string ?? UUID().uuidString
             stream.blockIDs.removeAll()
+            sink(.streamActivity(thinkingTokens: nil))
         case "content_block_start":
             guard let index = event["index"]?.int, let block = event["content_block"] else { return }
-            let messageID = stream.currentMessageID ?? "message"
+            let messageID: String
+            if let current = stream.currentMessageID {
+                messageID = current
+            } else {
+                let generated = UUID().uuidString
+                stream.currentMessageID = generated
+                messageID = generated
+            }
             let id = "\(messageID)-\(index)"
             switch block["type"]?.string {
             case "text":
                 stream.blockIDs[index] = id
                 stream.openText[messageID, default: []].append(id)
-                sink(.messageDelta(id: id, text: block["text"]?.string ?? ""))
+                let text = block["text"]?.string ?? ""
+                sink(.messageDelta(id: id, text: text))
+                if text.isEmpty {
+                    sink(.streamActivity(thinkingTokens: nil))
+                }
             case "thinking":
                 stream.blockIDs[index] = id
                 stream.openThinking[messageID, default: []].append(id)
-                sink(.reasoningDelta(id: id, text: block["thinking"]?.string ?? ""))
+                let thinking = block["thinking"]?.string ?? ""
+                sink(.reasoningDelta(id: id, text: thinking))
+                if thinking.isEmpty {
+                    sink(.streamActivity(thinkingTokens: nil))
+                }
+            case "redacted_thinking":
+                sink(.streamActivity(thinkingTokens: nil))
             case "tool_use":
                 guard let toolID = block["id"]?.string, let name = block["name"]?.string else { return }
                 toolNames[toolID] = name
                 if let call = toolCall(name: name, input: [:]) {
                     sink(.toolStarted(id: toolID, call: call))
+                } else {
+                    sink(.streamActivity(thinkingTokens: nil))
                 }
             default:
                 break
             }
         case "content_block_delta":
-            guard let index = event["index"]?.int, let id = stream.blockIDs[index], let delta = event["delta"] else { return }
+            guard let index = event["index"]?.int, let delta = event["delta"] else { return }
+            let id = stream.blockIDs[index]
             switch delta["type"]?.string {
             case "text_delta":
-                if let text = delta["text"]?.string { sink(.messageDelta(id: id, text: text)) }
+                if let id, let text = delta["text"]?.string, !text.isEmpty {
+                    sink(.messageDelta(id: id, text: text))
+                } else {
+                    sink(.streamActivity(thinkingTokens: nil))
+                }
             case "thinking_delta":
-                if let text = delta["thinking"]?.string { sink(.reasoningDelta(id: id, text: text)) }
+                let estimated = delta["estimated_tokens"]?.int
+                if let id, let text = delta["thinking"]?.string, !text.isEmpty {
+                    sink(.reasoningDelta(id: id, text: text))
+                } else {
+                    sink(.streamActivity(thinkingTokens: estimated))
+                }
+            case "signature_delta", "input_json_delta":
+                sink(.streamActivity(thinkingTokens: nil))
             default:
-                break
+                sink(.streamActivity(thinkingTokens: delta["estimated_tokens"]?.int))
             }
+        case "content_block_stop", "message_delta":
+            sink(.streamActivity(thinkingTokens: nil))
         default:
             break
         }
@@ -650,7 +677,7 @@ final class ClaudeSession: ProviderSession {
     private static let syntheticModel = "<synthetic>"
     private static let syntheticPlaceholders: Set<String> = ["No response requested.", "(no content)"]
 
-    private func handleAssistant(_ message: JSONValue, stream: inout StreamState, sink: (ProviderEvent) -> Void) {
+    private func handleAssistant(_ message: JSONValue, stream: inout StreamState, sink: (ProviderEvent) -> Void) async {
         guard let body = message["message"], let content = body["content"]?.array else { return }
         // Claude Code's own bookkeeping is never the model's words: a resumed session whose
         // transcript ended on a user message (a turn stopped or rewound here) gets a
@@ -683,7 +710,10 @@ final class ClaudeSession: ProviderSession {
                 toolNames[toolID] = name
                 if name == "TodoWrite" {
                     sink(.todos(ACPSession.parseTodoItems(input["todos"])))
-                } else if let call = toolCall(name: name, input: input) {
+                } else if var call = toolCall(name: name, input: input, withEdits: false) {
+                    let edits = await toolEdits(name: name, input: input)
+                    guard !isStopping, !hasClosed else { return }
+                    call.edits = edits
                     sink(.toolStarted(id: toolID, call: call))
                     sink(.toolUpdated(id: toolID, update: ToolUpdate(title: call.title, detail: call.detail, edits: call.edits, kind: call.kind)))
                 }
@@ -755,6 +785,16 @@ final class ClaudeSession: ProviderSession {
         interruptRequested = false
     }
 
+    private func shouldAutoApproveToolRequest(_ request: JSONValue, kind: ToolCall.Kind) -> Bool {
+        guard !interruptRequested,
+              runtimeMode == .fullAccess,
+              permissionMode == "bypassPermissions",
+              permissionModeIsConfirmed else { return false }
+        if configuration.deniesShell && kind == .command { return false }
+        if request["requires_user_interaction"]?.bool == true { return false }
+        return true
+    }
+
     private func handleControlRequest(_ message: JSONValue) {
         guard let requestID = message["request_id"]?.string, let request = message["request"] else { return }
         guard request["subtype"]?.string == "can_use_tool" else {
@@ -764,13 +804,17 @@ final class ClaudeSession: ProviderSession {
             ])
             return
         }
+        if interruptRequested {
+            sendToolResponse(requestID, ["behavior": "deny", "message": "The user stopped the turn.", "interrupt": true])
+            return
+        }
         let name = request["tool_name"]?.string ?? "Tool"
         let input = request["input"] ?? [:]
         let toolUseID = request["tool_use_id"]?.string
-        pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
 
         switch name {
         case "AskUserQuestion":
+            pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
             let questions = (input["questions"]?.array ?? []).compactMap { question -> QuestionRequest.Question? in
                 guard let prompt = question["question"]?.string else { return nil }
                 return QuestionRequest.Question(
@@ -787,6 +831,7 @@ final class ClaudeSession: ProviderSession {
             }
             onEvent?(.question(QuestionRequest(id: requestID, questions: questions)))
         case "ExitPlanMode":
+            pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
             onEvent?(.planCompleted(id: toolUseID ?? requestID, markdown: input["plan"]?.string ?? ""))
             onEvent?(.approval(ApprovalRequest(
                 id: requestID,
@@ -802,6 +847,11 @@ final class ClaudeSession: ProviderSession {
             // The card shows the kind, title and detail; the edits' diffs are built once,
             // when the assistant message lands.
             let call = toolCall(name: name, input: input, withEdits: false) ?? ToolCall(kind: .other, title: name)
+            if shouldAutoApproveToolRequest(request, kind: call.kind) {
+                sendToolResponse(requestID, ["behavior": "allow", "updatedInput": input])
+                return
+            }
+            pendingTools[requestID] = PendingTool(name: name, input: input, suggestions: request["permission_suggestions"])
             let kind: ApprovalRequest.Kind = switch call.kind {
             case .command: .command
             case .edit: .fileChange
@@ -852,6 +902,41 @@ final class ClaudeSession: ProviderSession {
 
     /// Tools whose results are shown by the app itself, never as a tool row.
     private static let hiddenResultTools: Set<String> = ["AskUserQuestion", "ExitPlanMode", "EnterPlanMode", "TodoWrite", "ToolSearch"]
+
+    private struct PendingDiff: Sendable {
+        let path: String
+        let old: String
+        let new: String
+    }
+
+    private static let offMainDiffThreshold = 8_192
+
+    private func toolEdits(name: String, input: JSONValue) async -> [FileEdit] {
+        guard let rawPath = input["file_path"]?.string else { return [] }
+        let file = ToolTitles.relativePath(rawPath, to: workingDirectory)
+        let entries: [PendingDiff]
+        switch name {
+        case "Write":
+            guard let content = input["content"]?.string else { return [] }
+            entries = [PendingDiff(path: file, old: "", new: content)]
+        case "Edit":
+            entries = [PendingDiff(path: file, old: input["old_string"]?.string ?? "", new: input["new_string"]?.string ?? "")]
+        case "MultiEdit":
+            entries = (input["edits"]?.array ?? []).map {
+                PendingDiff(path: file, old: $0["old_string"]?.string ?? "", new: $0["new_string"]?.string ?? "")
+            }
+        default:
+            return []
+        }
+        guard !entries.isEmpty else { return [] }
+        let totalBytes = entries.reduce(0) { $0 + $1.old.utf8.count + $1.new.utf8.count }
+        if totalBytes > Self.offMainDiffThreshold {
+            return await Task.detached(priority: .userInitiated) {
+                entries.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+            }.value
+        }
+        return entries.map { FileEdit(path: $0.path, old: $0.old, new: $0.new) }
+    }
 
     private func toolCall(name: String, input: JSONValue, withEdits: Bool = true) -> ToolCall? {
         func path(_ key: String) -> String? {

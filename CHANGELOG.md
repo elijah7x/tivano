@@ -8,6 +8,245 @@ New entries use `### English` and `### 简体中文` sections, each with the exi
 
 Release-note prose rules apply to every channel — Stable, Preview, Beta, and `## [Unreleased]` — using `## [3.0.0]` as the style benchmark: write 1–2 short, user-facing sentences per bullet leading with the subject or outcome, omit internal implementation details, CLI flags, version gates, and pixel measurements, group small fixes and tweaks, and write natural, idiomatic English and 简体中文 independently (see `docs/packaging.md` for the full rules).
 
+## [Unreleased]
+
+### English
+
+### Bug fixes
+
+- The usage panel no longer shows some context window percentages one point too low.
+
+### 简体中文
+
+### 问题修复
+
+- 用量面板里的上下文占用百分比不再偶尔少显示 1%。
+
+## [3.5.9] - 2026-12-24
+
+### English
+
+### Refinements
+
+- The model picker is simpler: the lead and its sub-agents each have a card, and saved combos sit alongside, one click away. Change either side without disturbing the other, and save a mix you like as a combo.
+- The model button in the composer shows the lead with a colored effort badge, then the model and effort your sub-agents really use in gray, so the two are hard to mix up.
+- Same-model sub-agents now have their own reasoning effort in the model picker, replacing the switch in Settings. By default they still work at a lower effort than a hard-thinking lead.
+- Screenshots that tools take along the way now fold with the turn's steps, so a finished chat shows the reply first. Pictures the agent generates or sends you stay in view.
+- Sub-agents no longer stop to ask for a go-ahead when your chat has full access. What was approved is noted in the sub-agent's chat, and a real question can now be answered by clicking its notice.
+- The installer window has a new look: a misty pine valley, with the wind carrying Tivano toward Applications.
+- When a tool never finishes after an agent's reply, the notice now says so and suggests checking the reply, instead of looking like the whole turn failed.
+- Smaller things: the button that opens a sub-agent's chat has a clearer icon, the @ button is properly round, and combos no longer ask what their sub-agents are good at.
+
+### 简体中文
+
+### 优化改进
+
+- 模型选择面板更简单了：主代理和子代理各一张卡，保存过的搭配常驻左侧，点一下就换。只换其中一边不会影响另一边，换出满意的组合还能直接存为搭配。
+- 输入框的模型按钮用彩色小徽标标出主模型的推理强度，后面用灰色写明子代理实际用的模型和强度，一眼就能分清主次。
+- 同模型子代理的推理强度现在可以直接在模型面板里选，设置里原来的开关已移除；不选时仍默认用较低的强度。
+- 工具执行过程中的截图现在会随步骤一起折叠，回合结束后直接看到回复；智能体生成或发给你的图片仍会直接显示。
+- 对话开了完全访问后，子代理不会再停下来等你点同意，同意过什么会记在它的对话里；真有问题要问你时，点一下提示就能进去回答。
+- 安装窗口换了新设计：薄雾中的松林山谷，一缕风将 Tivano 送往「应用程序」。
+- 代理回复之后，如果有个工具一直没结束，提示会直接说明并提醒你核对回复，不再看起来像整轮都失败了。
+- 一些小改动：进入子代理对话的按钮换了更显眼的图标，输入框的 @ 图标更圆更匀称，编辑搭配时也不用再填「子代理擅长什么」。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.5.1] - 2026-12-22
+
+### English
+
+### New features
+
+- Tivano Code now runs on Pi, the open-source agent harness, built into the app. Your endpoints, approvals, plan mode and MCP servers work as before, and existing chats pick up from their recent messages.
+- Tivano Code searches the web and reads public pages and PDFs on its own, with no extra key or browser. Addresses on your Mac or local network stay blocked.
+- Tivano Code keeps a live checklist while it works, and can stop to ask you multiple-choice questions.
+- Files outside the project folder are now within reach in Tivano Code. It asks before changing them unless you use Full access, and before reading them except in Auto and Full access.
+- Several tool calls can run from one short script in Tivano Code, and each call still follows your approval settings.
+- Pi chats show remaining plan limits and prepaid balances in the usage popover for supported providers, next to the chat's own tokens and cost.
+- A Hushwood page at the bottom of the Settings sidebar introduces the studio, with contact details and links to its other apps.
+
+### Bug fixes
+
+- Messages sent while a Chinese or other input method is still composing no longer lose their last words.
+- Words typed right after a web address and Chinese punctuation no longer vanish from your message (#74).
+- Turning sub-agents off mid-chat no longer leaves a reply stuck on "Starting sub-agents". The model finishes the task itself.
+- Chats you are no longer using give their memory back, instead of holding it until you quit.
+- Provider fixes: Claude models work on OpenCode Go and OpenCode Zen endpoints, Claude Code stops asking for permission in Full access, and new Claude models appear soon after Claude Code updates.
+
+### Refinements
+
+- Your message appears the moment you send it, even while Tivano prepares a worktree or stops the previous reply.
+- Everyday actions are much smoother in long chats: sending, switching and archiving chats, hiding the sidebar, and changing between light and dark.
+- Reverting a turn in Tivano Code rewinds the same session, so earlier messages and tool results stay in context.
+- File edits in Tivano Code land more reliably in long or repetitive files, and are refused if the file changed in the meantime.
+- Codex and Claude Code follow the account you are signed in to on your Mac. Switch accounts elsewhere and Tivano picks it up on the next message.
+- Sub-agents take less room: finished ones gather into one expandable pill, long titles stay on one line, and the sidebar lists them only when you click the triangle.
+- Smaller things: Settings › About has a cleaner layout with release notes you can filter, file paths in replies become links only when the file exists, and Tivano Code also follows AGENTS.md or CLAUDE.md in folders above the project.
+- Retired: in-app account lists and automatic account switching for Codex and Claude Code, and the experimental decision model's role in trimming long Tivano Code chats.
+
+### 简体中文
+
+### 新功能
+
+- Tivano Code 改用开源智能体框架 Pi，已内置在应用里。端点、审批、计划模式和 MCP 服务器照常使用，已有对话会接着最近的消息继续。
+- Tivano Code 可以自己搜索网页，也能读取公开网页和 PDF，无需另配密钥或打开浏览器。本机和内网地址始终会被拦截。
+- Tivano Code 工作时会列出实时清单，需要你拿主意时会停下来，给出选项让你选。
+- Tivano Code 可以读写项目文件夹之外的文件。除「完全访问」外，修改前都会先问你；读取前也会问，「自动」和「完全访问」除外。
+- Tivano Code 可以用一小段脚本连续完成多步工具调用，每一步仍遵循你的审批设置。
+- Pi 对话的用量浮层会显示受支持服务商的套餐余量和预付余额，以及当前对话的 Token 与费用。
+- 设置侧栏底部新增 Hushwood 页面，可以了解工作室、找到联系方式和其他应用。
+
+### 问题修复
+
+- 输入法还没上屏就点发送，末尾的文字不会再丢。
+- 网址后面紧跟中文标点时，后半句不会再从消息里消失（#74）。
+- 对话中途关闭子代理后，回复不会再卡在「正在派出子代理」，模型会自己把任务做完。
+- 不再使用的对话会释放内存，不会一直占到退出应用。
+- 服务商修复：OpenCode Go 与 OpenCode Zen 端点可以正常使用 Claude 模型；Claude Code 在「完全访问」下不再弹出权限确认；Claude Code 更新后，新模型很快就会出现在列表里。
+
+### 优化改进
+
+- 点击发送后，消息立刻显示，准备工作树或停止上一条回复时也不用等。
+- 长对话里的日常操作流畅了许多，包括发送消息、切换和归档对话、收起侧栏，以及切换深浅色。
+- 在 Tivano Code 中回退某一轮时，会直接在原会话里退回，之前的消息和工具结果都还在上下文中。
+- Tivano Code 在长文件或重复内容较多的文件里改得更准，文件中途有变动时会拒绝过时的修改。
+- Codex 和 Claude Code 直接使用你在 Mac 上登录的账号。在别处切换账号后，下一条消息就会跟上。
+- 子代理更省地方：先完成的合并成一个可展开的胶囊，长标题只占一行，侧栏里点击三角才会列出。
+- 一些小改动：「设置 › 关于」版式更清爽，更新说明可以筛选；回复中的文件路径只在文件存在时才显示为链接；Tivano Code 也会遵循项目上层文件夹里的 AGENTS.md 或 CLAUDE.md。
+- 移除：Codex 与 Claude Code 的应用内账号列表和自动切号，以及实验性决策模型对 Tivano Code 长对话的精简。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.4.2] - 2026-12-18
+
+### English
+
+### Bug fixes
+
+- Long chats no longer lose replies or append them onto earlier turns when an agent restarts its session and reuses a previous message or tool ID. Recycled tool calls also clear prior tool metadata so approvals never inherit an earlier read-only step.
+
+### Refinements
+
+- The floating sub-agent panel header now groups the team count and menu arrow inside a soft trailing pill, keeping the count visually distinct from the active model's name.
+
+### 简体中文
+
+### 问题修复
+
+- 长对话中智能体切换或重启会话并复用早先的消息或工具编号时，本轮回复与工具记录不再消失或误拼到历史轮次末尾。复用的工具调用也会同步清空旧缓存，避免审批沿用前一次只读步骤的属性。
+
+### 优化改进
+
+- 子代理悬浮面板顶栏将团队数量与下拉箭头收进右侧柔雾微签，不再与当前模型名连成一体引起误读。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.4.1] - 2026-12-17
+
+### English
+
+### Bug fixes
+
+- Claude Code sub-agents thinking silently past 10 minutes now keep running while the model is still reasoning—up to 30 minutes without edits or tool calls—instead of being stopped as stalled. Stopped or failed sub-agents no longer show a misleading "Report format not followed." warning.
+- Compact replies keeps the right state when resuming Tivano Code chats or reverting earlier turns. Dispatched sub-agent cards stay visible outside collapsed steps, and duplicate or malformed dispatch blocks no longer leave raw JSON in the reply.
+- Mouse wheel and trackpad scrolling in the floating chat orb window now work reliably over assistant and streaming replies, instead of passing scroll events through the glass background to windows behind it.
+- Tivano Code reasoning models on DeepSeek and third-party gateways now use their full output limits instead of cutting off long edits mid-tool-call. When a tool call is still truncated, Tivano Code automatically retries with smaller steps.
+
+### Refinements
+
+- Compact replies now asks lead models to synthesize sub-agent results directly instead of listing every sub-agent one by one, and to finish local checks before summarizing.
+- Default step folding now keeps substantial summaries before tool calls visible when a turn ends with only a brief status note, while still tucking routine progress updates into steps.
+- Floating sub-agent panels now combine the count, active sub-agent, and model name into a single header pill that stays within the top bar, so long names or narrow panels never crowd out the pop-out and close buttons. The sub-agent list also adds a direct button to open any sub-agent's chat.
+
+### 简体中文
+
+### 问题修复
+
+- Claude Code 子代理静默思考超过 10 分钟时，只要模型仍在推理就不会被误判为卡住而中止，连续无文件修改或工具调用最多持续 30 分钟。已停止或失败的子代理也不再误报「报告未遵循规定格式」警告。
+- 「极简回复」在恢复 Tivano Code 对话或还原早先轮次后仍保持准确状态。已派出的子代理卡片会显示在折叠步骤之外，重复或格式有误的派发块也不再在回复中残留原始 JSON。
+- 悬浮对话球展开窗现可在助手回复与流式消息区域正常使用鼠标滚轮与触控板上下滚动，不再穿透玻璃背景落到后方窗口。
+- DeepSeek 与第三方网关上的 Tivano Code 推理模型现使用完整输出上限，较长编辑不再在工具调用中途被截断。若工具调用仍被截断，Tivano Code 会自动以更小步骤重试。
+
+### 优化改进
+
+- 「极简回复」现会让主模型直接汇总子代理结果，不再逐条复述每个子代理，并在完成本地检查后再给出结论。
+- 当一轮回复仅以简短状态收尾时，工具调用前的主要总结会直接保留在正文中，常规过程说明则继续默认收进当轮步骤。
+- 子代理悬浮面板顶栏现将数量、当前子代理与模型名合为单个胶囊，名称较长或面板收窄时也不会超出栏外或挤占弹出与关闭按钮。子代理列表还新增按钮，可直接打开任意子代理的对话。
+
+### Thanks
+
+- No outside contributors.
+
+## [3.4.0] - 2026-12-16
+
+### English
+
+### New features
+
+- Tivano Code groups endpoint presets under Model providers and Third-party & plans, with region switchers where supported. New presets cover xAI (Grok), Moonshot (Kimi), Kimi Code, MiniMax, Qwen, Qwen Coding Plan, Z.ai API, OpenCode Go / Plus, OpenCode Zen, Command Code GOAT, and Ollama Cloud / Pro.
+- Floating chat orb in Settings › Conversation waits above other apps in the background, showing live progress, replies, and approvals. Click it for a theme-matched chat window that follows your active chat, with header buttons to switch chats or open Tivano.
+- New thread defaults in Settings › Conversation and Quick chat can now turn on Adaptive sub-agents directly, paired with either Last selection or a fixed lead model.
+- Disable sleep on lid close in Settings › Conversation lets MacBooks finish tasks with the lid shut and screen off, even unplugged, after administrator approval. A red dot stays on Settings and Conversation until normal sleep is restored.
+- Companion macOS apps can now send images and videos to supported models in background agent runs. They can also attach videos alongside images and text in chat drafts for you to review first.
+- Compact replies in Settings › Conversation asks models across providers for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Changes take effect on your next message without resetting existing chats.
+- An opt-in Experimental page in Settings › Extensions connects your own decision model from Google AI Studio, OpenRouter, TypeSafe (Jev), OpenAI, or a custom endpoint. It quietly keeps key context in long Tivano Code chats, focuses large sub-agent reviews, and checks interface screenshots.
+
+### Bug fixes
+
+- Models on OpenRouter, third-party gateway presets, and custom Tivano Code endpoints now unlock all supported reasoning levels—including Off, Extra High, and Max—instead of staying locked or capped at High.
+- New threads set to Last selection now carry over Adaptive sub-agents from the active chat and across relaunches, instead of resetting to same-model sub-agents.
+- Adaptive sub-agent dispatches now appear as compact cards while streaming and stay out of copied replies, matching other sub-agent modes instead of showing dispatch text inline.
+- Tivano Code requests to OpenCode Go, OpenRouter, Z.ai GLM-5.3/5.4, and newer Claude, GPT-5/GPT-6, and Gemini 3/4 models no longer fail over session, thinking, or output-limit mismatches.
+
+### Refinements
+
+- Floating sub-agent panels now stack in one right-hand column, starting with a single panel and popping out more as vertical space allows. Card headers no longer clip the close button, and running lists show each sub-agent's model instead of "working".
+- Plan limits in the usage popover, Settings › Provider management, and multi-account summaries now show remaining quota with full-to-empty bars and low-quota warnings. Untouched windows read Idle, and non-percentage AI credits appear as plain balance rows.
+- Progress updates before tool calls now fold into each turn's steps by default, keeping the final reply in focus with the full steps one click away.
+- Model menus in Settings and sub-agent pickers now group Tivano Code models by endpoint and show clean model names without long endpoint prefixes.
+- Background tasks run through Codex, Claude Code, and Pi—including titles, suggestions, thread cues, commit messages, and reviews—now record local token usage for companion usage trackers without saving prompts or replies.
+- The routing table in Settings › Sub-agent Modes now highlights only the hovered dot instead of the whole column. Inactive Other models slots stay blank until hovered while keeping saved picks a click away.
+- Smaller things: Settings › Extensions rows keep only their toggle switches without extra Open buttons, Settings › Version drops the duplicate channel comparison footnote below the version card, and Settings › Sub-agent Modes removes the retired floating-panel layout switch.
+
+### 简体中文
+
+### 新功能
+
+- Tivano Code 添加端点菜单现按「大模型原厂」与「第三方与套餐」分组，支持多区域一键切区，并内置 xAI（Grok）、Moonshot（Kimi）、Kimi Code、MiniMax、通义千问及 Coding Plan、Z.ai API、OpenCode Go / Plus、OpenCode Zen、Command Code GOAT 与 Ollama Cloud / Pro 预设。
+- 「设置 › 对话」的「悬浮对话球」可在后台悬浮于其他应用上方，实时显示进度、新回复与待审批。轻点即可展开贴合主题的对话窗，默认跟随当前对话，顶栏可切换对话或打开主窗口。
+- 「设置 › 对话」的「新对话默认配置」与「快速对话」现支持直接开启自适应子代理，可搭配「上一次选择」或指定主模型。
+- MacBook 可在「设置 › 对话」中经管理员授权临时关闭合盖休眠，不插电合盖也能自动熄屏并跑完任务。开启期间，设置按钮与「对话」页会持续亮红点提醒恢复。
+- 本机配套应用在后台运行智能体时可向支持的模型传入图片与视频，也可将视频连同图文一并加入对话草稿供你检查后发送。
+- 「设置 › 对话」的「极简回复」开关可让各服务商模型直给简短结论，省去寒暄、重复总结与多余代码。切换后从下一条消息起生效，不重置现有对话。
+- 「设置 › 延展」中的「实验性功能」页（默认关闭）支持配置 Google AI Studio、OpenRouter、TypeSafe (Jev)、OpenAI 或自定义决策模型。启用后可在 Tivano Code 长对话保留关键上下文、聚焦大型子代理审查并核查界面截图。
+
+### 问题修复
+
+- OpenRouter、第三方网关预设与自定义 Tivano Code 端点下的模型现已完整开放所支持的推理强度档位（含关闭、超高与最高），不再被锁死或限制在「高」。
+- 新对话默认设为「上一次选择」时，会沿用当前对话的自适应子代理并在重开应用后保持，不再退回同模型子代理。
+- 自适应子代理在流式输出时与其他子代理模式一样直接显示为紧凑派发卡片，复制回复时也会自动略过，不再在正文中露出派发指令。
+- Tivano Code 调用 OpenCode Go、OpenRouter、Z.ai GLM-5.3/5.4 及新版 Claude、GPT-5/GPT-6、Gemini 3/4 模型时，不再因会话标识、思考配置或输出上限不匹配而被拒绝请求。
+
+### 优化改进
+
+- 子代理悬浮面板现固定在对话右侧单列排布，默认展示单个面板，并可按纵向空间弹出更多。卡片不再裁切关闭按钮，运行列表改为直接显示模型名而非重复「工作中」。
+- 用量弹窗、「设置 › 服务商配置」与多账号摘要现统一显示剩余额度，配以满格递减进度条与低额预警色。未开始周期标为「空闲」，非百分比 AI 额度则以余额行直接展示。
+- 工具调用前的过程说明现默认收进当轮步骤中，让最终回复清晰醒目，点开步骤即可查看完整过程。
+- 设置与子代理选择器中的 Tivano Code 模型菜单现按端点分组，按钮与列表直接显示完整模型名，不再因拼接端点名而截断。
+- 通过 Codex、Claude Code 与 Pi 运行的标题、输入建议、会话脉络、提交信息及审查任务，现会在本地记录 token 用量供配套工具统计，不保存提示词与回复。
+- 「设置 › 子代理模式」路由表悬停时仅点亮当前圆点而非整列。未启用的「其他模型」槽位平时留白、悬停显形，点击即可恢复已存的自选模型。
+- 一些小改动：「设置 › 延展」各行仅保留开关并去掉相邻的「打开」按钮，「设置 › 版本」移除卡片下方重复的通道对比说明，「设置 › 子代理模式」移除原有的悬浮面板排布选项。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.3.1-beta.6] - 2026-12-16
 

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise production Claude credential and account code with synthetic files and Keychain.
-
-Never reads the real login environment, Keychain, starts a provider, or makes a
-network request. Security calls and account-service dependencies in the generated
-copy are replaced; credential parsing and ProviderAccounts transaction logic are unchanged.
-"""
+"""Exercise single-profile credentials, external account changes and catalog seeds offline."""
 import os
 from pathlib import Path
 import re
@@ -16,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SHIMS = r'''
 import Foundation
-import Security
 enum AppText { static func localized(_ text: String) -> String { text } }
 enum CaptureRun { static var isEnabled = false }
 enum LoginEnvironment {
@@ -24,158 +18,26 @@ enum LoginEnvironment {
     static var current: [String: String] = ["USER": "fixture", "HOME": CommandLine.arguments[1]]
     static func load() async {}
 }
-enum ProviderAccountStore {
-    static var accountsRoot: String { LoginEnvironment.homeDirectory + "/accounts" }
-    static var stored = ProviderAccountBook()
-    static var saveCalls = 0
-    static var failOnSave: Int?
-    static var orgNameByHome: [String: String] = [:]
-    static func load() -> ProviderAccountBook { stored }
-    static func loadAsync() async -> ProviderAccountBook { stored }
-    @discardableResult static func save(_ book: ProviderAccountBook) -> Bool {
-        do { try saveThrowing(book); return true } catch { return false }
-    }
-    static func saveThrowing(_ book: ProviderAccountBook) throws {
-        saveCalls += 1
-        if saveCalls == failOnSave { throw CocoaError(.fileWriteUnknown) }
-        stored = book
-    }
-    static func defaultCodexHome(environment: [String: String]) -> String { LoginEnvironment.homeDirectory + "/codex" }
-    static func claudeIdentity(home: String, isDefault: Bool = false) -> [String: String]? {
-        orgNameByHome[home].map { ["organizationName": $0] }
-    }
-    static func readClaudeIdentity(home: String, isDefault: Bool = false) async -> [String: String]? {
-        claudeIdentity(home: home, isDefault: isDefault)
-    }
-    static func makeHome(provider: ProviderKind, id: UUID, linkingFrom: String) throws -> String {
-        let path = accountsRoot + "/" + provider.rawValue + "/" + id.uuidString
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-        return path
-    }
-    static func removeHome(_ home: String) { try? removeHomeThrowing(home) }
-    static func removeHomeThrowing(_ home: String) throws {
-        if FileManager.default.fileExists(atPath: home) { try FileManager.default.removeItem(atPath: home) }
-    }
-    static func codexIdentity(home: String) -> CodexIdentity? { nil }
-    static func codexImportCandidates(defaultHome: String) -> [CodexImportCandidate] { [] }
-    static func importCodexCredential(_ candidate: CodexImportCandidate, into home: String) throws {}
-}
-extension Dictionary where Key == String, Value == String {
-    var string: String? { nil }
-}
-extension String {
-    var string: String? { self }
-}
-struct CodexImportCandidate { var id: String; var identity: CodexIdentity; var label: String? }
-
-enum ProviderKind: String, Codable, Sendable {
-    case claude, codex
-    var displayName: String { rawValue }
-    var loginCommand: String { rawValue + " auth login" }
-}
-struct ProviderStatus {
-    enum Auth: Equatable { case unknown, signedOut, signedIn(String?) }
-}
-struct PlanLimits: Equatable, Sendable {
-    struct Window: Equatable, Sendable { var id: String; var percent: Double; var resetsAt: Date? }
-    var windows: [Window] = []
-    var planName: String?
-    var problem: String?
-}
-@MainActor enum PlanLimitsReader {
-    static var reads = 0
-    static var inFlight = 0
-    static var peak = 0
-    static var delayNanoseconds: UInt64 = 0
-    static var result = PlanLimits(problem: "fixture unavailable")
-    static func read(_ provider: ProviderKind, executable: URL, environment: [String: String]) async -> PlanLimits? {
-        reads += 1
-        inFlight += 1
-        peak = max(peak, inFlight)
-        defer { inFlight -= 1 }
-        if delayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: delayNanoseconds)
-        } else {
-            await Task.yield()
-        }
-        return result
-    }
-    static func failure(_ message: String) -> PlanLimits { PlanLimits(problem: message) }
-}
+enum ProviderKind: String, Sendable { case claude, codex, other }
 @MainActor final class ProviderRegistry {
-    static var forgotten: [UUID] = []
-    static func forgetClaudeIdentity(_ accountID: UUID) { forgotten.append(accountID) }
-    static var authCalls = 0
-    // Storage for the production catalog rules extracted from ProviderRegistry.swift below.
     var catalogs: [ProviderKind: [ModelOption]] = [:]
     var catalogFetchedAt: [ProviderKind: Date] = [:]
-    static var loginIdentity = ClaudeAccountIdentity(accountID: "acct-one", organizationID: "org-one", email: "one@example.test")
-    func executable(for provider: ProviderKind) -> URL? { URL(fileURLWithPath: "/fixture-never-executed") }
-    func baseEnvironment(for provider: ProviderKind) -> [String: String] { LoginEnvironment.current }
-    func environment(for provider: ProviderKind, account: ProviderAccount) -> [String: String] {
-        var env = LoginEnvironment.current
-        if let home = account.home {
-            env["CLAUDE_CONFIG_DIR"] = home
-            env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = home
-            env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
-        }
-        return env
-    }
-    static func claudeIdentity(executable: URL, environment: [String: String], directory: URL, signingInAccountID: UUID? = nil) async throws -> ClaudeAccountIdentity {
-        guard await claudeAccountAllowsProbe(environment: environment, signingInAccountID: signingInAccountID) else {
-            throw ClaudeAccountValidationError.verificationFailed
-        }
-        return loginIdentity
-    }
-    static func auth(_ provider: ProviderKind, _ executable: URL, _ environment: [String: String]) async -> ProviderStatus.Auth {
-        authCalls += 1
-        return .unknown
-    }
-    func invalidateClaudeAccountViews() {}
-    func resetPlanLimits(_ provider: ProviderKind) {}
-    func refreshPlanLimits(_ provider: ProviderKind, force: Bool) {}
-    func refresh(_ provider: ProviderKind) async {}
-    func loadCatalog(_ provider: ProviderKind, force: Bool) async {}
 }
-enum ProviderError: Error { case failed(String) }
-enum CodexSession {
-    static func readPlanLimits(executable: URL, environment: [String: String]) async throws -> PlanLimits? { nil }
-}
-enum TextCleanup { static func stripANSI(_ text: String) -> String { text } }
 extension String { var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) } }
-struct ShellResult { var status: Int32 = 0; var stdout = Data(); var stderr = Data(); var timedOut = false; var succeeded: Bool { status == 0 }; var output: String { String(decoding: stdout, as: UTF8.self) }; var errorOutput: String { String(decoding: stderr, as: UTF8.self) } }
+struct ShellResult {
+    var status: Int32
+    var stdout = Data()
+    var timedOut = false
+    var output: String { String(decoding: stdout, as: UTF8.self) }
+}
 @MainActor enum Shell {
     static var securityFindResult = ShellResult(status: 44)
-    static var securityDeleteResult = ShellResult(status: 0)
     static var securityArguments: [[String]] = []
-    static var cliCommands: [(arguments: [String], configDir: String?)] = []
-    static var loginShouldFail = false
-    static var calls = 0
-    static func run(_ executable: URL, _ arguments: [String], in directory: URL? = nil, environment: [String: String], timeout: Double) async throws -> ShellResult {
-        if executable.path == "/usr/bin/security" {
-            securityArguments.append(arguments)
-            if arguments.first == "delete-generic-password" {
-                return securityDeleteResult
-            }
-            return securityFindResult
-        }
-        calls += 1
-        cliCommands.append((arguments, environment["CLAUDE_CONFIG_DIR"]))
-        if arguments == ["auth", "login"] {
-            if loginShouldFail { return ShellResult(status: 1) }
-            if let home = environment["CLAUDE_CONFIG_DIR"] {
-                ProviderAccountStore.orgNameByHome[home] = "Fixture Org"
-            }
-        }
-        return ShellResult()
-    }
-}
-enum FixtureKeychain {
-    static var deleteCalls = 0
-    static var deleteDenied = false
-    static func delete(_ query: CFDictionary) -> OSStatus {
-        deleteCalls += 1
-        return deleteDenied ? errSecAuthFailed : errSecSuccess
+    static func run(_ executable: URL, _ arguments: [String], environment: [String: String],
+                    timeout: TimeInterval) async throws -> ShellResult {
+        precondition(executable.path == "/usr/bin/security" && arguments.first == "find-generic-password")
+        securityArguments.append(arguments)
+        return securityFindResult
     }
 }
 func check(_ condition: Bool, _ label: String) { precondition(condition, label) }
@@ -192,9 +54,8 @@ CHECKS = r'''
     @MainActor static func main() async throws {
         let fm = FileManager.default
         let home = LoginEnvironment.homeDirectory
-        let profile = home + "/accounts/claude/a"
-        let other = home + "/accounts/claude/b"
-        for path in [profile, other, home + "/.claude"] {
+        let profile = home + "/custom"
+        for path in [profile, home + "/.claude", home + "/.codex"] {
             try fm.createDirectory(atPath: path, withIntermediateDirectories: true)
         }
         let payload = Data(#"{"claudeAiOauth":{"accessToken":"fixture-only","refreshToken":"fixture-refresh","expiresAt":1,"scopes":["user:inference"]},"trustedDeviceToken":"fixture-device"}"#.utf8)
@@ -203,186 +64,123 @@ CHECKS = r'''
             rejects("invalid credential") { _ = try ClaudeAccountCredentials.validated(Data(bad.utf8)) }
         }
 
-        // Default and managed unattended reads both go through /usr/bin/security so CLI ACLs match.
         let plain = LoginEnvironment.current
         Shell.securityFindResult = ShellResult(status: 0, stdout: payload)
-        check(try await ClaudeAccountCredentials.readUnattended(environment: plain, isManaged: false) == payload, "default account reads security output")
+        check(try await ClaudeAccountCredentials.readUnattended(environment: plain) == payload, "default account reads security output")
         check(Shell.securityArguments.last == ["find-generic-password", "-s", "Claude Code-credentials", "-a", "fixture", "-w"], "default security arguments")
         Shell.securityFindResult = ShellResult(status: 0, stdout: Data(payload.map { String(format: "%02x", $0) }.joined().utf8))
-        check(try await ClaudeAccountCredentials.readUnattended(environment: plain, isManaged: false) == payload, "hex output decoded")
+        check(try await ClaudeAccountCredentials.readUnattended(environment: plain) == payload, "hex output decoded")
 
-        var managedEnv = LoginEnvironment.current
-        managedEnv["CLAUDE_CONFIG_DIR"] = profile
-        managedEnv["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = profile
-        Shell.securityFindResult = ShellResult(status: 0, stdout: payload)
-        check(try await ClaudeAccountCredentials.readUnattended(environment: managedEnv, isManaged: true) == payload, "managed account reads via security tool")
-        check(Shell.securityArguments.last?[2].hasPrefix("Claude Code-credentials-") == true, "managed account uses hashed Keychain service")
-
-        managedEnv["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = other
-        await rejectsAsync("mismatched selectors rejected") {
-            _ = try await ClaudeAccountCredentials.readUnattended(environment: managedEnv, isManaged: true)
-        }
-        managedEnv["CLAUDE_CONFIG_DIR"] = other
         Shell.securityFindResult = ShellResult(status: 44)
-        check(try await ClaudeAccountCredentials.readUnattended(environment: managedEnv, isManaged: true) == nil, "missing managed item without file")
-        try payload.write(to: URL(fileURLWithPath: other + "/.credentials.json"))
-        check(try await ClaudeAccountCredentials.readUnattended(environment: managedEnv, isManaged: true) == payload, "missing managed item falls back to own file")
+        check(try await ClaudeAccountCredentials.readUnattended(environment: plain) == nil, "missing file")
+        let file = URL(fileURLWithPath: home + "/.claude/.credentials.json")
+        try payload.write(to: file)
+        check(try await ClaudeAccountCredentials.readUnattended(environment: plain) == payload, "44 selects file")
         Shell.securityFindResult = ShellResult(status: 51)
         await rejectsAsync("denied Keychain never selects file") {
-            _ = try await ClaudeAccountCredentials.readUnattended(environment: managedEnv, isManaged: true)
+            _ = try await ClaudeAccountCredentials.readUnattended(environment: plain)
         }
         for status: Int32 in [0, 44] {
             Shell.securityFindResult = ShellResult(status: status, timedOut: true)
-            await rejectsAsync("timed-out security result never selects file") {
-                _ = try await ClaudeAccountCredentials.readUnattended(environment: managedEnv, isManaged: true)
+            await rejectsAsync("timeout never selects file") {
+                _ = try await ClaudeAccountCredentials.readUnattended(environment: plain)
             }
         }
         Shell.securityFindResult = ShellResult(status: 44)
-        var emptySecure = managedEnv
-        emptySecure["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = ""
-        _ = try await ClaudeAccountCredentials.readUnattended(environment: emptySecure, isManaged: false)
-        check(Shell.securityArguments.last?[2] == "Claude Code-credentials", "empty secure selector wins for default")
-        let link = home + "/accounts/claude/link"
-        try fm.createSymbolicLink(atPath: link, withDestinationPath: profile)
-        await rejectsAsync("symlink profile rejected") {
-            try await ClaudeAccountCredentials.remove(configDirectory: link)
+        var custom = plain
+        custom["CLAUDE_CONFIG_DIR"] = profile
+        let customFile = URL(fileURLWithPath: profile + "/.credentials.json")
+        let alternate = Data(#"{"claudeAiOauth":{"accessToken":"alternate"}}"#.utf8)
+        try alternate.write(to: customFile)
+        check(try await ClaudeAccountCredentials.readUnattended(environment: custom) == alternate, "custom config")
+        let service = Shell.securityArguments.last![2]
+        check(service.hasPrefix("Claude Code-credentials-"), "custom service")
+        var secure = custom
+        secure["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = ""
+        check(try await ClaudeAccountCredentials.readUnattended(environment: secure) == payload, "empty selector wins")
+        check(Shell.securityArguments.last?[2] == "Claude Code-credentials", "default service")
+        secure["CLAUDE_CONFIG_DIR"] = home + "/.claude"
+        secure["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = profile
+        check(try await ClaudeAccountCredentials.readUnattended(environment: secure) == alternate, "secure selector wins")
+        check(Shell.securityArguments.last?[2] == service, "secure selector determines service")
+        try fm.removeItem(at: customFile)
+        try fm.createSymbolicLink(at: customFile, withDestinationURL: file)
+        await rejectsAsync("symlink credential file") {
+            _ = try await ClaudeAccountCredentials.readUnattended(environment: custom)
         }
-        await rejectsAsync("outside managed root rejected") {
-            try await ClaudeAccountCredentials.remove(configDirectory: home + "/.claude")
+        var linked = plain
+        linked["CLAUDE_CONFIG_DIR"] = home + "/link"
+        try fm.createSymbolicLink(atPath: home + "/link", withDestinationPath: home + "/.claude")
+        await rejectsAsync("symlink directory") {
+            _ = try await ClaudeAccountCredentials.readUnattended(environment: linked)
         }
 
-        // Remove uses /usr/bin/security first, then falls back to legacy Keychain delete for old Tivano items.
-        Shell.securityDeleteResult = ShellResult(status: 0)
-        let deleteBefore = FixtureKeychain.deleteCalls
-        try await ClaudeAccountCredentials.remove(configDirectory: other)
-        check(!fm.fileExists(atPath: other + "/.credentials.json"), "remove deletes .credentials.json")
-        check(Shell.securityArguments.last?.first == "delete-generic-password", "remove tries security tool first")
-        check(FixtureKeychain.deleteCalls == deleteBefore, "successful security delete skips legacy Keychain delete")
-
-        Shell.securityDeleteResult = ShellResult(status: 51)
-        FixtureKeychain.deleteDenied = false
-        try await ClaudeAccountCredentials.remove(configDirectory: profile)
-        check(FixtureKeychain.deleteCalls == deleteBefore + 1, "denied security delete falls back to legacy Keychain delete")
-
-        FixtureKeychain.deleteDenied = true
-        await rejectsAsync("both security and legacy Keychain delete denied surfaces error") {
-            try await ClaudeAccountCredentials.remove(configDirectory: profile)
+        typealias Fingerprint = ExternalAccountFingerprint
+        let auth = URL(fileURLWithPath: home + "/.codex/auth.json")
+        let missing = Fingerprint.currentSync(for: .codex, environment: plain)
+        check(missing == "none", "missing Codex auth")
+        func jwt(accountID: String, userID: String, email: String, plan: String) throws -> String {
+            let header = Data(#"{"alg":"RS256","typ":"JWT"}"#.utf8).base64EncodedString()
+            let claims: [String: Any] = [
+                "email": email,
+                "https://api.openai.com/auth": [
+                    "chatgpt_account_id": accountID,
+                    "chatgpt_user_id": userID,
+                    "chatgpt_plan_type": plan,
+                ],
+            ]
+            let payload = try JSONSerialization.data(withJSONObject: claims).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            return "\(header).\(payload).sig"
         }
-        FixtureKeychain.deleteDenied = false
-        Shell.securityDeleteResult = ShellResult(status: 0)
+        func oauth(_ id: String, token: String) throws -> String? {
+            let idToken = try jwt(accountID: "acct-" + id, userID: "user-" + id, email: id.uppercased() + "@example.test", plan: "team")
+            let tokens: [String: Any] = ["account_id": "acct-" + id, "id_token": idToken,
+                                         "access_token": "access-" + token, "refresh_token": "refresh-" + token]
+            try JSONSerialization.data(withJSONObject: ["auth_mode": "chatgpt", "tokens": tokens] as [String: Any]).write(to: auth, options: .atomic)
+            return Fingerprint.currentSync(for: .codex, environment: plain)
+        }
+        let first = try oauth("one", token: "initial")
+        check(first != nil && first != missing, "OAuth identity detected")
+        check(try oauth("one", token: "updated") == first, "refresh preserves identity")
+        let second = try oauth("two", token: "updated")
+        check(second != nil && second != missing && second != first, "OAuth switch")
+        func apiKey(_ key: String) throws -> String {
+            try JSONSerialization.data(withJSONObject: ["auth_mode": "apikey", "OPENAI_API_KEY": key]).write(to: auth, options: .atomic)
+            guard let value = Fingerprint.currentSync(for: .codex, environment: plain) else { fatalError("missing key fingerprint") }
+            check(value != missing && !value.contains(key), "API key stays private")
+            return value
+        }
+        check(try apiKey("sk-fixture-one") != apiKey("sk-fixture-two"), "API key switch")
 
-        // Legacy account decoding compatibility.
-        let identity = ClaudeAccountIdentity(accountID: "a", organizationID: "o", email: "one@example.test")
-        check(!identity.matches(.init(accountID: "a", organizationID: "other", email: identity.email)), "organization matters")
-        let oldAccount = Data(#"{"id":"00000000-0000-0000-0000-000000000001","provider":"codex","addedAt":0}"#.utf8)
-        let decodedOld = try JSONDecoder().decode(ProviderAccount.self, from: oldAccount)
-        check(decodedOld.claudeIdentity == nil && decodedOld.organizationID == nil && !decodedOld.requiresClaudeActivation && !decodedOld.requiresClaudeCleanup, "old account decoding")
+        func claude(_ id: String, directory: String) throws {
+            let account = ["accountUuid": id, "emailAddress": id + "@example.test", "organizationUuid": "org-" + id]
+            try JSONSerialization.data(withJSONObject: ["oauthAccount": account])
+                .write(to: URL(fileURLWithPath: directory + "/.claude.json"), options: .atomic)
+        }
+        try claude("one", directory: home)
+        let initial = await Fingerprint.current(for: .claude, environment: plain)
+        try claude("two", directory: home)
+        let switched = Fingerprint.currentSync(for: .claude, environment: plain)
+        check(initial != nil && switched != nil && initial != switched, "Claude switch")
+        try claude("one", directory: profile)
+        let customFirst = Fingerprint.currentSync(for: .claude, environment: custom)
+        try claude("two", directory: profile)
+        let customSecond = Fingerprint.currentSync(for: .claude, environment: custom)
+        check(customFirst != nil && customSecond != nil && customFirst != initial && customFirst != customSecond, "custom Claude identity")
 
-        // Native addAccount runs `claude auth login` directly in the account's own CLAUDE_CONFIG_DIR.
-        let registry = ProviderRegistry()
-        let accounts = ProviderAccounts(registry: registry)
-        Shell.cliCommands.removeAll()
-        ProviderRegistry.loginIdentity = ClaudeAccountIdentity(accountID: "acct-1", organizationID: "org-1", email: "one@example.test")
-        let addError = await accounts.addAccount(.claude)
-        check(addError == nil, "native addAccount succeeds")
-        let saved = accounts.accounts(for: .claude).first { !$0.isDefault }!
-        check(!saved.requiresClaudeActivation && !saved.requiresClaudeCleanup, "added account is immediately ready")
-        check(saved.email == "one@example.test" && saved.organizationName == "Fixture Org", "metadata recorded from CLI")
-        check(Shell.cliCommands.count == 1 && Shell.cliCommands[0].arguments == ["auth", "login"] && Shell.cliCommands[0].configDir == saved.home,
-              "addAccount runs login directly in target CLAUDE_CONFIG_DIR without temporary credential copy")
-
-        // Adding the same account+org again is rejected and cleaned up automatically.
-        Shell.cliCommands.removeAll()
-        let dupError = await accounts.addAccount(.claude)
-        check(dupError != nil, "duplicate Claude account is rejected")
-        check(accounts.accounts(for: .claude).filter { !$0.isDefault }.count == 1, "duplicate staging account cleaned up")
-        check(Shell.cliCommands.map(\.arguments) == [["auth", "login"], ["auth", "logout"]], "duplicate cleanup runs official auth logout")
-
-        // Re-sign-in with wrong account refuses and locks the profile until original account signs back in.
-        ProviderRegistry.loginIdentity = ClaudeAccountIdentity(accountID: "acct-other", organizationID: "org-other", email: "other@example.test")
-        let mismatch = await accounts.signIn(accounts.account(id: saved.id)!)
-        check(mismatch != nil && accounts.account(id: saved.id)!.requiresClaudeCleanup, "wrong-account login locks profile")
-        ProviderRegistry.loginIdentity = ClaudeAccountIdentity(accountID: "acct-1", organizationID: "org-1", email: "one@example.test")
-        let recovered = await accounts.signIn(accounts.account(id: saved.id)!)
-        check(recovered == nil && !accounts.account(id: saved.id)!.requiresClaudeCleanup, "re-signing with original account recovers profile")
-
-        // Coalescing and serialization of usage reads.
-        let beforeCoalescing = PlanLimitsReader.reads
-        async let left = accounts.refreshClaudeAccount(saved.id, force: true)
-        async let right = accounts.refreshClaudeAccount(saved.id, force: true)
-        let pair = await (left, right)
-        check(pair.0 == pair.1 && PlanLimitsReader.reads == beforeCoalescing + 1, "concurrent readers share one request")
-
-        let otherReader = ProviderAccounts(registry: registry)
-        let defaultID = otherReader.accounts(for: .claude).first { $0.isDefault }!.id
-        PlanLimitsReader.peak = 0
-        let previousReads = PlanLimitsReader.reads
-        async let accountRead = otherReader.refreshClaudeAccount(saved.id)
-        async let defaultRead = otherReader.refreshClaudeAccount(defaultID)
-        _ = await (accountRead, defaultRead)
-        check(PlanLimitsReader.peak == 1 && PlanLimitsReader.reads == previousReads + 2, "different account reads are serialized")
-
-        // Removal waits for an in-flight usage check rather than failing with busy.
-        let waitingAccounts = ProviderAccounts(registry: registry)
-        PlanLimitsReader.delayNanoseconds = 60_000_000
-        let slowRead = Task { await waitingAccounts.refreshClaudeAccount(saved.id, force: true) }
-        try await Task.sleep(nanoseconds: 10_000_000)
-        Shell.cliCommands.removeAll()
-        Shell.securityDeleteResult = ShellResult(status: 51)
-        FixtureKeychain.deleteDenied = true
-        let removeFailure = await waitingAccounts.remove(saved)
-        _ = await slowRead.value
-        PlanLimitsReader.delayNanoseconds = 0
-        check(removeFailure != nil && waitingAccounts.account(id: saved.id)!.requiresClaudeCleanup, "cleanup failure retains retryable record")
-        check(Shell.cliCommands.last?.arguments == ["auth", "logout"], "remove calls official claude auth logout")
-
-        // Force-remove escape hatch removes stuck record even when Keychain denies deletion.
-        let forced = await waitingAccounts.remove(saved, forceRemoveLocal: true)
-        check(forced == nil && waitingAccounts.account(id: saved.id) == nil, "forceRemoveLocal unblocks stuck account")
-        check(ProviderRegistry.forgotten.contains(saved.id), "cleanup forgets cached identity")
-
-        // Re-add and test normal removal + post-delete save retry.
-        let freshAccounts = ProviderAccounts(registry: registry)
-        Shell.securityDeleteResult = ShellResult(status: 0)
-        FixtureKeychain.deleteDenied = false
-        check(await freshAccounts.addAccount(.claude) == nil, "re-add after removal succeeds")
-        let saved2 = freshAccounts.accounts(for: .claude).first { !$0.isDefault }!
-        ProviderAccountStore.failOnSave = ProviderAccountStore.saveCalls + 2
-        let persistFailure = await freshAccounts.remove(saved2)
-        check(persistFailure != nil && freshAccounts.account(id: saved2.id)!.requiresClaudeCleanup, "post-delete persistence failure remains retryable")
-        ProviderAccountStore.failOnSave = nil
-        let retried = await freshAccounts.remove(saved2)
-        check(retried == nil && freshAccounts.account(id: saved2.id) == nil, "cleanup retry succeeds when directory already gone")
-
-        // Codex removal saves before signing out.
-        let codexID = UUID()
-        let codexHome = try ProviderAccountStore.makeHome(provider: .codex, id: codexID, linkingFrom: "")
-        let codexAccount = ProviderAccount(id: codexID, provider: .codex, home: codexHome,
-            name: nil, email: nil, plan: nil, accountID: nil, addedAt: .now)
-        ProviderAccountStore.stored.accounts.append(codexAccount)
-        let codexAccounts = ProviderAccounts(registry: registry)
-        let callsBeforeRemoval = Shell.calls
-        ProviderAccountStore.failOnSave = ProviderAccountStore.saveCalls + 1
-        _ = await codexAccounts.remove(codexAccount)
-        check(codexAccounts.account(id: codexID) != nil && fm.fileExists(atPath: codexHome)
-            && Shell.calls == callsBeforeRemoval, "failed Codex save preserves login and directory")
-        ProviderAccountStore.failOnSave = nil
-        _ = await codexAccounts.remove(codexAccount)
-        check(codexAccounts.account(id: codexID) == nil && !fm.fileExists(atPath: codexHome)
-            && Shell.calls == callsBeforeRemoval + 1, "Codex logout only follows saved removal")
-
-        // Capture mode never touches credentials or CLI.
-        let callsBeforeCapture = Shell.calls
-        let secBeforeCapture = Shell.securityArguments.count
+        let calls = Shell.securityArguments.count
         CaptureRun.isEnabled = true
-        _ = await freshAccounts.addAccount(.claude)
-        _ = await freshAccounts.signIn(saved2)
-        _ = await freshAccounts.remove(saved2)
-        _ = await freshAccounts.refreshClaudeAccount(saved2.id)
-        check(Shell.calls == callsBeforeCapture && Shell.securityArguments.count == secBeforeCapture, "capture entry points never touch credentials or CLI")
         await rejectsAsync("captures cannot read credentials") {
-            _ = try await ClaudeAccountCredentials.readUnattended(environment: plain, isManaged: false)
+            _ = try await ClaudeAccountCredentials.readUnattended(environment: plain)
         }
+        for provider in [ProviderKind.claude, .codex] {
+            check(await Fingerprint.current(for: provider, environment: plain) == nil, "capture skips fingerprint")
+            check(Fingerprint.currentSync(for: provider, environment: plain) == nil, "capture skips synchronous fingerprint")
+        }
+        check(Shell.securityArguments.count == calls, "capture skips security tool")
 
         // The production seed, stale-seed rule and reload predicate, sliced from ProviderRegistry.swift.
         let seedIDs = ProviderRegistry.claudeSeed.map(\.id)
@@ -401,7 +199,7 @@ CHECKS = r'''
         check(catalogRegistry.catalogReloaded(.codex, since: nil) && !catalogRegistry.catalogReloaded(.codex, since: stamp), "another provider reloads only when its fetch date changed")
         catalogRegistry.catalogs[.codex] = []
         check(!catalogRegistry.catalogReloaded(.codex, since: nil), "an empty list is never reloaded")
-        print("Claude account checks passed: native CLI login/logout, security-tool reads, legacy Keychain delete fallback, duplicate rejection, wrong-account lock/recovery, removal wait and force-remove escape hatch, and catalog seed rules; synthetic data only.")
+        print("PASS: single-account Claude reads, external account changes and catalog seeds")
     }
 }
 '''
@@ -411,18 +209,27 @@ def main():
     if sys.flags.optimize:
         raise SystemExit("run without -O or PYTHONOPTIMIZE; fixture assertions must remain enabled")
     credential = (ROOT / "Tivano/Services/Providers/ClaudeAccountCredentials.swift").read_text()
-    for forbidden in ("SecItemAdd(", "SecItemUpdate(", "SecItemCopyMatching("):
+    for forbidden in ("import Security", "isManaged", "func remove("):
         if forbidden in credential:
-            raise SystemExit(f"Compliance guard: {forbidden} must not exist in ClaudeAccountCredentials.swift; official Claude CLI owns credential writes and reads")
-    if credential.count("SecItemDelete(") == 0:
-        raise SystemExit("Security boundary changed: no 'SecItemDelete(' call to replace; refusing to run against the real Keychain")
-    credential = credential.replace("SecItemDelete(", "FixtureKeychain.delete(")
-    if (ROOT / "Tivano/Services/Providers/ClaudeSwapImport.swift").exists():
-        raise SystemExit("ClaudeSwapImport.swift must remain removed")
-    registry = (ROOT / "Tivano/Services/Providers/ProviderRegistry.swift").read_text()
-    start = registry.index("    private static func claudeAccountAllowsProbe(")
-    end = registry.index("\n    static func auth(", start)
-    probe = registry[start:end].replace("private static", "static")
+            raise SystemExit(f"ClaudeAccountCredentials.swift must not contain {forbidden}")
+    if re.search(r"\b(?:SecItem|SecKeychain|SecAccess)\w*\b", credential):
+        raise SystemExit("ClaudeAccountCredentials.swift must not reference Security Keychain APIs")
+    for removed in ("ClaudeSwapImport.swift", "ProviderAccounts.swift", "ProviderAccountStore.swift",
+                    "ProviderAccountsSection.swift"):
+        if any((ROOT / "Tivano").rglob(removed)):
+            raise SystemExit(f"{removed} must remain removed")
+    providers = ROOT / "Tivano/Services/Providers"
+    registry = (providers / "ProviderRegistry.swift").read_text()
+    fingerprint = (providers / "ExternalAccountFingerprint.swift").read_text()
+    # Guard capture-mode sign-in isolation and post-read external-switch revalidation.
+    sign_in_slice = registry[registry.index("    func signIn(_ provider: ProviderKind) async -> String? {"):registry.index("    func refreshEverything() async {")]
+    if "guard !CaptureRun.isEnabled else" not in sign_in_slice:
+        raise SystemExit("ProviderRegistry.signIn must reject CaptureRun before launching CLI sign-in")
+    limits_slice = registry[registry.index("    func refreshPlanLimits(_ provider: ProviderKind,"):registry.index("    private func refreshZaiPlanLimits(force: Bool) {")]
+    read_pos = limits_slice.index("PlanLimitsReader.read(")
+    finish_pos = limits_slice.index("finishPlanLimits(provider, generation: generation, limits: limits)")
+    if "syncExternalAccount(for: provider" not in limits_slice[read_pos:finish_pos]:
+        raise SystemExit("ProviderRegistry.refreshPlanLimits must re-check syncExternalAccount before finishPlanLimits")
     # Catalog rules are sliced the same way, and a marker that stops matching fails loudly. The real
     # registry needs most of the provider layer, so only these members run against the shim's storage.
     def piece(text, start, end, name):
@@ -446,15 +253,11 @@ def main():
     models = (ROOT / "Tivano/Core/Models/Provider.swift").read_text()
     option = piece(models, "struct ModelOption: Codable", "\nextension Array where Element == ModelOption {", "ModelOption")
     variant = piece(models, "struct ModelVariant: Codable", "\nstruct SlashCommand: Hashable", "ModelVariant")
-    source = "\nextension ProviderRegistry {\n" + probe + "\n}\n" + option + variant + catalog + credential
-    source += (ROOT / "Tivano/Core/Models/ProviderAccount.swift").read_text()
-    source += (ROOT / "Tivano/Services/Providers/ProviderAccounts.swift").read_text() + CHECKS
-    # Scan before prepending SHIMS so fake definitions are excluded, not production
-    # fragments. API names have a suffix; the bare SecItem in SecItem.h is not an API.
-    remaining = sorted(set(re.findall(r'\b(?:SecItem|SecKeychain|SecAccess)\w+\b', source)))
-    if remaining:
-        raise SystemExit(f"Security boundary changed: real Keychain identifiers remain: {', '.join(remaining)}; refusing to run")
-    source = SHIMS + source
+    json_value = (ROOT / "Tivano/Core/Support/JSONValue.swift").read_text()
+    source = "\n".join((option, variant, catalog, credential, json_value, fingerprint))
+    if re.search(r"\b(?:SecItem|SecKeychain|SecAccess)\w*\b|import Security", source):
+        raise SystemExit("Refusing to compile a harness with real Keychain access")
+    source = SHIMS + source + "\n" + CHECKS
     with tempfile.TemporaryDirectory(prefix="tivano-claude-checks-") as temp:
         directory = Path(temp).resolve()
         swift = directory / "Checks.swift"

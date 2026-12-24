@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="hs-body-horiz" x1="37" y1="88" x2="123" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EAF4FE"/>
+      <stop offset="22%" stop-color="#FFFFFF"/>
+      <stop offset="48%" stop-color="#F9FCFF"/>
+      <stop offset="76%" stop-color="#DDF0FD"/>
+      <stop offset="93%" stop-color="#BCD9FA"/>
+      <stop offset="100%" stop-color="#9FC8F6"/>
+    </linearGradient>
+    <linearGradient id="hs-body-vert" x1="80" y1="20" x2="80" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A8CEF7" stop-opacity="0.34"/>
+      <stop offset="12%" stop-color="#D9ECFD" stop-opacity="0.08"/>
+      <stop offset="68%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="88%" stop-color="#89BDF5" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#6EAEEB" stop-opacity="0.46"/>
+    </linearGradient>
+    <radialGradient id="hs-belly-glow" cx="68" cy="92" r="42" fx="64" fy="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hs-neck-spec" x1="74" y1="28" x2="81" y2="76" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hs-lip-rim" x1="62" y1="22" x2="98" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EBF5FF"/>
+      <stop offset="38%" stop-color="#FFFFFF"/>
+      <stop offset="78%" stop-color="#E6F2FD"/>
+      <stop offset="100%" stop-color="#C6E0FA"/>
+    </linearGradient>
+    <linearGradient id="hs-mouth-inner" x1="67" y1="22" x2="93" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6EA8EA"/>
+      <stop offset="50%" stop-color="#8FC0F4"/>
+      <stop offset="100%" stop-color="#C2DEFA"/>
+    </linearGradient>
+    <linearGradient id="hs-foot-glow" x1="56" y1="136" x2="104" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D7EAFB"/>
+      <stop offset="35%" stop-color="#F1F8FF"/>
+      <stop offset="76%" stop-color="#C2DEF9"/>
+      <stop offset="100%" stop-color="#9BC5F4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Satin white porcelain yuhuchun pear vase body -->
+  <path d="M 98.0 22.2 C 98.2 25.0 94.8 29.0 93.6 35.5 C 92.8 40.0 92.5 44.5 92.8 49.5 C 93.6 60.5 100.5 70.5 111.5 82.0 C 119.5 90.5 123.0 95.5 123.0 101.5 C 123.0 112.5 114.8 121.0 108.2 127.8 C 106.4 129.6 105.6 131.8 104.8 134.2 C 103.6 137.4 95.5 139.8 80.0 139.8 C 64.5 139.8 56.4 137.4 55.2 134.2 C 54.4 131.8 53.6 129.6 51.8 127.8 C 45.2 121.0 37.0 112.5 37.0 101.5 C 37.0 95.5 40.5 90.5 48.5 82.0 C 59.5 70.5 66.4 60.5 67.2 49.5 C 67.5 44.5 67.2 40.0 66.4 35.5 C 65.2 29.0 61.8 25.0 62.0 22.2 C 62.0 19.6 98.0 19.6 98.0 22.2 Z" fill="url(#hs-body-horiz)"/>
+
+  <!-- 2. Cool sky-blue ambient underside & under-lip porcelain bounce -->
+  <path d="M 98.0 22.2 C 98.2 25.0 94.8 29.0 93.6 35.5 C 92.8 40.0 92.5 44.5 92.8 49.5 C 93.6 60.5 100.5 70.5 111.5 82.0 C 119.5 90.5 123.0 95.5 123.0 101.5 C 123.0 112.5 114.8 121.0 108.2 127.8 C 106.4 129.6 105.6 131.8 104.8 134.2 C 103.6 137.4 95.5 139.8 80.0 139.8 C 64.5 139.8 56.4 137.4 55.2 134.2 C 54.4 131.8 53.6 129.6 51.8 127.8 C 45.2 121.0 37.0 112.5 37.0 101.5 C 37.0 95.5 40.5 90.5 48.5 82.0 C 59.5 70.5 66.4 60.5 67.2 49.5 C 67.5 44.5 67.2 40.0 66.4 35.5 C 65.2 29.0 61.8 25.0 62.0 22.2 C 62.0 19.6 98.0 19.6 98.0 22.2 Z" fill="url(#hs-body-vert)"/>
+
+  <!-- 3. Soft satin specular highlights on belly and slender neck -->
+  <ellipse cx="67.5" cy="94.5" rx="22.0" ry="26.5" transform="rotate(-10 67.5 94.5)" fill="url(#hs-belly-glow)"/>
+  <path d="M 72.2 29.0 C 72.8 43.0 71.5 57.0 63.5 73.5 C 66.8 68.0 74.5 63.5 79.8 56.5 C 78.6 46.5 78.4 36.5 78.8 29.0 Z" fill="url(#hs-neck-spec)"/>
+
+  <!-- 4. Delicate foot ring shelf and sheen -->
+  <path d="M 55.6 131.8 C 66.5 135.4 93.5 135.4 104.4 131.8 L 104.8 134.2 C 103.6 137.4 95.5 139.8 80.0 139.8 C 64.5 139.8 56.4 137.4 55.2 134.2 Z" fill="url(#hs-foot-glow)" fill-opacity="0.72"/>
+  <path d="M 56.8 132.0 C 67.5 135.5 92.5 135.5 103.2 132.0" fill="none" stroke="#89BEF4" stroke-opacity="0.46" stroke-width="1.0" stroke-linecap="round"/>
+
+  <!-- 5. Crisp frameless porcelain contour outline -->
+  <path d="M 98.0 22.2 C 98.2 25.0 94.8 29.0 93.6 35.5 C 92.8 40.0 92.5 44.5 92.8 49.5 C 93.6 60.5 100.5 70.5 111.5 82.0 C 119.5 90.5 123.0 95.5 123.0 101.5 C 123.0 112.5 114.8 121.0 108.2 127.8 C 106.4 129.6 105.6 131.8 104.8 134.2 C 103.6 137.4 95.5 139.8 80.0 139.8 C 64.5 139.8 56.4 137.4 55.2 134.2 C 54.4 131.8 53.6 129.6 51.8 127.8 C 45.2 121.0 37.0 112.5 37.0 101.5 C 37.0 95.5 40.5 90.5 48.5 82.0 C 59.5 70.5 66.4 60.5 67.2 49.5 C 67.5 44.5 67.2 40.0 66.4 35.5 C 65.2 29.0 61.8 25.0 62.0 22.2 C 62.0 19.6 98.0 19.6 98.0 22.2 Z" fill="none" stroke="#85BDF3" stroke-opacity="0.62" stroke-width="1.1" stroke-linejoin="round"/>
+
+  <!-- 6. Flared lip rim & recessed sky-blue hollow mouth -->
+  <ellipse cx="80.0" cy="22.1" rx="18.0" ry="2.7" fill="url(#hs-lip-rim)" stroke="#92C4F5" stroke-opacity="0.68" stroke-width="0.95"/>
+  <ellipse cx="80.0" cy="22.0" rx="12.8" ry="1.35" fill="url(#hs-mouth-inner)"/>
+  <path d="M 64.5 23.2 C 72.5 24.4 87.5 24.4 95.5 23.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.90" stroke-width="1.0" stroke-linecap="round"/>
+</svg>

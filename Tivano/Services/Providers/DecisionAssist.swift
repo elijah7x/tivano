@@ -1,110 +1,11 @@
 import Foundation
 
 /// Fail-open black-box decision-model assistance helpers for:
-/// (A) soft-masking tool history preservation,
-/// (B) review diff prioritization and semantic invariant auditing, and
-/// (C) multimodal visual artifact checks.
+/// (A) review diff prioritization and semantic invariant auditing, and
+/// (B) multimodal visual artifact checks.
 enum DecisionAssist {
 
-    // MARK: - A: Soft-Mask Preserved Tool Indices
-
-    struct ToolMaskCandidate: Equatable, Sendable {
-        let index: Int
-        let callID: String
-        let toolName: String
-        let argumentsPreview: String
-        let outputPreview: String
-        let isError: Bool
-    }
-
-    private nonisolated static let maxToolMaskCandidates = 24
-
-    nonisolated static func selectSoftMaskPreservedIndices(
-        runtime: DecisionResolvedRuntimeConfig,
-        goalContext: String,
-        candidates: [ToolMaskCandidate],
-        keepCount: Int
-    ) async -> Set<Int>? {
-        guard !CaptureRun.isIsolated else { return nil }
-        guard runtime.config.isConfigured(apiKey: runtime.apiKey) else { return nil }
-        guard keepCount > 0 else { return [] }
-        guard !candidates.isEmpty else { return [] }
-        if candidates.count <= keepCount {
-            return Set(candidates.map(\.index))
-        }
-
-        let batch: [ToolMaskCandidate]
-        if candidates.count <= maxToolMaskCandidates {
-            batch = candidates
-        } else {
-            let prioritized = candidates.sorted { lhs, rhs in
-                if lhs.isError != rhs.isError { return lhs.isError }
-                return lhs.index > rhs.index
-            }
-            batch = Array(prioritized.prefix(maxToolMaskCandidates)).sorted { $0.index < $1.index }
-        }
-
-        var contextSections: [String] = []
-        let trimmedGoal = goalContext.trimmed
-        if !trimmedGoal.isEmpty {
-            contextSections.append("Current goal context:\n\(capped(trimmedGoal, limit: 4_000))")
-        }
-
-        let perCandidateOutputLimit = max(300, min(1_200, 24_000 / max(1, batch.count)))
-        var candidateLines: [String] = ["Candidate tool outputs:"]
-        for candidate in batch {
-            let status = candidate.isError ? "ERROR" : "OK"
-            let args = capped(candidate.argumentsPreview.trimmed, limit: 400)
-            let output = capped(candidate.outputPreview.trimmed, limit: perCandidateOutputLimit)
-            candidateLines.append(
-                """
-                [#\(candidate.index)] tool=\(candidate.toolName) call_id=\(candidate.callID) status=\(status)
-                args: \(args)
-                output: \(output)
-                """
-            )
-        }
-        contextSections.append(candidateLines.joined(separator: "\n\n"))
-
-        let questions: [DecisionNamedQuestion] = batch.map { candidate in
-            DecisionNamedQuestion(
-                id: "cand_\(candidate.index)",
-                question: .noul(
-                    instructions: "Should the full output of tool call #\(candidate.index) (\(candidate.toolName), call_id=\(candidate.callID)) be kept verbatim in working context rather than soft-masked?",
-                    trueDescription: "Yes: this output contains important code, file state, error diagnostics, or constraints still needed to finish the current goal.",
-                    falseDescription: "No: this output is stale, redundant, superseded, or safe to replace with a short placeholder."
-                )
-            )
-        }
-
-        do {
-            let response = try await DecisionClient.ask(
-                runtime: runtime,
-                inputs: [.text(contextSections.joined(separator: "\n\n"))],
-                questions: questions,
-                timeout: 10
-            )
-            var scored: [(candidate: ToolMaskCandidate, probability: Double)] = []
-            scored.reserveCapacity(batch.count)
-            for candidate in batch {
-                if case .noul(let probability, _) = response.answers["cand_\(candidate.index)"] {
-                    scored.append((candidate, probability))
-                }
-            }
-            guard !scored.isEmpty else { return nil }
-
-            scored.sort { lhs, rhs in
-                if lhs.probability != rhs.probability { return lhs.probability > rhs.probability }
-                if lhs.candidate.isError != rhs.candidate.isError { return lhs.candidate.isError }
-                return lhs.candidate.index > rhs.candidate.index
-            }
-            return Set(scored.prefix(keepCount).map(\.candidate.index))
-        } catch {
-            return nil
-        }
-    }
-
-    // MARK: - B: Review Diff Prioritization & Semantic Audit
+    // MARK: - A: Review Diff Prioritization & Semantic Audit
 
     struct ReviewDiffSlice: Equatable, Sendable {
         let path: String
@@ -415,7 +316,7 @@ enum DecisionAssist {
         }
     }
 
-    // MARK: - C: Visual Artifact Inspection
+    // MARK: - B: Visual Artifact Inspection
 
     struct VisualArtifact: Equatable, Sendable {
         let label: String
@@ -640,7 +541,6 @@ enum DecisionAssist {
     }
 }
 
-typealias ToolMaskCandidate = DecisionAssist.ToolMaskCandidate
 typealias ReviewDiffSlice = DecisionAssist.ReviewDiffSlice
 typealias PrioritizedPatchResult = DecisionAssist.PrioritizedPatchResult
 typealias VisualArtifact = DecisionAssist.VisualArtifact

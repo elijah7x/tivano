@@ -122,6 +122,10 @@ final class ThreadSearchIndex: Sendable {
         var epoch: UInt64 = 0
     }
 
+    private struct ObserverBox: @unchecked Sendable {
+        var token: (any NSObjectProtocol)?
+    }
+
     private final class CancellationFlag: Sendable {
         let isCancelled = Atomic<Bool>(false)
     }
@@ -160,6 +164,7 @@ final class ThreadSearchIndex: Sendable {
     private let pendingWork = Mutex(PendingWork())
     private let writeConnection = Mutex(ConnectionBox())
     private let readConnection = Mutex(ConnectionBox())
+    private let memoryPressureObserver = Mutex(ObserverBox())
     private let nextSearchID = Atomic<UInt64>(0)
     private let activeReadSearchID = Atomic<UInt64>(0)
     private let revisionCounter = Atomic<UInt64>(0)
@@ -173,9 +178,24 @@ final class ThreadSearchIndex: Sendable {
         self.rootDirectory = rootDirectory
         self.databaseURL = rootDirectory.appendingPathComponent("search-index.sqlite")
         self.threadsDirectory = rootDirectory.appendingPathComponent("threads", isDirectory: true)
+        let observer = NotificationCenter.default.addObserver(
+            forName: Notification.Name("TivanoMemoryPressure"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.releasePageCache()
+        }
+        memoryPressureObserver.withLock { $0.token = observer }
     }
 
     deinit {
+        if let observer = memoryPressureObserver.withLock({ box -> (any NSObjectProtocol)? in
+            let current = box.token
+            box.token = nil
+            return current
+        }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
         if let db = readConnection.withLock({ box -> OpaquePointer? in
             let current = box.db
             box.db = nil
@@ -560,16 +580,31 @@ final class ThreadSearchIndex: Sendable {
                 return slice
             }
 
-            guard let batch, !batch.isEmpty else { return }
+            guard let batch else { return }
+            if batch.isEmpty {
+                releaseWritePageCacheOnWriteQueue()
+                readQueue.async { [weak self] in
+                    self?.releaseReadPageCacheOnReadQueue()
+                }
+                return
+            }
 
             autoreleasepool {
                 indexBatchOnWriteQueue(batch, forceReindex: false)
             }
 
-            let hasMore = pendingWork.withLock { work in
-                (!paced || work.backfillGeneration == generation) && !work.backfillRemaining.isEmpty
+            let status = pendingWork.withLock { work -> (superseded: Bool, hasMore: Bool) in
+                if paced && work.backfillGeneration != generation { return (true, false) }
+                return (false, !work.backfillRemaining.isEmpty)
             }
-            guard hasMore else { return }
+            guard !status.superseded else { return }
+            guard status.hasMore else {
+                releaseWritePageCacheOnWriteQueue()
+                readQueue.async { [weak self] in
+                    self?.releaseReadPageCacheOnReadQueue()
+                }
+                return
+            }
 
             if paced {
                 writeQueue.asyncAfter(deadline: .now() + .milliseconds(Self.backfillBatchPauseMilliseconds)) { [self] in
@@ -1550,6 +1585,27 @@ final class ThreadSearchIndex: Sendable {
             if let db = box.db {
                 sqlite3_interrupt(db)
             }
+        }
+    }
+
+    private nonisolated func releasePageCache() {
+        writeQueue.async { [weak self] in
+            self?.releaseWritePageCacheOnWriteQueue()
+        }
+        readQueue.async { [weak self] in
+            self?.releaseReadPageCacheOnReadQueue()
+        }
+    }
+
+    private nonisolated func releaseWritePageCacheOnWriteQueue() {
+        if let db = writeConnection.withLock({ $0.db }) {
+            sqlite3_db_release_memory(db)
+        }
+    }
+
+    private nonisolated func releaseReadPageCacheOnReadQueue() {
+        if let db = readConnection.withLock({ $0.db }) {
+            sqlite3_db_release_memory(db)
         }
     }
 

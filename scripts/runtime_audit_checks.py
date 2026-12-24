@@ -240,8 +240,8 @@ final class AntigravityLogTailer { func setTurnActive(_ active: Bool) {}; func s
 struct Notice { enum Level { case warning }; var level: Level; var message: String }
 enum TextCleanup { static func stripANSI(_ value: String) -> String { value } }
 enum ProviderError: Error { case notRunning, failed(String) }
-enum ClaudeAccountValidationError: Error { case identityChanged, verificationFailed }
-struct ClaudeCredentialError: Error {}
+enum CaptureRun { static let isEnabled = false }
+enum ClaudeCredentialError: Error { case capture }
 struct RPCError: Error { var code = 0; var message = "fixture" }
 enum AppText { static func localized(_ text: String) -> String { text } }
 extension String { var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) } }
@@ -249,13 +249,26 @@ enum PiCLI { static let thinkingLevels = ["high"] }
 enum OmpCLI { static let thinkingLevels = ["high"] }
 struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
 
-@MainActor final class StdioProcess {
+// PiRPCSession talks to an RPCChannel (StdioProcess per session, or the Tivano Code runtime's
+// multiplexed channel); the fixture keeps only the members the extracted methods use.
+@MainActor protocol RPCChannel: AnyObject {
+    var isRunning: Bool { get }
+    func send(_ message: JSONValue, completion: ((Bool) -> Void)?)
+    func write(_ data: Data, completion: ((Bool) -> Void)?)
+    func terminate()
+}
+@MainActor final class StdioProcess: RPCChannel {
     var isRunning = true
     var sent: [JSONValue] = []
     func send(_ message: JSONValue) { sent.append(message) }
-    func write(_ data: Data) { sent.append(JSONValue.parse(data)!) }
+    func send(_ message: JSONValue, completion: ((Bool) -> Void)?) { sent.append(message); completion?(true) }
+    func write(_ data: Data, completion: ((Bool) -> Void)? = nil) { sent.append(JSONValue.parse(data)!); completion?(true) }
     func terminate() { isRunning = false }
     var prompts: [JSONValue] { sent.filter { $0["type"]?.string == "prompt" } }
+}
+extension Optional where Wrapped == any RPCChannel {
+    /// The fixture process behind a Pi/omp session, for reading what it was sent.
+    var fixture: StdioProcess? { self as? StdioProcess }
 }
 @MainActor final class JSONRPCConnection {
     var isClosed = false
@@ -312,6 +325,7 @@ struct PendingReplies { mutating func resolveAll(_ value: JSONValue) {} }
     var miniMaxRestoreTask: Task<Void, Never>?
     var messageID: String?
     var thoughtID: String?
+    var promptSequence = 0
     var promptProducedOutput = false
     var eventTask: Task<Void, Never>?
     let eventQueue = FixtureEventQueue()
@@ -358,7 +372,7 @@ swift += "\n}\n"
 swift += r'''
 @MainActor class PiRPCSession: ProviderSession {
     var onEvent: ((ProviderEvent) -> Void)?
-    var process: StdioProcess? = StdioProcess()
+    var process: (any RPCChannel)? = StdioProcess()
     var started = true
     var stopped = false
     var turnActive = false
@@ -387,10 +401,11 @@ swift += r'''
     func writeGate(finalReport: Bool) throws {}
     func validateBeforeBusyCheck(_ input: TurnInput) throws {}
     func validateModesForTurn(_ input: TurnInput) throws {}
-    func prepareTurn(_ input: TurnInput, preparation: UUID, process: StdioProcess) async throws -> Bool { true }
+    func prepareTurn(_ input: TurnInput, preparation: UUID, process: any RPCChannel) async throws -> Bool { true }
     func makePromptFields(for input: TurnInput, turnNumber: Int) -> (fields: [String: JSONValue], promptID: String?) {
         (["type": .string("prompt"), "message": .string(input.text)], nil)
     }
+    func promptImages(for input: TurnInput) -> [Attachment] { input.images }
     func willStartTurn(input: TurnInput, promptID: String?) {}
     func clearRequests() {}
     func removeLaunchFiles() {}
@@ -446,7 +461,6 @@ swift += r'''
         if let controlGate { return await controlGate.wait() }
         return [:]
     }
-    func validateAccountIdentity() async throws {}
     func clearBackgroundTasks() {}
     func invalidateContextUsage() {}
     func sendToolResponse(_ id: String, _ response: JSONValue) {}
@@ -524,14 +538,19 @@ for marker in ("    struct Tool:", "    func tools()", "    func reload()", "   
     swift += declaration(hub, marker) + "\n"
 swift += r'''
 }
-@MainActor final class DiscoveryHarness {
-    var mcpTools: [MCPHub.Tool] = []
-    var didLoadMCPTools = false
-    var interrupted = false
-    var isStopping = false
+@MainActor final class SessionMCPHarness {
+    struct Configuration { var attachesMCPServers = true }
+    var configuration = Configuration()
+    var onEvent: ((ProviderEvent) -> Void)?
+    var notices: [String] = []
+
+    func receive(_ event: ProviderEvent) {
+        if case .notice(let notice) = event { notices.append(notice.message) }
+    }
 '''
-swift += methods("TivanoCode/TivanoCodeTools.swift", "    private func discoverMCPTools(")
+swift += methods("TivanoCode/TivanoCodeSession.swift", "    private func loadMCPTools(")
 swift += r'''
+    func load() async -> [JSONValue] { await loadMCPTools() }
 }
 @MainActor final class SendOwnershipHarness {
     var session: (any ProviderSession)?
@@ -604,14 +623,14 @@ swift += r'''
     @MainActor static func piPreparation(images: Bool) async throws {
         let session = PiSession(), events = Events(), gate = Gate()
         session.onEvent = { events.receive($0) }
-        let oldProcess = session.process!
+        let oldProcess = session.process.fixture!
         if !images { session.requestGate = gate }
         let old = Task { try await session.send(TurnInput(images: images ? [Attachment(gate: gate)] : [], model: images ? nil : "fixture/old")) }
         await waitFor { await gate.count == 1 }
         await session.interrupt()
         precondition(!oldProcess.isRunning && events.statuses == [.interrupted])
         session.reopen()
-        let next = session.process!
+        let next = session.process.fixture!
         try await session.send(TurnInput())
         await gate.release()
         try await old.value
@@ -623,14 +642,14 @@ swift += r'''
     @MainActor static func ompPreparation(images: Bool) async throws {
         let session = OmpSession(), events = Events(), gate = Gate()
         session.onEvent = { events.receive($0) }
-        let oldProcess = session.process!
+        let oldProcess = session.process.fixture!
         if !images { session.requestGate = gate }
         let old = Task { try await session.send(TurnInput(images: images ? [Attachment(gate: gate)] : [], model: images ? nil : "fixture/old")) }
         await waitFor { await gate.count == 1 }
         await session.interrupt()
         precondition(!oldProcess.isRunning && events.statuses == [.interrupted])
         session.reopen()
-        let next = session.process!
+        let next = session.process.fixture!
         try await session.send(TurnInput(model: "fixture/new"))
         let id = session.promptID
         await gate.release()
@@ -645,7 +664,7 @@ swift += r'''
         let pi = PiSession(), omp = OmpSession()
         try await pi.send(TurnInput(images: [Attachment()]))
         try await omp.send(TurnInput(images: [Attachment()]))
-        for payload in [pi.process!.prompts[0], omp.process!.prompts[0]] {
+        for payload in [pi.process.fixture!.prompts[0], omp.process.fixture!.prompts[0]] {
             precondition(payload["images"]?[0]?["mimeType"]?.string == "image/jpeg")
             precondition(payload["images"]?[0]?["data"]?.string == "eA==")
         }
@@ -657,8 +676,8 @@ swift += r'''
         catch ProviderError.failed { }
         do { try await largeOmp.send(input); preconditionFailure("OMP accepted oversized JSON") }
         catch ProviderError.failed { }
-        precondition(largePi.isRunning && !largePi.turnActive && largePi.process!.prompts.isEmpty)
-        precondition(largeOmp.isRunning && !largeOmp.turnActive && largeOmp.process!.prompts.isEmpty)
+        precondition(largePi.isRunning && !largePi.turnActive && largePi.process.fixture!.prompts.isEmpty)
+        precondition(largeOmp.isRunning && !largeOmp.turnActive && largeOmp.process.fixture!.prompts.isEmpty)
         try await largePi.send(TurnInput())
         try await largeOmp.send(TurnInput())
     }
@@ -675,31 +694,41 @@ swift += r'''
     }
 
     @MainActor static func discovery(reload: Bool) async throws {
-        let hub = MCPHub.shared, gate = Gate(), session = DiscoveryHarness()
+        let hub = MCPHub.shared, gate = Gate(), session = SessionMCPHarness()
+        session.onEvent = { event in session.receive(event) }
+        await hub.reload()
+        await hub.install(["solo": MCPServerSpec()])
+        // A metadata probe or non-attached session gets no MCP tools and asks the hub nothing.
+        session.configuration.attachesMCPServers = false
+        let skipped = await session.load()
+        precondition(skipped.isEmpty && session.notices.isEmpty)
+        session.configuration.attachesMCPServers = true
+
         await hub.reload()
         await hub.install(["a": MCPServerSpec(), "b": MCPServerSpec(gate: gate)])
-        let old = Task { try await session.discoverMCPTools() }
+        let old = Task { await session.load() }
         await waitFor { await gate.count == 1 }
         if reload { await hub.reload() } else { old.cancel() }
         await gate.release()
-        do { try await old.value; preconditionFailure("Incomplete discovery was committed") }
-        catch is CancellationError { }
-        precondition(!session.didLoadMCPTools && session.mcpTools.isEmpty)
+        let abandoned = await old.value
+        // A cancelled or reload-interrupted hub read is never reported as a failure notice.
+        precondition(abandoned.isEmpty && session.notices.isEmpty)
         if !reload {
-            let retry = Task { try await session.discoverMCPTools() }
+            let retry = Task { await session.load() }
             await waitFor { await gate.count == 1 }
             await gate.release()
-            try await retry.value
-            precondition(session.mcpTools.map(\.server) == ["a", "b"])
+            let mapped = await retry.value
+            precondition(mapped.compactMap { $0["name"]?.string } == ["mcp__a__fixture", "mcp__b__fixture"])
+            precondition(mapped.allSatisfy { $0["inputSchema"] != nil })
         } else {
-            try await session.discoverMCPTools()
-            precondition(session.mcpTools.map(\.server) == ["fresh"])
+            let fresh = await session.load()
+            precondition(fresh.compactMap { $0["name"]?.string } == ["mcp__fresh__fixture"])
             await hub.reload()
             await hub.install(["reloaded": MCPServerSpec()])
             let reloaded = try await hub.tools()
             precondition(reloaded.map(\.server) == ["reloaded"])
         }
-        precondition(session.didLoadMCPTools)
+        precondition(session.notices.isEmpty)
     }
 
     @MainActor static func ownership() {

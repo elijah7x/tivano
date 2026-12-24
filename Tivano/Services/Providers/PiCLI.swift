@@ -109,6 +109,9 @@ enum PiCLI {
     /// asking anything. Plan mode and the final report block the tools outright.
     static let extensionSource: String = #"""
     import fs from "node:fs";
+    import crypto from "node:crypto";
+    import os from "node:os";
+    import path from "node:path";
     import { Type } from "typebox";
 
     const readOnly = new Set(["read", "grep", "find", "ls"]);
@@ -249,6 +252,8 @@ enum PiCLI {
       return true;
     }
 
+    \#(PiUsageExtension.extensionHelperSource)
+
     export default async function (pi) {
       try {
         const bridge = process.env.TIVANO_MCP_BRIDGE ? await import(process.env.TIVANO_MCP_BRIDGE) : null;
@@ -303,6 +308,7 @@ enum PiCLI {
         if (answer === "Allow" || answer === "Allow for session") return undefined;
         return { block: true, reason: "The user declined this " + (kind === "command" ? "command" : kind === "fileChange" ? "file change" : "tool call") };
       });
+      try { registerTivanoUsage(pi); } catch {}
     }
     """#
 }

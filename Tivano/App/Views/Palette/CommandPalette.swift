@@ -10,14 +10,23 @@ struct CommandPalette: View {
     /// The rows for the query as the library stands: built when either changes, not on
     /// every arrow key or selection change.
     @State private var items: [Item] = []
+    @State private var recentThreads: [ChatThread] = []
+    @State private var recentThreadStamps: [RecentThreadStamp] = []
+    @State private var hasLoadedInitialItems = false
+    @State private var lastEmptyProjectsRevision: UInt64?
     @State private var threadCandidates: [(thread: ChatThread, searchTitle: String)] = []
     @State private var activeCandidatesByID: [UUID: ChatThread] = [:]
     @State private var activeScopeIDs: Set<UUID> = []
     @State private var archivedCandidates: [(thread: ChatThread, searchTitle: String)] = []
     @State private var archivedCandidatesByID: [UUID: ChatThread] = [:]
-    @State private var allArchivedThreads: [ChatThread] = []
     @State private var allArchivedIDs: Set<UUID> = []
+    @State private var archivedTextMatchedIDs: Set<UUID> = []
+    @State private var archivedTextQuery = ""
     @State private var projectCandidates: [(project: Project, searchName: String)] = []
+    @State private var builtThreadStamps: [CandidateStamp] = []
+    @State private var hasBuiltCandidates = false
+    @State private var lastCheckedThreadsRevision: UInt64?
+    @State private var builtProjectsRevision: UInt64?
     @State private var activeSearch: ThreadSearchResult = .empty
     @State private var archivedSearch: ThreadSearchResult = .empty
     @State private var searchResultsQuery = ""
@@ -25,6 +34,23 @@ struct CommandPalette: View {
     @FocusState private var isFocused: Bool
     @State private var worktreeProjectID: UUID?
     @State private var changesDirectory: String?
+
+    private struct RecentThreadStamp: Equatable {
+        let id: UUID
+        let title: String
+        let projectID: UUID?
+    }
+
+    private struct CandidateStamp {
+        let id: UUID
+        let title: String
+        let isArchived: Bool
+        let isInPanel: Bool
+        let isHydraHead: Bool
+        let projectID: UUID?
+        /// The candidates' order, and so which ones the row limit cuts.
+        let updatedAt: Date
+    }
 
     private struct RepositoryContext: Equatable {
         let projectID: UUID?
@@ -46,6 +72,11 @@ struct CommandPalette: View {
     private struct SearchTaskKey: Equatable {
         var threadsRevision: UInt64
         var indexRevision: UInt64
+        var trimmedQuery: String
+    }
+
+    private struct ArchiveTextTaskKey: Equatable {
+        var archivedRevision: UInt64
         var trimmedQuery: String
     }
 
@@ -134,17 +165,27 @@ struct CommandPalette: View {
         .onAppear { isFocused = true }
         .task(id: repositoryContext) {
             let context = repositoryContext
-            worktreeProjectID = nil
-            changesDirectory = nil
-            refreshItems(preservingSelection: true)
-            if let path = context.projectPath, !path.isEmpty, await Git(path).isRepository(), !Task.isCancelled {
-                worktreeProjectID = context.projectID
+            let clearedWorktree = worktreeProjectID != nil
+            let clearedChanges = changesDirectory != nil
+            if clearedWorktree { worktreeProjectID = nil }
+            if clearedChanges { changesDirectory = nil }
+            if clearedWorktree || clearedChanges {
+                refreshItems(preservingSelection: true)
             }
+            var nextWorktreeProjectID: UUID?
+            if let path = context.projectPath, !path.isEmpty, await Git(path).isRepository(), !Task.isCancelled {
+                nextWorktreeProjectID = context.projectID
+            }
+            var nextChangesDirectory: String?
             if let directory = context.directory, await Git(directory).isRepository(), !Task.isCancelled {
-                changesDirectory = directory
+                nextChangesDirectory = directory
             }
             guard !Task.isCancelled else { return }
-            refreshItems(preservingSelection: true)
+            if worktreeProjectID != nextWorktreeProjectID || changesDirectory != nextChangesDirectory {
+                worktreeProjectID = nextWorktreeProjectID
+                changesDirectory = nextChangesDirectory
+                refreshItems(preservingSelection: true)
+            }
         }
         .task(id: SearchTaskKey(
             threadsRevision: model.threadsRevision,
@@ -170,6 +211,7 @@ struct CommandPalette: View {
             }
             try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled else { return }
+            syncCandidatesIfNeeded()
             let activeScope = activeScopeIDs
             let archivedScope = allArchivedIDs
             async let activeResult = ThreadSearchIndex.shared.search(
@@ -191,6 +233,36 @@ struct CommandPalette: View {
             searchResultsQuery = queryText
             refreshItems(preservingSelection: true)
         }
+        .task(id: ArchiveTextTaskKey(
+            archivedRevision: model.archivedSearchRevision,
+            trimmedQuery: trimmedQuery
+        )) {
+            let queryText = trimmedQuery
+            let revision = model.archivedSearchRevision
+            guard !queryText.isEmpty else {
+                let hadResults = !archivedTextMatchedIDs.isEmpty || !archivedTextQuery.isEmpty
+                archivedTextMatchedIDs = []
+                archivedTextQuery = ""
+                if hadResults {
+                    refreshItems(preservingSelection: true)
+                }
+                return
+            }
+            guard let matched = await ArchiveSearchTextCache.shared.matchingIDs(for: queryText, in: model) else {
+                return
+            }
+            guard !Task.isCancelled, trimmedQuery == queryText, model.archivedSearchRevision == revision else {
+                return
+            }
+            let previousEffective: Set<UUID> = archivedTextQuery == queryText
+                ? archivedTextMatchedIDs
+                : []
+            archivedTextMatchedIDs = matched
+            archivedTextQuery = queryText
+            if previousEffective != matched {
+                refreshItems(preservingSelection: true)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: ThreadSearchIndex.didUpdateNotification)) { _ in
             guard !trimmedQuery.isEmpty else { return }
             indexRevision = ThreadSearchIndex.shared.revision
@@ -203,6 +275,15 @@ struct CommandPalette: View {
                 archivedSearch = .empty
                 searchResultsQuery = ""
             }
+            if archivedTextQuery != trimmedQuery {
+                archivedTextMatchedIDs = []
+                archivedTextQuery = ""
+            }
+            if trimmedQuery.isEmpty {
+                syncRecentThreadsIfNeeded(force: true)
+            } else {
+                syncCandidatesIfNeeded()
+            }
             items = results
         }
         .onChange(of: model.selectedThreadID) { refreshItems(preservingSelection: true) }
@@ -210,30 +291,13 @@ struct CommandPalette: View {
             threadsRevision: model.threadsRevision,
             projectsRevision: model.projectsRevision
         ), initial: true) { _, _ in
-            let active = model.threads
-                .filter { $0.isStandaloneListCandidate }
-                .sorted { $0.updatedAt > $1.updatedAt }
-                .map { (thread: $0, searchTitle: $0.displayTitle.lowercased()) }
-            let allArchived = model.threads.filter(\.isArchived)
-            let archived = allArchived
-                .filter { !$0.isInPanel && !$0.isHydraHead }
-                .sorted { $0.updatedAt > $1.updatedAt }
-                .map { (thread: $0, searchTitle: $0.displayTitle.lowercased()) }
-            threadCandidates = active
-            activeCandidatesByID = Dictionary(
-                active.map { ($0.thread.id, $0.thread) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            activeScopeIDs = Set(active.map { $0.thread.id })
-            archivedCandidates = archived
-            archivedCandidatesByID = Dictionary(
-                archived.map { ($0.thread.id, $0.thread) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            allArchivedThreads = allArchived
-            allArchivedIDs = Set(allArchived.map(\.id))
-            projectCandidates = model.projects.map { (project: $0, searchName: $0.name.lowercased()) }
-            refreshItems(preservingSelection: true)
+            if trimmedQuery.isEmpty {
+                if syncRecentThreadsIfNeeded() {
+                    refreshItems(preservingSelection: true)
+                }
+            } else if syncCandidatesIfNeeded() {
+                refreshItems(preservingSelection: true)
+            }
         }
     }
 
@@ -274,6 +338,148 @@ struct CommandPalette: View {
         // element that says it can be run, and says which one Return will run.
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// Selects the top `limit` recent standalone-list threads in one linear pass without
+    /// sorting or lowercasing the whole library, preserving stable order on timestamp ties.
+    private static func recentActiveThreads(from threads: [ChatThread], limit: Int = 6) -> [ChatThread] {
+        guard limit > 0 else { return [] }
+        var top: [ChatThread] = []
+        top.reserveCapacity(limit)
+        for thread in threads where thread.isStandaloneListCandidate {
+            if top.count == limit, thread.updatedAt <= top[limit - 1].updatedAt {
+                continue
+            }
+            var insertIndex = top.count
+            while insertIndex > 0, thread.updatedAt > top[insertIndex - 1].updatedAt {
+                insertIndex -= 1
+            }
+            if top.count == limit {
+                top.removeLast()
+            }
+            top.insert(thread, at: insertIndex)
+        }
+        return top
+    }
+
+    @discardableResult
+    private func syncRecentThreadsIfNeeded(force: Bool = false) -> Bool {
+        let next = Self.recentActiveThreads(from: model.threadsUnobserved, limit: 6)
+        let nextStamps = next.map { RecentThreadStamp(id: $0.id, title: $0.title, projectID: $0.projectID) }
+        let projectsRev = model.projectsRevision
+        guard force || !hasLoadedInitialItems || nextStamps != recentThreadStamps || lastEmptyProjectsRevision != projectsRev else {
+            return false
+        }
+        recentThreads = next
+        recentThreadStamps = nextStamps
+        lastEmptyProjectsRevision = projectsRev
+        hasLoadedInitialItems = true
+        return true
+    }
+
+    private func matchesBuiltThreads(_ threads: [ChatThread]) -> Bool {
+        guard hasBuiltCandidates, threads.count == builtThreadStamps.count else { return false }
+        for index in threads.indices {
+            let thread = threads[index]
+            let stamp = builtThreadStamps[index]
+            if thread.id != stamp.id
+                || thread.isArchived != stamp.isArchived
+                || thread.isInPanel != stamp.isInPanel
+                || thread.isHydraHead != stamp.isHydraHead
+                || thread.projectID != stamp.projectID
+                || thread.title != stamp.title
+                || thread.updatedAt != stamp.updatedAt {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func buildThreadCandidates(from threads: [ChatThread]) {
+        var activeRaw: [ChatThread] = []
+        var archivedRaw: [ChatThread] = []
+        var archivedIDs = Set<UUID>()
+        var stamps: [CandidateStamp] = []
+        stamps.reserveCapacity(threads.count)
+
+        for thread in threads {
+            stamps.append(CandidateStamp(
+                id: thread.id,
+                title: thread.title,
+                isArchived: thread.isArchived,
+                isInPanel: thread.isInPanel,
+                isHydraHead: thread.isHydraHead,
+                projectID: thread.projectID,
+                updatedAt: thread.updatedAt
+            ))
+            if thread.isStandaloneListCandidate {
+                activeRaw.append(thread)
+            } else if thread.isArchived {
+                archivedIDs.insert(thread.id)
+                if !thread.isInPanel && !thread.isHydraHead {
+                    archivedRaw.append(thread)
+                }
+            }
+        }
+
+        activeRaw.sort { $0.updatedAt > $1.updatedAt }
+        archivedRaw.sort { $0.updatedAt > $1.updatedAt }
+
+        let untitled = ChatThread.untitled
+        let localizedUntitledLower = AppText.localized(untitled).lowercased()
+
+        var active: [(thread: ChatThread, searchTitle: String)] = []
+        active.reserveCapacity(activeRaw.count)
+        var activeByID: [UUID: ChatThread] = [:]
+        activeByID.reserveCapacity(activeRaw.count)
+        var activeIDs = Set<UUID>()
+        activeIDs.reserveCapacity(activeRaw.count)
+        for thread in activeRaw {
+            let searchTitle = thread.title == untitled ? localizedUntitledLower : thread.title.lowercased()
+            active.append((thread: thread, searchTitle: searchTitle))
+            if activeByID[thread.id] == nil { activeByID[thread.id] = thread }
+            activeIDs.insert(thread.id)
+        }
+
+        var archived: [(thread: ChatThread, searchTitle: String)] = []
+        archived.reserveCapacity(archivedRaw.count)
+        var archivedByID: [UUID: ChatThread] = [:]
+        archivedByID.reserveCapacity(archivedRaw.count)
+        for thread in archivedRaw {
+            let searchTitle = thread.title == untitled ? localizedUntitledLower : thread.title.lowercased()
+            archived.append((thread: thread, searchTitle: searchTitle))
+            if archivedByID[thread.id] == nil { archivedByID[thread.id] = thread }
+        }
+
+        threadCandidates = active
+        activeCandidatesByID = activeByID
+        activeScopeIDs = activeIDs
+        archivedCandidates = archived
+        archivedCandidatesByID = archivedByID
+        allArchivedIDs = archivedIDs
+        builtThreadStamps = stamps
+        hasBuiltCandidates = true
+    }
+
+    @discardableResult
+    private func syncCandidatesIfNeeded() -> Bool {
+        var changed = false
+        let threadsRev = model.threadsRevision
+        if !hasBuiltCandidates || lastCheckedThreadsRevision != threadsRev {
+            let threads = model.threadsUnobserved
+            if !hasBuiltCandidates || !matchesBuiltThreads(threads) {
+                buildThreadCandidates(from: threads)
+                changed = true
+            }
+            lastCheckedThreadsRevision = threadsRev
+        }
+        let projectsRev = model.projectsRevision
+        if builtProjectsRevision != projectsRev {
+            projectCandidates = model.projects.map { (project: $0, searchName: $0.name.lowercased()) }
+            builtProjectsRevision = projectsRev
+            changed = true
+        }
+        return changed
     }
 
     private func refreshItems(preservingSelection: Bool) {
@@ -331,9 +537,8 @@ struct CommandPalette: View {
 
         let maxTotalRows = 12
         if needle.isEmpty {
-            let threads = threadCandidates.prefix(6).map { candidate in
-                let thread = candidate.thread
-                return Item(
+            let threads = recentThreads.map { thread in
+                Item(
                     id: thread.id.uuidString,
                     title: thread.displayTitle,
                     subtitle: model.project(thread.projectID)?.name ?? (thread.affiliation == .standalone ? Chrome.localized("Task") : nil),
@@ -343,7 +548,7 @@ struct CommandPalette: View {
                     model.openThread(thread.id)
                 }
             }
-            return Array((Array(threads) + actions).prefix(maxTotalRows))
+            return Array((threads + actions).prefix(maxTotalRows))
         }
 
         let effectiveActiveSearch = searchResultsQuery == queryText ? activeSearch : .empty
@@ -410,12 +615,14 @@ struct CommandPalette: View {
             matchedArchivedThreads.append(thread)
         }
 
-        let archiveFilter = ArchiveFilter(query: queryText)
+        // The last answer for this query stands until the next one: a running chat moves the
+        // library's revision all the time, and the total would blink with it.
+        let effectiveArchivedTextIDs: Set<UUID> = archivedTextQuery == queryText
+            ? archivedTextMatchedIDs.intersection(allArchivedIDs)
+            : []
         var allMatchedArchivedIDs = Set(effectiveArchivedSearch.orderedIDs)
         allMatchedArchivedIDs.formUnion(seenArchivedIDs)
-        for thread in allArchivedThreads where archiveFilter.matchesSearch(thread) {
-            allMatchedArchivedIDs.insert(thread.id)
-        }
+        allMatchedArchivedIDs.formUnion(effectiveArchivedTextIDs)
         let totalArchivedMatches = allMatchedArchivedIDs.count
 
         let maxDirectArchived = 3

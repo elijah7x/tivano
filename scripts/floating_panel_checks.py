@@ -588,6 +588,87 @@ def check_pane_horizontal_containment(sources):
     require(composer_area_norm, '.frame(minWidth: 0, maxWidth: .infinity)', composer_label)
 
 
+def check_unified_panel_header_overflow_guard(sources):
+    label = 'Unified HydraPanel stage capsule and SubagentPanel header overflow guard'
+    hydra = sources[HYDRA_PANEL]
+    subagent = sources[SUBAGENT_PANEL]
+
+    require_absent(hydra, 'HydraSpokesMark', label)
+
+    strip = block(hydra, '    private func strip(selected: ChatThread?) -> some View {', label)
+    require(strip, 'let minDragGap: CGFloat = 16', label)
+    require(strip, 'let rightButtonsWidth: CGFloat =', label)
+    require(strip, 'CappedWidthLayout(maxWidth: capsuleMaxWidth)', label)
+    require(strip, '.frame(minWidth: minDragGap, maxWidth: .infinity)', label)
+    require(strip, '.fixedSize()', label)
+    require(strip, '.layoutPriority(2)', label)
+
+    button = block(hydra, 'private struct HydraHeadsButton: View {', label)
+    require(button, 'HydraPopoverModelBadge.resolve(', label)
+    require(button, 'CappedWidthLayout(maxWidth: nameMaxWidth)', label)
+    require(button, 'let showsCount = !isPoppedOut && (heads.count > 1 || waiting > 0)', label)
+    require(button, 'let showsCountChip = !isPoppedOut && (showsCount || selected == nil)', label)
+    require(button, 'if showsCountChip {', label)
+    require(button, '.padding(.trailing, showsCountChip ? 5 : Chrome.capsuleHorizontalPadding)', label)
+    require(button, 'let showsDetails = model.settings.hydraShowsHeadDetails && panelWidth >= 380', label)
+    require(button, '.anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom, sizing: .tracksContent)', label)
+    require(button, 'isOnStage: head.id == selected?.id', label)
+    require_absent(button, '.popover(isPresented:', label)
+    require_absent(button, 'MiniSpinner(', label)
+
+    head_row = block(hydra, 'private struct HydraHeadRow: View {', label)
+    require(head_row, 'let openChat: () -> Void', label)
+    require(head_row, 'EnterChatMark()', label)
+    require_absent(head_row, 'arrow.up.', label)
+    require(head_row, 'Chrome.localized("Open %@\'s chat")', label)
+
+    require(subagent, 'struct CappedWidthLayout: Layout {', label)
+    sub_panel = block(subagent, 'struct SubagentPanel: View {', label)
+    require(sub_panel, 'let minDragGap: CGFloat = 16', label)
+    require(sub_panel, 'SubagentWorkingBox(title: thread.displayTitle, isRunning: runtime.isRunning, maxWidth: boxMaxWidth)', label)
+    require(sub_panel, '.frame(minWidth: minDragGap, maxWidth: .infinity)', label)
+    require(sub_panel, '.layoutPriority(2)', label)
+
+    working_box = block(subagent, 'private struct SubagentWorkingBox: View {', label)
+    require(working_box, 'CappedWidthLayout(maxWidth: maxWidth)', label)
+    require(working_box, '.fixedSize(horizontal: false, vertical: true)', label)
+    require(working_box, '.truncationMode(.tail)', label)
+
+
+def check_compact_progress_title_single_line(sources):
+    label = 'compact progress title single-line tail truncation and hover tooltip'
+    working_title = block(sources[PROGRESS_BAR], 'struct HydraWorkingTitle: View {', label)
+    require(working_title, 'var lineLimit: Int = 2', label)
+    require(working_title, 'var fillsWidth: Bool = false', label)
+    require(working_title, '.lineLimit(lineLimit)', label)
+    require(working_title, '.truncationMode(.tail)', label)
+
+    head_progress = block(sources[PROGRESS_BAR], 'struct HydraHeadProgress: View {', label)
+    require(head_progress, 'lineLimit: 1', label)
+    require(head_progress, 'fillsWidth: true', label)
+    require(head_progress, '.help(Text(verbatim: title))', label)
+    require(head_progress, '.padding(.bottom, 6)', label)
+
+    transcript = block(sources[HYDRA_PANEL], 'private struct HydraHeadTranscript: View {', label)
+    require(transcript, '.help(Text(verbatim: HydraHeadProgress.title(for: head)))', label)
+
+
+def check_panels_snap_parameter(sources):
+    label = 'panelsSnap passed as a plain parameter to PlacedPanel/PanelPlacement'
+    require_absent(sources[CHAT_VIEW], 'ColumnPanelsSnapModifier', label)
+    require_absent(sources[CHAT_VIEW], '@Entry var panelsSnap', label)
+    placed_wrapper = block(sources[CHAT_VIEW], '    private struct ChatPlacedPanel<Content: View>: View {', label)
+    require(placed_wrapper, 'threadSwitching || (visibility.isShown && !reveal.hasSettled)', label)
+    require(placed_wrapper, 'panelsSnap: panelsSnap', label)
+
+    placed = block(sources[SUBAGENT_PANEL], 'struct PlacedPanel<Content: View>: View {', label)
+    require(placed, 'var panelsSnap = false', label)
+    require(placed, 'panelsSnap: panelsSnap', label)
+    placement = block(sources[SUBAGENT_PANEL], 'private struct PanelPlacement: ViewModifier {', label)
+    require_absent(placement, '@Environment(\\.panelsSnap)', label)
+    require(placement, 'let panelsSnap: Bool', label)
+
+
 CHECKS = (
     ('working_indicator_max_width', check_working_indicator_max_width),
     ('working_indicator_toggle_unanimated', check_working_indicator_toggle_unanimated),
@@ -607,6 +688,9 @@ CHECKS = (
     ('helpers_working_self_test', check_helpers_working_self_test),
     ('timeline_width_releases_at_rest', check_timeline_width_releases_at_rest),
     ('pane_horizontal_containment', check_pane_horizontal_containment),
+    ('unified_panel_header_overflow_guard', check_unified_panel_header_overflow_guard),
+    ('compact_progress_title_single_line', check_compact_progress_title_single_line),
+    ('panels_snap_parameter', check_panels_snap_parameter),
 )
 
 

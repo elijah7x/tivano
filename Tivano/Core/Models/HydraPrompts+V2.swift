@@ -36,7 +36,6 @@ extension HydraPrompts {
         }
         var heads = ""
         if !launch.headsMatchLead, let label = launch.headsLabel ?? launch.workerModel { heads += " Heads run on \(label)." }
-        if let note = launch.headsNote?.trimmed, !note.isEmpty { heads += " They are good at: \(note)." }
         let others = launch.projects.dropFirst().map(\.name)
         let projects = others.isEmpty ? "" : " Other sidebar projects also accept their name in `\"project\"`: \(others.joined(separator: ", "))."
         return """
@@ -71,6 +70,16 @@ extension HydraPrompts {
         }
         return "[Hydra 2, \(name)] Before you start, decide which parts go to heads: \(rule). Every new-head entry needs \"files\" ([] for read-only).\n\n---\n\n"
     }
+
+    /// One-time notice prepended when sub-agents are turned off on a transcript that
+    /// still carries earlier Hydra or Chimera delegation instructions.
+    static let v2DisabledNotice = "[Hydra] Sub-agents are turned off for this chat. Ignore earlier Hydra or Chimera delegation instructions in this conversation, do not output a ```hydra or ```chimera block, and do the work yourself.\n\n---\n\n"
+
+    /// Why a delegation block was refused when sub-agents are turned off for this chat.
+    static let v2DisabledRefusal = """
+    [Hydra] No heads went out: sub-agents are turned off for this chat.
+    Do not output a ```hydra or ```chimera block. Complete the work yourself directly.
+    """
 
     /// In front of a report message: team state and whether another round is available.
     static func v2ReportNote(team: String?, merge: String? = nil, canDelegate: Bool, remainingRounds: Int? = nil, stalledByIdleRounds: Bool = false, nearIdleStall: Bool = false, isChimera: Bool = false) -> String {
@@ -186,7 +195,7 @@ extension HydraPrompts {
     }
 
     /// The report message to the lead: head results, flags and integration guidance.
-    static func v2ReportMessage(_ reports: [HydraReport], stillWorking: [String] = []) -> String {
+    static func v2ReportMessage(_ reports: [HydraReport], stillWorking: [String] = [], compact: Bool = false) -> String {
         let names = reports.map { HydraRoster.persona(at: $0.headIndex).name }
         var opening = "Hydra reports: \(list(names)) finished."
         if !stillWorking.isEmpty {
@@ -297,7 +306,7 @@ extension HydraPrompts {
             closing.append("A head that ran out of its time budget leaves its unfinished part for you or a new head to take over; any unlanded changes remain in its copy or recovery patch.")
         }
         closing.append("Read the flagged files first, then spot-check the rest; fix integration yourself and run the narrowest required check. Do not use git status or git diff to review this, and revert nothing: others may be editing the checkout.")
-        closing.append(reportStyleRule)
+        closing.append(compact ? compactReportStyleRule : reportStyleRule)
         if !stillWorking.isEmpty {
             closing.append("Do not wait for \(list(stillWorking)) and do not take over \(stillWorking.count == 1 ? "its" : "their") tasks; tell the user \(stillWorking.count == 1 ? "it is" : "they are") still at work and that you will hear from \(stillWorking.count == 1 ? "it" : "them").")
         }

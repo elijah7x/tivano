@@ -1,16 +1,15 @@
 import SwiftUI
 
-/// Upstream attribution, open-source credits, bundled licenses and the Keepsakes showcase.
-struct CreditsSettingsPage: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var keepsakeOverlayShown = false
-
+/// Borderless, divider-free upstream attribution, open-source credits, and bundled licenses
+/// designed to expand directly inside a `ColophonMistDisclosureTray` on the About page.
+struct CreditsDisclosureContent: View {
     private static let columns = Array(
         repeating: GridItem(.flexible(), spacing: 16, alignment: .topLeading),
         count: 2
     )
 
     private static let entries: [(name: String, role: String)] = [
+        ("Pi", "Agent engine behind Tivano Code"),
         ("Zeron", "Voice, sounds and working indicators"),
         ("SwiftTerm", "Built-in terminal"),
         ("Thinking orbs", "Voice orb animation"),
@@ -20,53 +19,37 @@ struct CreditsSettingsPage: View {
         ("OpenAI Codex", "Voice protocol"),
         ("anti-slop", "Writing guidance"),
         ("MonoCode", "Usage reset flow"),
+        ("Bun", "Runtime for the Tivano Code engine"),
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Chrome.pageSectionSpacing) {
-            credits
-                .opacity(keepsakeOverlayShown ? 0 : 1)
-                .allowsHitTesting(!keepsakeOverlayShown)
-                .accessibilityHidden(keepsakeOverlayShown)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: keepsakeOverlayShown)
+        VStack(alignment: .leading, spacing: 18) {
+            UpstreamAttributionRow()
 
-            ChromeSection(title: "Keepsakes") {
-                KeepsakesSettingsPage()
-            }
-        }
-        .onPreferenceChange(KeepsakeOverlayPreference.self) { keepsakeOverlayShown = $0 }
-    }
-
-    private var credits: some View {
-        ChromeSection(title: "Credits") {
-            ChromeCard {
-                UpstreamAttributionRow()
-                ChromeRowDivider()
-                VStack(alignment: .leading, spacing: 10) {
-                    LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 10) {
-                        ForEach(Self.entries, id: \.name) { entry in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: entry.name)
-                                    .font(.ui(.subheadline, weight: .semibold))
-                                    .foregroundStyle(Chrome.primaryText)
-                                Text(verbatim: Chrome.localized(entry.role))
-                                    .font(.ui(.caption))
-                                    .foregroundStyle(Chrome.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 10) {
+                    ForEach(Self.entries, id: \.name) { entry in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: entry.name)
+                                .font(.ui(.subheadline, weight: .semibold))
+                                .foregroundStyle(Chrome.primaryText)
+                            Text(verbatim: Chrome.localized(entry.role))
+                                .font(.ui(.caption))
+                                .foregroundStyle(Chrome.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        .accessibilityElement(children: .combine)
                     }
-                    Text(verbatim: Chrome.localized("Marks: GitHub Octicons, oh-my-pi, Simple Icons and the Git Logo by Jason Long"))
-                        .font(.ui(.caption))
-                        .foregroundStyle(Chrome.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Chrome.contentHorizontalPadding)
-                .padding(.vertical, 12)
+                Text(verbatim: Chrome.localized("Marks: GitHub Octicons, oh-my-pi, Simple Icons and the Git Logo by Jason Long"))
+                    .font(.ui(.caption))
+                    .foregroundStyle(Chrome.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.top, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -121,8 +104,6 @@ private struct UpstreamAttributionRow: View {
                     .presentedChrome()
                 }
         }
-        .padding(.horizontal, Chrome.contentHorizontalPadding)
-        .padding(.vertical, 12)
     }
 
     private static let texts: [String: String] = Dictionary(uniqueKeysWithValues: files.map { file in

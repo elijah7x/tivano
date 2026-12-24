@@ -270,6 +270,150 @@ def check_sidebar_view_source(sidebar_view_src: str) -> None:
         'SidebarView.swift (projectDragChanged)',
     )
 
+    # 5. Slide hold on focus/fold/archive, cleared on drag start, and flushRevision never read in SidebarView.body.
+    sidebar_struct_decl = extract_unique_decl(
+        sidebar_view_src,
+        r'(?m)^[ \t]*struct\s+SidebarView\s*:\s*View\s*\{',
+        'SidebarView.swift',
+    )
+    sidebar_body_decl = extract_unique_decl(
+        sidebar_struct_decl,
+        r'(?m)^[ \t]*var\s+body\s*:\s*some\s+View\s*\{',
+        'SidebarView.swift (SidebarView)',
+    )
+    masked_body = mask_comments_and_strings(sidebar_body_decl)
+    forbid_regex(
+        masked_body,
+        r'\bflushRevision\b',
+        'flushRevision read in SidebarView.body (must be observed only by SidebarRowFrameTracker)',
+        'SidebarView.swift (body)',
+    )
+    require_regex(
+        masked_body,
+        r'\bholdRowFramesForSlide\s*\(\s*\)',
+        'holdRowFramesForSlide() call in SidebarView.body',
+        'SidebarView.swift (body)',
+    )
+    end_hold_match = require_regex(
+        masked_body,
+        r'\bendRowFrameHold\s*\(\s*\)',
+        'endRowFrameHold() call in SidebarView.body drag gesture',
+        'SidebarView.swift (body)',
+    )
+    drag_call_match = require_regex(
+        masked_body,
+        r'\b(?:projectDragChanged|dragChanged)\s*\(',
+        'drag handler call in SidebarView.body',
+        'SidebarView.swift (body)',
+    )
+    if end_hold_match.start() >= drag_call_match.start():
+        fail('endRowFrameHold() must run before dragChanged/projectDragChanged in SidebarView.swift')
+
+    fold_decl = extract_unique_decl(
+        sidebar_view_src,
+        r'(?m)^[ \t]*private\s+func\s+fold\s*\(',
+        'SidebarView.swift',
+    )
+    require_regex(
+        mask_comments_and_strings(fold_decl),
+        r'\bholdRowFramesForSlide\s*\(\s*\)',
+        'holdRowFramesForSlide() in SidebarView.fold',
+        'SidebarView.swift (fold)',
+    )
+
+
+def check_magnifier_source(magnifier_src: str) -> None:
+    frames_decl = extract_unique_decl(
+        magnifier_src,
+        r'(?m)^[ \t]*(?:@MainActor\s+)?(?:(?:private|fileprivate|internal|public)\s+)*(?:final\s+)?class\s+SidebarRowFrames\b',
+        'SidebarMagnifier.swift',
+    )
+    masked_frames = mask_comments_and_strings(frames_decl)
+    for pattern, desc in (
+        (r'\bvar\s+isHoldingFrames\s*:\s*Bool\b', 'plain non-observed isHoldingFrames flag'),
+        (r'\blet\s+flushRevision\s*=\s*ObservedValue<UInt64>\s*\(\s*0\s*\)', 'ObservedValue<UInt64>(0) flushRevision'),
+        (r'\bfunc\s+beginHold\s*\(', 'beginHold(for:)'),
+        (r'\bfunc\s+endHold\s*\(', 'endHold()'),
+    ):
+        require_regex(masked_frames, pattern, desc, 'SidebarMagnifier.swift (SidebarRowFrames)')
+
+    tracker_decl = extract_unique_decl(
+        magnifier_src,
+        r'(?m)^[ \t]*(?:(?:private|fileprivate|internal|public)\s+)*struct\s+SidebarRowFrameTracker\b',
+        'SidebarMagnifier.swift',
+    )
+    masked_tracker = mask_comments_and_strings(tracker_decl)
+    require_regex(
+        masked_tracker,
+        r'\bguard\s+reported\.generation\s*==\s*appearGeneration\s+else\s*\{\s*return\s*\}',
+        'generation freshness guard in SidebarRowFrameTracker action',
+        'SidebarMagnifier.swift (SidebarRowFrameTracker)',
+    )
+    require_regex(
+        masked_tracker,
+        r'\bif\s+reported\.active\s*&&\s*isAppeared\s*&&\s*isTrackable\b',
+        'live isAppeared and isTrackable check before frames.note in SidebarRowFrameTracker',
+        'SidebarMagnifier.swift (SidebarRowFrameTracker)',
+    )
+    require_regex(
+        masked_tracker,
+        r'\bframes\s*\.\s*flushRevision\s*\.\s*value\b',
+        'frames.flushRevision.value observation in SidebarRowFrameTracker',
+        'SidebarMagnifier.swift (SidebarRowFrameTracker)',
+    )
+    require_regex(
+        masked_tracker,
+        r'\bif\s+frames\s*\.\s*isHoldingFrames\s*,\s*let\s+previous\s*=\s*lastReported\s*\.\s*load\s*\(\s*\)',
+        'isHoldingFrames short-circuit returning last reported value in SidebarRowFrameTracker',
+        'SidebarMagnifier.swift (SidebarRowFrameTracker)',
+    )
+
+
+def run_negative_controls(sidebar_view_src: str, magnifier_src: str) -> None:
+    def expect_failure(fn, mutated: str, label: str) -> None:
+        try:
+            fn(mutated)
+        except SystemExit:
+            return
+        fail(f'negative control failed: did not catch {label}')
+
+    for label, old, new in (
+        (
+            'missing endRowFrameHold() on drag start',
+            '                                if rowFrames.isHoldingFrames || projectFrames.isHoldingFrames {\n                                    endRowFrameHold()\n                                }',
+            '                                // omitted hold end',
+        ),
+        (
+            'SidebarView.body observing flushRevision',
+            '        let placements: UInt64 = threadPlacements',
+            '        let _ = rowFrames.flushRevision.value\n        let placements: UInt64 = threadPlacements',
+        ),
+        (
+            'SidebarView.fold omitting holdRowFramesForSlide()',
+            '        guard let parentID else { return }\n        holdRowFramesForSlide()',
+            '        guard let parentID else { return }',
+        ),
+    ):
+        if sidebar_view_src.count(old) != 1:
+            fail(f'negative control anchor mismatch for {label} (count={sidebar_view_src.count(old)})')
+        expect_failure(check_sidebar_view_source, sidebar_view_src.replace(old, new, 1), label)
+
+    for label, old, new in (
+        (
+            'SidebarRowFrameTracker missing isHoldingFrames short-circuit',
+            '                if frames.isHoldingFrames, let previous = lastReported.load() {\n                    return previous\n                }',
+            '                // hold disabled',
+        ),
+        (
+            'SidebarRowFrameTracker missing flushRevision read',
+            '        let flush = frames.flushRevision.value',
+            '        let flush: UInt64 = 0',
+        ),
+    ):
+        if magnifier_src.count(old) != 1:
+            fail(f'negative control anchor mismatch for {label} (count={magnifier_src.count(old)})')
+        expect_failure(check_magnifier_source, magnifier_src.replace(old, new, 1), label)
+
 
 def extract_owner_snippets(magnifier_src: str) -> tuple[str, str]:
     decl = extract_unique_decl(
@@ -363,6 +507,7 @@ def extract_tracker_space_expr(magnifier_src: str) -> str:
 
 SWIFT_HARNESS_TEMPLATE = r'''import AppKit
 import Foundation
+import Observation
 import SwiftUI
 
 @MainActor
@@ -442,6 +587,39 @@ private struct UntrackableRowHarnessView: View {
         }
         .coordinateSpace(name: "sidebar-list")
         .frame(width: 260, height: 80, alignment: .topLeading)
+    }
+}
+
+@MainActor
+@Observable
+private final class SlideHoldModel {
+    var topPadding: CGFloat = 0
+}
+
+private struct SlideHoldHarnessView: View {
+    let rowID: UUID
+    let frames: SidebarRowFrames
+    let model: SlideHoldModel
+    let onAction: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: model.topPadding)
+            Text("Sliding Row")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 30)
+                .modifier(SidebarRowFrameTracker(
+                    id: rowID,
+                    space: __TRACKER_SPACE_EXPR__,
+                    frames: frames,
+                    isTrackable: true,
+                    onHeight: { _ in
+                        MainActor.assumeIsolated { onAction() }
+                    }
+                ))
+        }
+        .coordinateSpace(name: "sidebar-list")
+        .frame(width: 260, height: 220, alignment: .topLeading)
     }
 }
 
@@ -701,6 +879,85 @@ struct SidebarMagnifierChecks {
         )
     }
 
+    // (5) Slide hold suppresses per-frame action callbacks and flushes final frame once on clear.
+    private static func runSlideHoldCheck() {
+        let frames = SidebarRowFrames()
+        let rowID = UUID()
+        let model = SlideHoldModel()
+        var actionCount = 0
+
+        let host = NSHostingView(
+            rootView: SlideHoldHarnessView(
+                rowID: rowID,
+                frames: frames,
+                model: model,
+                onAction: { actionCount += 1 }
+            )
+        )
+        host.sizingOptions = []
+        host.frame = NSRect(x: 0, y: 0, width: 260, height: 220)
+
+        withExtendedLifetime(host) {
+            settleHost(host) {
+                frames.frame(of: rowID) != nil
+            }
+            guard let initial = frames.frame(of: rowID) else {
+                expect(false, "initial frame must be recorded before slide hold")
+                return
+            }
+            expect(abs(initial.minY - 0) < 1, "initial frame minY must be near 0, got \(initial)")
+            let actionsBeforeHold = actionCount
+
+            frames.beginHold(for: .seconds(5))
+            expect(frames.isHoldingFrames, "beginHold must set isHoldingFrames == true")
+            model.topPadding = 40
+            settleHost(host, passes: 5)
+            expect(
+                actionCount == actionsBeforeHold,
+                "geometry action must not fire while holding (before=\(actionsBeforeHold), during=\(actionCount))"
+            )
+            expect(
+                frames.frame(of: rowID) == initial,
+                "stored frame must stay at pre-hold value while holding, got \(String(describing: frames.frame(of: rowID)))"
+            )
+
+            let flushBefore = frames.flushRevision.value
+            frames.endHold()
+            expect(!frames.isHoldingFrames, "endHold must clear isHoldingFrames")
+            expect(frames.flushRevision.value == flushBefore &+ 1, "endHold must bump flushRevision once")
+            settleHost(host) {
+                guard let current = frames.frame(of: rowID) else { return false }
+                return abs(current.minY - 40) < 1
+            }
+            guard let afterManualEnd = frames.frame(of: rowID) else {
+                expect(false, "frame must be present after endHold")
+                return
+            }
+            expect(abs(afterManualEnd.minY - 40) < 1, "frame must flush to minY=40 after endHold, got \(afterManualEnd)")
+            expect(
+                actionCount == actionsBeforeHold + 1,
+                "endHold must report final frame exactly once (expected \(actionsBeforeHold + 1), got \(actionCount))"
+            )
+            expect(
+                frames.hoveredRow(at: CGPoint(x: afterManualEnd.midX, y: afterManualEnd.midY)) == rowID,
+                "hover hit test must match flushed frame immediately after endHold"
+            )
+
+            // Timed hold clear also flushes automatically once duration elapses.
+            frames.beginHold(for: .milliseconds(50))
+            model.topPadding = 80
+            settleHost(host) {
+                !frames.isHoldingFrames && (frames.frame(of: rowID).map { abs($0.minY - 80) < 1 } ?? false)
+            }
+            expect(!frames.isHoldingFrames, "timed hold must clear automatically")
+            guard let afterTimedEnd = frames.frame(of: rowID) else {
+                expect(false, "frame must be present after timed hold clear")
+                return
+            }
+            expect(abs(afterTimedEnd.minY - 80) < 1, "frame must flush to minY=80 after timed hold clear, got \(afterTimedEnd)")
+        }
+    }
+
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
@@ -709,6 +966,7 @@ struct SidebarMagnifierChecks {
         runOwnerIsolationCheck()
         runUntrackableRowCheck()
         runMagnifierDisableRecoveryCheck()
+        runSlideHoldCheck()
     }
 }
 '''
@@ -737,31 +995,15 @@ def main() -> None:
     check_sidebar_view_source(sidebar_view_src)
 
     magnifier_src = SIDEBAR_MAGNIFIER.read_text(encoding='utf-8')
-    tracker_decl = extract_unique_decl(
-        magnifier_src,
-        r'(?m)^[ \t]*(?:(?:private|fileprivate|internal|public)\s+)*struct\s+SidebarRowFrameTracker\b',
-        'SidebarMagnifier.swift',
-    )
-    masked_tracker = mask_comments_and_strings(tracker_decl)
-    require_regex(
-        masked_tracker,
-        r'\bguard\s+reported\.generation\s*==\s*appearGeneration\s+else\s*\{\s*return\s*\}',
-        'generation freshness guard in SidebarRowFrameTracker action',
-        'SidebarMagnifier.swift (SidebarRowFrameTracker)',
-    )
-    require_regex(
-        masked_tracker,
-        r'\bif\s+reported\.active\s*&&\s*isAppeared\s*&&\s*isTrackable\b',
-        'live isAppeared and isTrackable check before frames.note in SidebarRowFrameTracker',
-        'SidebarMagnifier.swift (SidebarRowFrameTracker)',
-    )
+    check_magnifier_source(magnifier_src)
+    run_negative_controls(sidebar_view_src, magnifier_src)
     owner_setup, owner_keepalive = extract_owner_snippets(magnifier_src)
     tracker_space_expr = extract_tracker_space_expr(magnifier_src)
 
     harness_source = render_template(
         SWIFT_HARNESS_TEMPLATE,
         {
-            '__TRACKER_SPACE_EXPR__': (tracker_space_expr, 2),
+            '__TRACKER_SPACE_EXPR__': (tracker_space_expr, 3),
             '__OWNER_SETUP__': (owner_setup, 1),
             '__OWNER_KEEPALIVE__': (owner_keepalive, 1),
         },

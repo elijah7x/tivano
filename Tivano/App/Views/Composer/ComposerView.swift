@@ -267,6 +267,7 @@ struct ComposerView: View {
         .onAppear { wireInsertMentionHandler() }
         .onDisappear {
             controller.tearDownSuggestions()
+            suggestionMenuBox.unbind()
             unwireInsertMentionHandler()
         }
         .onChange(of: runtime.threadID) { _, _ in
@@ -289,7 +290,11 @@ struct ComposerView: View {
         // input-method activations per switch instead of one.
         .modifier(ColumnVisibilityReaction(visibility: columnVisibility) { shown in
             if shown {
-                if takesFocusOnAppear, columnVisibility.ownsKeyboard(controller) { controller.focus() }
+                if takesFocusOnAppear, columnVisibility.ownsKeyboard(controller) {
+                    DispatchQueue.main.async {
+                        if columnVisibility.isShown, columnVisibility.ownsKeyboard(controller) { controller.focus() }
+                    }
+                }
             } else {
                 controller.hideSuggestions()
             }
@@ -534,6 +539,7 @@ struct ComposerView: View {
     }
 
     private func send() {
+        controller.commitPendingText()
         guard !headNeedsLead, !runtime.draft.isEmpty else { return }
         runtime.promptPrediction = nil
         historyIndex = nil
@@ -545,6 +551,9 @@ struct ComposerView: View {
             runtime.interruptAndSend()
         } else {
             runtime.send()
+        }
+        if runtime.draft.isEmpty {
+            controller.clearUndoHistory()
         }
     }
 
@@ -1172,7 +1181,10 @@ private struct ContextMeter: View {
         let hasCredits = CreditsReader.exposesCredits(provider, model: activeModel, endpoints: endpoints)
             && hasCreditsKey(for: provider, model: activeModel, endpoints: endpoints)
         let exposesLimits = PlanLimitsReader.exposesLimits(provider, model: activeModel, endpoints: endpoints)
-        if fraction != nil || exposesLimits || hasCredits {
+        let piUsage = provider == .pi ? runtime.piUsage : nil
+        let hasPiUsage = piUsage?.hasDisplayableData == true
+        let hasPiSessionSpend = provider == .pi && runtime.sessionTokenSpendTotal > 0
+        if fraction != nil || exposesLimits || hasCredits || (provider == .pi && (runtime.piUsage?.hasDisplayableData == true || runtime.sessionTokenSpendTotal > 0)) {
             Button {
                 isPresented.toggle()
             } label: {
@@ -1191,11 +1203,11 @@ private struct ContextMeter: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help(Text(verbatim: helpText(fraction: fraction, hasCredits: hasCredits)))
-            .accessibilityLabel(Text(verbatim: label(fraction: fraction, hasCredits: hasCredits)))
+            .help(Text(verbatim: helpText(fraction: fraction, hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)))
+            .accessibilityLabel(Text(verbatim: label(fraction: fraction, hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)))
             // The ring is the only reading of the context window on screen, so the number
             // behind it is spoken rather than left to the tooltip.
-            .accessibilityValue(Text(verbatim: fraction.map { String(format: Chrome.localized("%d%% of the context window used"), Int($0 * 100)) } ?? ""))
+            .accessibilityValue(Text(verbatim: fraction.map { String(format: Chrome.localized("%d%% of the context window used"), ContextUsage.percent($0)) } ?? ""))
             .popover(isPresented: $isPresented, arrowEdge: .bottom) {
                 VStack(spacing: 0) {
                     HStack {
@@ -1206,7 +1218,7 @@ private struct ContextMeter: View {
                     }
                     .padding(.top, 10)
                     .padding(.horizontal, 16)
-                    UsagePanel(usage: usage, provider: provider, modelID: activeModel, headsProvider: headsProvider, threadID: runtime.thread?.id)
+                    UsagePanel(usage: usage, provider: provider, modelID: activeModel, headsProvider: headsProvider, threadID: runtime.thread?.id, runtime: runtime)
                 }
                 .presentedChrome()
             }
@@ -1220,14 +1232,25 @@ private struct ContextMeter: View {
         return model.settings.hasAPIKey(for: provider)
     }
 
-    private func helpText(fraction: Double?, hasCredits: Bool) -> String {
-        if let fraction { return String(format: Chrome.localized("%d%% of the context window used"), Int(fraction * 100)) }
-        return hasCredits ? Chrome.localized("Remaining credits") : Chrome.localized("Usage limits")
+    private func fallbackLabel(hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
+        if hasPiUsage, let piUsage {
+            let hasLimits = piUsage.limits.map { !$0.windows.isEmpty || $0.problem != nil } ?? false
+            if hasLimits { return Chrome.localized("Usage limits") }
+            if piUsage.credits != nil { return Chrome.localized("Remaining credits") }
+        }
+        if hasCredits { return Chrome.localized("Remaining credits") }
+        if hasPiSessionSpend { return Chrome.localized("Session usage") }
+        return Chrome.localized("Usage limits")
     }
 
-    private func label(fraction: Double?, hasCredits: Bool) -> String {
+    private func helpText(fraction: Double?, hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
+        if let fraction { return String(format: Chrome.localized("%d%% of the context window used"), ContextUsage.percent(fraction)) }
+        return fallbackLabel(hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)
+    }
+
+    private func label(fraction: Double?, hasCredits: Bool, piUsage: PiUsageSnapshot?, hasPiUsage: Bool, hasPiSessionSpend: Bool) -> String {
         if fraction != nil { return Chrome.localized("Context window") }
-        return hasCredits ? Chrome.localized("Remaining credits") : Chrome.localized("Usage limits")
+        return fallbackLabel(hasCredits: hasCredits, piUsage: piUsage, hasPiUsage: hasPiUsage, hasPiSessionSpend: hasPiSessionSpend)
     }
 }
 
@@ -1269,10 +1292,14 @@ private struct SendDraftState: View {
         Button {
             if isRunning { runtime.interrupt() } else { send() }
         } label: {
-            Image.themed(isRunning ? "stop.fill" : "arrow.up")
-                .font(Chrome.iconFont)
-                .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
+            // Two still symbols trading places. The symbol-replace effect redraws one at a new
+            // size every frame, and each redraw made the main thread wait for the window server:
+            // whole frames of it, right as a message is sent.
+            ZStack {
+                glyph("arrow.up", isShown: !isRunning)
+                glyph("stop.fill", isShown: isRunning)
+            }
+                .animation(.smooth(duration: 0.25), value: isRunning)
                 .frame(width: 28, height: 28)
                 .background(isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .circle)
         }
@@ -1282,6 +1309,14 @@ private struct SendDraftState: View {
         .padding(.leading, 4)
         .help(Text(verbatim: helpText(isRunning: isRunning, headsWorking: headsWorking)))
         .accessibilityLabel(Text(verbatim: isRunning ? Chrome.localized("Stop") : Chrome.localized("Send")))
+    }
+
+    private func glyph(_ name: String, isShown: Bool) -> some View {
+        Image.themed(name)
+            .font(Chrome.iconFont)
+            .foregroundStyle(.white)
+            .scaleEffect(isShown ? 1 : 0.5)
+            .opacity(isShown ? 1 : 0)
     }
 
     private func helpText(isRunning: Bool, headsWorking: Bool) -> String {
@@ -1519,6 +1554,15 @@ private final class SuggestionMenuBox {
     @ObservationIgnored var onPick: (Suggestion) -> Void = { _ in }
     @ObservationIgnored var onSelectFilter: (SuggestionState.MentionFilter) -> Void = { _ in }
     @ObservationIgnored var onRetryCommands: () -> Void = {}
+
+    /// The closures capture the composer, whose state this box is: dropped with it, or a
+    /// closed chat stays in memory.
+    func unbind() {
+        onSelect = { _ in }
+        onPick = { _ in }
+        onSelectFilter = { _ in }
+        onRetryCommands = {}
+    }
 }
 
 /// The slash/@ list hosted in a token-anchored NSPopover (see ComposerController).
@@ -1759,12 +1803,22 @@ final class FileIndex {
         var isASCII: Bool
     }
 
-    nonisolated private struct Snapshot: Sendable {
-        var entries: [Entry]
-        var topLevelFolders: [String]
-        var topFiles: [String]
+    nonisolated private final class Snapshot: Sendable {
+        let entries: [Entry]
+        let topLevelFolders: [String]
+        let topFiles: [String]
 
         static let empty = Snapshot(entries: [], topLevelFolders: [], topFiles: [])
+
+        init(entries: [Entry], topLevelFolders: [String], topFiles: [String]) {
+            self.entries = entries
+            self.topLevelFolders = topLevelFolders
+            self.topFiles = topFiles
+        }
+    }
+
+    private struct WeakIndex {
+        weak var value: FileIndex?
     }
 
     @ObservationIgnored private var snapshot = Snapshot.empty
@@ -1777,15 +1831,49 @@ final class FileIndex {
     /// A composer that finds its directory already building joins that build rather than
     /// waiting on nothing; two builds run at most, bounded by count and estimated memory cost.
     private static let builtCacheLimit = 4
-    private static let builtCacheCostLimit = 32 * 1024 * 1024
+    private static let entryCostBytes = 260
+    private static let builtCacheCostLimit = 20 * 1024 * 1024
     private nonisolated static let bareSuggestionCap = 64
     private static var built = makeBuiltCache()
     private static var building: [String: Task<Snapshot, Never>] = [:]
+    private static var liveIndexes: [WeakIndex] = []
     private static var memoryPressureObserver: (any NSObjectProtocol)?
     private static let freshness: TimeInterval = 60
 
     private static func makeBuiltCache() -> RecentCache<String, (snapshot: Snapshot, builtAt: Date)> {
         RecentCache(limit: builtCacheLimit, costLimit: builtCacheCostLimit)
+    }
+
+    private static func registerLive(_ index: FileIndex) {
+        liveIndexes.removeAll { $0.value == nil }
+        if !liveIndexes.contains(where: { $0.value === index }) {
+            liveIndexes.append(WeakIndex(value: index))
+        }
+    }
+
+    private static func sharedLiveSnapshot(for directory: String, excluding requester: FileIndex) -> (snapshot: Snapshot, builtAt: Date)? {
+        liveIndexes.removeAll { $0.value == nil }
+        var best: (snapshot: Snapshot, builtAt: Date)?
+        for ref in liveIndexes {
+            guard let index = ref.value, index !== requester,
+                  index.directory == directory,
+                  let builtAt = index.builtAt,
+                  !index.snapshot.entries.isEmpty else { continue }
+            if best == nil || builtAt > best!.builtAt {
+                best = (index.snapshot, builtAt)
+            }
+        }
+        return best
+    }
+
+    private static func publishSnapshot(_ fresh: Snapshot, builtAt: Date, for directory: String) {
+        built.insert((fresh, builtAt), for: directory, cost: max(64, fresh.entries.count * entryCostBytes))
+        liveIndexes.removeAll { $0.value == nil }
+        for ref in liveIndexes {
+            guard let index = ref.value, index.directory == directory else { continue }
+            index.snapshot = fresh
+            index.builtAt = builtAt
+        }
     }
 
     private static func armMemoryPressureIfNeeded() {
@@ -1810,40 +1898,47 @@ final class FileIndex {
 
     func prepare(_ directory: String) async {
         Self.armMemoryPressureIfNeeded()
+        Self.registerLive(self)
         guard !Task.isCancelled else { return }
-        if self.directory != directory {
+        let normalized = (directory as NSString).standardizingPath
+        if self.directory != normalized {
             reset()
-            self.directory = directory
+            self.directory = normalized
         }
         if let builtAt, Date.now.timeIntervalSince(builtAt) <= Self.freshness { return }
         let generation = generation
-        while !Task.isCancelled, self.generation == generation, self.directory == directory {
-            if let cached = Self.built.value(for: directory) {
+        while !Task.isCancelled, self.generation == generation, self.directory == normalized {
+            if let cached = Self.built.value(for: normalized) {
                 snapshot = cached.snapshot
                 builtAt = cached.builtAt
                 guard Date.now.timeIntervalSince(cached.builtAt) > Self.freshness else { return }
+            } else if let shared = Self.sharedLiveSnapshot(for: normalized, excluding: self) {
+                snapshot = shared.snapshot
+                builtAt = shared.builtAt
+                guard Date.now.timeIntervalSince(shared.builtAt) > Self.freshness else { return }
             } else {
                 snapshot = .empty
             }
             let task: Task<Snapshot, Never>
-            if let pending = Self.building[directory] {
+            if let pending = Self.building[normalized] {
                 task = pending
             } else if Self.building.count >= 2, let pending = Self.building.values.first {
                 _ = await pending.value
                 continue
             } else {
                 task = Task {
-                    let fresh = await Self.build(directory)
-                    Self.built.insert((fresh, .now), for: directory, cost: max(64, fresh.entries.count * 96))
-                    Self.building.removeValue(forKey: directory)
+                    let fresh = await Self.build(normalized)
+                    let now = Date.now
+                    Self.publishSnapshot(fresh, builtAt: now, for: normalized)
+                    Self.building.removeValue(forKey: normalized)
                     return fresh
                 }
-                Self.building[directory] = task
+                Self.building[normalized] = task
             }
             let fresh = await task.value
-            guard !Task.isCancelled, self.generation == generation, self.directory == directory else { return }
+            guard !Task.isCancelled, self.generation == generation, self.directory == normalized else { return }
             snapshot = fresh
-            builtAt = Self.built.value(for: directory)?.builtAt ?? .now
+            builtAt = Self.built.value(for: normalized)?.builtAt ?? .now
             return
         }
     }

@@ -177,6 +177,7 @@ private struct QuickChatInput: View {
                 }
 
                 ChromeCircleButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open in Tivano") {
+                    composerController.commitPendingText()
                     controller.expand(model: model)
                 }
 
@@ -208,6 +209,7 @@ private struct QuickChatInput: View {
         }
         .onDisappear {
             composerController.tearDownSuggestions()
+            suggestionMenuBox.unbind()
         }
         .onChange(of: state.focusToken) { _, _ in
             editorHasFocus = true
@@ -333,6 +335,7 @@ private struct QuickChatInput: View {
     // MARK: - Actions
 
     private func send(openAfter: Bool) {
+        composerController.commitPendingText()
         guard !state.isEmpty else { return }
         composerController.suggestionRefresh?.cancel()
         suggestions = QuickChatSuggestionState()
@@ -884,6 +887,14 @@ private final class QuickChatSuggestionMenuBox {
     @ObservationIgnored var onPick: (QuickChatSuggestion) -> Void = { _ in }
     @ObservationIgnored var onChangeFilter: (QuickChatMentionFilter) -> Void = { _ in }
     @ObservationIgnored var onRetryCommands: () -> Void = {}
+
+    /// The closures capture the view, whose state this box is: dropped with it.
+    func unbind() {
+        onSelect = { _ in }
+        onPick = { _ in }
+        onChangeFilter = { _ in }
+        onRetryCommands = {}
+    }
 }
 
 private struct QuickChatSuggestionMenuView: View {

@@ -183,17 +183,23 @@ struct StreamCoalescing: Sendable {
                 return key
             },
             mergeInPlace: { lhs, rhs in
-                guard let (field, rhsText) = claudeMergeableIncomingDelta(lhs: lhs, rhs: rhs, limit: limit) else {
+                guard let incoming = claudeMergeableIncomingDelta(lhs: lhs, rhs: rhs, limit: limit) else {
                     return false
                 }
                 guard var top = takeRootObject(from: &lhs),
                       var event = takeObject(from: &top, key: "event"),
                       var delta = takeObject(from: &event, key: "delta"),
-                      var text = takeString(from: &delta, key: field) else {
+                      var text = takeString(from: &delta, key: incoming.field) else {
                     return false
                 }
-                text += rhsText
-                delta[field] = .string(text)
+                text += incoming.text
+                delta[incoming.field] = .string(text)
+                if let estimatedTokens = incoming.estimatedTokens {
+                    delta["estimated_tokens"] = .int(estimatedTokens)
+                }
+                if let estimatedTokensDelta = incoming.estimatedTokensDelta {
+                    delta["estimated_tokens_delta"] = .int(estimatedTokensDelta)
+                }
                 event["delta"] = .object(delta)
                 top["event"] = .object(event)
                 lhs = .object(top)
@@ -317,7 +323,7 @@ struct StreamCoalescing: Sendable {
         lhs: JSONValue,
         rhs: JSONValue,
         limit: Int
-    ) -> (field: String, text: String)? {
+    ) -> (field: String, text: String, estimatedTokens: Int?, estimatedTokensDelta: Int?)? {
         guard case .object(let lhsTop) = lhs,
               case .object(let rhsTop) = rhs,
               lhsTop["type"]?.string == "stream_event",
@@ -340,7 +346,24 @@ struct StreamCoalescing: Sendable {
               canConcatenate(lhsText, rhsText, limit: limit) else {
             return nil
         }
-        return (field, rhsText)
+        let estimatedTokens: Int?
+        let estimatedTokensDelta: Int?
+        if deltaType == "thinking_delta" {
+            if let rhsEst = rhsDelta["estimated_tokens"]?.int {
+                estimatedTokens = lhsDelta["estimated_tokens"]?.int.map { max($0, rhsEst) } ?? rhsEst
+            } else {
+                estimatedTokens = nil
+            }
+            if let rhsInc = rhsDelta["estimated_tokens_delta"]?.int {
+                estimatedTokensDelta = lhsDelta["estimated_tokens_delta"]?.int.map { $0 + rhsInc } ?? rhsInc
+            } else {
+                estimatedTokensDelta = nil
+            }
+        } else {
+            estimatedTokens = nil
+            estimatedTokensDelta = nil
+        }
+        return (field, rhsText, estimatedTokens, estimatedTokensDelta)
     }
 
     private static func canConcatenate(_ lhs: String, _ rhs: String, limit: Int) -> Bool {

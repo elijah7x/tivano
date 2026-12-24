@@ -133,7 +133,8 @@ enum LinkParagraphView {
         streaming: Bool = false,
         mentions: [HydraPersona] = [],
         targets: [String: HydraMentionTarget] = [:],
-        paragraphStyle: NSParagraphStyle? = nil
+        paragraphStyle: NSParagraphStyle? = nil,
+        linkBase: String? = nil
     ) -> NSMutableAttributedString {
         var attributes: [NSAttributedString.Key: Any] = [
             .font: ThemeTypeface.nsFont(size: pointSize),
@@ -143,6 +144,31 @@ enum LinkParagraphView {
             attributes[.paragraphStyle] = paragraphStyle
         }
         return NSMutableAttributedString(string: source, attributes: attributes)
+    }
+
+    static func mutableAttributed(
+        source: String,
+        pointSize: CGFloat,
+        codePointSize: CGFloat = TypeScale.shared.code(12),
+        dimmed: Bool,
+        streaming: Bool = false,
+        mentions: [HydraPersona] = [],
+        targets: [String: HydraMentionTarget] = [:],
+        paragraphStyle: NSParagraphStyle? = nil,
+        linkBase: String? = nil,
+        contextDirectories: inout [String]
+    ) -> NSMutableAttributedString {
+        mutableAttributed(
+            source: source,
+            pointSize: pointSize,
+            codePointSize: codePointSize,
+            dimmed: dimmed,
+            streaming: streaming,
+            mentions: mentions,
+            targets: targets,
+            paragraphStyle: paragraphStyle,
+            linkBase: linkBase
+        )
     }
 }
 
@@ -189,6 +215,7 @@ struct MarkdownTypographyChecks {
         let blocks = MarkdownParser.parse(markdown)
         let out = NSMutableAttributedString()
         let spacing = TypeScale.proseParagraphSpacing(pointSize)
+        var contextDirectories: [String] = []
         for block in blocks {
             ProseRunRepresentable.append(
                 block,
@@ -199,6 +226,8 @@ struct MarkdownTypographyChecks {
                 pointSize: pointSize,
                 mentions: [],
                 targets: [:],
+                linkBase: nil,
+                contextDirectories: &contextDirectories,
                 to: out
             )
         }
@@ -511,6 +540,19 @@ def main() -> None:
         'ProseRunView.swift',
         strip_access=True,
     )
+
+    style_key_decl = extract_unique_decl(
+        prose_run_body, r'(?m)^[ \t]*(?:(?:private|fileprivate|internal|public|nonisolated|@MainActor)\s+)*struct\s+ParagraphStyleKey\b', 'ProseRunView.swift', strip_access=True,
+    )
+    interned_style_decl = extract_unique_decl(
+        prose_run_body, r'(?m)^[ \t]*(?:(?:private|fileprivate|internal|public|nonisolated|@MainActor)\s+)*static\s+func\s+internedParagraphStyle\s*\(', 'ProseRunView.swift', strip_access=True,
+    )
+    append_decl = '\n\n'.join((
+        style_key_decl,
+        '@MainActor static var paragraphStyles = RecentCache<ParagraphStyleKey, NSParagraphStyle>(limit: 256)',
+        '@MainActor ' + interned_style_decl.replace('@MainActor', '', 1).lstrip(),
+        append_decl,
+    ))
 
     harness_source = render_template(
         SWIFT_HARNESS_TEMPLATE,

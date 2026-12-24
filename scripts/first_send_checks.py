@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Offline source guard for optimistic first-turn bubble rendering and fresh-thread load skip."""
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+SUBMISSION = 'Tivano/App/Runtime/ThreadRuntime+Submission.swift'
+TIMELINE = 'Tivano/App/Views/Chat/ThreadTimeline.swift'
+COMPOSER = 'Tivano/App/Views/Composer/ComposerView.swift'
 RUNTIME = 'Tivano/App/Runtime/ThreadRuntime.swift'
 APP_MODEL = 'Tivano/App/AppModel.swift'
 
@@ -31,6 +35,9 @@ def main():
     failures = []
     try:
         runtime = (ROOT / RUNTIME).read_text(encoding='utf-8')
+        submission = (ROOT / SUBMISSION).read_text(encoding='utf-8')
+        timeline = (ROOT / TIMELINE).read_text(encoding='utf-8')
+        composer = (ROOT / COMPOSER).read_text(encoding='utf-8')
         app_model = (ROOT / APP_MODEL).read_text(encoding='utf-8')
     except OSError as error:
         print(f'FAIL: {error}', file=sys.stderr)
@@ -38,6 +45,14 @@ def main():
 
     try:
         start_turn = block(runtime, '    private func startTurn(', RUNTIME)
+        send = block(runtime, '    func send(preservesHeadTiming: Bool = false) {', RUNTIME)
+        interrupt_send = block(runtime, '    func interruptAndSend() {', RUNTIME)
+        send_now = block(runtime, '    func sendFollowUpNow(_ id: UUID) {', RUNTIME)
+        drain = block(runtime, '    private func drainPendingSend() -> Bool {', RUNTIME)
+        append = block(runtime, '    private func append(_ item: TimelineItem, endsStreaming: Bool = true) {', RUNTIME)
+        begin = block(submission, '    func beginSubmission(', SUBMISSION)
+        transition = block(timeline, '    private static func transition(for block: DisplayBlock) -> AnyTransition {', TIMELINE)
+        send_button = block(composer, 'private struct SendDraftState: View {', COMPOSER)
         begin_guard = block(start_turn, 'guard await app.beginThreadTurnAsync(threadID) else {', RUNTIME)
         runtime_init = block(runtime, '    init(threadID: UUID, app: AppModel) {', RUNTIME)
         new_thread = block(app_model, '    func newThread(affiliation choice: NewThreadAffiliation,', APP_MODEL)
@@ -67,6 +82,37 @@ def main():
     reset_pos = begin_guard.find('currentTurnID = nil')
     if owner_pos < 0 or reset_pos < 0 or owner_pos > reset_pos:
         failures.append(f'{RUNTIME}: failure rollback must reset turn state only while this turn still owns it')
+
+    # The bubble is on screen from the click: everything a turn waits for comes after it.
+    shown = send.find('showOutgoing(')
+    if shown < 0 or shown > send.find('beginSubmission {'):
+        failures.append(f'{RUNTIME}: send() must show the bubble before it starts the submission')
+    if 'outgoing: showOutgoing(' not in interrupt_send:
+        failures.append(f'{RUNTIME}: interruptAndSend() must show the bubble before the running turn stops')
+    if send_now.count('showOutgoing(') != 2:
+        failures.append(f'{RUNTIME}: sendFollowUpNow() must show the bubble both idle and over a running turn')
+    once_shown = block(submission, '    func interruptOnceShown() {', SUBMISSION)
+    if 'interruptOnceShown()' not in interrupt_send or 'interruptOnceShown()' not in send_now \
+            or re.search(r'\binterrupt\(\)', interrupt_send + send_now) \
+            or not 0 <= once_shown.find('await DrawnFrame.next()') < once_shown.find('guard hasPendingSendForUpdate, currentTurnID == turnID') < once_shown.find(' interrupt()'):
+        failures.append(f'{RUNTIME}: a send over a running turn must stop it only once the bubble is drawn, and only that turn')
+    if 'outgoing: pending.outgoing' not in drain or 'retireOutgoing(pending.outgoing)' not in drain:
+        failures.append(f'{RUNTIME}: drainPendingSend() must hand its bubble to the turn, or retire it')
+    if 'defer { retireOutgoing(outgoing) }' not in start_turn or start_turn.find('defer { retireOutgoing') > start_turn.find('await '):
+        failures.append(f'{RUNTIME}: startTurn must retire a bubble whose turn never opened, on every exit')
+    if 'outgoing?.startedItem()' not in start_turn or 'outgoing?.turnID' not in start_turn or 'takeOutgoing(item.id) ?? TimelineEntry(item)' not in append:
+        failures.append(f'{RUNTIME}: the turn must take over the row already on screen')
+    drawn = begin.find('await DrawnFrame.next()')
+    if drawn < 0 or drawn > begin.find('await ensureLoaded()'):
+        failures.append(f'{SUBMISSION}: beginSubmission must let the bubble be drawn before any other work')
+    if runtime.count('pendingSend == nil && outgoing.isEmpty') != 2:
+        failures.append(f'{RUNTIME}: a chat with a message on its way in must not be dropped from memory')
+    if 'outgoing: runtime.outgoing.map(\\.entry)' not in timeline or 'DisplayBlock.turnBlockID(turnID, firstRow: entry.id)' not in timeline:
+        failures.append(f'{TIMELINE}: the timeline must draw every sent message, loading or not, under the id its turn will have')
+    if 'symbolEffect' in send_button or 'glyph("stop.fill", isShown: isRunning)' not in send_button:
+        failures.append(f'{COMPOSER}: the send button must not redraw its symbol every frame; each redraw stalls the main thread')
+    if 'first.kind == .user' not in transition:
+        failures.append(f"{TIMELINE}: the user's own message must not fade in")
 
     if 'let fresh = app.takeFreshThread(threadID)' not in runtime_init:
         failures.append(f'{RUNTIME}: init must consume takeFreshThread(threadID) unconditionally, before any prefetch condition')

@@ -71,7 +71,11 @@ struct ChatBadge<Glyph: View, Detail: View>: View {
                 coordinator.close()
             }
         }
-        .onAppear { coordinator.onClose = { isPresented = false } }
+        .onAppear {
+            // The binding alone: a closure over `self` would hold the coordinator that holds it.
+            let presented = $isPresented
+            coordinator.onClose = { presented.wrappedValue = false }
+        }
         .onDisappear { coordinator.close() }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 96)
@@ -118,7 +122,11 @@ private struct BadgePopoverModifier<Detail: View>: ViewModifier {
                     coordinator.close()
                 }
             }
-            .onAppear { coordinator.onClose = { isPresented = false } }
+            .onAppear {
+            // The binding alone: a closure over `self` would hold the coordinator that holds it.
+            let presented = $isPresented
+            coordinator.onClose = { presented.wrappedValue = false }
+        }
             .onDisappear { coordinator.close() }
     }
 }

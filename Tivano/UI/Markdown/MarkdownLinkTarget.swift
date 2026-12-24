@@ -6,6 +6,30 @@ enum MarkdownLinkTarget: Equatable {
     case file(URL)
     case missing(String)
 
+    /// Captures one inline-code file-existence verdict so caches can detect file creation,
+    /// deletion, or override without re-parsing prose that has no code-path candidates.
+    struct CodePathProbe: Equatable, Sendable {
+        let candidate: URL
+        let rawText: String
+        let base: String?
+        let contextDirectories: [String]
+        let resolvedPath: String?
+
+        func isStillValid() -> Bool {
+            let current = MarkdownLinkTarget.resolveCodeSpanURL(
+                candidate,
+                rawText: rawText,
+                base: base,
+                contextDirectories: contextDirectories
+            )?.path
+            return current == resolvedPath
+        }
+    }
+
+    static func areProbesValid(_ probes: [CodePathProbe]) -> Bool {
+        probes.allSatisfy { $0.isStillValid() }
+    }
+
     static let autolinkExtensions: Set<String> = [
         // Images
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff",
@@ -93,22 +117,174 @@ enum MarkdownLinkTarget: Equatable {
     }
 
     static func autolinkedLocalPaths(_ parsed: AttributedString) -> AttributedString {
+        var ignored: [String] = []
+        var ignoredProbes: [CodePathProbe] = []
+        return autolinkedLocalPaths(
+            parsed,
+            base: nil,
+            requireExistingCodeSpans: false,
+            recordContext: false,
+            contextDirectories: &ignored,
+            probes: &ignoredProbes
+        )
+    }
+
+    static func autolinkedLocalPaths(
+        _ parsed: AttributedString,
+        base: String?,
+        requireExistingCodeSpans: Bool
+    ) -> AttributedString {
+        var contextDirectories: [String] = []
+        var ignoredProbes: [CodePathProbe] = []
+        return autolinkedLocalPaths(
+            parsed,
+            base: base,
+            requireExistingCodeSpans: requireExistingCodeSpans,
+            recordContext: requireExistingCodeSpans,
+            contextDirectories: &contextDirectories,
+            probes: &ignoredProbes
+        )
+    }
+
+    static func autolinkedLocalPaths(
+        _ parsed: AttributedString,
+        base: String?,
+        requireExistingCodeSpans: Bool,
+        contextDirectories: inout [String]
+    ) -> AttributedString {
+        var ignoredProbes: [CodePathProbe] = []
+        return autolinkedLocalPaths(
+            parsed,
+            base: base,
+            requireExistingCodeSpans: requireExistingCodeSpans,
+            recordContext: true,
+            contextDirectories: &contextDirectories,
+            probes: &ignoredProbes
+        )
+    }
+
+    static func autolinkedLocalPaths(
+        _ parsed: AttributedString,
+        base: String?,
+        requireExistingCodeSpans: Bool,
+        contextDirectories: inout [String],
+        probes: inout [CodePathProbe]
+    ) -> AttributedString {
+        autolinkedLocalPaths(
+            parsed,
+            base: base,
+            requireExistingCodeSpans: requireExistingCodeSpans,
+            recordContext: true,
+            contextDirectories: &contextDirectories,
+            probes: &probes
+        )
+    }
+
+    /// Collects resolved parent directories from explicit links, prose paths, and inline-code
+    /// paths in `source` so sibling segments (such as a list after a paragraph during streaming)
+    /// share the same directory context for bare filenames.
+    static func collectResolvedDirectories(
+        in source: String,
+        base: String?,
+        into directories: inout [String]
+    ) {
+        guard source.contains("/") || source.contains("file://") || source.contains("](") else {
+            return
+        }
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        let parsed = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
+        var ignoredProbes: [CodePathProbe] = []
+        _ = autolinkedLocalPaths(
+            parsed,
+            base: base,
+            requireExistingCodeSpans: true,
+            recordContext: true,
+            contextDirectories: &directories,
+            probes: &ignoredProbes
+        )
+    }
+
+    private static func resolveCodeSpanURL(
+        _ candidateURL: URL,
+        rawText: String,
+        base: String?,
+        contextDirectories: [String]
+    ) -> URL? {
+        if case .file(let fileURL) = resolve(candidateURL, base: base) {
+            return fileURL
+        }
+        if isBareCodeFilename(rawText) {
+            for dir in contextDirectories.reversed() {
+                if case .file(let fileURL) = resolve(candidateURL, base: dir) {
+                    return fileURL
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func autolinkedLocalPaths(
+        _ parsed: AttributedString,
+        base: String?,
+        requireExistingCodeSpans: Bool,
+        recordContext: Bool,
+        contextDirectories: inout [String],
+        probes: inout [CodePathProbe]
+    ) -> AttributedString {
         var out: AttributedString?
         for run in parsed.runs {
             let slice = parsed[run.range]
-            if run.link != nil {
+            if let existingURL = run.link {
+                if recordContext, case .file(let fileURL) = resolve(existingURL, base: base) {
+                    recordContextDirectory(for: fileURL, into: &contextDirectories)
+                }
                 out?.append(AttributedString(slice))
                 continue
             }
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
                 let text = String(slice.characters)
-                if let url = autolinkCodeSpanURL(text) {
-                    var built = beginAutolinkOutput(&out, parsed: parsed, upTo: run.range.lowerBound)
-                    var linked = AttributedString(slice)
-                    linked.link = url
-                    built.append(linked)
-                    out = built
+                if let candidateURL = autolinkCodeSpanURL(text) {
+                    let resolvedURL: URL?
+                    if requireExistingCodeSpans {
+                        let contextSnapshot = isBareCodeFilename(text) ? contextDirectories : []
+                        let matched = resolveCodeSpanURL(
+                            candidateURL,
+                            rawText: text,
+                            base: base,
+                            contextDirectories: contextSnapshot
+                        )
+                        probes.append(
+                            CodePathProbe(
+                                candidate: candidateURL,
+                                rawText: text,
+                                base: base,
+                                contextDirectories: contextSnapshot,
+                                resolvedPath: matched?.path
+                            )
+                        )
+                        if let fileURL = matched, recordContext, !isBareCodeFilename(text) || resolve(candidateURL, base: base) == .file(fileURL) {
+                            recordContextDirectory(for: fileURL, into: &contextDirectories)
+                        }
+                        resolvedURL = matched
+                    } else {
+                        resolvedURL = candidateURL
+                        if recordContext, case .file(let fileURL) = resolve(candidateURL, base: base) {
+                            recordContextDirectory(for: fileURL, into: &contextDirectories)
+                        }
+                    }
+                    if let url = resolvedURL {
+                        var built = beginAutolinkOutput(&out, parsed: parsed, upTo: run.range.lowerBound)
+                        var linked = AttributedString(slice)
+                        linked.link = url
+                        built.append(linked)
+                        out = built
+                    } else {
+                        out?.append(AttributedString(slice))
+                    }
                 } else {
                     out?.append(AttributedString(slice))
                 }
@@ -152,6 +328,9 @@ enum MarkdownLinkTarget: Equatable {
                     var linkSlice = piece(start..<end)
                     linkSlice.link = url
                     built.append(linkSlice)
+                    if recordContext, case .file(let fileURL) = resolve(url, base: base) {
+                        recordContextDirectory(for: fileURL, into: &contextDirectories)
+                    }
                 } else if end > cursor {
                     built.append(piece(start..<end))
                 }
@@ -162,6 +341,25 @@ enum MarkdownLinkTarget: Equatable {
             out = built
         }
         return out ?? parsed
+    }
+
+    private static func recordContextDirectory(for fileURL: URL, into contextDirectories: inout [String]) {
+        let dir = standardize(fileURL.deletingLastPathComponent().path)
+        guard !dir.isEmpty, dir != "/" else { return }
+        if contextDirectories.last == dir { return }
+        if let existing = contextDirectories.firstIndex(of: dir) {
+            contextDirectories.remove(at: existing)
+        }
+        contextDirectories.append(dir)
+    }
+
+    private static func isBareCodeFilename(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        return !trimmed.isEmpty
+            && !trimmed.contains("/")
+            && !trimmed.hasPrefix("~")
+            && !lowered.hasPrefix("file://")
     }
 
     private static func beginAutolinkOutput(
@@ -307,20 +505,170 @@ enum MarkdownLinkTarget: Equatable {
         if path.hasPrefix("~") {
             path = (path as NSString).expandingTildeInPath
         }
-        if !path.hasPrefix("/") {
-            guard let base, !base.isEmpty else {
-                return .missing(path)
+        if path.hasPrefix("/") {
+            if let existing = existingFileURL(for: path) {
+                return .file(existing)
             }
-            let expandedBase = base.hasPrefix("~") ? (base as NSString).expandingTildeInPath : base
-            path = standardize(expandedBase.hasSuffix("/") ? expandedBase + path : expandedBase + "/" + path)
+            return .missing(path)
         }
-        if FileManager.default.fileExists(atPath: path) {
-            return .file(URL(fileURLWithPath: path))
+        guard let base, !base.isEmpty else {
+            return .missing(path)
         }
-        if let stripped = stripLineColumnSuffix(from: path) {
-            return .file(URL(fileURLWithPath: stripped))
+        let expandedBase = base.hasPrefix("~") ? (base as NSString).expandingTildeInPath : base
+        let primary = joined(expandedBase, path)
+        if let existing = existingFileURL(for: primary) {
+            return .file(existing)
         }
-        return .missing(path)
+        // Bare filenames never walk up to parent directories.
+        guard path.contains("/") else {
+            return .missing(primary)
+        }
+        let isDotPrefixed = path.hasPrefix("./") || path.hasPrefix("../")
+        if !isDotPrefixed, let fallback = resolveParentFallbacks(rawPath: path, from: expandedBase) {
+            return .file(fallback)
+        }
+        if let mainCheckout = worktreeMainCheckout(for: expandedBase) {
+            if let existing = existingFileURL(for: joined(mainCheckout, path)) {
+                return .file(existing)
+            }
+            if !isDotPrefixed, let fallback = resolveParentFallbacks(rawPath: path, from: mainCheckout) {
+                return .file(fallback)
+            }
+        }
+        return .missing(primary)
+    }
+
+    private static func existingFileURL(for candidate: String) -> URL? {
+        if FileManager.default.fileExists(atPath: candidate) {
+            return URL(fileURLWithPath: candidate)
+        }
+        if let stripped = stripLineColumnSuffix(from: candidate) {
+            return URL(fileURLWithPath: stripped)
+        }
+        return nil
+    }
+
+    private static func joined(_ base: String, _ relative: String) -> String {
+        standardize(base.hasSuffix("/") ? base + relative : base + "/" + relative)
+    }
+
+    private static func parentDirectory(of path: String) -> String? {
+        let standardized = standardize(path)
+        guard !standardized.isEmpty, standardized != "/", standardized != "." else { return nil }
+        let parent = standardize((standardized as NSString).deletingLastPathComponent)
+        guard !parent.isEmpty, parent != standardized, parent != "/" else { return nil }
+        return parent
+    }
+
+    private static func resolveParentFallbacks(rawPath: String, from base: String) -> URL? {
+        guard let parentBase = parentDirectory(of: base) else { return nil }
+        if let existing = existingFileURL(for: joined(parentBase, rawPath)) {
+            return existing
+        }
+        let parentName = URL(fileURLWithPath: parentBase).lastPathComponent
+        if !parentName.isEmpty, parentName != "/", rawPath.hasPrefix(parentName + "/"),
+           let grandparent = parentDirectory(of: parentBase),
+           let existing = existingFileURL(for: joined(grandparent, rawPath)) {
+            return existing
+        }
+        return nil
+    }
+
+    private final class MainCheckoutCache: @unchecked Sendable {
+        static let shared = MainCheckoutCache()
+        private static let limit = 64
+
+        private let lock = NSLock()
+        private var entries: [String: String?] = [:]
+        private var order: [String] = []
+
+        func value(for base: String, compute: () -> String?) -> String? {
+            lock.lock()
+            if let hit = entries[base] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+
+            let resolved = compute()
+
+            lock.lock()
+            if entries[base] == nil {
+                if order.count >= Self.limit {
+                    let evicted = order.removeFirst()
+                    entries.removeValue(forKey: evicted)
+                }
+                order.append(base)
+            }
+            entries[base] = resolved
+            lock.unlock()
+            return resolved
+        }
+    }
+
+    private static func worktreeMainCheckout(for base: String) -> String? {
+        let standardizedBase = standardize(base)
+        guard !standardizedBase.isEmpty, standardizedBase != "/" else { return nil }
+        return MainCheckoutCache.shared.value(for: standardizedBase) {
+            resolveWorktreeMainCheckout(for: standardizedBase)
+        }
+    }
+
+    private static func resolveWorktreeMainCheckout(for standardizedBase: String) -> String? {
+        let dotGitPath = joined(standardizedBase, ".git")
+        guard let dotGitText = readSmallRegularFile(atPath: dotGitPath) else { return nil }
+        var rawGitDir: String?
+        for line in dotGitText.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("gitdir:") {
+                let value = String(trimmed.dropFirst("gitdir:".count)).trimmingCharacters(in: .whitespaces)
+                if !value.isEmpty {
+                    rawGitDir = value
+                    break
+                }
+            }
+        }
+        guard let rawGitDir else { return nil }
+        let gitDir = rawGitDir.hasPrefix("/") ? standardize(rawGitDir) : joined(standardizedBase, rawGitDir)
+
+        let commonGitDir: String
+        let commonDirFile = joined(gitDir, "commondir")
+        if let commonText = readSmallRegularFile(atPath: commonDirFile),
+           let firstLine = commonText.split(whereSeparator: \.isNewline)
+               .map({ $0.trimmingCharacters(in: .whitespaces) })
+               .first(where: { !$0.isEmpty }) {
+            commonGitDir = firstLine.hasPrefix("/") ? standardize(firstLine) : joined(gitDir, firstLine)
+        } else {
+            let fallbackCommon = joined(gitDir, "../..")
+            let gitDirParentName = URL(fileURLWithPath: gitDir).deletingLastPathComponent().lastPathComponent
+            let commonName = URL(fileURLWithPath: fallbackCommon).lastPathComponent
+            guard gitDirParentName == "worktrees" || commonName == ".git" else { return nil }
+            commonGitDir = fallbackCommon
+        }
+
+        guard isExistingDirectory(commonGitDir),
+              let mainCheckout = parentDirectory(of: commonGitDir),
+              mainCheckout != standardizedBase,
+              isExistingDirectory(mainCheckout) else {
+            return nil
+        }
+        return mainCheckout
+    }
+
+    private static func readSmallRegularFile(atPath path: String) -> String? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let size = (attrs[.size] as? NSNumber)?.intValue,
+              size > 0, size <= 4096,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func isExistingDirectory(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private static func standardize(_ path: String) -> String {
@@ -368,5 +716,70 @@ enum MarkdownLinkTarget: Equatable {
     private static func isExistingNonDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+    }
+}
+
+// MARK: - Bare web links in CJK prose
+
+extension MarkdownLinkTarget {
+    /// Full-width punctuation that ends a typed URL. Chinese and Japanese put no space after
+    /// one, so Foundation's autolinker runs on and takes the rest of the sentence into the link.
+    private static let urlEndingPunctuation: Set<Character> = Set("，。；：！？、（）【】《》〈〉「」『』〔〕“”‘’…")
+
+    /// Ends each bare web link at the first full-width punctuation mark and gives the words
+    /// after it back to the prose. Further full URLs in those words become links of their own.
+    /// Links the author wrote out in `source`, `[label](address)` or `<address>`, stay as
+    /// they are, even when the label is the address. The text itself never changes.
+    static func endingBareLinksAtPunctuation(_ parsed: AttributedString, source: String) -> AttributedString {
+        guard parsed.runs.contains(where: { bareLinkNeedsSplit(parsed, run: $0, source: source) }) else { return parsed }
+        var out = AttributedString()
+        for run in parsed.runs {
+            let slice = parsed[run.range]
+            guard bareLinkNeedsSplit(parsed, run: run, source: source) else {
+                out.append(AttributedString(slice))
+                continue
+            }
+            let characters = slice.characters
+            var cursor = characters.startIndex
+            while cursor < characters.endIndex {
+                let rest = characters[cursor...]
+                let isPunctuation = urlEndingPunctuation.contains(rest[cursor])
+                let end = rest.firstIndex { urlEndingPunctuation.contains($0) != isPunctuation } ?? characters.endIndex
+                var piece = AttributedString(slice[cursor..<end])
+                piece.link = isPunctuation ? nil : bareWebURL(String(characters[cursor..<end]))
+                out.append(piece)
+                cursor = end
+            }
+        }
+        return out
+    }
+
+    /// Whether a bare link's text can be swapped for a short title. Raw non-ASCII text may be
+    /// a sentence typed straight after the address, which a title would hide.
+    static func canShortenBareLink(_ display: String) -> Bool {
+        display.utf8.allSatisfy { $0 < 128 }
+    }
+
+    private static func bareLinkNeedsSplit(_ parsed: AttributedString, run: AttributedString.Runs.Run, source: String) -> Bool {
+        guard let link = run.link, !(run.inlinePresentationIntent ?? []).contains(.code) else { return false }
+        let characters = parsed[run.range].characters
+        guard characters.contains(where: { urlEndingPunctuation.contains($0) }) else { return false }
+        let text = String(characters)
+        guard bareWebURL(text) == link else { return false }
+        return !source.contains("[" + text + "](") && !source.contains("<" + text + ">")
+    }
+
+    private static func bareWebURL(_ text: String) -> URL? {
+        let lowered = text.lowercased()
+        let address: String
+        if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
+            address = text
+        } else if lowered.hasPrefix("www.") {
+            address = "http://" + text
+        } else {
+            return nil
+        }
+        guard let url = URL(string: address), url.host?.isEmpty == false else { return nil }
+        return url
     }
 }

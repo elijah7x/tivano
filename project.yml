@@ -58,6 +58,11 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+    postBuildScripts:
+      - name: Embed Tivano Code runtime
+        script: |
+          "$SRCROOT/scripts/embed_tivano_code_runtime.sh"
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_NAME: "Tivano"
@@ -76,6 +81,8 @@ targets:
         OTHER_CODE_SIGN_FLAGS: "--timestamp"
         DEAD_CODE_STRIPPING: YES
         SWIFT_OBJC_BRIDGING_HEADER: Tivano/App/Window/Tivano-Bridging-Header.h
+        # The runtime embed build phase reads runtime/tivano-code and writes build.noindex.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
       configs:
         Debug:
           PRODUCT_NAME: "Tivano Dev"

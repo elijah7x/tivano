@@ -97,62 +97,20 @@ enum ProductCaptures {
             await model.providers.loadCatalog(.opencode)
             model.updateThread(WebsiteCaptures.freshThreadID) { $0.hydraEnabled = true }
             await ensurePairs(model)
-            guard let thread = model.thread(WebsiteCaptures.freshThreadID) else { return nil }
-            let list = ModelList(thread: thread, hasHistory: false, onChoose: { _ in }, onBack: {})
-            let popover = stage.presentPopover(list.environment(model), width: 330, chipOf: WebsiteCaptures.freshThreadID)
+            let panel = ModelTeamPanel(threadID: WebsiteCaptures.freshThreadID, hasHistory: false, openSide: .lead)
+            let popover = stage.presentPopover(panel.environment(model), width: ModelTeamPanel.width(model), chipOf: WebsiteCaptures.freshThreadID)
             await stage.holdPopover(popover, seconds: 2.0)
             WebsiteCaptures.log("pairs popover shown=\(popover.isShown) size=\(popover.contentSize)")
             return popover
         }
-        // 4. capture-slider: zoomed on the effort card hanging from the composer's chip.
+        // 4. capture-slider: zoomed on the team panel hanging from the composer's chip.
         await capture(model, stage, recorder, name: "capture-slider", backdrop: .slider, size: NSSize(width: 960, height: 600)) {
             if let pair: HydraPair = model.settings.hydraPairs.first {
                 model.enterHydraPair(pair, for: WebsiteCaptures.freshThreadID)
             }
             model.updateThread(WebsiteCaptures.freshThreadID) { (thread: inout ChatThread) in thread.effort = "max" }
-            guard let thread: ChatThread = model.thread(WebsiteCaptures.freshThreadID) else { return nil }
-            let option: ModelOption? = model.providers.model(thread.model, for: thread.provider)
-            let pair: EffortPairLook? = model.settings.hydraPair(thread.hydraPairID).map { (hydraPair: HydraPair) -> EffortPairLook in
-                EffortPairLook(hydraPair, registry: model.providers, resolvedHeadsEffort: nil)
-            }
-            let modelName: String
-            if let shortName: String = option?.shortName {
-                modelName = shortName
-            } else if let threadModel: String = thread.model {
-                modelName = threadModel
-            } else {
-                modelName = thread.provider.displayName
-            }
-            let efforts: [String] = option?.efforts ?? []
-            let supportsFast: Bool = option?.supportsFast ?? false
-            let effortBinding = Binding<String?>(
-                get: { model.thread(WebsiteCaptures.freshThreadID)?.effort },
-                set: { (effort: String?) in
-                    model.updateThread(WebsiteCaptures.freshThreadID) { (chatThread: inout ChatThread) in
-                        chatThread.effort = effort
-                    }
-                }
-            )
-            let fastModeBinding = Binding<Bool>(
-                get: { model.thread(WebsiteCaptures.freshThreadID)?.fastMode ?? false },
-                set: { (on: Bool) in
-                    model.updateThread(WebsiteCaptures.freshThreadID) { (chatThread: inout ChatThread) in
-                        chatThread.fastMode = on
-                    }
-                }
-            )
-            let card = EffortSliderCard(
-                modelName: modelName,
-                provider: thread.provider,
-                pair: pair,
-                efforts: efforts,
-                defaultEffort: option?.defaultEffort,
-                supportsFast: supportsFast,
-                effort: effortBinding,
-                fastMode: fastModeBinding,
-                onTitleTap: {}
-            )
-            let popover: NSPopover = stage.presentPopover(card.environment(model), width: 330, chipOf: WebsiteCaptures.freshThreadID)
+            let panel = ModelTeamPanel(threadID: WebsiteCaptures.freshThreadID, hasHistory: false)
+            let popover: NSPopover = stage.presentPopover(panel.environment(model), width: ModelTeamPanel.width(model), chipOf: WebsiteCaptures.freshThreadID)
             await stage.holdPopover(popover, seconds: 2.0)
             return popover
         }

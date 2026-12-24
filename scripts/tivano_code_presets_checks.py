@@ -3,8 +3,8 @@
 regional endpoints, discovered-model reasoning inference, multi-protocol routing,
 Z.ai Standard error wording, BYOKConfig Codable compatibility, and zh-Hans strings.
 
-Compiles the real production Swift sources (`BYOKConfig.swift`, `BYOKCatalog.swift`, the
-DeepSeek/Meta/Z.ai API helpers, and every wire transport) with
+Compiles the real production Swift sources (`BYOKConfig.swift`, `BYOKCatalog.swift`,
+`WireModelList.swift`, `GeminiFiles.swift`, and the DeepSeek/Meta/Z.ai API helpers) with
 `xcrun swiftc -swift-version 6 -parse-as-library` inside a temporary directory.
 `PlanLimits`, `ResetCreditError`, `PlanLimitsReader.windowTitle/planName`, and
 `ProviderCredits` are lifted verbatim from their production files so their heavy
@@ -38,13 +38,8 @@ PRODUCTION_SOURCES = (
     "Tivano/Services/Providers/DeepSeekAPI.swift",
     "Tivano/Services/Providers/MetaAPI.swift",
     "Tivano/Services/Providers/ZaiAPI.swift",
-    "Tivano/Services/Providers/TivanoCode/AgentMessage.swift",
-    "Tivano/Services/Providers/TivanoCode/MessageTransformer.swift",
-    "Tivano/Services/Providers/TivanoCode/WireTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/OpenAIChatTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/OpenAIResponsesTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift",
-    "Tivano/Services/Providers/TivanoCode/GeminiNativeTransport.swift",
+    "Tivano/Services/Providers/TivanoCode/WireModelList.swift",
+    "Tivano/Services/Providers/TivanoCode/GeminiFiles.swift",
     "Tivano/Services/Providers/TivanoCode/BYOKCatalog.swift",
 )
 
@@ -241,26 +236,6 @@ func testGroupedTemplates() throws {
     try require(kimiCode.wireProtocol == .anthropicMessages, "Kimi Code must speak Anthropic Messages")
     let minimax = BYOKCatalog.minimaxTemplate()
     try require(minimax.wireProtocol == .anthropicMessages, "MiniMax must speak Anthropic Messages")
-    // Verify Kimi Code and MiniMax Anthropic presets leave ample response headroom and distinct thinking budgets for every offered level.
-    for endpoint in [kimiCode, minimax] {
-        for spec in endpoint.models {
-            var previousBudget = 0
-            for effort in spec.reasoningEfforts {
-                guard let budget = AnthropicMessagesTransport.thinkingBudgetTokens(for: effort, maxTokens: spec.maxOutputTokens) else {
-                    throw CheckFailure("\(endpoint.id)/\(spec.id) effort \(effort) produced nil thinking budget")
-                }
-                try require(
-                    budget > previousBudget,
-                    "\(endpoint.id)/\(spec.id) effort \(effort) budget \(budget) must exceed prior level \(previousBudget) (maxOutputTokens=\(spec.maxOutputTokens))"
-                )
-                try require(
-                    spec.maxOutputTokens - budget >= 16_384,
-                    "\(endpoint.id)/\(spec.id) effort \(effort) leaves only \(spec.maxOutputTokens - budget) tokens outside thinking budget"
-                )
-                previousBudget = budget
-            }
-        }
-    }
     try require(kimiCode.models.first?.maxOutputTokens == 32_768 && kimiCode.models.first?.reasoningEfforts == ["low", "medium", "high"], "Kimi Code starter model must use 32k output cap with low/medium/high")
     try require(minimax.models.allSatisfy { $0.maxOutputTokens == 64_000 && $0.reasoningEfforts == ["low", "medium", "high", "max"] }, "MiniMax starter models must use 64k output cap with low/medium/high/max")
     try require(BYOKCatalog.xaiTemplate().wireProtocol == .openAIResponses, "xAI (Grok) must speak OpenAI Responses")
@@ -454,9 +429,9 @@ func testOpenCodeGoDiscoveryRouting() throws {
     )
     let claudeCompat = claude.endpoint.effectiveCompat(for: claude.spec)
     try require(
-        claudeCompat.useBearerAuth && claudeCompat.thinkingFormat == .anthropic
+        !claudeCompat.useBearerAuth && claudeCompat.thinkingFormat == .anthropic
             && claudeCompat.reasoningReplay == .anthropicSignature && claudeCompat.supportsPromptCache,
-        "OpenCode Go claude-sonnet-4-6 must use bearer auth with Anthropic thinking/signature replay and prompt caching, got \(claudeCompat)"
+        "OpenCode Go claude-sonnet-4-6 must use x-api-key with Anthropic thinking/signature replay and prompt caching, got \(claudeCompat)"
     )
 
     let gpt4oOption = try catalogOption("opencode-go/gpt-4o", in: catalog)
@@ -499,10 +474,11 @@ func testZenAndCommandCodeRouting() throws {
             "\(endpoint.id) claude-opus-4-7 must route to .anthropicMessages, got \(claude.endpoint.effectiveWireProtocol(for: claude.spec))"
         )
         let claudeCompat = claude.endpoint.effectiveCompat(for: claude.spec)
+        let expectsBearer = endpoint.presetKind == .commandCode
         try require(
-            claudeCompat.useBearerAuth && claudeCompat.thinkingFormat == .anthropic
+            claudeCompat.useBearerAuth == expectsBearer && claudeCompat.thinkingFormat == .anthropic
                 && claudeCompat.reasoningReplay == .anthropicSignature,
-            "\(endpoint.id) claude-opus-4-7 must use bearer auth with Anthropic thinking/signature replay, got \(claudeCompat)"
+            "\(endpoint.id) claude-opus-4-7 must use \(expectsBearer ? "bearer" : "x-api-key") auth with Anthropic thinking/signature replay, got \(claudeCompat)"
         )
         try require(claude.spec.reasoningEfforts == claudeEfforts, "\(endpoint.id) claude-opus-4-7 efforts must be \(claudeEfforts), got \(claude.spec.reasoningEfforts)")
         let claudeOption = try catalogOption("\(endpoint.id)/claude-opus-4-7", in: catalog)
@@ -851,19 +827,25 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
         "resolveModel must preserve advertised non-reasoning empty ladder, got \(resolvedExplicitOff.spec.reasoningEfforts)"
     )
 
-    // Finding 3: WireHelpers.parseDiscoveredReasoning recognizes reasoning_effort and gives explicit fields precedence.
+    // Finding 3: WireModelList.models recognizes reasoning_effort and gives explicit fields precedence.
+    func parsedHints(_ item: JSONValue) throws -> DiscoveredWireModel {
+        guard let parsed = WireModelList.models(in: .array([item]), wireProtocol: .openAIChat).first else {
+            throw CheckFailure("WireModelList.models returned no model for hint item")
+        }
+        return parsed
+    }
     let openRouterItem = JSONValue.object([
         "id": .string("provider/non-reasoner"),
         "supported_parameters": .array([.string("temperature"), .string("top_p")]),
     ])
-    let parsedFalse = WireHelpers.parseDiscoveredReasoning(from: openRouterItem)
+    let parsedFalse = try parsedHints(openRouterItem)
     try require(parsedFalse.supportsReasoning == false && parsedFalse.reasoningEfforts == nil, "supported_parameters without reasoning must report false")
 
     let reasoningEffortParamItem = JSONValue.object([
         "id": .string("provider/oai-compat-reasoner"),
         "supported_parameters": .array([.string("temperature"), .string("reasoning_effort")]),
     ])
-    let parsedEffortParam = WireHelpers.parseDiscoveredReasoning(from: reasoningEffortParamItem)
+    let parsedEffortParam = try parsedHints(reasoningEffortParamItem)
     try require(parsedEffortParam.supportsReasoning == true, "supported_parameters containing reasoning_effort must report supportsReasoning=true")
 
     let precedenceItem = JSONValue.object([
@@ -872,7 +854,7 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
         "reasoning": .bool(true),
         "supported_efforts": .array([.string("max"), .string("low")]),
     ])
-    let parsedPrecedence = WireHelpers.parseDiscoveredReasoning(from: precedenceItem)
+    let parsedPrecedence = try parsedHints(precedenceItem)
     try require(
         parsedPrecedence.supportsReasoning == true && parsedPrecedence.reasoningEfforts == ["low", "max"],
         "explicit reasoning/efforts must take precedence over incomplete supported_parameters"
@@ -883,7 +865,7 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
         "reasoning": .bool(true),
         "supported_efforts": .array([.string("max"), .string("high"), .string("low"), .string("invalid-tier")]),
     ])
-    let parsedTrue = WireHelpers.parseDiscoveredReasoning(from: advertisedItem)
+    let parsedTrue = try parsedHints(advertisedItem)
     try require(parsedTrue.supportsReasoning == true && parsedTrue.reasoningEfforts == ["low", "high", "max"], "supported_efforts must filter and order recognized efforts")
 
     // Finding 4: OpenRouter (.openRouterReasoning) encodes explicit off via reasoning.effort=none, whereas OpenAI Chat (.openAIReasoningEffort) omits unsupported off.
@@ -897,7 +879,7 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
     let orDeepSeek = try catalogOption("openrouter/deepseek/deepseek-v4", in: orCatalog)
     try require(orDeepSeek.efforts == deepSeekOpenRouterEfforts, "OpenRouter DeepSeek must include explicit off, got \(orDeepSeek.efforts)")
 
-    // Finding 5: Native Gemini endpoint only exposes distinct levels represented by GeminiNativeTransport.thinkingConfig.
+    // Finding 5: Native Gemini endpoint exposes the catalog effort ladders and GeminiFiles treats the models as multimodal.
     var gemini = BYOKCatalog.geminiTemplate()
     gemini.isEnabled = true
     let geminiDiscovered = makeDiscovered(["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-argon"])
@@ -914,9 +896,10 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
     ] {
         let opt = try catalogOption("gemini/\(modelID)", in: geminiCatalog)
         try require(opt.efforts == expected, "native Gemini \(modelID) must expose \(expected), got \(opt.efforts)")
-        let encoded = opt.efforts.compactMap { GeminiNativeTransport.thinkingConfig(for: $0, modelID: modelID) }
-        try require(encoded.count == opt.efforts.count && Set(encoded).count == opt.efforts.count,
-                    "every native Gemini effort for \(modelID) must encode a distinct non-nil thinkingConfig")
+        try require(
+            GeminiFiles.isMultimodalGeminiModel(modelID),
+            "native Gemini \(modelID) must be treated as multimodal by GeminiFiles"
+        )
     }
 
     // Cached UserDefaults catalog entries with empty or narrow legacy ["low","medium","high"] scales upgrade on launch.
@@ -933,6 +916,229 @@ func testFrontierEffortsDiscoveryAndCacheUpgrade() throws {
     print("PASS frontier codenames, server-advertised reasoning hints, and cached catalog upgrades")
 }
 
+// MARK: - maxOutputTokens presets, discovery, and resolution
+
+func testMaxOutputTokensDiscoveryAndResolution() throws {
+    // 1. DeepSeekAPI and starter template maxOutputTokens.
+    try require(
+        DeepSeekAPI.maxOutputTokens == 131_072,
+        "DeepSeekAPI.maxOutputTokens must be 131_072, got \(DeepSeekAPI.maxOutputTokens)"
+    )
+    let deepSeek = BYOKCatalog.deepSeekEndpoint()
+    try require(
+        !deepSeek.models.isEmpty && deepSeek.models.allSatisfy { $0.maxOutputTokens == 131_072 },
+        "deepSeekEndpoint() starter models must all use maxOutputTokens 131_072, got \(deepSeek.models.map(\.maxOutputTokens))"
+    )
+    let xai = BYOKCatalog.xaiTemplate()
+    try require(
+        !xai.models.isEmpty && xai.models.allSatisfy { $0.maxOutputTokens == 64_000 },
+        "xaiTemplate() starter models must all use maxOutputTokens 64_000, got \(xai.models.map(\.maxOutputTokens))"
+    )
+    let moonshot = BYOKCatalog.moonshotTemplate()
+    try require(
+        !moonshot.models.isEmpty && moonshot.models.allSatisfy { $0.maxOutputTokens == 32_768 },
+        "moonshotTemplate() starter models must all use maxOutputTokens 32_768, got \(moonshot.models.map(\.maxOutputTokens))"
+    )
+    let qwen = BYOKCatalog.qwenTemplate()
+    try require(
+        !qwen.models.isEmpty && qwen.models.allSatisfy { $0.maxOutputTokens == 32_768 },
+        "qwenTemplate() starter models must all use maxOutputTokens 32_768, got \(qwen.models.map(\.maxOutputTokens))"
+    )
+    let qwenCoding = BYOKCatalog.qwenCodingTemplate()
+    try require(
+        !qwenCoding.models.isEmpty && qwenCoding.models.allSatisfy { $0.maxOutputTokens == 32_768 },
+        "qwenCodingTemplate() starter models must all use maxOutputTokens 32_768, got \(qwenCoding.models.map(\.maxOutputTokens))"
+    )
+
+    // 2. BYOKCatalog.specFromDiscovered maxOutputTokens behavior.
+    var go = BYOKCatalog.opencodeGoTemplate()
+    go.isEnabled = true
+    go.models = [
+        ModelSpec(id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", maxOutputTokens: 16_384, isCustom: false),
+        ModelSpec(id: "gpt-5.4", name: "GPT-5.4", maxOutputTokens: 16_384, isCustom: false),
+    ]
+
+    // (a) Honors positive DiscoveredWireModel.maxOutputTokens even when an existing non-custom spec had 16_384.
+    guard let advertisedSpec = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(
+            id: "deepseek-v4.1-flash",
+            displayName: "DeepSeek V4.1 Flash",
+            contextWindow: nil,
+            maxOutputTokens: 384_000
+        ),
+        in: go
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for advertised opencode-go/deepseek-v4.1-flash")
+    }
+    try require(
+        advertisedSpec.maxOutputTokens == 384_000,
+        "specFromDiscovered must honor positive discovered maxOutputTokens 384_000 over stale 16_384, got \(advertisedSpec.maxOutputTokens)"
+    )
+
+    // (b) When discovered.maxOutputTokens == nil, upgrades existing non-custom 16_384 specs via inferredMaxOutputTokens.
+    guard let inferredDeepSeek = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(id: "deepseek-v4.1-flash", displayName: "DeepSeek V4.1 Flash", contextWindow: nil, maxOutputTokens: nil),
+        in: go
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for opencode-go/deepseek-v4.1-flash")
+    }
+    try require(
+        inferredDeepSeek.maxOutputTokens == 131_072,
+        "specFromDiscovered with nil maxOutputTokens must upgrade opencode-go/deepseek-v4.1-flash 16_384 -> 131_072, got \(inferredDeepSeek.maxOutputTokens)"
+    )
+
+    guard let inferredGPT = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(id: "gpt-5.4", displayName: "GPT-5.4", contextWindow: nil, maxOutputTokens: nil),
+        in: go
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for opencode-go/gpt-5.4")
+    }
+    try require(
+        inferredGPT.maxOutputTokens == 128_000,
+        "specFromDiscovered with nil maxOutputTokens must upgrade opencode-go/gpt-5.4 16_384 -> 128_000, got \(inferredGPT.maxOutputTokens)"
+    )
+
+    var gemini = BYOKCatalog.geminiTemplate()
+    gemini.isEnabled = true
+    gemini.models = [
+        ModelSpec(id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", maxOutputTokens: 16_384, isCustom: false),
+    ]
+    guard let inferredGemini = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(id: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash", contextWindow: nil, maxOutputTokens: nil),
+        in: gemini
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for gemini/gemini-2.0-flash")
+    }
+    try require(
+        inferredGemini.maxOutputTokens == 65_536,
+        "specFromDiscovered with nil maxOutputTokens must upgrade gemini/gemini-2.0-flash 16_384 -> 65_536, got \(inferredGemini.maxOutputTokens)"
+    )
+
+    // (c) Preserves existing.maxOutputTokens when existing.isCustom == true (both with positive and nil discovered maxOutputTokens).
+    var goCustom = BYOKCatalog.opencodeGoTemplate()
+    goCustom.isEnabled = true
+    goCustom.models = [
+        ModelSpec(id: "deepseek-v4.1-flash", name: "Custom DeepSeek", maxOutputTokens: 16_384, isCustom: true),
+    ]
+    guard let customWithAdvertised = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(
+            id: "deepseek-v4.1-flash",
+            displayName: "DeepSeek V4.1 Flash",
+            contextWindow: nil,
+            maxOutputTokens: 384_000
+        ),
+        in: goCustom
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for custom opencode-go/deepseek-v4.1-flash (advertised)")
+    }
+    try require(
+        customWithAdvertised.maxOutputTokens == 16_384 && customWithAdvertised.isCustom,
+        "specFromDiscovered must preserve custom maxOutputTokens 16_384 even when server advertises 384_000, got \(customWithAdvertised.maxOutputTokens)"
+    )
+    guard let customWithNil = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(id: "deepseek-v4.1-flash", displayName: "DeepSeek V4.1 Flash", contextWindow: nil, maxOutputTokens: nil),
+        in: goCustom
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for custom opencode-go/deepseek-v4.1-flash (nil)")
+    }
+    try require(
+        customWithNil.maxOutputTokens == 16_384 && customWithNil.isCustom,
+        "specFromDiscovered must preserve custom maxOutputTokens 16_384 when discovered maxOutputTokens is nil, got \(customWithNil.maxOutputTokens)"
+    )
+
+    // 3. resolvedSpec / enrichedSpec upgrades saved non-custom 16_384 without /models rediscovery while keeping custom 16_384 untouched.
+    let savedCatalogWithoutDiscovery = BYOKCatalog.buildCatalog(endpoints: [go], keyResolver: testKey)
+    let savedDeepSeekOption = try catalogOption("opencode-go/deepseek-v4.1-flash", in: savedCatalogWithoutDiscovery)
+    try require(
+        savedDeepSeekOption.maxOutputTokens == 131_072,
+        "enrichedSpec via buildCatalog without discovery must upgrade saved non-custom opencode-go/deepseek-v4.1-flash 16_384 -> 131_072, got \(String(describing: savedDeepSeekOption.maxOutputTokens))"
+    )
+    let resolvedWithoutDiscovery = try checkResolved("opencode-go/deepseek-v4.1-flash", endpoints: [go], catalog: [])
+    try require(
+        resolvedWithoutDiscovery.spec.maxOutputTokens == 131_072,
+        "resolvedSpec via resolveModel without discovery must upgrade saved non-custom opencode-go/deepseek-v4.1-flash 16_384 -> 131_072, got \(resolvedWithoutDiscovery.spec.maxOutputTokens)"
+    )
+    let staleCachedCatalog = [
+        ModelOption(
+            id: "opencode-go/deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            group: go.name,
+            maxOutputTokens: 16_384,
+            isCustom: false
+        ),
+    ]
+    let resolvedOverStaleCache = try checkResolved("opencode-go/deepseek-v4.1-flash", endpoints: [go], catalog: staleCachedCatalog)
+    try require(
+        resolvedOverStaleCache.spec.maxOutputTokens == 131_072,
+        "resolvedSpec must still upgrade saved non-custom 16_384 over a stale cached 16_384 catalog entry, got \(resolvedOverStaleCache.spec.maxOutputTokens)"
+    )
+
+    // Advertised 16_384 output limits must be honored end-to-end (discovery -> catalog -> resolveModel) instead of upgraded.
+    guard let advertised16kSpec = BYOKCatalog.specFromDiscovered(
+        DiscoveredWireModel(
+            id: "deepseek-v4.1-flash",
+            displayName: "DeepSeek V4.1 Flash",
+            contextWindow: 128_000,
+            maxOutputTokens: 16_384
+        ),
+        in: go
+    ) else {
+        throw CheckFailure("specFromDiscovered returned nil for advertised 16_384 opencode-go/deepseek-v4.1-flash")
+    }
+    try require(
+        advertised16kSpec.maxOutputTokens == 16_384
+            && advertised16kSpec.maxOutputTokensSource == BYOKCatalog.advertisedMaxOutputSource,
+        "specFromDiscovered must preserve advertised 16_384 limit and provenance, got \(advertised16kSpec.maxOutputTokens) source=\(String(describing: advertised16kSpec.maxOutputTokensSource))"
+    )
+    var goAdvertised16k = BYOKCatalog.opencodeGoTemplate()
+    goAdvertised16k.isEnabled = true
+    goAdvertised16k.models = [advertised16kSpec]
+    let advertised16kCatalog = BYOKCatalog.buildCatalog(endpoints: [goAdvertised16k], keyResolver: testKey)
+    let advertised16kOption = try catalogOption("opencode-go/deepseek-v4.1-flash", in: advertised16kCatalog)
+    try require(
+        advertised16kOption.maxOutputTokens == 16_384
+            && advertised16kOption.maxOutputTokensSource == BYOKCatalog.advertisedMaxOutputSource,
+        "buildCatalog must preserve advertised 16_384 limit and provenance, got \(String(describing: advertised16kOption.maxOutputTokens)) source=\(String(describing: advertised16kOption.maxOutputTokensSource))"
+    )
+    let resolvedAdvertised16k = try checkResolved(
+        "opencode-go/deepseek-v4.1-flash",
+        endpoints: [goAdvertised16k],
+        catalog: advertised16kCatalog
+    )
+    try require(
+        resolvedAdvertised16k.spec.maxOutputTokens == 16_384
+            && resolvedAdvertised16k.spec.maxOutputTokensSource == BYOKCatalog.advertisedMaxOutputSource,
+        "resolveModel must honor advertised 16_384 limit on stored spec, got \(resolvedAdvertised16k.spec.maxOutputTokens)"
+    )
+    var goEmptyModels = BYOKCatalog.opencodeGoTemplate()
+    goEmptyModels.isEnabled = true
+    goEmptyModels.models = []
+    let resolvedAdvertised16kFromCatalog = try checkResolved(
+        "opencode-go/deepseek-v4.1-flash",
+        endpoints: [goEmptyModels],
+        catalog: advertised16kCatalog
+    )
+    try require(
+        resolvedAdvertised16kFromCatalog.spec.maxOutputTokens == 16_384
+            && resolvedAdvertised16kFromCatalog.spec.maxOutputTokensSource == BYOKCatalog.advertisedMaxOutputSource,
+        "resolveModel must honor advertised 16_384 limit from catalog when endpoint.models is empty, got \(resolvedAdvertised16kFromCatalog.spec.maxOutputTokens)"
+    )
+
+    let customCatalogWithoutDiscovery = BYOKCatalog.buildCatalog(endpoints: [goCustom], keyResolver: testKey)
+    let customDeepSeekOption = try catalogOption("opencode-go/deepseek-v4.1-flash", in: customCatalogWithoutDiscovery)
+    try require(
+        customDeepSeekOption.maxOutputTokens == 16_384 && customDeepSeekOption.isCustom,
+        "enrichedSpec via buildCatalog must keep custom opencode-go/deepseek-v4.1-flash at 16_384, got \(String(describing: customDeepSeekOption.maxOutputTokens))"
+    )
+    let resolvedCustom = try checkResolved("opencode-go/deepseek-v4.1-flash", endpoints: [goCustom], catalog: [])
+    try require(
+        resolvedCustom.spec.maxOutputTokens == 16_384 && resolvedCustom.spec.isCustom,
+        "resolvedSpec via resolveModel must keep custom opencode-go/deepseek-v4.1-flash at 16_384, got \(resolvedCustom.spec.maxOutputTokens)"
+    )
+
+    print("PASS maxOutputTokens presets, specFromDiscovered, resolvedSpec/enrichedSpec upgrades")
+}
+
 @main
 enum TivanoCodePresetsChecks {
     static func main() {
@@ -945,6 +1151,7 @@ enum TivanoCodePresetsChecks {
             try testZaiStandardReasoningAndFriendlyErrors()
             try testBYOKConfigCodableCompatibility()
             try testFrontierEffortsDiscoveryAndCacheUpgrade()
+            try testMaxOutputTokensDiscoveryAndResolution()
             print("OK: tivano code preset checks passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

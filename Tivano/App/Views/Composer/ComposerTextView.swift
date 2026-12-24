@@ -49,6 +49,24 @@ final class ComposerController {
         textView.window?.makeFirstResponder(textView)
     }
 
+    func clearUndoHistory() {
+        textView?.clearUndoHistory()
+    }
+
+    @discardableResult
+    func commitPendingText() -> String? {
+        textView?.commitPendingText()
+    }
+
+    static func commitPendingTextInActiveWindow() {
+        for window in [NSApp.keyWindow, NSApp.mainWindow] {
+            if let textView = window?.firstResponder as? ComposerNSTextView {
+                _ = textView.commitPendingText()
+                return
+            }
+        }
+    }
+
     func mentionScan(upToModelOffset offset: Int) -> FileMentionText.MentionScanResult {
         guard let textView else {
             return FileMentionText.MentionScanResult(endsAtCursor: false, lastMentionEnd: 0)
@@ -317,6 +335,23 @@ final class ComposerScrollView: NSScrollView {
 }
 
 final class ComposerNSTextView: NSTextView {
+    static let undoLevelLimit = 100
+
+    private let textUndoManager: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = ComposerNSTextView.undoLevelLimit
+        return manager
+    }()
+
+    override var undoManager: UndoManager? {
+        textUndoManager
+    }
+
+    func clearUndoHistory() {
+        breakUndoCoalescing()
+        textUndoManager.removeAllActions()
+    }
+
     private struct PlaceholderCacheKey: Equatable {
         let placeholder: String
         let placeholderHint: String
@@ -365,6 +400,7 @@ final class ComposerNSTextView: NSTextView {
     var onAttach: (([AttachmentSource]) -> Void)?
     var onWidthChange: (() -> Void)?
     var onResign: (@MainActor () -> Void)?
+    var onSyncText: (@MainActor () -> Void)?
     var mentionResolver: ((String) -> Bool?)?
     var mentionRoot: String?
     var resolveThreadTitle: ((UUID) -> String?)?
@@ -539,6 +575,16 @@ final class ComposerNSTextView: NSTextView {
 
     fileprivate var modelCursorLocation: Int {
         FileMentionText.modelOffset(selectedRange().location, in: attributedString())
+    }
+
+    @discardableResult
+    func commitPendingText() -> String {
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
+        onSyncText?()
+        return modelText
     }
 
     private static func attachmentCount(in storage: NSTextStorage) -> Int {
@@ -980,6 +1026,9 @@ struct ComposerTextView: NSViewRepresentable {
             coordinator?.cancelPendingCursorChange()
             Task { @MainActor in coordinator?.parent.onBlur() }
         }
+        textView.onSyncText = { [weak coordinator] in
+            coordinator?.syncTextIfNeeded()
+        }
         Task { @MainActor in
             coordinator.updateHeight()
             guard takesFocusOnAppear else { return }
@@ -1009,6 +1058,7 @@ struct ComposerTextView: NSViewRepresentable {
             textView.mentionResolver = FileMentionText.resolver(root: mentionRoot)
             if !textView.hasMarkedText(), let storage = textView.textStorage {
                 textView.setModelText(text)
+                textView.clearUndoHistory()
                 let location = FileMentionText.viewOffset(min(cursor, (text as NSString).length), in: storage)
                 textView.setSelectedRange(NSRange(location: location, length: 0))
                 Task { @MainActor in context.coordinator.updateHeight() }
@@ -1050,6 +1100,9 @@ struct ComposerTextView: NSViewRepresentable {
         }
         if !textView.hasMarkedText(), textView.modelText != text {
             textView.setModelText(text)
+            // Recorded edits hold ranges in the text that was just replaced. Undoing one in a
+            // shorter draft raises NSRangeException and quits the app.
+            textView.clearUndoHistory()
             let end = textView.textStorage?.length ?? (textView.string as NSString).length
             textView.setSelectedRange(NSRange(location: end, length: 0))
             textView.stripMentionTypingAttributes()
@@ -1083,12 +1136,24 @@ struct ComposerTextView: NSViewRepresentable {
             }
         }
 
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            (view as? ComposerNSTextView)?.undoManager
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
             parent.text = textView.modelText
             textView.relabelMentionsIfNeeded()
             updateHeight()
             scheduleCursorChange()
+        }
+
+        func syncTextIfNeeded() {
+            if let textView, parent.text != textView.modelText {
+                parent.text = textView.modelText
+                textView.relabelMentionsIfNeeded()
+                updateHeight()
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -1106,6 +1171,7 @@ struct ComposerTextView: NSViewRepresentable {
                     textView.insertNewlineIgnoringFieldEditor(nil)
                     return true
                 }
+                syncTextIfNeeded()
                 if flags.contains(.command) {
                     return parent.onKey(.steer)
                 }

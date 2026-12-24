@@ -100,7 +100,7 @@ def generated_source():
         "enum ToolTitles {\n" + declaration("Tivano/Services/Providers/ProviderSession.swift", "    static func relativePath(") + "\n}",
         declaration("Tivano/App/Views/Composer/ComposerView.swift", "@MainActor\n@Observable\nfinal class FileIndex"),
         coordinator,
-        "struct MarkdownBlockView: Equatable {\n    let block: MarkdownBlock\n    var settled = false\n    var generation = 0\n"
+        "struct MarkdownBlockView: Equatable {\n    let block: MarkdownBlock\n    var settled = false\n    var generation = 0\n    var contextDirectories: [String] = []\n"
         + declaration(markdown, "    nonisolated static func == (lhs: MarkdownBlockView,") + "\n}",
         declaration(runtime, "@MainActor\n@Observable\nfinal class QuestionDraft"),
         "@MainActor\n@Observable\nfinal class ThreadRuntime {\n",

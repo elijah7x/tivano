@@ -77,7 +77,7 @@ enum BYOKCatalog {
                     name: "V4 Pro",
                     detail: "Best reasoning and coding quality",
                     contextWindow: DeepSeekAPI.contextWindow,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: DeepSeekAPI.maxOutputTokens,
                     supportsVision: DeepSeekAPI.isVisionModel("deepseek-v4-pro"),
                     reasoningEfforts: DeepSeekAPI.deepseekEfforts,
                     defaultEffort: "high",
@@ -90,7 +90,7 @@ enum BYOKCatalog {
                     name: "V4.1 Flash",
                     detail: "Newest, fast, reads images",
                     contextWindow: DeepSeekAPI.contextWindow,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: DeepSeekAPI.maxOutputTokens,
                     supportsVision: DeepSeekAPI.isVisionModel("deepseek-flash"),
                     reasoningEfforts: DeepSeekAPI.deepseekEfforts,
                     defaultEffort: "high",
@@ -483,7 +483,7 @@ enum BYOKCatalog {
                     name: "Grok 4",
                     detail: "Flagship reasoning and coding · 256k context",
                     contextWindow: 256_000,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 64_000,
                     supportsVision: true,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "high",
@@ -496,7 +496,7 @@ enum BYOKCatalog {
                     name: "Grok Code Fast 1",
                     detail: "Fast agentic coding · 256k context",
                     contextWindow: 256_000,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 64_000,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "medium",
@@ -528,7 +528,7 @@ enum BYOKCatalog {
                     name: "Kimi K2.5",
                     detail: "Flagship multimodal reasoning · 256k context",
                     contextWindow: 262_144,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: true,
                     reasoningEfforts: ["low", "high", "max"],
                     defaultEffort: "high",
@@ -541,7 +541,7 @@ enum BYOKCatalog {
                     name: "Kimi K2 Thinking",
                     detail: "Deep step-by-step reasoning · 256k context",
                     contextWindow: 262_144,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "high", "max"],
                     defaultEffort: "high",
@@ -652,7 +652,7 @@ enum BYOKCatalog {
                     name: "Qwen3 Coder Plus",
                     detail: "Agentic coding · 1M context",
                     contextWindow: 1_000_000,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "high",
@@ -665,7 +665,7 @@ enum BYOKCatalog {
                     name: "Qwen3 Max",
                     detail: "Flagship reasoning · 256k context",
                     contextWindow: 262_144,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "high",
@@ -678,7 +678,7 @@ enum BYOKCatalog {
                     name: "Qwen Plus",
                     detail: "Balanced coding and chat · 1M context",
                     contextWindow: 1_000_000,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "medium",
@@ -710,7 +710,7 @@ enum BYOKCatalog {
                     name: "Qwen3 Coder Plus",
                     detail: "Agentic coding · 1M context",
                     contextWindow: 1_000_000,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "high",
@@ -723,7 +723,7 @@ enum BYOKCatalog {
                     name: "Qwen3 Max",
                     detail: "Flagship reasoning · 256k context",
                     contextWindow: 262_144,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "high",
@@ -736,7 +736,7 @@ enum BYOKCatalog {
                     name: "Qwen3 Coder Next",
                     detail: "Fast coding model · 256k context",
                     contextWindow: 262_144,
-                    maxOutputTokens: defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: 32_768,
                     supportsVision: false,
                     reasoningEfforts: ["low", "medium", "high"],
                     defaultEffort: "medium",
@@ -905,6 +905,8 @@ enum BYOKCatalog {
 
     nonisolated static let advertisedEffortSource = "advertised"
     nonisolated static let inferredEffortSource = "inferred"
+    nonisolated static let advertisedMaxOutputSource = "advertised"
+    nonisolated static let inferredMaxOutputSource = "inferred"
     private nonisolated static let legacyNarrowInferredEfforts = ["low", "medium", "high"]
 
     private nonisolated static func shouldInferReasoningEfforts(
@@ -1043,7 +1045,7 @@ enum BYOKCatalog {
         if matchesAny(geminiMarkers) {
             let isFastVariant = matches("flash") || matches("lite")
             if endpoint.presetKind == .gemini {
-                // GeminiNativeTransport encodes distinct budgets for 2.5 (with off=0 on flash/lite only)
+                // Gemini takes distinct budgets for 2.5 (with off=0 on flash/lite only)
                 // and distinct thinkingLevel values LOW/MEDIUM/HIGH for Gemini 3/4.
                 if matches("gemini-2.5") || matches("gemini-2-5") || matches("gemini-thinking") {
                     let levels = isFastVariant
@@ -1166,7 +1168,9 @@ enum BYOKCatalog {
             compat.supportsPromptCache = true
             compat.thinkingFormat = .anthropic
             compat.reasoningReplay = .anthropicSignature
-            compat.useBearerAuth = true
+            // OpenCode Go/Zen `/v1/messages` requires `x-api-key` and rejects Bearer-only auth;
+            // Command Code GOAT expects Bearer auth.
+            compat.useBearerAuth = (preset == .commandCode)
             compat.extraHeaders = endpoint.compat.extraHeaders
             return (.anthropicMessages, compat)
         }
@@ -1266,8 +1270,8 @@ enum BYOKCatalog {
             break
         }
         do {
-            let transport = try WireTransports.transport(for: endpoint.wireProtocol)
-            _ = try await transport.listModels(
+            _ = try await WireModelList.fetch(
+                endpoint.wireProtocol,
                 baseURL: endpoint.baseURL,
                 apiKey: key,
                 compat: endpoint.compat
@@ -1279,12 +1283,11 @@ enum BYOKCatalog {
                 return .rejected
             case .transport:
                 return .unverifiable
-            case .httpError(let statusCode, _):
-                if statusCode == 401 || statusCode == 403 { return .rejected }
+            case .httpError(let statusCode, let rawBody):
+                // Overloaded is an answer: the endpoint and its key work.
+                if statusCode == 529 || (statusCode == 503 && WireErrorBody.isOverloaded(rawBody)) { return .valid }
                 if statusCode == 400 || statusCode == 404 { return .failed }
                 if statusCode == 405 || (500...599).contains(statusCode) { return .unverifiable }
-                return .valid
-            case .rateLimited, .overloaded, .contextLengthExceeded:
                 return .valid
             }
         } catch {
@@ -1366,7 +1369,7 @@ enum BYOKCatalog {
     }
 
     /// Discovers live models for one endpoint, reusing `ZaiAPI.listModels` for the built-in
-    /// Z.ai preset and `WireTransports` for every other endpoint.
+    /// Z.ai preset and `WireModelList` for every other endpoint.
     static func discoverModels(for endpoint: BYOKEndpoint, apiKey: String) async throws -> [DiscoveredWireModel] {
         if endpoint.presetKind == .zai {
             let zaiOptions = try await ZaiAPI.listModels(apiKey: apiKey)
@@ -1378,8 +1381,8 @@ enum BYOKCatalog {
                 )
             }
         }
-        let transport = try WireTransports.transport(for: endpoint.wireProtocol)
-        return try await transport.listModels(
+        return try await WireModelList.fetch(
+            endpoint.wireProtocol,
             baseURL: endpoint.baseURL,
             apiKey: apiKey,
             compat: endpoint.compat
@@ -1479,6 +1482,164 @@ enum BYOKCatalog {
         return defaultFallbackMaxOutputTokens
     }
 
+    nonisolated static func inferredMaxOutputTokens(
+        for modelID: String,
+        endpoint: BYOKEndpoint,
+        effectiveProtocol: WireProtocol,
+        supportsReasoning: Bool = false
+    ) -> Int {
+        switch endpoint.presetKind {
+        case .kimiCode:
+            return 32_768
+        case .deepseek:
+            return DeepSeekAPI.maxOutputTokens
+        case .meta:
+            return MetaAPI.maxOutputTokens
+        case .zai, .zaiStandard:
+            return ZaiAPI.maxOutputTokens
+        case .gemini:
+            return 65_536
+        case .minimax:
+            return 64_000
+        default:
+            break
+        }
+
+        if effectiveProtocol == .anthropicMessages {
+            return 64_000
+        }
+
+        let base = normalizedBaseModelID(modelID)
+        if !base.isEmpty {
+            if base.hasPrefix("deepseek-v4")
+                || base == "deepseek-flash"
+                || base.hasPrefix("deepseek-flash-")
+                || base.hasPrefix("deepseek-flash:") {
+                return DeepSeekAPI.maxOutputTokens
+            }
+            if base.hasPrefix("deepseek-") {
+                return 65_536
+            }
+            if base.hasPrefix("gpt-5") || base.hasPrefix("gpt-6") || isOpenAIReasoningOSeries(base) {
+                return 128_000
+            }
+            if base.hasPrefix("gemini-2.5") || base.hasPrefix("gemini-3") || base.hasPrefix("gemini-4") {
+                return 65_536
+            }
+            if base.hasPrefix("claude") {
+                return 64_000
+            }
+            if base.hasPrefix("glm-5") || base.hasPrefix("glm-4.7") {
+                return 128_000
+            }
+            if base.hasPrefix("grok-4") || base.hasPrefix("grok-code") {
+                return 64_000
+            }
+            if base.hasPrefix("minimax-m2") {
+                return 64_000
+            }
+            if base.hasPrefix("kimi-") || base.hasPrefix("qwen3") || base.hasPrefix("qwen-plus") {
+                return 32_768
+            }
+        }
+
+        switch endpoint.presetKind {
+        case .opencodeGo, .opencodeZen, .commandCode, .openrouter, .ollamaCloud:
+            if supportsReasoning {
+                return 32_768
+            }
+        default:
+            break
+        }
+
+        return defaultMaxOutputTokens(for: endpoint, effectiveProtocol: effectiveProtocol)
+    }
+
+    nonisolated static func resolvedMaxOutputTokens(
+        existing: ModelSpec?,
+        discovered: Int?,
+        modelID: String,
+        endpoint: BYOKEndpoint,
+        effectiveProtocol: WireProtocol,
+        supportsReasoning: Bool
+    ) -> Int {
+        resolvedMaxOutputProfile(
+            existing: existing,
+            discovered: discovered,
+            modelID: modelID,
+            endpoint: endpoint,
+            effectiveProtocol: effectiveProtocol,
+            supportsReasoning: supportsReasoning
+        ).tokens
+    }
+
+    nonisolated static func resolvedMaxOutputProfile(
+        existing: ModelSpec?,
+        discovered: Int?,
+        modelID: String,
+        endpoint: BYOKEndpoint,
+        effectiveProtocol: WireProtocol,
+        supportsReasoning: Bool
+    ) -> (tokens: Int, source: String?) {
+        if let existing, existing.isCustom {
+            return (existing.maxOutputTokens, existing.maxOutputTokensSource)
+        }
+        if let discovered, discovered > 0 {
+            return (discovered, Self.advertisedMaxOutputSource)
+        }
+        if let existing,
+           existing.maxOutputTokensSource == Self.advertisedMaxOutputSource,
+           existing.maxOutputTokens > 0 {
+            return (existing.maxOutputTokens, Self.advertisedMaxOutputSource)
+        }
+        if let existingMax = existing?.maxOutputTokens,
+           existingMax > 0,
+           existingMax != defaultFallbackMaxOutputTokens {
+            return (existingMax, existing?.maxOutputTokensSource)
+        }
+        let inferred = inferredMaxOutputTokens(
+            for: modelID,
+            endpoint: endpoint,
+            effectiveProtocol: effectiveProtocol,
+            supportsReasoning: supportsReasoning
+        )
+        return (inferred, Self.inferredMaxOutputSource)
+    }
+
+    /// One-time forward migration upgrading persisted non-custom models stuck on the legacy
+    /// 16,384 fallback `maxOutputTokens` to the current preset and model-family inference while
+    /// leaving custom models, server-advertised limits, and explicit limits untouched.
+    @discardableResult
+    nonisolated static func migrateStaleFallbackMaxOutputTokens(_ endpoints: inout [BYOKEndpoint]) -> Bool {
+        var changed = false
+        for endpointIndex in endpoints.indices {
+            let endpoint = endpoints[endpointIndex]
+            for modelIndex in endpoint.models.indices {
+                let model = endpoint.models[modelIndex]
+                guard !model.isCustom,
+                      model.maxOutputTokensSource != Self.advertisedMaxOutputSource,
+                      model.maxOutputTokens == defaultFallbackMaxOutputTokens else {
+                    continue
+                }
+                let effectiveProtocol = model.wireProtocolOverride
+                    ?? inferredProtocolOverride(for: model.id, in: endpoint)?.wireProtocol
+                    ?? endpoint.wireProtocol
+                let inferred = inferredMaxOutputTokens(
+                    for: model.id,
+                    endpoint: endpoint,
+                    effectiveProtocol: effectiveProtocol,
+                    supportsReasoning: !model.reasoningEfforts.isEmpty
+                )
+                if inferred > model.maxOutputTokens {
+                    endpoints[endpointIndex].models[modelIndex].maxOutputTokens = inferred
+                    endpoints[endpointIndex].models[modelIndex].maxOutputTokensSource = Self.inferredMaxOutputSource
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+
     /// Refreshes cached `.tivanoCode` model options whose effort lists are empty or stuck on
     /// the legacy narrow `["low", "medium", "high"]` scale without altering user-custom options
     /// that already carry explicit efforts.
@@ -1558,6 +1719,20 @@ enum BYOKCatalog {
                 }
             }
         }
+        if !enriched.isCustom,
+           enriched.maxOutputTokensSource != Self.advertisedMaxOutputSource,
+           enriched.maxOutputTokens == defaultFallbackMaxOutputTokens {
+            let inferred = inferredMaxOutputTokens(
+                for: enriched.id,
+                endpoint: endpoint,
+                effectiveProtocol: endpoint.effectiveWireProtocol(for: enriched),
+                supportsReasoning: !enriched.reasoningEfforts.isEmpty
+            )
+            if inferred > enriched.maxOutputTokens {
+                enriched.maxOutputTokens = inferred
+                enriched.maxOutputTokensSource = Self.inferredMaxOutputSource
+            }
+        }
         return enriched
     }
 
@@ -1606,12 +1781,22 @@ enum BYOKCatalog {
         switch endpoint.presetKind {
         case .deepseek:
             guard let mapped = DeepSeekAPI.option(for: item.id) else { return nil }
+            let effectiveProtocol = existing?.wireProtocolOverride ?? endpoint.wireProtocol
+            let maxOutput = resolvedMaxOutputProfile(
+                existing: existing,
+                discovered: item.maxOutputTokens,
+                modelID: mapped.id,
+                endpoint: endpoint,
+                effectiveProtocol: effectiveProtocol,
+                supportsReasoning: !mapped.efforts.isEmpty
+            )
             return ModelSpec(
                 id: mapped.id,
                 name: mapped.name,
                 detail: mapped.detail,
                 contextWindow: item.contextWindow ?? DeepSeekAPI.contextWindow,
-                maxOutputTokens: existing?.maxOutputTokens ?? defaultFallbackMaxOutputTokens,
+                maxOutputTokens: maxOutput.tokens,
+                maxOutputTokensSource: maxOutput.source,
                 supportsVision: DeepSeekAPI.isVisionModel(item.id),
                 reasoningEfforts: mapped.efforts,
                 defaultEffort: mapped.defaultEffort,
@@ -1621,14 +1806,25 @@ enum BYOKCatalog {
             )
         case .meta:
             guard let mapped = MetaAPI.option(for: item.id) else { return nil }
+            let effectiveProtocol = existing?.wireProtocolOverride ?? endpoint.wireProtocol
+            let resolvedEfforts = MetaAPI.efforts(for: item.id)
+            let maxOutput = resolvedMaxOutputProfile(
+                existing: existing,
+                discovered: item.maxOutputTokens,
+                modelID: mapped.id,
+                endpoint: endpoint,
+                effectiveProtocol: effectiveProtocol,
+                supportsReasoning: !resolvedEfforts.isEmpty
+            )
             return ModelSpec(
                 id: mapped.id,
                 name: mapped.name,
                 detail: mapped.detail,
                 contextWindow: item.contextWindow ?? MetaAPI.contextWindow,
-                maxOutputTokens: existing?.maxOutputTokens ?? MetaAPI.maxOutputTokens,
+                maxOutputTokens: maxOutput.tokens,
+                maxOutputTokensSource: maxOutput.source,
                 supportsVision: MetaAPI.isVisionModel(item.id),
-                reasoningEfforts: MetaAPI.efforts(for: item.id),
+                reasoningEfforts: resolvedEfforts,
                 defaultEffort: mapped.defaultEffort,
                 isDefault: mapped.isDefault,
                 isCustom: false,
@@ -1636,12 +1832,22 @@ enum BYOKCatalog {
             )
         case .zai:
             guard let mapped = ZaiAPI.option(for: item.id) else { return nil }
+            let effectiveProtocol = existing?.wireProtocolOverride ?? endpoint.wireProtocol
+            let maxOutput = resolvedMaxOutputProfile(
+                existing: existing,
+                discovered: item.maxOutputTokens,
+                modelID: mapped.id,
+                endpoint: endpoint,
+                effectiveProtocol: effectiveProtocol,
+                supportsReasoning: !mapped.efforts.isEmpty
+            )
             return ModelSpec(
                 id: mapped.id,
                 name: mapped.name,
                 detail: mapped.detail,
                 contextWindow: item.contextWindow ?? ZaiAPI.contextWindow,
-                maxOutputTokens: existing?.maxOutputTokens ?? ZaiAPI.maxOutputTokens,
+                maxOutputTokens: maxOutput.tokens,
+                maxOutputTokensSource: maxOutput.source,
                 supportsVision: ZaiAPI.isVisionModel(item.id),
                 reasoningEfforts: mapped.efforts,
                 defaultEffort: mapped.defaultEffort,
@@ -1658,6 +1864,7 @@ enum BYOKCatalog {
             let resolvedName = matchedExisting?.name ?? (trimmedDisplayName.isEmpty ? strippedID : trimmedDisplayName)
             let protoOverride = inferredProtocolOverride(for: item.id, in: endpoint)
             let effectiveThinking = (matchedExisting?.compatOverride ?? protoOverride?.compat ?? endpoint.compat).thinkingFormat
+            let effectiveProtocol = matchedExisting?.wireProtocolOverride ?? protoOverride?.wireProtocol ?? endpoint.wireProtocol
             let hasAdvertisedMetadata = item.supportsReasoning == false || !(item.reasoningEfforts?.isEmpty ?? true)
             let shouldInferEfforts = effectiveThinking != .none
                 && (matchedExisting == nil
@@ -1702,14 +1909,23 @@ enum BYOKCatalog {
                 resolvedDefault = matchedExisting?.defaultEffort
                 resolvedSource = matchedExisting?.reasoningEffortSource
             }
+            let geminiMaxOutput = resolvedMaxOutputProfile(
+                existing: matchedExisting,
+                discovered: item.maxOutputTokens,
+                modelID: item.id,
+                endpoint: endpoint,
+                effectiveProtocol: effectiveProtocol,
+                supportsReasoning: !resolvedEfforts.isEmpty
+            )
             return ModelSpec(
                 id: item.id,
                 name: resolvedName,
                 detail: matchedExisting?.detail,
                 contextWindow: item.contextWindow ?? matchedExisting?.contextWindow ?? 1_048_576,
-                maxOutputTokens: matchedExisting?.maxOutputTokens ?? 65_536,
+                maxOutputTokens: geminiMaxOutput.tokens,
+                maxOutputTokensSource: geminiMaxOutput.source,
                 supportsVision: matchedExisting?.supportsVision
-                    ?? (GeminiNativeTransport.isMultimodalGeminiModel(item.id) || inferredSupportsVision(for: item.id)),
+                    ?? (GeminiFiles.isMultimodalGeminiModel(item.id) || inferredSupportsVision(for: item.id)),
                 reasoningEfforts: resolvedEfforts,
                 defaultEffort: resolvedDefault,
                 reasoningEffortSource: resolvedSource,
@@ -1768,12 +1984,21 @@ enum BYOKCatalog {
                 resolvedDefault = existing?.defaultEffort
                 resolvedSource = existing?.reasoningEffortSource
             }
+            let resolvedMaxOutput = resolvedMaxOutputProfile(
+                existing: existing,
+                discovered: item.maxOutputTokens,
+                modelID: item.id,
+                endpoint: endpoint,
+                effectiveProtocol: effectiveProtocol,
+                supportsReasoning: !resolvedEfforts.isEmpty
+            )
             return ModelSpec(
                 id: item.id,
                 name: resolvedName,
                 detail: existing?.detail,
                 contextWindow: item.contextWindow ?? existing?.contextWindow ?? defaultFallbackContextWindow,
-                maxOutputTokens: existing?.maxOutputTokens ?? defaultMaxOutputTokens(for: endpoint, effectiveProtocol: effectiveProtocol),
+                maxOutputTokens: resolvedMaxOutput.tokens,
+                maxOutputTokensSource: resolvedMaxOutput.source,
                 supportsVision: existing?.supportsVision ?? inferredSupportsVision(for: item.id),
                 reasoningEfforts: resolvedEfforts,
                 defaultEffort: resolvedDefault,
@@ -1795,17 +2020,34 @@ enum BYOKCatalog {
         let catalogMatch = catalog.first { $0.id == compositeID || $0.variants.contains(where: { $0.id == compositeID }) }
 
         if var configured = endpoint.models.first(where: { $0.id == modelID }) {
-            if !configured.isCustom, let liveWindow = catalogMatch?.contextWindow, liveWindow > 0 {
-                configured.contextWindow = liveWindow
+            if !configured.isCustom {
+                if let liveWindow = catalogMatch?.contextWindow, liveWindow > 0 {
+                    configured.contextWindow = liveWindow
+                }
+                if let liveMaxOutput = catalogMatch?.maxOutputTokens, liveMaxOutput > 0 {
+                    let isAdvertised = catalogMatch?.maxOutputTokensSource == Self.advertisedMaxOutputSource
+                    if isAdvertised || liveMaxOutput != defaultFallbackMaxOutputTokens {
+                        configured.maxOutputTokens = liveMaxOutput
+                        if isAdvertised {
+                            configured.maxOutputTokensSource = Self.advertisedMaxOutputSource
+                        }
+                    }
+                }
             }
             return enrichedSpec(configured, in: endpoint)
         }
 
-        let discovered = DiscoveredWireModel(
+        var discovered = DiscoveredWireModel(
             id: modelID,
             displayName: catalogMatch?.name,
             contextWindow: catalogMatch?.contextWindow
         )
+        let catalogAdvertisedMaxOutput = catalogMatch?.maxOutputTokensSource == Self.advertisedMaxOutputSource
+        if let catalogMax = catalogMatch?.maxOutputTokens,
+           catalogMax > 0,
+           (catalogAdvertisedMaxOutput || catalogMax != defaultFallbackMaxOutputTokens) {
+            discovered.maxOutputTokens = catalogMax
+        }
         switch endpoint.presetKind {
         case .deepseek, .meta, .zai:
             if let presetSpec = specFromDiscovered(discovered, in: endpoint) {
@@ -1815,13 +2057,32 @@ enum BYOKCatalog {
             break
         }
         if let catalogMatch {
+            let protoOverride = inferredProtocolOverride(for: modelID, in: endpoint)
+            let effectiveProtocol = protoOverride?.wireProtocol ?? endpoint.wireProtocol
+            let maxOutput: (tokens: Int, source: String?)
+            if catalogMatch.isCustom, let customMax = catalogMatch.maxOutputTokens, customMax > 0 {
+                maxOutput = (customMax, catalogMatch.maxOutputTokensSource)
+            } else {
+                let discoveredMax = catalogMatch.maxOutputTokens.flatMap {
+                    $0 > 0 && (catalogAdvertisedMaxOutput || $0 != defaultFallbackMaxOutputTokens) ? $0 : nil
+                }
+                maxOutput = resolvedMaxOutputProfile(
+                    existing: nil,
+                    discovered: discoveredMax,
+                    modelID: modelID,
+                    endpoint: endpoint,
+                    effectiveProtocol: effectiveProtocol,
+                    supportsReasoning: !catalogMatch.efforts.isEmpty
+                )
+            }
             return enrichedSpec(
                 ModelSpec(
                     id: modelID,
                     name: catalogMatch.name,
                     detail: catalogMatch.detail,
                     contextWindow: catalogMatch.contextWindow ?? defaultFallbackContextWindow,
-                    maxOutputTokens: catalogMatch.maxOutputTokens ?? defaultFallbackMaxOutputTokens,
+                    maxOutputTokens: maxOutput.tokens,
+                    maxOutputTokensSource: maxOutput.source,
                     supportsVision: catalogMatch.supportsVision ?? inferredSupportsVision(for: modelID),
                     reasoningEfforts: catalogMatch.efforts,
                     defaultEffort: catalogMatch.defaultEffort,
@@ -1835,13 +2096,23 @@ enum BYOKCatalog {
         if let presetSpec = specFromDiscovered(discovered, in: endpoint) {
             return enrichedSpec(presetSpec, in: endpoint)
         }
+        let protoOverride = inferredProtocolOverride(for: modelID, in: endpoint)
+        let effectiveProtocol = protoOverride?.wireProtocol ?? endpoint.wireProtocol
+        let inferredEfforts = inferredReasoningProfile(for: modelID, in: endpoint).efforts
         return enrichedSpec(
             ModelSpec(
                 id: modelID,
                 name: modelID,
                 detail: nil,
                 contextWindow: defaultFallbackContextWindow,
-                maxOutputTokens: defaultFallbackMaxOutputTokens,
+                maxOutputTokens: resolvedMaxOutputTokens(
+                    existing: nil,
+                    discovered: nil,
+                    modelID: modelID,
+                    endpoint: endpoint,
+                    effectiveProtocol: effectiveProtocol,
+                    supportsReasoning: !inferredEfforts.isEmpty
+                ),
                 supportsVision: inferredSupportsVision(for: modelID),
                 reasoningEfforts: [],
                 defaultEffort: nil,
@@ -1892,6 +2163,7 @@ enum BYOKCatalog {
         base.group = endpoint.name
         base.contextWindow = spec.contextWindow
         base.maxOutputTokens = spec.maxOutputTokens
+        base.maxOutputTokensSource = spec.maxOutputTokensSource
         base.supportsVision = spec.supportsVision
         base.isCustom = spec.isCustom
         base.reasoningEffortSource = spec.reasoningEffortSource
@@ -1943,27 +2215,94 @@ enum BYOKCatalog {
         }
         if let wireError = error as? WireError {
             switch wireError {
-            case .contextLengthExceeded:
-                return AppText.localized("The conversation no longer fits the model's context window. Start a new thread or compact first.")
             case .authFailed(let statusCode, let message):
                 return friendlyError(endpoint: endpoint, message: message, statusCode: statusCode, businessCode: nil)
-            case .rateLimited(_, let statusCode, let rawBody):
-                let summary = WireErrorClassifier.extractMessage(from: rawBody)
-                let code = extractBusinessCode(from: rawBody)
-                return friendlyError(endpoint: endpoint, message: summary.isEmpty ? rawBody : summary, statusCode: statusCode, businessCode: code)
-            case .overloaded(_, let statusCode, let rawBody):
-                let summary = WireErrorClassifier.extractMessage(from: rawBody)
-                let code = extractBusinessCode(from: rawBody)
-                return friendlyError(endpoint: endpoint, message: summary.isEmpty ? rawBody : summary, statusCode: statusCode, businessCode: code)
             case .httpError(let statusCode, let rawBody):
-                let summary = WireErrorClassifier.extractMessage(from: rawBody)
-                let code = extractBusinessCode(from: rawBody)
-                return friendlyError(endpoint: endpoint, message: summary.isEmpty ? rawBody : summary, statusCode: statusCode, businessCode: code)
+                return friendlyError(endpoint: endpoint, rawBody: rawBody, statusCode: statusCode)
             case .transport(let inner):
                 return friendlyError(endpoint: endpoint, message: inner.localizedDescription, statusCode: 0, businessCode: nil)
             }
         }
         return friendlyError(endpoint: endpoint, message: error.localizedDescription, statusCode: 0, businessCode: nil)
+    }
+
+    /// A turn's error as the Tivano Code runtime reports it. Pi passes on what its provider clients
+    /// throw: the status and the body ("429: {…}", "401 Incorrect API key provided", or OpenAI
+    /// Responses' "<provider> API error (<status>): {…}"), a bare JSON body (Gemini, with the
+    /// status inside), a JSON body followed by metadata lines, or a sentence without either.
+    nonisolated static func friendlyError(endpoint: BYOKEndpoint, runtimeError: String) -> String {
+        let trimmed = runtimeError.trimmed
+        var body = trimmed[...]
+        var statusCode = 0
+        if let match = trimmed.prefixMatch(of: #/^.+? API error \(([45]\d{2})\):\s*/#),
+           let status = Int(match.1) {
+            statusCode = status
+            body = trimmed[match.range.upperBound...]
+        } else {
+            let digits = body.prefix(while: \.isNumber)
+            if digits.count == 3, let status = Int(digits), (400...599).contains(status),
+               let next = body.dropFirst(3).first, next == ":" || next == " " {
+                statusCode = status
+                body = body.dropFirst(4)
+            }
+        }
+        var rawBody = String(body).trimmed
+        var parsedJSON = JSONValue.parse(rawBody)
+        if parsedJSON == nil, let leading = leadingJSONObject(in: rawBody) {
+            rawBody = leading.body
+            parsedJSON = leading.json
+        }
+        if statusCode == 0, let json = parsedJSON,
+           let status = (json.array?.first ?? json)["error"]?["code"]?.int, (400...599).contains(status) {
+            statusCode = status
+        }
+        return friendlyError(endpoint: endpoint, rawBody: rawBody, statusCode: statusCode)
+    }
+
+    /// The first complete JSON object `raw` starts with, when trailing metadata keeps the whole
+    /// body from parsing as one JSON value.
+    private nonisolated static func leadingJSONObject(in raw: String) -> (body: String, json: JSONValue)? {
+        let bytes = raw.utf8
+        guard bytes.first == UInt8(ascii: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for index in bytes.indices {
+            let byte = bytes[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            if byte == UInt8(ascii: "\"") {
+                inString = true
+            } else if byte == UInt8(ascii: "{") {
+                depth += 1
+            } else if byte == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 {
+                    let candidate = String(decoding: bytes[...index], as: UTF8.self)
+                    guard let json = JSONValue.parse(candidate), case .object = json else { return nil }
+                    return (candidate, json)
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func friendlyError(endpoint: BYOKEndpoint, rawBody: String, statusCode: Int) -> String {
+        let summary = WireErrorBody.message(in: rawBody)
+        return friendlyError(
+            endpoint: endpoint,
+            message: summary.isEmpty ? rawBody : summary,
+            statusCode: statusCode,
+            businessCode: extractBusinessCode(from: rawBody)
+        )
     }
 
     /// Formats HTTP 401/402/403/429/5xx errors and Z.ai business codes

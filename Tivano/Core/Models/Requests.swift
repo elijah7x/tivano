@@ -30,6 +30,8 @@ struct ApprovalRequest: Identifiable, Sendable {
     var reason: String?
     var options: [Option]
     var toolItemID: String?
+    /// What "Approve for session" covers, when that is narrower than every request of this kind.
+    var grantScope: String?
 
     var headline: String {
         switch kind {
@@ -71,4 +73,7 @@ struct QuestionRequest: Identifiable, Sendable {
 
     var id: String
     var questions: [Question]
+    /// The answers that say yes, when the request only asks whether a tool call may go
+    /// ahead (a Pi extension guarding a command). Nil for a question only the reader can answer.
+    var approval: [String: [String]]? = nil
 }

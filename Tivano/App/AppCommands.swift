@@ -11,6 +11,10 @@ struct AppCommands: Commands {
         model.selectedThreadID.map(model.runtime(for:))
     }
 
+    private var existingRuntime: ThreadRuntime? {
+        model.selectedThreadID.flatMap(model.existingRuntime(for:))
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { WindowManager.shared.toggleSettings() }
@@ -64,10 +68,13 @@ struct AppCommands: Commands {
 
         CommandMenu("Thread") {
             Button("Stop") { runtime?.interrupt() }
-                .disabled(chatIsCovered || !(runtime?.isRunning ?? false))
-            Button("Queue message") { runtime?.queueDraftAsFollowUp() }
-                .disabled(chatIsCovered || (runtime?.draftIsEmpty ?? true)
-                    || !(runtime?.approvals.isEmpty ?? true))
+                .disabled(chatIsCovered || !(existingRuntime?.isRunning ?? false))
+            Button("Queue message") {
+                ComposerController.commitPendingTextInActiveWindow()
+                runtime?.queueDraftAsFollowUp()
+            }
+                .disabled(chatIsCovered || (existingRuntime?.draftIsEmpty ?? true)
+                    || !(existingRuntime?.approvals.isEmpty ?? true))
             Button("Toggle plan mode") {
                 guard let id = model.selectedThreadID else { return }
                 model.updateThread(id) { $0.interactionMode = $0.interactionMode == .plan ? .build : .plan }

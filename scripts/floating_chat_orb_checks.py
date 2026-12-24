@@ -18,7 +18,10 @@ Two layers; every anchor is required, and a missing or duplicated anchor fails e
      `.floatingGlass(` muddying over dark wallpapers, and the status badge is a sibling of the shell
      outside its circular clip.
    - FloatingOrbPodView.swift: FloatingOrbBoundThreadBody disables the 72pt main-window TimelineTopFade
-     (`usesTimelineTopFade: false`) and uses a compact scroll-gated top edge mask (`FloatingOrbPodTopFadeMask`).
+     (`usesTimelineTopFade: false`) and uses a compact scroll-gated top edge mask (`FloatingOrbPodTopFadeMask`);
+     FloatingOrbPodBackdrop keeps hit-testing enabled (no `.allowsHitTesting(false)`) so transparent glass
+     surfaces stay in WindowServer's event shape for wheel/trackpad scrolling, while the exterior shadow mask
+     keeps `.allowsHitTesting(false)`.
    - FloatingOrbPanels.swift / FloatingOrbController.swift: a non-activating panel that survives
      deactivation and hiding and joins every application and full-screen auxiliaries
      (.nonactivatingPanel, hidesOnDeactivate = false, canHide = false, .canJoinAllApplications,
@@ -430,6 +433,15 @@ def check_pod_view(sources):
     for token in (r'\bWindowBackdrop\s*\.\s*scrim\s*\(', r'\bWindowBackdrop\s*\.\s*wallpaperVeil\s*\(',
                   r'\bWindowBackdrop\s*\.\s*textureWallpaperOpacity\s*\(', r'\bBehindWindowBlur\s*\('):
         require_present(backdrop, token, label, POD_VIEW)
+    # Borderless transparent FloatingOrbPodPanel relies on FloatingOrbPodBackdrop staying hit-testable
+    # so Liquid Glass / translucent pixels stay in WindowServer's event shape (matching WindowBackdrop).
+    # Disabling hit-testing on the backdrop lets wheel/trackpad scroll events over prose fall straight
+    # through to windows behind the pod, while the exterior shadow mask outside the pod must stay click-through.
+    require_absent(backdrop, r'\.allowsHitTesting\s*\(\s*false\s*\)',
+                   f'{label} (FloatingOrbPodBackdrop must stay hit-testable so transparent pod glass receives wheel/trackpad events)', POD_VIEW)
+    surface = block(masked, 'private struct FloatingOrbPodSurface: ViewModifier {', label, POD_VIEW)
+    require_present(surface, r'\bFloatingOrbPodExteriorShadowMask\b[\s\S]*?\.allowsHitTesting\s*\(\s*false\s*\)',
+                    f'{label} (exterior shadow mask must stay non-hit-testable so outer shadow padding stays click-through)', POD_VIEW)
 
 
 REQUIRED_PANEL_TOKENS = (

@@ -53,6 +53,7 @@ struct ChatView: View {
     /// a finished head's panel goes with.
     private var effectivePaneSize: CGSize { paneSize == .zero ? initialPaneSize : paneSize }
     private var effectiveColumnHeight: CGFloat { columnHeight == 0 ? initialPaneSize.height : columnHeight }
+    @Environment(\.chatColumnGlide) private var glide
     @State private var hydraShownSince: Date?
     @State private var hydraLingers = false
     @State private var hydraLingerTask: Task<Void, Never>?
@@ -125,6 +126,7 @@ struct ChatView: View {
             // box centre in the rest, so they stay lined up with each other (see
             // `ReserveSlide` for how they get there without laying out on every frame).
             .modifier(ReserveSlide(reserve: scene.reserve, canSlideBase: canSlideBase, visibility: columnVisibility, reveal: reveal, panelResize: panelResize, runtime: runtime))
+            .modifier(ChatColumnGlideOffset())
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ComposerArea(runtime: runtime, workingDirectory: workingDirectory)
@@ -146,6 +148,7 @@ struct ChatView: View {
                         scrollState.noteComposerAreaGrowth()
                     }
                     .modifier(ReserveSlide(reserve: scene.reserve, canSlideBase: canSlideBase, visibility: columnVisibility, reveal: reveal, panelResize: panelResize, runtime: runtime, animatesWidth: true))
+                    .modifier(ChatColumnGlideOffset())
                     .frame(minWidth: 0, maxWidth: .infinity)
             }
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
@@ -164,7 +167,7 @@ struct ChatView: View {
                 ZStack(alignment: .topLeading) {
                     // Not before the pane has a size: the panel's spot comes from it.
                     if let subagent = scene.subagent, scene.showsSubagent, scene.isMeasured {
-                        subagentPanel(subagent, scene: scene, project: project)
+                        subagentPanel(subagent, scene: scene, project: project, threadSwitching: threadSwitching)
                     }
                 }
                 .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.showsSubagent ? scene.subagent?.id : nil))
@@ -173,7 +176,7 @@ struct ChatView: View {
                 let showsHydraPanel = scene.showsHydra
                 ZStack(alignment: .topLeading) {
                     if showsHydraPanel {
-                        hydraPanel(scene: scene, workingDirectory: workingDirectory, project: project)
+                        hydraPanel(scene: scene, workingDirectory: workingDirectory, project: project, threadSwitching: threadSwitching)
                             // Two threads with a team panel each: the panel is replaced,
                             // never one thread's heads morphed into the other's.
                             .id(runtime.threadID)
@@ -225,7 +228,7 @@ struct ChatView: View {
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     ForEach(scene.popped) { popped in
-                        poppedPanel(popped, scene: scene, workingDirectory: workingDirectory, project: project)
+                        poppedPanel(popped, scene: scene, workingDirectory: workingDirectory, project: project, threadSwitching: threadSwitching)
                     }
                 }
                 .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: scene.popped.map(\.id)))
@@ -251,7 +254,9 @@ struct ChatView: View {
                 }
                 .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: runtime.isChestOpen))
             }
-            .onGeometryChange(for: CGSize.self, of: { $0.size }) { paneSize = $0 }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { newSize in
+                if newSize != effectivePaneSize { paneSize = newSize }
+            }
             // Free-floating panels are kept inside the pane while it shrinks, with no
             // animation; when the resize ends they land docked exactly (see below).
             .onChange(of: paneSize) {
@@ -267,6 +272,13 @@ struct ChatView: View {
             // live resize does; the sidebar's toggle slide reshapes the pane per frame too;
             // the timeline and composer read one signal for both.
             .modifier(PaneResizingReaction(visibility: columnVisibility, runtime: runtime))
+            // The conversation and the box are at their full width, and the rail is up, from
+            // here on: a wider pane only moves them. A terminal spans the pane, and a panel on
+            // the left or under the pointer is placed from its leading edge.
+            .onChange(of: runtime.isTerminalVisible || scene.reserve.leading > 0 || isMovingAPanel
+                ? CGFloat.infinity : 900 + scene.reserve.trailing, initial: true) { _, width in
+                if glide !== ChatColumnGlide.still { glide.requiredPaneWidth = width }
+            }
             // The pane's final size: docked panels land on their new docked spot, and
             // a free spot left outside is pulled back inside.
             .onChange(of: liveResize.isActive) { _, resizing in
@@ -293,8 +305,9 @@ struct ChatView: View {
         // the chrome row mid-flight, clips leading text, unseats the traffic lights
         // the chrome keeps room for, and doubles the title against itself.
         .transition(.identity)
-        .modifier(ColumnPanelsSnapModifier(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching))
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { columnHeight = $0 }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { newHeight in
+            if newHeight != effectiveColumnHeight { columnHeight = newHeight }
+        }
         .modifier(SettledAnimation(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, animation: Chrome.panelSlide, value: runtime.isTerminalVisible))
         .modifier(ColumnGitRefreshReaction(visibility: columnVisibility, runtime: runtime, directory: directory, git: git))
         // The column is not rebuilt on a thread switch, so what belonged to the previous
@@ -334,10 +347,10 @@ struct ChatView: View {
     // MARK: - Floating panels
 
     /// The helper's panel in the single right column.
-    private func subagentPanel(_ subagent: ChatThread, scene: PanelScene, project: Project?) -> some View {
+    private func subagentPanel(_ subagent: ChatThread, scene: PanelScene, project: Project?, threadSwitching: Bool) -> some View {
         let index = scene.columnIndexByID[.subagent] ?? 0
         let rest = scene.layout.rightColumnOrigin(indexFromBottom: index, reserve: scene.reserve)
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: subagentDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
+        return ChatPlacedPanel(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, panelResize: panelResize, runtime: runtime, drag: subagentDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
             SubagentPanel(
                 thread: subagent,
                 size: scene.layout.panelSize,
@@ -366,10 +379,10 @@ struct ChatView: View {
     }
 
     /// The team's panel at the base of the single right column.
-    private func hydraPanel(scene: PanelScene, workingDirectory: String?, project: Project?) -> some View {
+    private func hydraPanel(scene: PanelScene, workingDirectory: String?, project: Project?, threadSwitching: Bool) -> some View {
         let index = scene.columnIndexByID[.hydra] ?? 0
         let rest = scene.layout.rightColumnOrigin(indexFromBottom: index, reserve: scene.reserve)
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: hydraDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
+        return ChatPlacedPanel(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, panelResize: panelResize, runtime: runtime, drag: hydraDrag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
             HydraPanel(
                 runtime: runtime,
                 heads: scene.heads,
@@ -431,11 +444,11 @@ struct ChatView: View {
     }
 
     /// A popped-out head's panel stacked in the single right column.
-    private func poppedPanel(_ popped: ChatThread, scene: PanelScene, workingDirectory: String?, project: Project?) -> some View {
+    private func poppedPanel(_ popped: ChatThread, scene: PanelScene, workingDirectory: String?, project: Project?, threadSwitching: Bool) -> some View {
         let index = scene.columnIndexByID[.popped(popped.id)] ?? 0
         let rest = scene.layout.rightColumnOrigin(indexFromBottom: index, reserve: scene.reserve)
         let drag = poppedDrags[popped.id] ?? fallbackPoppedDrag
-        return ChatPlacedPanel(visibility: columnVisibility, panelResize: panelResize, runtime: runtime, drag: drag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
+        return ChatPlacedPanel(visibility: columnVisibility, reveal: reveal, threadSwitching: threadSwitching, panelResize: panelResize, runtime: runtime, drag: drag, rest: rest, size: scene.layout.panelSize, resize: resizer(scene: scene)) {
             HydraPanel(
                 runtime: runtime,
                 heads: [popped],
@@ -552,8 +565,6 @@ extension EnvironmentValues {
     /// The glide alone, so a view can follow the snap and the glide with the rows but
     /// ignore the padding.
     @Entry var reserveSlideOffset: CGFloat = 0
-    /// True while a column just shown settles: the floating panels take their spots at once.
-    @Entry var panelsSnap = false
 }
 
 @MainActor
@@ -564,7 +575,6 @@ private final class ColumnRevealState {
 }
 
 private struct ReserveSlide: ViewModifier {
-    @Environment(AppModel.self) private var model
     let reserve: PanelReserve
     let canSlideBase: Bool
     let visibility: ChatColumnVisibility
@@ -579,23 +589,69 @@ private struct ReserveSlide: ViewModifier {
     @State private var offset: CGFloat = 0
 
     func body(content: Content) -> some View {
-        let holds = !visibility.isShown || panelResize.isActive || model.sidebar.isDragging || model.sidebar.isSliding || runtime.isTerminalResizing
-        let slides = canSlideBase && !holds && reveal.hasSettled
+        content
+            .modifier(ReserveSlideLayout(reserve: reserve, offset: offset))
+            .modifier(ReserveSlideMotion(
+                reserve: reserve,
+                animatesWidth: animatesWidth,
+                canSlideBase: canSlideBase,
+                visibility: visibility,
+                reveal: reveal,
+                panelResize: panelResize,
+                runtime: runtime,
+                offset: $offset
+            ))
+    }
+}
+
+/// Applies the panel reserve padding, offset, and environment values while depending only
+/// on `reserve` and `offset`, so sidebar slide edges and panel/reveal state flips never
+/// rewrite these environment values above the timeline.
+private struct ReserveSlideLayout: ViewModifier {
+    let reserve: PanelReserve
+    let offset: CGFloat
+
+    func body(content: Content) -> some View {
         content
             .environment(\.reserveSlideLeading, reserve.leading)
             .environment(\.reserveSlideOffset, offset)
             .padding(.leading, reserve.leading)
             .padding(.trailing, reserve.trailing)
+            .offset(x: offset)
+    }
+}
+
+/// Decides whether reserve changes animate or glide, kept outside `ReserveSlideLayout`.
+/// For the timeline (`animatesWidth == false`), motion state is read only when `reserve`
+/// changes, so sidebar slides and visibility flips do not re-evaluate this modifier at all.
+private struct ReserveSlideMotion: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let reserve: PanelReserve
+    let animatesWidth: Bool
+    let canSlideBase: Bool
+    let visibility: ChatColumnVisibility
+    let reveal: ColumnRevealState
+    let panelResize: PanelResizeState
+    let runtime: ThreadRuntime
+    @Binding var offset: CGFloat
+
+    private var slides: Bool {
+        guard canSlideBase, visibility.isShown, reveal.hasSettled else { return false }
+        return !panelResize.isActive && !model.sidebar.isDragging && !model.sidebar.isSliding && !runtime.isTerminalResizing
+    }
+
+    func body(content: Content) -> some View {
+        if animatesWidth {
             // Only a dock or undock glides; while a panel is dragged or resized the room
             // changes every frame, and the box follows the pointer without a spring.
-            .animation(animatesWidth && slides ? Chrome.panelSlide : nil, value: reserve)
-            .offset(x: offset)
-            .onChange(of: reserve) { old, new in
+            content.animation(slides ? Chrome.panelSlide : nil, value: reserve)
+        } else {
+            content.onChange(of: reserve) { old, new in
                 // The column centres in the room left, so its centre moves by half the
                 // change in the room on either side: start from where it was and glide.
                 let shift = ((new.leading - new.trailing) - (old.leading - old.trailing)) / 2
-                guard slides, !animatesWidth, shift != 0 else {
-                    offset = 0
+                guard slides, shift != 0 else {
+                    if offset != 0 { offset = 0 }
                     return
                 }
                 var snap = Transaction()
@@ -603,6 +659,7 @@ private struct ReserveSlide: ViewModifier {
                 withTransaction(snap) { offset -= shift }
                 withAnimation(Chrome.panelSlide) { offset = 0 }
             }
+        }
     }
 }
 
@@ -691,16 +748,6 @@ extension ChatView {
         }
     }
 
-    private struct ColumnPanelsSnapModifier: ViewModifier {
-        let visibility: ChatColumnVisibility
-        let reveal: ColumnRevealState
-        let threadSwitching: Bool
-
-        func body(content: Content) -> some View {
-            content.environment(\.panelsSnap, threadSwitching || (visibility.isShown && !reveal.hasSettled))
-        }
-    }
-
     private struct PaneResizingReaction: ViewModifier {
         @Environment(AppModel.self) private var model
         @Environment(WindowLiveResize.self) private var liveResize
@@ -722,10 +769,12 @@ extension ChatView {
 
     /// Whether the panels follow the pointer with no spring: a panel grip, the sidebar's
     /// edge, or the terminal's divider is held, or the column is hidden. Kept out of
-    /// `ChatView.body` so visibility flips only re-evaluate this wrapper.
+    /// `ChatView.body` so visibility and reveal flips only re-evaluate mounted panels.
     private struct ChatPlacedPanel<Content: View>: View {
         @Environment(AppModel.self) private var model
         let visibility: ChatColumnVisibility
+        let reveal: ColumnRevealState
+        let threadSwitching: Bool
         let panelResize: PanelResizeState
         let runtime: ThreadRuntime
         let drag: PanelDragState
@@ -736,6 +785,8 @@ extension ChatView {
 
         init(
             visibility: ChatColumnVisibility,
+            reveal: ColumnRevealState,
+            threadSwitching: Bool,
             panelResize: PanelResizeState,
             runtime: ThreadRuntime,
             drag: PanelDragState,
@@ -745,6 +796,8 @@ extension ChatView {
             @ViewBuilder content: () -> Content
         ) {
             self.visibility = visibility
+            self.reveal = reveal
+            self.threadSwitching = threadSwitching
             self.panelResize = panelResize
             self.runtime = runtime
             self.drag = drag
@@ -759,8 +812,12 @@ extension ChatView {
             return panelResize.isActive || model.sidebar.isDragging || model.sidebar.isSliding || runtime.isTerminalResizing
         }
 
+        private var panelsSnap: Bool {
+            threadSwitching || (visibility.isShown && !reveal.hasSettled)
+        }
+
         var body: some View {
-            PlacedPanel(drag: drag, rest: rest, size: size, content: content, resize: resize, isResizing: isHeld)
+            PlacedPanel(drag: drag, rest: rest, size: size, content: content, resize: resize, isResizing: isHeld, panelsSnap: panelsSnap)
         }
     }
 }
@@ -1012,8 +1069,10 @@ private struct ChatChromeRow: View {
             // With the sidebar away, its toggle and thread list remain available.
             if showsSidebarControls {
                 SidebarToggleButton(inSidebar: false)
+                    .modifier(ChatColumnGlideOffset(share: 1))
                     .transition(.softAppear)
                 ThreadsButton()
+                    .modifier(ChatColumnGlideOffset(share: 1))
                     .transition(.softAppear)
             }
             HStack(alignment: .center, spacing: 8) {
@@ -1031,6 +1090,9 @@ private struct ChatChromeRow: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.leading, titleInset(sidebarVisible: sidebarVisible))
+            // The title sits over the conversation's edge and glides with it; the controls
+            // keep to the window's.
+            .modifier(ChatColumnGlideOffset())
             // Keep one unconditional path so Creation switches preserve top-controls identity.
             // macOS 26+ GlassEffectContainer clips overhanging content inside child glass surfaces
             // when a sibling interactive glass button is pressed and hoists container glass over

@@ -406,6 +406,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
     var group: String?
     var contextWindow: Int?
     var maxOutputTokens: Int?
+    var maxOutputTokensSource: String?
     var supportsVision: Bool?
     var isCustom: Bool
     var reasoningEffortSource: String?
@@ -422,6 +423,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         group: String? = nil,
         contextWindow: Int? = nil,
         maxOutputTokens: Int? = nil,
+        maxOutputTokensSource: String? = nil,
         supportsVision: Bool? = nil,
         isCustom: Bool = false,
         reasoningEffortSource: String? = nil
@@ -437,6 +439,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         self.group = group
         self.contextWindow = contextWindow
         self.maxOutputTokens = maxOutputTokens
+        self.maxOutputTokensSource = maxOutputTokensSource
         self.supportsVision = supportsVision
         self.isCustom = isCustom
         self.reasoningEffortSource = reasoningEffortSource
@@ -455,6 +458,7 @@ struct ModelOption: Codable, Hashable, Identifiable, Sendable {
         group = try container.decodeIfPresent(String.self, forKey: .group)
         contextWindow = try container.decodeIfPresent(Int.self, forKey: .contextWindow)
         maxOutputTokens = try container.decodeIfPresent(Int.self, forKey: .maxOutputTokens)
+        maxOutputTokensSource = try container.decodeIfPresent(String.self, forKey: .maxOutputTokensSource)
         supportsVision = try container.decodeIfPresent(Bool.self, forKey: .supportsVision)
         isCustom = try container.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
         reasoningEffortSource = try container.decodeIfPresent(String.self, forKey: .reasoningEffortSource)

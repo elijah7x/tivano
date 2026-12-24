@@ -37,13 +37,7 @@ struct ProviderStatus: Equatable, Sendable {
 @MainActor
 @Observable
 final class ProviderRegistry {
-    @ObservationIgnored lazy var accounts: ProviderAccounts = {
-        let manager = ProviderAccounts(registry: self)
-        manager.onAuthenticationExpired = { [weak self] provider, message in
-            self?.markAuthenticationExpired(for: provider, message: message)
-        }
-        return manager
-    }()
+    @ObservationIgnored private var externalAccountFingerprints: [ProviderKind: String] = [:]
     private(set) var statuses: [ProviderKind: ProviderStatus] = [:]
     private var checkedProviders: Set<ProviderKind> = []
     private(set) var catalogs: [ProviderKind: [ModelOption]] = [:] {
@@ -254,6 +248,9 @@ final class ProviderRegistry {
     /// Every provider tries its live catalog at most once per launch unless forced, success or not,
     /// so views that ask on appear never re-spawn a CLI or re-hit an API while scrolling.
     @ObservationIgnored private var attemptedCatalogs: Set<ProviderKind> = []
+    /// The CLI binary the Claude list was last read from, see `claudeCatalogIsOutdated`.
+    @ObservationIgnored private var claudeCatalogBinary: String?
+    @ObservationIgnored private var claudeCatalogGeneration = UUID()
     @ObservationIgnored private var sharedCatalogProbeCycles: Set<ProviderKind> = []
 
     /// The full opencode ACP catalogue, probed once per launch.
@@ -593,29 +590,7 @@ final class ProviderRegistry {
     }
 
     func environment(for provider: ProviderKind, includesMCP: Bool = true) -> [String: String] {
-        return environment(for: provider, account: accounts.activeAccount(for: provider), includesMCP: includesMCP)
-    }
-
-    func environment(for provider: ProviderKind, account: ProviderAccount?, includesMCP: Bool = true) -> [String: String] {
-        var environment = baseEnvironment(for: provider, includesMCP: includesMCP)
-        if provider == .claude, account?.isDefault == true {
-            environment.removeValue(forKey: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST")
-        }
-        if provider == .codex, let home = account?.home, !home.isEmpty {
-            environment["CODEX_HOME"] = home
-        }
-        if provider == .claude, account?.isDefault != true {
-            let home = account?.home ?? (ProviderAccountStore.accountsRoot as NSString).appendingPathComponent("claude/unavailable")
-            for key in Array(environment.keys) where key.hasPrefix("ANTHROPIC_")
-                || key.hasPrefix("CLAUDE_CODE_OAUTH") || key.hasPrefix("CLAUDE_CODE_USE_")
-                || ["CLAUDE_CODE_API_KEY_HELPER_TTL_MS", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR"].contains(key) {
-                environment.removeValue(forKey: key)
-            }
-            environment["CLAUDE_CONFIG_DIR"] = home
-            environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = home
-            environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
-        }
-        return environment
+        return baseEnvironment(for: provider, includesMCP: includesMCP)
     }
 
     func baseEnvironment(for provider: ProviderKind, includesMCP: Bool = true) -> [String: String] {
@@ -649,16 +624,8 @@ final class ProviderRegistry {
     /// browser, then a fresh status check and usage read, so the numbers follow the new login
     /// without a trip to Terminal. Returns the CLI's message when it failed, nil on success.
     func signIn(_ provider: ProviderKind) async -> String? {
-        if provider == .claude {
-            guard !CaptureRun.isEnabled, let account = accounts.activeAccount(for: .claude),
-                  !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                return AppText.localized("The Claude account operation failed. Try again or sign in with Claude.")
-            }
-            let error = await accounts.signIn(account)
-            if error == nil {
-                await refresh(.claude)
-            }
-            return error
+        guard !CaptureRun.isEnabled else {
+            return provider == .claude ? ClaudeCredentialError.capture.localizedDescription : nil
         }
         guard signingIn == nil else { return nil }
         guard !provider.isAPIKeyBased, provider == .dsh || !provider.loginCommand.isEmpty else { return nil }
@@ -698,7 +665,6 @@ final class ProviderRegistry {
 
     /// The Providers page's refresh button: checks every provider again, re-reads usage limits
     /// for each signed-in account only while the page shows them and reloads the live catalogs.
-    /// Claude keeps its seed catalog until a user-started session reports live models.
     func refreshEverything() async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -771,7 +737,7 @@ final class ProviderRegistry {
     private func codexAuthentication(
         executable: URL,
         environment: [String: String],
-        observedAccount: UUID?
+        retryOnSwitch: Bool = true
     ) async -> (auth: ProviderStatus.Auth, message: String?) {
         guard let result = try? await Shell.run(executable, ["login", "status"], environment: environment, timeout: 20) else {
             return (.unknown, nil)
@@ -785,14 +751,14 @@ final class ProviderRegistry {
         if text.localizedCaseInsensitiveContains("api key") {
             return (.signedIn(nil), nil)
         }
-        let startedAt = Date.now
         do {
             if let limits = try await CodexSession.readPlanLimits(executable: executable, environment: environment) {
+                if await syncExternalAccount(for: .codex, environment: environment, refreshesStatus: false) {
+                    guard retryOnSwitch else { return (.unknown, nil) }
+                    return await codexAuthentication(executable: executable, environment: environment, retryOnSwitch: false)
+                }
                 if planLimits[.codex] != limits { planLimits[.codex] = limits }
                 limitsFetchedAt[.codex] = limits.problem == nil ? .now : nil
-                if let observedAccount {
-                    accounts.receiveLimits(limits, for: observedAccount, startedAt: startedAt)
-                }
                 if limits.problemKind == .authentication {
                     return (.signedOut, limits.problem)
                 }
@@ -811,13 +777,6 @@ final class ProviderRegistry {
             if provider == .tivanoCode { syncTivanoCodeCatalogLocally() }
             return
         }
-        if provider == .claude {
-            guard let account = accounts.activeAccount(for: .claude),
-                  !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                setStatus(ProviderStatus(executable: executable(for: .claude), auth: .unknown), for: .claude)
-                return
-            }
-        }
         let dshRevision = dshAuthenticationRevision
         var status = statuses[provider] ?? ProviderStatus()
         status.isChecking = true
@@ -827,27 +786,13 @@ final class ProviderRegistry {
             return
         }
         await LoginEnvironment.load()
-        if provider == .claude {
-            guard let account = accounts.activeAccount(for: .claude),
-                  !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                setStatus(ProviderStatus(executable: executable(for: .claude), auth: .unknown), for: .claude)
-                return
-            }
-        }
         guard let executable = executable(for: provider) else {
             setStatus(ProviderStatus(), for: provider)
             return
         }
-        let observedRevision = accounts.selectionRevision
-        let observedAccount = accounts.activeAccount(for: provider)?.id
-        if provider == .claude, let observedAccount, !ProviderAccounts.beginRead(observedAccount) { return }
-        defer { if provider == .claude, let observedAccount { ProviderAccounts.endRead(observedAccount) } }
         let environment = environment(for: provider, includesMCP: false)
-        if provider == .claude, !(await Self.claudeAccountAllowsProbe(environment: environment)) {
-            status.isChecking = false
-            status.auth = .unknown
-            setStatus(status, for: provider)
-            return
+        if provider == .codex || provider == .claude {
+            await syncExternalAccount(for: provider, environment: environment, refreshesStatus: false)
         }
         if provider == .zcode {
             let zaiKey = settings.presetAPIKey(.zai)
@@ -890,13 +835,12 @@ final class ProviderRegistry {
             return
         }
         if provider == .codex {
-            let authentication = await codexAuthentication(executable: executable, environment: environment, observedAccount: observedAccount)
+            let authentication = await codexAuthentication(executable: executable, environment: environment)
             setStatus(ProviderStatus(executable: executable, version: version, auth: authentication.auth,
                                      authMessage: authentication.message, catalogError: statuses[provider]?.catalogError), for: provider)
             return
         }
         let auth = await Self.auth(provider, executable, environment, version: version)
-        guard provider != .claude || accounts.selectionRevision == observedRevision else { return }
         guard provider != .dsh || (dshRevision == dshAuthenticationRevision && !Task.isCancelled) else { return }
         let authMessage = provider == .dsh && auth == .signedOut
             ? AppText.localized("DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.")
@@ -998,8 +942,8 @@ final class ProviderRegistry {
         catalogs[provider] ?? []
     }
 
-    /// Claude's live catalog comes only from real sessions, so `loadCatalog` never stamps its
-    /// `catalogFetchedAt`; a non-empty seeded or merged list is all a reload can mean there.
+    /// Claude always has its seed and sessions refine it too, so a list read that failed after
+    /// a CLI update does not make the update itself a failure; the next ask reads it again.
     func catalogReloaded(_ provider: ProviderKind, since before: Date?) -> Bool {
         if provider == .claude { return !models(for: .claude).isEmpty }
         return catalogFetchedAt[provider] != before && !models(for: provider).isEmpty
@@ -1071,22 +1015,29 @@ final class ProviderRegistry {
             || text.contains("update codex")
     }
 
+    /// New Claude models arrive with a CLI update, which often happens outside the app while
+    /// it stays open for days, so once-per-launch is not enough: a replaced binary or a list
+    /// past `catalogFreshness` is read again on the next ask.
+    private func claudeCatalogIsOutdated() -> Bool {
+        guard let fetched = catalogFetchedAt[.claude], Date.now.timeIntervalSince(fetched) <= Self.catalogFreshness else { return true }
+        guard let executable = executable(for: .claude) else { return false }
+        return ClaudeSession.binaryIdentity(executable) != claudeCatalogBinary
+    }
+
     func loadCatalog(_ provider: ProviderKind, force: Bool = false) async {
         if CaptureRun.isEnabled {
             if provider == .tivanoCode { syncTivanoCodeCatalogLocally() }
             return
         }
         if provider == .claude {
-            // Real sessions deliver their catalog; discovery must not run user hooks or MCP.
             if models(for: .claude).isEmpty { updateCatalog(Self.claudeSeed, for: .claude) }
-            return
         }
         if provider == .dsh {
             await loadDshCatalog(force: force)
             return
         }
         guard !loadingCatalogs.contains(provider) else { return }
-        guard force || !attemptedCatalogs.contains(provider) else { return }
+        guard force || !attemptedCatalogs.contains(provider) || (provider == .claude && claudeCatalogIsOutdated()) else { return }
         if provider == .tivanoCode {
             await loadTivanoCodeCatalog(force: force)
             return
@@ -1105,15 +1056,14 @@ final class ProviderRegistry {
         defer { loadingCatalogs.remove(provider) }
         await LoginEnvironment.load()
         guard let executable = executable(for: provider) else { return }
-        let observedRevision = accounts.selectionRevision
-        let observedAccount = accounts.activeAccount(for: provider)?.id
-        if provider == .claude, let observedAccount, !ProviderAccounts.beginRead(observedAccount) { return }
-        defer { if provider == .claude, let observedAccount { ProviderAccounts.endRead(observedAccount) } }
         let environment = environment(for: provider, includesMCP: false)
         let sharesCatalogProbe = sharedCatalogProbeCycles.remove(provider) != nil
         let forceCatalogProbe = force && !sharesCatalogProbe
+        let claudeGeneration = claudeCatalogGeneration
+        // Read before the probe: a CLI replaced while it runs is asked again next time.
+        let claudeBinary = provider == .claude ? ClaudeSession.binaryIdentity(executable) : nil
         let raw: [ModelOption]? = switch provider {
-        case .claude: Self.claudeSeed
+        case .claude: try? await ClaudeSession.listModels(executable: executable, environment: environment)
         case .codex: try? await CodexSession.listModels(executable: executable, environment: environment)
         case .antigravity: try? await AntigravitySession.listModels(executable: executable, environment: environment, force: forceCatalogProbe)
         case .copilot: try? await CopilotSession.listModels(executable: executable, environment: environment)
@@ -1126,12 +1076,11 @@ final class ProviderRegistry {
         case .opencode: await openCodeCatalog(force: force, executable: executable, environment: environment)
         case .tivanoCode: nil
         }
-        guard provider != .claude || accounts.selectionRevision == observedRevision else {
-            Task { await self.loadCatalog(provider, force: true) }
-            return
-        }
+        // A list read under the previous Claude account must not land on the new one.
+        if provider == .claude, claudeGeneration != claudeCatalogGeneration { return }
         if let list = raw, !list.isEmpty {
             updateCatalog(list, for: provider)
+            if provider == .claude { claudeCatalogBinary = claudeBinary }
             catalogFetchedAt[provider] = .now
             storeCatalogDates()
             // Only a delivered catalog closes the attempt: a probe that came back with
@@ -1352,15 +1301,36 @@ final class ProviderRegistry {
         }
     }
 
-    func invalidateClaudeAccountViews() {
-        if var status = statuses[.claude] {
-            status.auth = .unknown
+    @discardableResult
+    func syncExternalAccount(
+        for provider: ProviderKind,
+        environment suppliedEnvironment: [String: String]? = nil,
+        refreshesStatus: Bool = true
+    ) async -> Bool {
+        guard !CaptureRun.isEnabled, provider == .codex || provider == .claude else { return false }
+        let env = suppliedEnvironment ?? environment(for: provider, includesMCP: false)
+        guard let fingerprint = await ExternalAccountFingerprint.current(for: provider, environment: env),
+              !Task.isCancelled else { return false }
+        let previous = externalAccountFingerprints.updateValue(fingerprint, forKey: provider)
+        guard let previous, previous != fingerprint else { return false }
+        resetPlanLimits(provider)
+        statuses[provider]?.authMessage = nil
+        if provider == .claude { invalidateClaudeViews() }
+        if refreshesStatus {
+            Task { await self.refresh(provider) }
+        }
+        return true
+    }
+
+    func invalidateClaudeViews() {
+        if var status = statuses[.claude], status.authMessage != nil {
             status.authMessage = nil
             setStatus(status, for: .claude)
         }
         catalogs[.claude] = Self.claudeSeed
         catalogFetchedAt[.claude] = nil
         attemptedCatalogs.remove(.claude)
+        claudeCatalogGeneration = UUID()
         commandsFetchedAt = commandsFetchedAt.filter { !$0.key.hasPrefix("claude") }
         commands = commands.filter { !$0.key.hasPrefix("claude") }
         commandErrors = commandErrors.filter { !$0.key.hasPrefix("claude") }
@@ -1411,19 +1381,6 @@ final class ProviderRegistry {
         deepSeekCreditsFetchedAt = nil
     }
 
-    /// Account reads share their cache and in-flight request with the account settings UI.
-    /// This entry point does not change the globally selected account's display.
-    func refreshClaudePlanLimits(accountID: UUID, force: Bool = false) async -> PlanLimits? {
-        guard !CaptureRun.isEnabled, let account = accounts.account(id: accountID),
-              account.provider == .claude, !account.requiresClaudeActivation,
-              !account.requiresClaudeCleanup else { return nil }
-        _ = await accounts.refreshClaudeAccount(accountID, force: force)
-        guard let current = accounts.account(id: accountID), current.home == account.home,
-              !current.requiresClaudeActivation, !current.requiresClaudeCleanup else { return nil }
-        return accounts.states[accountID]?.limits
-    }
-
-    /// Claude's cache and read ownership live in ProviderAccounts, including failed reads.
     /// Z.ai's quota and reset cards are shared across enabled Z.ai consumers (`.tivanoCode` `.zai` endpoint and `.zcode`).
     func refreshPlanLimits(_ provider: ProviderKind, force: Bool = false,
                            executable suppliedExecutable: URL? = nil,
@@ -1434,37 +1391,16 @@ final class ProviderRegistry {
             return
         }
         guard PlanLimitsReader.exposesLimits(provider, endpoints: activeBYOKEndpoints()) else { return }
-        if provider == .claude {
-            guard let account = accounts.activeAccount(for: .claude),
-                  !account.requiresClaudeActivation, !account.requiresClaudeCleanup else {
-                resetPlanLimits(.claude)
-                return
-            }
-            guard !loadingLimits.contains(.claude) else { return }
-            let generation = UUID()
-            let selection = accounts.selectionRevision
-            limitReadGenerations[.claude] = generation
-            loadingLimits.insert(.claude)
-            limitReadTasks[.claude] = Task {
-                defer {
-                    if limitReadGenerations[.claude] == generation {
-                        limitReadGenerations[.claude] = nil
-                        limitReadTasks[.claude] = nil
-                        loadingLimits.remove(.claude)
-                    }
+        guard force || !loadingLimits.contains(provider) else { return }
+        if !force, let fetched = limitsFetchedAt[provider], Date.now.timeIntervalSince(fetched) < 60 {
+            if provider == .codex || provider == .claude {
+                Task {
+                    guard !loadingLimits.contains(provider), await syncExternalAccount(for: provider) else { return }
+                    refreshPlanLimits(provider, force: true)
                 }
-                let limits = await refreshClaudePlanLimits(accountID: account.id, force: force)
-                guard !Task.isCancelled, limitReadGenerations[.claude] == generation,
-                      accounts.selectionRevision == selection,
-                      accounts.activeAccount(for: .claude)?.id == account.id else { return }
-                planLimits[.claude] = limits
-                limitsFetchedAt[.claude] = accounts.states[account.id]?.fetchedAt
             }
             return
         }
-        guard force || !loadingLimits.contains(provider) else { return }
-        if !force, let fetched = limitsFetchedAt[provider], Date.now.timeIntervalSince(fetched) < 60 { return }
-        let requestedAccount = accounts.activeAccount(for: provider)
         let generation = UUID()
         limitReadGenerations[provider] = generation
         limitReadTasks[provider]?.cancel()
@@ -1488,9 +1424,26 @@ final class ProviderRegistry {
                                  limits: PlanLimitsReader.failure(String(format: AppText.localized("%@ was not found on your PATH."), provider.displayName)))
                 return
             }
-            let limits = await PlanLimitsReader.read(provider, executable: executable,
-                                                     environment: suppliedEnvironment ?? environment(for: provider, account: requestedAccount))
+            let readEnv = suppliedEnvironment ?? environment(for: provider)
+            if provider == .codex || provider == .claude {
+                if await syncExternalAccount(for: provider, environment: readEnv) {
+                    // Reset cancelled this generation. Start a fresh read for the new account.
+                    refreshPlanLimits(provider, force: true, executable: executable, environment: readEnv)
+                    return
+                }
+                guard limitReadGenerations[provider] == generation, !Task.isCancelled else { return }
+            }
+            let limits = await PlanLimitsReader.read(provider, executable: executable, environment: readEnv)
                 ?? PlanLimitsReader.failure("The provider did not return usage data. The usage request may have failed or may be unsupported.")
+            guard limitReadGenerations[provider] == generation, !Task.isCancelled else { return }
+            if provider == .codex || provider == .claude {
+                if await syncExternalAccount(for: provider, environment: readEnv) {
+                    // Account switched while the read was in flight; discard stale limits and re-read.
+                    refreshPlanLimits(provider, force: true, executable: executable, environment: readEnv)
+                    return
+                }
+                guard limitReadGenerations[provider] == generation, !Task.isCancelled else { return }
+            }
             finishPlanLimits(provider, generation: generation, limits: limits)
         }
     }
@@ -1607,9 +1560,6 @@ final class ProviderRegistry {
            limits.problemKind == .authentication,
            statuses[provider]?.isSignedIn == true {
             markAuthenticationExpired(for: provider, message: limits.problem)
-        }
-        if let account = accounts.activeAccount(for: provider) {
-            accounts.receiveLimits(limits, for: account.id)
         }
     }
 
@@ -1878,145 +1828,6 @@ final class ProviderRegistry {
         return nil
     }
 
-    private static var claudeIdentityCache: [UUID: (configDirectory: String, identity: ClaudeAccountIdentity, verifiedAt: Date)] = [:]
-    private static var claudeIdentityProbes: [UUID: Task<ClaudeAccountIdentity, Error>] = [:]
-    private static let claudeIdentityReuse: TimeInterval = 300
-
-    static func forgetClaudeIdentity(_ accountID: UUID) {
-        claudeIdentityCache.removeValue(forKey: accountID)
-        claudeIdentityProbes.removeValue(forKey: accountID)
-    }
-
-    /// Claude Code owns token validation and refresh. Its auth status and profile metadata
-    /// identify the isolated login without blocking an expired token before the CLI can refresh it.
-    static func claudeIdentity(executable: URL, environment: [String: String], directory: URL, signingInAccountID: UUID? = nil, reusingFor accountID: UUID? = nil) async throws -> ClaudeAccountIdentity {
-        guard await claudeAccountAllowsProbe(environment: environment, signingInAccountID: signingInAccountID) else {
-            throw ClaudeAccountValidationError.verificationFailed
-        }
-        try await rejectClaudeAuthenticationOverrides(environment: environment, directory: directory)
-        guard let accountID else {
-            return try await probeClaudeIdentity(executable: executable, environment: environment, directory: directory)
-        }
-        // `claude auth status` costs a CLI launch per call. Tivano's sign-in forgets the cached
-        // answer; a login from elsewhere rewrites the profile's oauthAccount, which must still match.
-        let configDirectory = environment["CLAUDE_CONFIG_DIR"] ?? ""
-        if let cached = claudeIdentityCache[accountID], cached.configDirectory == configDirectory,
-           Date.now.timeIntervalSince(cached.verifiedAt) < claudeIdentityReuse {
-            let home = ProviderAccountStore.defaultClaudeHome(environment: environment)
-            let isDefault = environment["CLAUDE_CONFIG_DIR"].map { $0.isEmpty } ?? true
-            if let metadata = await ProviderAccountStore.readClaudeIdentity(home: home, isDefault: isDefault),
-               let current = claudeIdentityCache[accountID],
-               current.configDirectory == configDirectory,
-               current.identity == cached.identity,
-               Date.now.timeIntervalSince(current.verifiedAt) < claudeIdentityReuse,
-               metadata["accountUuid"]?.string == current.identity.accountID,
-               metadata["organizationUuid"]?.string == current.identity.organizationID,
-               metadata["emailAddress"]?.string?.lowercased() == current.identity.email.lowercased() {
-                return current.identity
-            }
-        }
-        if let task = claudeIdentityProbes[accountID] { return try await task.value }
-        let task = Task {
-            try await probeClaudeIdentity(executable: executable, environment: environment, directory: directory)
-        }
-        claudeIdentityProbes[accountID] = task
-        defer {
-            if claudeIdentityProbes[accountID] == task { claudeIdentityProbes.removeValue(forKey: accountID) }
-        }
-        let identity = try await task.value
-        if claudeIdentityProbes[accountID] == task {
-            claudeIdentityCache[accountID] = (configDirectory, identity, .now)
-        }
-        return identity
-    }
-
-    @concurrent
-    private nonisolated static func probeClaudeIdentity(executable: URL, environment: [String: String], directory: URL) async throws -> ClaudeAccountIdentity {
-        let result: ShellResult
-        do {
-            result = try await Shell.run(executable, ["--setting-sources", "user,project,local", "auth", "status"],
-                                         in: directory, environment: environment, timeout: 20)
-        } catch { throw ClaudeAccountValidationError.verificationFailed }
-        guard result.succeeded, let status = JSONValue.parse(result.stdout),
-              status["loggedIn"]?.bool == true, status["authMethod"]?.string == "claude.ai" else {
-            throw ClaudeAccountValidationError.authentication
-        }
-        let configured = ProviderAccountStore.defaultClaudeHome(environment: environment)
-        guard status["configDirectory"]?.string == configured else { throw ClaudeAccountValidationError.settingsConflict }
-        let defaultMetadata = environment["CLAUDE_CONFIG_DIR"].map { $0.isEmpty } ?? true
-        guard let metadata = ProviderAccountStore.claudeIdentity(home: configured, isDefault: defaultMetadata),
-              let accountID = metadata["accountUuid"]?.string, !accountID.isEmpty,
-              let organizationID = metadata["organizationUuid"]?.string, !organizationID.isEmpty,
-              let email = status["email"]?.string, !email.isEmpty else {
-            throw ClaudeAccountValidationError.identityUnavailable
-        }
-        guard status["orgId"]?.string == organizationID,
-              metadata["emailAddress"]?.string?.lowercased() == email.lowercased() else {
-            throw ClaudeAccountValidationError.identityChanged
-        }
-        return ClaudeAccountIdentity(accountID: accountID, organizationID: organizationID, email: email)
-    }
-
-    @concurrent
-    private nonisolated static func rejectClaudeAuthenticationOverrides(environment: [String: String], directory: URL) async throws {
-        func conflicts(_ key: String, _ value: String) -> Bool {
-            guard !value.isEmpty else { return false }
-            if ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"].contains(key) { return value != environment[key] }
-            return ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
-                    "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
-                    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR"].contains(key)
-                || key.hasPrefix("CLAUDE_CODE_OAUTH") || key.hasPrefix("CLAUDE_CODE_USE_")
-        }
-        guard !environment.contains(where: { conflicts($0.key, $0.value) }) else { throw ClaudeAccountValidationError.settingsConflict }
-        var files = [URL(fileURLWithPath: ProviderAccountStore.defaultClaudeHome(environment: environment)).appendingPathComponent("settings.json")]
-        var current = directory.standardizedFileURL
-        while true {
-            files.append(current.appendingPathComponent(".claude/settings.json"))
-            files.append(current.appendingPathComponent(".claude/settings.local.json"))
-            let parent = current.deletingLastPathComponent()
-            if parent == current { break }
-            current = parent
-        }
-        let managed = URL(fileURLWithPath: "/Library/Application Support/ClaudeCode")
-        files.append(managed.appendingPathComponent("managed-settings.json"))
-        let fragments = managed.appendingPathComponent("managed-settings.d")
-        if FileManager.default.fileExists(atPath: fragments.path) {
-            guard let children = try? FileManager.default.contentsOfDirectory(at: fragments, includingPropertiesForKeys: nil) else {
-                throw ClaudeAccountValidationError.settingsConflict
-            }
-            files += children.filter { $0.pathExtension == "json" }
-        }
-        for file in Set(files) where FileManager.default.fileExists(atPath: file.path) {
-            guard let data = try? Data(contentsOf: file), let root = JSONValue.parse(data), root.object != nil else {
-                throw ClaudeAccountValidationError.settingsConflict
-            }
-            if ["apiKeyHelper", "proxyAuthHelper", "awsCredentialExport", "awsAuthRefresh", "gcpAuthRefresh"].contains(where: { root[$0]?.string?.isEmpty == false }) {
-                throw ClaudeAccountValidationError.settingsConflict
-            }
-            if let method = root["forceLoginMethod"]?.string, method != "claudeai" { throw ClaudeAccountValidationError.settingsConflict }
-            if let values = root["env"]?.object,
-               values.contains(where: { conflicts($0.key, $0.value.string ?? "") }) {
-                throw ClaudeAccountValidationError.settingsConflict
-            }
-        }
-    }
-
-    private static func claudeAccountAllowsProbe(environment: [String: String], signingInAccountID: UUID? = nil) async -> Bool {
-        guard !CaptureRun.isEnabled else { return false }
-        let managed = environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "1"
-        let book = await ProviderAccountStore.loadAsync()
-        let account = book.accounts.first {
-            $0.provider == .claude && (managed ? $0.home == environment["CLAUDE_CONFIG_DIR"] : $0.isDefault)
-        }
-        guard !managed || account != nil else { return false }
-        if let id = signingInAccountID {
-            return managed && account?.id == id && account?.isDefault == false
-                && account?.home == environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"]
-                && ProviderAccounts.isSigningInExclusively(id)
-        }
-        return account?.requiresClaudeActivation != true && account?.requiresClaudeCleanup != true
-    }
-
     static func auth(_ provider: ProviderKind, _ executable: URL, _ environment: [String: String], version: String? = nil) async -> ProviderStatus.Auth {
         switch provider {
         case .codex:
@@ -2028,13 +1839,9 @@ final class ProviderRegistry {
             let signedIn = text.localizedCaseInsensitiveContains("logged in") || text.localizedCaseInsensitiveContains("api key configured")
             return result.succeeded && signedIn ? .signedIn(nil) : .signedOut
         case .claude:
-            guard await claudeAccountAllowsProbe(environment: environment) else { return .unknown }
+            guard !CaptureRun.isEnabled else { return .unknown }
             guard let result = try? await Shell.run(executable, ["auth", "status"], environment: environment, timeout: 20),
                   let json = JSONValue.parse(TextCleanup.stripANSI(result.output)) else { return .unknown }
-            if environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "1" {
-                guard json["authMethod"]?.string == "claude.ai",
-                      json["configDirectory"]?.string == environment["CLAUDE_CONFIG_DIR"] else { return .signedOut }
-            }
             return json["loggedIn"]?.bool == true ? .signedIn(json["email"]?.string) : .signedOut
         case .devin:
             guard let result = try? await Shell.run(executable, ["auth", "status"], environment: environment, timeout: 20) else {
