@@ -69,6 +69,9 @@ def check(name, layer, arguments, timeout, prerequisites, triggers, output='temp
 
 # Register every new check and all its covered inputs here; this is the coverage source of truth.
 CHECKS = (
+    check('tivano_logic_tests', 'fast', (), 600, SWIFT,
+          ('Tests/TivanoLogicTests/', 'Tivano/Core/', 'Tivano/Services/'),
+          'shared incremental logic-test DerivedData'),
     check('claude_usage_checks', 'fast', (), 300, SWIFT,
           (*paths(PROVIDERS, 'PlanLimits.swift ClaudeAccountCredentials.swift'),
            *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'), *DOMAIN)),

@@ -134,3 +134,55 @@ targets:
         Preview:
           PRODUCT_BUNDLE_IDENTIFIER: dev.tivano.Tivano.CLI.preview
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TIVANO_PREVIEW"
+  TivanoLogicTests:
+    type: bundle.unit-test
+    platform: macOS
+    configFiles:
+      Debug: config/dev.xcconfig
+      Release: config/release.xcconfig
+      Preview: config/preview.xcconfig
+    sources:
+      - path: Tivano/Core
+        type: syncedFolder
+      - path: Tivano/Services
+        type: syncedFolder
+      - path: Tests/TivanoLogicTests
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_NAME: TivanoLogicTests
+        PRODUCT_MODULE_NAME: TivanoLogicTests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.tivano.Tivano.LogicTests
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: Developer ID Application
+        OTHER_CODE_SIGN_FLAGS: "--timestamp"
+        ENABLE_TESTING_SEARCH_PATHS: YES
+        SKIP_INSTALL: YES
+        DEAD_CODE_STRIPPING: YES
+schemes:
+  Tivano:
+    build:
+      targets:
+        Tivano: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - TivanoLogicTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  TivanoLogicTests:
+    build:
+      targets:
+        TivanoLogicTests: [testing]
+    test:
+      config: Debug
+      targets:
+        - TivanoLogicTests
