@@ -49,11 +49,13 @@ FALLBACK_PATHS = (
     "Tivano/Services/Workspace/",
     "Tivano/Core/Models/Workspace.swift",
     "Tivano/Core/Models/WorkspacePrompts.swift",
+    "Tivano/Core/Models/WorkspaceRules.swift",
     "Tivano/Services/Store/WorkspaceLedgerStore.swift",
     "Tivano/Services/Git/WorkspaceLanding.swift",
     "scripts/workspace_ledger_checks.py",
     "scripts/workspace_tools_checks.py",
     "scripts/workspace_landing_checks.py",
+    "scripts/workspace_engine_checks.py",
 )
 # Identifiers only the 4.0 line may mention; extend here when a later 4.0-only feature lands.
 BETA_ONLY_IDENTIFIERS = ("WorkspaceCenter", "WorkspaceFeature", "workspaceRef")

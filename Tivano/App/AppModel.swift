@@ -138,7 +138,7 @@ final class AppModel {
     }
 
     private static func countsForDockBadge(_ thread: ChatThread) -> Bool {
-        thread.hasUnread && !thread.isArchived && !thread.isInPanel
+        thread.hasUnread && !thread.isArchived && !thread.isInPanel && thread.workspaceRef == nil
     }
 
     private func countsForShelvedUnread(_ thread: ChatThread) -> Bool {
@@ -901,6 +901,7 @@ final class AppModel {
         remoteMCP.refresh()
         updateDockBadge()
         libraryLoad = nil
+        await workspaces.load()
         let permissionsLowered = announceLoweredPermissions()
         // A recovered index goes back out once, so the next launch reads a clean file
         // instead of recovering, alerting and quarantining the same damage again.
@@ -989,7 +990,7 @@ final class AppModel {
     var currentAffiliation: ThreadAffiliation {
         if let selectedThread { return selectedThread.affiliation }
         if let saved = settings.lastThreadAffiliation { return saved }
-        if let recent = threads.filter({ !$0.isHelper && !$0.isArchived }).max(by: { $0.updatedAt < $1.updatedAt }) {
+        if let recent = threads.filter({ !$0.isHelper && !$0.isArchived && $0.workspaceRef == nil }).max(by: { $0.updatedAt < $1.updatedAt }) {
             return recent.affiliation
         }
         return .standalone
@@ -1075,6 +1076,7 @@ final class AppModel {
             guard !threadStorage[index].isArchived,
                   !threadStorage[index].isHydraHead,
                   !threadStorage[index].isInPanel,
+                  threadStorage[index].workspaceRef == nil,
                   !isStandalone || !threadStorage[index].isHelper else { continue }
             keptIndices.append(index)
             shownIDs.insert(threadStorage[index].id)
@@ -1164,7 +1166,7 @@ final class AppModel {
     }
 
     private static func isFloatingOrbEligibleThread(_ thread: ChatThread) -> Bool {
-        !thread.isArchived && !thread.isHelper && !thread.isInPanel && !thread.isHydraHead
+        !thread.isArchived && !thread.isHelper && !thread.isInPanel && !thread.isHydraHead && thread.workspaceRef == nil
     }
 
     /// Eligible top-level conversations for the floating chat orb, newest activity first:
@@ -1681,6 +1683,14 @@ final class AppModel {
     }
 
     func removeProject(_ project: Project) {
+        let users = workspaces.workspaces(using: project.id)
+        guard users.isEmpty else {
+            alert = AppAlert(
+                title: String(format: Chrome.localized("%@ is used by a workspace"), project.name),
+                message: String(format: Chrome.localized("Delete the workspace first: %@."), users.map(\.name).joined(separator: ", "))
+            )
+            return
+        }
         let removed = threadsRemovedWithProject(project)
         let ids = Set(removed.map(\.id))
         let cleanup = deletionCleanup(for: removed)
@@ -1713,7 +1723,7 @@ final class AppModel {
         let affiliation = currentAffiliation
         let restored = threads
             .filter {
-                $0.affiliation == affiliation && !$0.isArchived && !$0.isInPanel && !$0.isHelper && !$0.isHydraHead
+                $0.affiliation == affiliation && $0.isStandaloneListCandidate && !$0.isHelper
             }
             .max { lhs, rhs in
                 let lhsInterrupted = lhs.lastStatus == .interrupted
@@ -1722,6 +1732,15 @@ final class AppModel {
                 return lhs.updatedAt < rhs.updatedAt
             }
         selectedThreadID = restored?.id
+    }
+
+    func insertWorkspaceThread(_ thread: ChatThread) {
+        appendThreadIncrementally(thread)
+        scheduleSave()
+    }
+
+    func deleteWorkspaceThreads(_ ids: [UUID]) {
+        deleteThreads(descendantsIncluding(ids))
     }
 
     func insertVoiceHomeThread(_ thread: ChatThread) {
@@ -2925,6 +2944,10 @@ final class AppModel {
     /// An explicit user navigation acknowledges only the result currently on this thread.
     func openThread(_ id: UUID) {
         guard let thread = thread(id) else { return }
+        if let ref = thread.workspaceRef {
+            workspaces.present(ref)
+            return
+        }
         markRead(id, revision: thread.unreadRevision)
         selectedThreadID = id
     }
@@ -3348,11 +3371,15 @@ final class AppModel {
             $0.pendingResultTurnID = stillWorking && !userStopped ? turnID : nil
             if !stillWorking { $0.lastAttentionTurnID = turnID }
             $0.unreadRevision = UUID()
-            $0.hasUnread = !isHead && !stillWorking && !userStopped && status != .running
+            $0.hasUnread = !isHead && $0.workspaceRef == nil && !stillWorking && !userStopped && status != .running
             $0.unreadStatus = $0.hasUnread ? status : nil
         }
         updateDockBadge()
         if sessionsToRelease.remove(id) != nil { runtime?.stopSession() }
+        if let member = thread(id), member.workspaceRef != nil {
+            if !continues { workspaces.turnFinished(member, status: status, turnID: turnID, userStopped: userStopped) }
+            return
+        }
         if isHead, let head = thread(id) {
             if !continues { hydraHeadTurnFinished(head, status: status) }
             return

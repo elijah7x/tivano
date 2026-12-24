@@ -30,11 +30,13 @@ Tivano/App/Views/Workspace/
 Tivano/Services/Workspace/
 Tivano/Core/Models/Workspace.swift
 Tivano/Core/Models/WorkspacePrompts.swift
+Tivano/Core/Models/WorkspaceRules.swift
 Tivano/Services/Store/WorkspaceLedgerStore.swift
 Tivano/Services/Git/WorkspaceLanding.swift
 scripts/workspace_ledger_checks.py
 scripts/workspace_tools_checks.py
-scripts/workspace_landing_checks.py'
+scripts/workspace_landing_checks.py
+scripts/workspace_engine_checks.py'
 # Prints every path in the tree of $1 that a beta-only pattern matches. The patterns come from the
 # pushed commit's own config/beta-only-paths.txt when it has one and always from the fallback above,
 # so deleting or emptying the list cannot disarm this guard. Only the tree is inspected, never

@@ -85,6 +85,8 @@ extension AppModel {
     func completeProviderSwitch(_ threadID: UUID) {
         guard let thread = thread(threadID), thread.pendingProviderSwitch != nil else { return }
         updateThread(threadID) { $0.pendingProviderSwitch = nil }
+        // A workspace's choice is its own, never the default for new chats.
+        guard thread.workspaceRef == nil else { return }
         settings.remember(model: thread.model, effort: thread.effort, for: thread.provider)
         settings.defaultProvider = thread.provider
         settings.lastHydraPairID = thread.temporaryHydraPair == nil ? thread.hydraPairID : nil

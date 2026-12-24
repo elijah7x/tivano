@@ -42,7 +42,7 @@ extension WorkspaceLedgerSnapshot {
     mutating func add(_ name: String) {
         let date = Date(timeIntervalSinceReferenceDate: 765432100.1234567)
         let space = WorkspaceSpace(name: name, mainThreadID: UUID(), createdAt: date, updatedAt: date,
-                                   isArchived: true, lastNumber: 8, needsHandover: false)
+                                   isArchived: true, lastNumber: 8, handedSessionID: "session-1", isAnswering: true, dispatches: 3)
         let w = space.id
         workspaces.append(space)
         let repo = WorkspaceRepo(workspaceID: w, projectID: UUID(), name: "repo", path: "shared", targetBranch: "beta")

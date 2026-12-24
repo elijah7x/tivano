@@ -8,7 +8,7 @@ extension AppModel {
         var candidates = neighbors(of: id)
         if let next = archiveSuccessor(of: id) { candidates.append(next) }
         candidates += threads.lazy
-            .filter { $0.hasUnread && !$0.isArchived && !$0.isHelper && !$0.isHydraHead }
+            .filter { $0.hasUnread && $0.isStandaloneListCandidate && !$0.isHelper }
             .sorted { $0.updatedAt > $1.updatedAt }
             .prefix(2)
             .map(\.id)

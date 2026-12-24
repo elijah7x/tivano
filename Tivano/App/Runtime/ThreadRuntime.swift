@@ -844,6 +844,7 @@ final class ThreadRuntime {
         var hydraPairID: UUID?
         var voiceContext: VoiceOrchestratorContext?
         var referencedSnapshotFiles: [String] = []
+        var workspace: WorkspaceCenter.Launch?
     }
 
     enum DeltaKind {
@@ -1408,6 +1409,16 @@ final class ThreadRuntime {
         Task { await ensureLoaded(); await startTurn(text: text, attachments: attachments, hydraBrief: true) }
     }
 
+    /// A turn the workspace starts. Behind a running turn it waits for its end.
+    func sendWorkspaceTurn(_ text: String) {
+        guard phase == .idle else {
+            enqueueFollowUp(text: text, attachments: [], automatic: true)
+            return
+        }
+        autoStartedTurnToken &+= 1
+        Task { await ensureLoaded(); await startTurn(text: text, attachments: []) }
+    }
+
     // MARK: - Follow-up queue
 
     /// Whether the chat box can queue a message: while a turn runs, and while heads are
@@ -1878,6 +1889,18 @@ final class ThreadRuntime {
             externalSubmission?.original.model = initialThread.model
             externalSubmission?.original.effort = initialThread.effort
         }
+        if initialThread.workspaceRef != nil {
+            do {
+                try await app.workspaces.prepareTurn(initialThread, text: text, userInitiated: userInitiated)
+                guard let latest = app.thread(threadID) else { return }
+                initialThread = latest
+            } catch {
+                if userInitiated { retainUnsentMessage(text: text, attachments: attachments) }
+                appendNotice(.error, error.localizedDescription)
+                app.workspaces.turnCouldNotStart(initialThread, reason: error.localizedDescription)
+                return
+            }
+        }
         var holdsLocalTurnStart = false
         defer { if holdsLocalTurnStart { app.releasePendingLocalTurnStart(threadID) } }
         if externalTurnID == nil && !hydraBrief {
@@ -1928,7 +1951,9 @@ final class ThreadRuntime {
             return
         }
         handOffRetiredCursorChat()
-        if let thread, thread.pendingProviderSwitch != nil, continuation?.isProviderHandoff != true,
+        // A workspace's main thread is handed its ledger instead (`WorkspaceCenter.preamble`).
+        if let thread, thread.workspaceRef?.isMainThread != true,
+           thread.pendingProviderSwitch != nil, continuation?.isProviderHandoff != true,
            !thread.provider.restoresFromTextTranscript {
             forwardedContinuation = continuation
             continuation = ThreadContinuation.capture(sourceID: threadID, title: thread.title, document: snapshotForPersistence())
@@ -2154,6 +2179,10 @@ final class ThreadRuntime {
                     : referencedThreadsBlock + "\n\n" + promptBody
                 addedContextOrPrefix = true
             }
+            if let preamble = app.workspaces.preamble(for: thread) {
+                promptBody = promptBody.isEmpty ? preamble : preamble + "\n\n" + promptBody
+                addedContextOrPrefix = true
+            }
             // Every lead's heads are Tivano-run, and it is told how to ask Tivano for them.
             // A session that keeps that policy in its system prompt (the API providers,
             // and Claude, Codex and Copilot) gets the team note here; every other CLI also
@@ -2296,6 +2325,7 @@ final class ThreadRuntime {
                 self.unsentSessionID = nil
                 app.updateThread(threadID) { $0.providerSessionID = unsentSessionID }
             }
+            app.workspaces.turnDelivered(threadID)
             if let command { app.providers.recordCommand(command.name, for: thread.provider) }
         } catch {
             if let sending {
@@ -2408,6 +2438,7 @@ final class ThreadRuntime {
         let snapshotFiles = referencedSnapshotFiles()
         let launchEnvironment = app.providers.environment(for: thread.provider)
         let externalAccountFingerprint = await ExternalAccountFingerprint.current(for: thread.provider, environment: launchEnvironment)
+        let workspaceLaunch = try await app.workspaces.launch(for: thread)
         let signature = SessionSignature(
             provider: thread.provider,
             externalAccountFingerprint: externalAccountFingerprint,
@@ -2425,7 +2456,8 @@ final class ThreadRuntime {
             hydra: hydra,
             hydraPairID: hydra == nil ? nil : thread.hydraPairID,
             voiceContext: app.voiceContext(for: threadID),
-            referencedSnapshotFiles: snapshotFiles
+            referencedSnapshotFiles: snapshotFiles,
+            workspace: workspaceLaunch
         )
         if !thread.provider.isAPIKeyBased {
             await app.providers.waitWhileCLIUpdating(thread.provider)
@@ -2463,9 +2495,11 @@ final class ThreadRuntime {
             try validateTivanoCodeReady(for: thread, app: app)
             let transcript = apiTranscript(excludingTurnID: currentTurnID)
             func makeAPISession(resumeID: String?) -> any ProviderSession {
-                let created = TivanoCodeSession(configuration: makeTivanoCodeConfiguration(
+                var configuration = makeTivanoCodeConfiguration(
                     for: thread, app: app, directory: directory, hydra: hydra, transcript: transcript, resumeID: resumeID, readOnlyFiles: snapshotFiles, appendSystemPrompt: compactLaunch.appendSystemPrompt
-                ))
+                )
+                workspaceLaunch?.apply(to: &configuration)
+                let created = TivanoCodeSession(configuration: configuration)
                 observe(created)
                 return created
             }
@@ -2543,6 +2577,7 @@ final class ThreadRuntime {
                 readOnlyFiles: snapshotFiles
             )
             configuration.forkSession = resumeID != nil && thread.providerForkPending
+            workspaceLaunch?.apply(to: &configuration)
             let created: any ProviderSession = switch thread.provider {
             case .codex: CodexSession(configuration: configuration)
             case .claude: ClaudeSession(configuration: configuration)
@@ -3756,6 +3791,7 @@ final class ThreadRuntime {
             let startedWaiting = approvals.isEmpty && questions.isEmpty
             approvals.removeAll { $0.id == request.id }
             approvals.append(request)
+            if answerForWorkspace(request) { return }
             if startedWaiting { app?.hydraHeadStartedWaiting(threadID) }
             app?.threadNeedsAttention(threadID)
         case .question(let request):
@@ -3765,7 +3801,7 @@ final class ThreadRuntime {
             } else {
                 questions.append(request)
             }
-            if approveForHydraHead(request) { return }
+            if approveForHydraHead(request) || answerForWorkspace(request) { return }
             if startedWaiting { app?.hydraHeadStartedWaiting(threadID) }
             app?.threadNeedsAttention(threadID)
         case .requestResolved(let id):
@@ -4094,7 +4130,7 @@ final class ThreadRuntime {
         saveNow()
         if let finishedTurn = turns.first(where: { $0.id == turnID }) { scheduleDecisionVisualCheck(for: finishedTurn) }
         let isExternalPredictionTurn = externalSubmission?.turnID == turnID
-        let allowsPromptPrediction = status == .completed && !userStopped && !isExternalPredictionTurn
+        let allowsPromptPrediction = status == .completed && !userStopped && !isExternalPredictionTurn && thread?.workspaceRef == nil
         if allowsPromptPrediction {
             refreshTitleIfDue()
         }

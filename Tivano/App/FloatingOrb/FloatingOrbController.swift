@@ -1719,7 +1719,7 @@ final class FloatingOrbController {
         sortedEntries.reserveCapacity(min(model.threadsUnobserved.count, 128))
 
         for thread in model.threadsUnobserved {
-            guard !thread.isArchived, !thread.isHelper, !thread.isInPanel, !thread.isHydraHead else {
+            guard thread.isStandaloneListCandidate, !thread.isHelper else {
                 continue
             }
             let id = thread.id

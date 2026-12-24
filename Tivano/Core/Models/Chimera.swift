@@ -208,6 +208,8 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
     var name: String = ""
     var specialty: String
     var pick: ChimeraPick?
+    /// Takes over in a workspace when `pick` cannot run or has used up its limit.
+    var backup: ChimeraPick? = nil
     var builtin: ChimeraBuiltin?
     var enabled: Bool = true
 

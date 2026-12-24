@@ -240,6 +240,15 @@ final class AutoContinue {
         app.runtime(for: threadID).sendLimitContinuation(Self.continueMessage, userInitiated: true)
     }
 
+    /// For a chat whose limits the workspace deals with itself: whether its last turn stopped on
+    /// one, and when it resets. Waits for a reset time still being read, and closes the offer.
+    func takeLimit(_ threadID: UUID) async -> (hit: Bool, resetsAt: Date?) {
+        if offers[threadID] == nil, let lookup = tasks[threadID] { await lookup.value }
+        guard let offer = offers[threadID] else { return (false, nil) }
+        clear(threadID)
+        return (true, offer.resetsAt)
+    }
+
     /// The user does not want this offer, or the chat went away.
     func dismiss(_ threadID: UUID) {
         clear(threadID)

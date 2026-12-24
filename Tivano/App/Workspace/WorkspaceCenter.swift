@@ -41,6 +41,23 @@ final class WorkspaceCenter {
     var selectedID: UUID?
     var panel: WorkspacePanel?
 
+    // MARK: Engine state that needs no memory
+
+    @ObservationIgnored var store: WorkspaceLedgerStore?
+    @ObservationIgnored var lastWrite: Task<Void, Never>?
+    /// Events in front of the turn a main thread is sending, until the provider has taken it.
+    @ObservationIgnored var riding: [UUID: [UUID]] = [:]
+    /// The last turn of each chat whose end was dealt with.
+    @ObservationIgnored var handledTurns: [UUID: UUID] = [:]
+    @ObservationIgnored var wakes: [UUID: (at: Date, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var starting: Set<UUID> = []
+    /// Tasks whose undone work went back into their copy, until their worker has been told.
+    @ObservationIgnored var restored: Set<UUID> = []
+    @ObservationIgnored var landings: [UUID: (run: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var repoQueues: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var ticker: Task<Void, Never>?
+    @ObservationIgnored var mainFailures: [UUID: Int] = [:]
+
     init(app: AppModel) { self.app = app }
 
     /// Whether the sidebar has the row at all.
@@ -55,6 +72,13 @@ final class WorkspaceCenter {
         if selected == nil { selectedID = active.first?.id }
     }
 
+    /// Opens the workspace a chat belongs to, and its task when it is one's.
+    func present(_ ref: WorkspaceRef) {
+        select(ref.workspaceID)
+        panel = ref.taskID.map(WorkspacePanel.task)
+        isPresented = true
+    }
+
     func dismiss() { isPresented = false }
 
     func select(_ id: UUID) {
@@ -65,6 +89,7 @@ final class WorkspaceCenter {
 
     // MARK: Reading
 
+    func space(_ id: UUID) -> WorkspaceSpace? { ledger.workspaces.first { $0.id == id } }
     func repos(in workspace: UUID) -> [WorkspaceRepo] { ledger.repos.filter { $0.workspaceID == workspace } }
     func repo(_ id: UUID) -> WorkspaceRepo? { ledger.repos.first { $0.id == id } }
     /// Newest first.
@@ -109,50 +134,4 @@ final class WorkspaceCenter {
     }
 
     var needsUser: Bool { active.contains { needsUser($0.id) } }
-
-    /// The main thread's rows, in order.
-    func rows(in workspace: UUID) -> [WorkspaceStreamRow] { [] }
-
-    /// The coordinator is working on a reply right now.
-    func isThinking(_ workspace: UUID) -> Bool { false }
-
-    /// When the main model's limit resets, for the model button only; nil when it can run.
-    func mainModelResumesAt(_ workspace: UUID) -> Date? { nil }
-
-    // MARK: Acting
-
-    /// Creates a workspace on these folders. Throws with a message for the user when a folder
-    /// cannot be used. The main thread starts on `pick`.
-    func create(name: String, folders: [URL], pick: ChimeraPick) async throws {}
-
-    /// Main models a workspace can run on: only agents the app can keep from writing.
-    var mainProviders: [ProviderKind] { [.claude, .codex, .tivanoCode] }
-
-    func rename(_ workspace: UUID, to name: String) {}
-    func setArchived(_ workspace: UUID, _ archived: Bool) {}
-    /// Deletes the workspace, its chats and its copies. Landed work stays in the projects.
-    func delete(_ workspace: UUID) async {}
-    func addFolder(_ url: URL, to workspace: UUID) async throws {}
-    /// Refused with a message while the project still has open tasks.
-    func removeRepo(_ repo: UUID) async throws {}
-
-    /// Sends the main thread's composer draft: at once, stopping the coordinator's turn if one runs.
-    /// Tasks are not affected.
-    func send(in workspace: UUID) {}
-    func stopCoordinator(in workspace: UUID) {}
-
-    func answer(_ question: UUID, with text: String) {}
-    /// Runs the actions. The click is the approval; nothing typed ever calls this.
-    func approve(_ actions: [UUID]) {}
-    func decline(_ actions: [UUID]) {}
-
-    /// Sends the task chat's composer draft: it takes effect after the step in progress.
-    func send(inTask task: UUID) {}
-    func stop(_ task: UUID) {}
-    /// Picks a stopped or failed task up again in its own copy.
-    func resume(_ task: UUID) {}
-    /// Takes a landed task back out of the target branch.
-    func undo(_ task: UUID) {}
-    /// Moves one task to another model, keeping its work.
-    func setModel(_ pick: ChimeraPick, for task: UUID) {}
 }

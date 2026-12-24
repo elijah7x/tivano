@@ -26,8 +26,14 @@ struct WorkspaceSpace: Codable, Identifiable, Hashable, Sendable {
     var isArchived = false
     /// The last number handed to a task, question or action, so numbers are never reused.
     var lastNumber = 0
-    /// Rises when the main thread's provider session is replaced and must be handed the ledger again.
-    var needsHandover = true
+    /// The provider session that has been handed the ledger. Any other one gets it first.
+    var handedSessionID: String?
+    /// The coordinator owes an answer: a turn started and has not ended. Survives a restart.
+    var isAnswering = false
+    /// When the main model's limit resets.
+    var resumesAt: Date?
+    /// Tasks dispatched since the user last spoke, so a coordinator cannot keep itself busy.
+    var dispatches = 0
 }
 
 struct WorkspaceRepo: Codable, Identifiable, Hashable, Sendable {
@@ -69,6 +75,8 @@ struct WorkspaceTask: Codable, Identifiable, Hashable, Sendable {
     /// Why the task runs on another model than first chosen. Shown inside the task only.
     var modelNote: String?
     var threadID: UUID?
+    /// The main thread's turn that dispatched it: its row stands under that reply.
+    var mainTurnID: UUID?
     /// Numbers of the tasks that must be done first.
     var after: [Int] = []
     var state: WorkspaceTaskState = .queued
@@ -86,8 +94,14 @@ struct WorkspaceTask: Codable, Identifiable, Hashable, Sendable {
     var seenRevision = 0
     /// Automatic nudges since a person or the coordinator last spoke to it.
     var nudges = 0
+    /// Turns in a row its model could not finish. Two mean the model cannot do it now.
+    var failures = 0
+    /// Times the coordinator sent it on since the user last spoke or its work landed.
+    var rounds = 0
     /// When a limit resets, for a task paused by one.
     var resumesAt: Date?
+    /// The provider session that has read the brief. Another one gets it again.
+    var handedSessionID: String?
     var createdAt = Date.now
     var updatedAt = Date.now
     var startedAt: Date?
@@ -126,6 +140,8 @@ struct WorkspaceQuestion: Codable, Identifiable, Hashable, Sendable {
         case landUnchecked
         /// The role's model cannot run and there is no backup.
         case pickModel
+        /// The main model could not reply.
+        case retryReply
     }
 }
 
@@ -157,6 +173,8 @@ struct WorkspaceChange: Codable, Identifiable, Hashable, Sendable {
     var state: State
     var checkCommand: String?
     var checkPassed: Bool?
+    /// The user said to land it although nothing could check it.
+    var acceptedUnchecked = false
     /// The end of the check's output, for the task panel and for the worker when it fails.
     var checkOutput: String?
     var files: [String] = []
