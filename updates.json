@@ -2,18 +2,18 @@
   "schema_version": 1,
   "releases": [
     {
-      "tag_name": "v3.5.9",
-      "name": "Tivano 3.5.9",
-      "body": "[Download Tivano (.dmg, Apple silicon)](https://github.com/elijah7x/tivano/releases/download/v3.5.9/Tivano-3.5.9.dmg)\n\nOpen the DMG and drag Tivano to Applications. The Source code archives below are for developers, not app installers.\n\n## English\n\n## Refinements\n\n- The model picker is simpler: the lead and its sub-agents each have a card, and saved combos sit alongside, one click away. Change either side without disturbing the other, and save a mix you like as a combo.\n- The model button in the composer shows the lead with a colored effort badge, then the model and effort your sub-agents really use in gray, so the two are hard to mix up.\n- Same-model sub-agents now have their own reasoning effort in the model picker, replacing the switch in Settings. By default they still work at a lower effort than a hard-thinking lead.\n- Screenshots that tools take along the way now fold with the turn's steps, so a finished chat shows the reply first. Pictures the agent generates or sends you stay in view.\n- Sub-agents no longer stop to ask for a go-ahead when your chat has full access. What was approved is noted in the sub-agent's chat, and a real question can now be answered by clicking its notice.\n- The installer window has a new look: a misty pine valley, with the wind carrying Tivano toward Applications.\n- When a tool never finishes after an agent's reply, the notice now says so and suggests checking the reply, instead of looking like the whole turn failed.\n- Smaller things: the button that opens a sub-agent's chat has a clearer icon, the @ button is properly round, and combos no longer ask what their sub-agents are good at.\n\n## 简体中文\n\n## 优化改进\n\n- 模型选择面板更简单了：主代理和子代理各一张卡，保存过的搭配常驻左侧，点一下就换。只换其中一边不会影响另一边，换出满意的组合还能直接存为搭配。\n- 输入框的模型按钮用彩色小徽标标出主模型的推理强度，后面用灰色写明子代理实际用的模型和强度，一眼就能分清主次。\n- 同模型子代理的推理强度现在可以直接在模型面板里选，设置里原来的开关已移除；不选时仍默认用较低的强度。\n- 工具执行过程中的截图现在会随步骤一起折叠，回合结束后直接看到回复；智能体生成或发给你的图片仍会直接显示。\n- 对话开了完全访问后，子代理不会再停下来等你点同意，同意过什么会记在它的对话里；真有问题要问你时，点一下提示就能进去回答。\n- 安装窗口换了新设计：薄雾中的松林山谷，一缕风将 Tivano 送往「应用程序」。\n- 代理回复之后，如果有个工具一直没结束，提示会直接说明并提醒你核对回复，不再看起来像整轮都失败了。\n- 一些小改动：进入子代理对话的按钮换了更显眼的图标，输入框的 @ 图标更圆更匀称，编辑搭配时也不用再填「子代理擅长什么」。\n\n## Thanks\n\n- No outside contributors.\n",
-      "published_at": "2026-12-24T02:32:53Z",
+      "tag_name": "v3.5.13",
+      "name": "Tivano 3.5.13",
+      "body": "[Download Tivano (.dmg, Apple silicon)](https://github.com/elijah7x/tivano/releases/download/v3.5.13/Tivano-3.5.13.dmg)\n\nOpen the DMG and drag Tivano to Applications. The Source code archives below are for developers, not app installers.\n\n## English\n\n## Bug fixes\n\n- In-app updates no longer get stuck downloading slowly from the mirror when GitHub is reachable, and now switch sources automatically if a download crawls (#75).\n- The usage panel no longer shows some context window percentages one point too low.\n- The model button's icons should no longer slip out of line with its text when a sub-agent panel closes.\n\n## Refinements\n\n- Detailed sub-agent panels now open taller by default, so the opening brief stays clear of the top bar instead of scrolling behind it.\n\n## 简体中文\n\n## 问题修复\n\n- 应用内更新在 GitHub 可访问时不再被限速镜像拖慢，下载持续过慢时也会自动切换备用源（#75）。\n- 用量面板里的上下文占用百分比不再偶尔少显示 1%。\n- 子代理面板收起时，模型按钮的图标不应再和文字错开。\n\n## 优化改进\n\n- 展开详情的子代理浮窗现在默认更高，开头的任务简报不会再被顶栏挡住，一眼就能和精简进度面板区分开。\n\n## Thanks\n\n- No outside contributors.\n",
+      "published_at": "2026-12-24T16:28:19Z",
       "draft": false,
       "prerelease": false,
       "assets": [
         {
-          "name": "Tivano-3.5.9.dmg",
-          "browser_download_url": "https://github.com/elijah7x/tivano/releases/download/v3.5.9/Tivano-3.5.9.dmg",
-          "size": 36254414,
-          "sha256": "26ef361287aa213e55ae5cac77978329fb8aca7572053491f345ee96845c335a"
+          "name": "Tivano-3.5.13.dmg",
+          "browser_download_url": "https://github.com/elijah7x/tivano/releases/download/v3.5.13/Tivano-3.5.13.dmg",
+          "size": 36272227,
+          "sha256": "2cbf9445a3dd55561a19c6a8bd6b7882e30114a7c6c412a42061a8979d996015"
         }
       ]
     }
