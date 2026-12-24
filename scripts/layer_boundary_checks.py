@@ -11,6 +11,7 @@ the typecheck gate itself is proven to catch cross-layer leaks.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -148,9 +149,10 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix='tivano-layer-boundary-') as temp_dir:
         temp_root = Path(temp_dir)
-        module_cache = temp_root / 'ModuleCache'
+        cache_env = (os.environ.get('TIVANO_SWIFT_MODULE_CACHE') or '').strip()
+        module_cache = Path(cache_env) if cache_env else temp_root / 'ModuleCache'
         probes_dir = temp_root / 'probes'
-        module_cache.mkdir()
+        module_cache.mkdir(parents=True, exist_ok=True)
         probes_dir.mkdir()
 
         check_positive(
