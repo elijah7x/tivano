@@ -9,6 +9,13 @@
   checkout has unfinished changes, or the change is large, use an isolated worktree branched from `main`
   (e.g., `worktrees.noindex/<task>` or a Tivano session worktree) and merge back into local `main` when done.
   On macOS, `<worktrees-dir>` should end with `.noindex` or `.metadata_never_index`.
+- From 4.0 on, the branches diverge for good: `beta` is the permanent 4.0 line and `main`, the 3.x
+  releases and `preview` are the stable line, which never contains Workspace or any later 4.0-only
+  feature. Only `main` merges into `beta` (ordinary merge commit); nothing merges from `beta` into
+  `main` or `preview`, and the split ends only on the owner's explicit decision. 4.0-only work
+  branches from `beta`; fixes that also apply to 3.x land on `main` first and merge over. A new
+  4.0-only file goes into `config/beta-only-paths.txt` (identical on both lines) in the same commit;
+  `scripts/release_line_checks.py` and the pre-push guard enforce the line (`docs/packaging.md`).
 - Ask before discarding a task worktree after merge; remove only authorized safe worktrees (`git worktree remove
   <path>`, never force-remove unfinished work), and never delete the long-lived checkout or another agent's worktree.
 
@@ -117,6 +124,8 @@
   has a distinct visible version, and update `## [Unreleased]` in `CHANGELOG.md` for user-facing changes.
   "Merge" and "package" authorize local work only —
   pushing, PRs, creating/pushing/deleting `preview` or `beta`, or publishing require separate explicit authorization.
+  Merging from `beta` into `main` or `preview`, deleting `beta`, or otherwise ending the 4.0 split needs
+  the owner's explicit decision.
   Never rewrite history, force-push unprompted, or bypass the pre-push guard.
 - **Version stepping (shared by all Hushwood products):** Step the last number (`dev patch`) once for every
   merge of code into `main`, including fixes and small features; docs, CI and script-only changes do not step
@@ -129,7 +138,9 @@
   version by default or an explicit `x.y.z`; creates the `Prepare` commit on `main`, builds and notarizes the
   DMG, fast-forward pushes `origin/main`, tags `vX.Y.Z`, and publishes the GitHub Release and static update
   feeds; never overwrites or installs local Release). Explicit "发 preview" authorizes `scripts/ship_preview.sh`.
-  Explicit "发 beta" authorizes `scripts/ship_beta.sh`.
+  Explicit "发 beta" authorizes `scripts/ship_beta.sh` (the permanent 4.0 line). `ship.sh` and
+  `ship_preview.sh` verify the stable line and `ship_beta.sh` the 4.0 line
+  (`scripts/release_line_checks.py`) before anything is built; a failed check blocks the release.
   Public GitHub Releases upload only one installer (`Tivano-<version>.dmg`, never an App ZIP) and credit
   contributors via `### Thanks` + `release_credits.py --check`.
 - **Release notes (all channels):** Applies to Stable (`X.Y.Z`), Preview (`X.Y.Z-preview.N`), Beta

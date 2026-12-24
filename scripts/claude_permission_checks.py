@@ -206,7 +206,15 @@ enum ProviderKind: String, Sendable {
     case claude
 }
 
+struct WorkspaceCoordinatorLaunch: Hashable, Sendable {
+    var workspaceID = UUID()
+    var prompt = ""
+    var endpoint = URL(fileURLWithPath: "/")
+    var token = ""
+}
+
 struct SessionConfiguration: Sendable {
+    var coordinator: WorkspaceCoordinatorLaunch? = nil
     var deniesShell: Bool = false
     var runtimeMode: RuntimeMode = .supervised
     var interactionMode: InteractionMode = .build

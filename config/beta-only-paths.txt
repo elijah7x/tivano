@@ -1,0 +1,23 @@
+# Paths that exist only on the 4.0 beta line. This file lives on both lines, unchanged: the stable
+# line (main, 3.x releases, preview) must never carry any of them, and beta must keep them.
+# Enforced by scripts/release_line_checks.py (ship.sh, ship_preview.sh, ship_beta.sh and
+# package_local.sh --release) and by .githooks/pre-push, which also keeps its own fallback copy of
+# these patterns, so deleting or emptying this file cannot disarm the guard.
+#
+# One path per line: a directory prefix ends with "/", anything else is an exact path or a glob.
+# Patterns must not contain whitespace; "#" starts a comment. A new 4.0-only file is added here in
+# the same commit that adds the file, and the fallback in .githooks/pre-push is kept in step.
+#
+# Workspace (4.0)
+Tivano/App/Workspace/
+Tivano/App/Views/Workspace/
+Tivano/Services/Workspace/
+Tivano/Core/Models/Workspace.swift
+Tivano/Core/Models/WorkspacePrompts.swift
+Tivano/Services/Store/WorkspaceLedgerStore.swift
+Tivano/Services/Git/WorkspaceLanding.swift
+scripts/workspace_ledger_checks.py
+scripts/workspace_tools_checks.py
+scripts/workspace_landing_checks.py
+# Not here: scripts/workspace_mode_checks.py and scripts/workspace_recovery_checks.py cover the
+# per-chat worktree mode and workspace recovery, which belong to the stable line as well.

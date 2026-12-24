@@ -15,6 +15,38 @@ import { isReadOnlyCommand, readOnly } from "./readOnlyCommands.ts";
 
 export const READ_ONLY_FILE_REASON = "This file is read-only in this thread.";
 
+/** Built-in tools permitted in coordinator sessions (strict allow list). */
+export const COORDINATOR_BUILTIN_TOOLS = new Set([
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"web_fetch",
+	"web_search",
+	"todo",
+]);
+
+/** Built-in mutating or execution tools that coordinator sessions never register or permit. */
+export const COORDINATOR_FORBIDDEN_TOOLS = new Set(["bash", "edit", "write", CODEMODE_TOOL]);
+
+export function coordinatorWorkspaceToolNames(ctx: SessionContext): Set<string> {
+	const names = new Set<string>();
+	for (const tool of ctx.mcpTools) {
+		if (tool && typeof tool.name === "string" && tool.name.length > 0 && !COORDINATOR_FORBIDDEN_TOOLS.has(tool.name)) {
+			names.add(tool.name);
+		}
+	}
+	return names;
+}
+
+export function coordinatorAllowedTools(ctx: SessionContext): Set<string> {
+	const allowed = new Set<string>(COORDINATOR_BUILTIN_TOOLS);
+	for (const name of coordinatorWorkspaceToolNames(ctx)) {
+		allowed.add(name);
+	}
+	return allowed;
+}
+
 type GateResult = { block: true; reason: string } | undefined;
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
@@ -159,6 +191,12 @@ export function createGateHandler(ctx: SessionContext) {
 		if (ctx.hydra && (isScript ? ctx.hydra.check() : !ctx.hydra.admit())) return { block: true, reason: BUDGET_SPENT_REASON };
 		const gate = ctx.gate;
 		if (gate.finalReport) return { block: true, reason: "Final report: no tools" };
+		if (ctx.coordinator) {
+			if (!coordinatorAllowedTools(ctx).has(event.toolName)) {
+				return { block: true, reason: "This tool is disabled in coordinator sessions." };
+			}
+			if (coordinatorWorkspaceToolNames(ctx).has(event.toolName)) return;
+		}
 		if (isScript) return;
 		const changesFile = FILE_CHANGE_TOOLS.has(event.toolName);
 		const toolInput = event.input as Record<string, unknown> | undefined;

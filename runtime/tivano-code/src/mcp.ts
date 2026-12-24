@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { SessionContext } from "./extension.ts";
+import { COORDINATOR_FORBIDDEN_TOOLS } from "./gate.ts";
 import type { McpContentItem, McpTool } from "./protocol.ts";
 
 /** Above this many tools only `mcp_search` and `mcp_call` register (progressive exposure). */
@@ -134,10 +135,11 @@ function parseArguments(value: unknown): unknown {
 
 /** Register the session's MCP tools on the Tivano extension. */
 export function registerMcpTools(pi: ExtensionAPI, ctx: SessionContext): void {
-	const tools = ctx.mcpTools.filter((tool) => tool && typeof tool.name === "string" && tool.name.length > 0);
+	const rawTools = ctx.mcpTools.filter((tool) => tool && typeof tool.name === "string" && tool.name.length > 0);
+	const tools = ctx.coordinator ? rawTools.filter((tool) => !COORDINATOR_FORBIDDEN_TOOLS.has(tool.name)) : rawTools;
 	if (tools.length === 0) return;
 
-	if (tools.length <= MCP_DIRECT_LIMIT) {
+	if (ctx.coordinator || tools.length <= MCP_DIRECT_LIMIT) {
 		for (const tool of tools) {
 			pi.registerTool({
 				name: tool.name,

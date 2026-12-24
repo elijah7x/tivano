@@ -164,7 +164,8 @@ final class TivanoCodeSession: PiSession {
 
     override func completeStartup(process: any RPCChannel) async throws {
         guard let activeModel else { throw ProviderError.notInstalled(.tivanoCode) }
-        let mcpTools = await loadMCPTools()
+        let isCoordinator = configuration.coordinator != nil
+        let mcpTools = isCoordinator ? WorkspaceToolCatalog.runtimeToolsList : await loadMCPTools()
         guard !stopped, !Task.isCancelled else {
             stop()
             throw CancellationError()
@@ -181,11 +182,14 @@ final class TivanoCodeSession: PiSession {
             )),
             "gate": gate(finalReport: false),
             "mcpTools": .array(mcpTools),
-            "hydra": configuration.isHydraHead ? Self.hydraBudget : .null,
+            "hydra": isCoordinator ? .null : (configuration.isHydraHead ? Self.hydraBudget : .null),
             "additionalDirectories": .array(configuration.additionalDirectories.map(JSONValue.string)),
             "readOnlyFiles": .array(configuration.readOnlyFiles.map(JSONValue.string)),
-            "deniesShell": .bool(configuration.deniesShell),
+            "deniesShell": .bool(isCoordinator || configuration.deniesShell),
         ]
+        if isCoordinator {
+            fields["coordinator"] = .bool(true)
+        }
         // The thread's earlier exchanges, for a session that starts without its own history
         // (the thread switched to Tivano Code mid-conversation, or was last used before 3.5);
         // a resumed one has its file.
@@ -559,7 +563,7 @@ final class TivanoCodeSession: PiSession {
     }
 
     override func willStartTool(id: String, name: String, args: JSONValue) -> Bool {
-        if name == "todo" || name == "ask_user" {
+        if name == "todo" || (name == "ask_user" && configuration.coordinator == nil) {
             hiddenToolCalls[id] = name
             return false
         }
@@ -622,7 +626,17 @@ final class TivanoCodeSession: PiSession {
     /// What the runtime appends to Pi's system prompt: the lead's Hydra policy, the caller's instructions, and
     /// Tivano's writing guidance. Pi loads the project's AGENTS.md itself.
     private var systemPromptAddition: String {
-        [
+        if let coordinator = configuration.coordinator {
+            return [
+                coordinator.prompt.trimmed,
+                configuration.appendSystemPrompt?.trimmed,
+                AntiSlopPolicy.instructions,
+            ]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        }
+        return [
             configuration.hydra.map(HydraPrompts.fallbackPolicy),
             configuration.appendSystemPrompt?.trimmed,
             AntiSlopPolicy.instructions,
@@ -685,29 +699,37 @@ final class TivanoCodeSession: PiSession {
         guard let id = message["id"]?.string else { return }
         let name = message["name"]?.string ?? ""
         let arguments = message["arguments"] ?? .object([:])
+        let coordinatorWorkspaceID = configuration.coordinator?.workspaceID
         mcpCalls[id]?.cancel()
         mcpCalls[id] = Task { [weak self] in
             let content: [JSONValue]
             let isError: Bool
-            do {
-                let result = try await MCPHub.shared.call(name, arguments: arguments)
-                var items: [JSONValue] = []
-                if !result.text.isEmpty || result.images.isEmpty {
-                    items.append(["type": .string("text"), "text": .string(result.text)])
-                }
-                for image in result.images {
-                    items.append(["type": .string("image"), "data": .string(image.base64), "mimeType": .string(image.mimeType)])
-                }
-                content = items
-                isError = result.isError
-            } catch {
-                // Cancelled by `stop`: the session is gone, so is the call.
+            if let workspaceID = coordinatorWorkspaceID {
+                let reply = await WorkspaceToolServer.shared.call(workspaceID: workspaceID, name: name, arguments: arguments)
                 if Task.isCancelled { return }
-                let text = error is CancellationError
-                    ? String(localized: "The MCP tool call was cancelled.")
-                    : error.localizedDescription
-                content = [["type": .string("text"), "text": .string(text)]]
-                isError = true
+                content = [["type": .string("text"), "text": .string(reply.text)]]
+                isError = reply.isError
+            } else {
+                do {
+                    let result = try await MCPHub.shared.call(name, arguments: arguments)
+                    var items: [JSONValue] = []
+                    if !result.text.isEmpty || result.images.isEmpty {
+                        items.append(["type": .string("text"), "text": .string(result.text)])
+                    }
+                    for image in result.images {
+                        items.append(["type": .string("image"), "data": .string(image.base64), "mimeType": .string(image.mimeType)])
+                    }
+                    content = items
+                    isError = result.isError
+                } catch {
+                    // Cancelled by `stop`: the session is gone, so is the call.
+                    if Task.isCancelled { return }
+                    let text = error is CancellationError
+                        ? String(localized: "The MCP tool call was cancelled.")
+                        : error.localizedDescription
+                    content = [["type": .string("text"), "text": .string(text)]]
+                    isError = true
+                }
             }
             guard let self, !Task.isCancelled else { return }
             self.mcpCalls[id] = nil

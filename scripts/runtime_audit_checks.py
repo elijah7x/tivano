@@ -212,7 +212,7 @@ extension ProviderKind {
     var acpCapabilities: ACPCapabilities { ACPCapabilities() }
     var agentName: String { "Fixture Agent" }
 }
-struct SessionConfiguration { var provider = ProviderKind.acp; var dshFinalReport = false; var model: String? }
+struct SessionConfiguration { var coordinator: Bool? = nil; var provider = ProviderKind.acp; var dshFinalReport = false; var model: String? }
 struct TurnInput {
     var text = "fixture"
     var images: [Attachment] = []
@@ -444,6 +444,8 @@ swift += "\n}\n"
 
 swift += r'''
 @MainActor final class ClaudeSession: ProviderSession {
+    var configuration = SessionConfiguration()
+    func removeCoordinatorMCPConfig() {}
     var onEvent: ((ProviderEvent) -> Void)?
     var process: StdioProcess? = StdioProcess()
     var turnActive = false

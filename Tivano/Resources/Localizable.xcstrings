@@ -5403,6 +5403,17 @@
         }
       }
     },
+    "%lld files changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个文件已改动"
+          }
+        }
+      }
+    },
     "%lld fixed": {
       "extractionState": "manual",
       "localizations": {
@@ -5802,6 +5813,17 @@
         }
       }
     },
+    "%lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld / %lld 个"
+          }
+        }
+      }
+    },
     "%lld of %lld endpoints ready": {
       "extractionState": "manual",
       "localizations": {
@@ -6060,6 +6082,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个角色"
+          }
+        }
+      }
+    },
+    "%lld running": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项进行中"
+          }
+        }
+      }
+    },
+    "%lld tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项任务"
           }
         }
       }
@@ -7050,6 +7094,17 @@
         }
       }
     },
+    "1 file changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个文件已改动"
+          }
+        }
+      }
+    },
     "1 file was changed outside every project: %@. Add the folder that holds them to the sidebar and ask for the merge again.": {
       "extractionState": "manual",
       "localizations": {
@@ -7558,6 +7613,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 個子代理運作中 · 顯示或隱藏子代理面板"
+          }
+        }
+      }
+    },
+    "1 task": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 项任务"
           }
         }
       }
@@ -11459,6 +11525,17 @@
         }
       }
     },
+    "All tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部任务"
+          }
+        }
+      }
+    },
     "Allow": {
       "extractionState": "manual",
       "localizations": {
@@ -12490,6 +12567,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "另一個視窗已在使用語音工作階段。"
+          }
+        }
+      }
+    },
+    "Answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答"
           }
         }
       }
@@ -14004,6 +14092,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "封存對話…"
+          }
+        }
+      }
+    },
+    "Archive workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档工作区"
           }
         }
       }
@@ -15995,6 +16094,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "返回 %@ 更新内容"
+          }
+        }
+      }
+    },
+    "Back to chats": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回对话"
           }
         }
       }
@@ -18312,6 +18422,17 @@
         }
       }
     },
+    "Change model for this task": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为此任务切换模型"
+          }
+        }
+      }
+    },
     "Change sign-in method…": {
       "extractionState": "manual",
       "localizations": {
@@ -19134,6 +19255,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即檢查"
+          }
+        }
+      }
+    },
+    "Check passed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查通过"
           }
         }
       }
@@ -20112,6 +20244,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "選擇檔案…"
+          }
+        }
+      }
+    },
+    "Choose folders…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择文件夹…"
           }
         }
       }
@@ -26138,6 +26281,17 @@
         }
       }
     },
+    "Coordinate work across several projects in one place.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在一处统筹多个项目的任务。"
+          }
+        }
+      }
+    },
     "Copied": {
       "extractionState": "manual",
       "localizations": {
@@ -29348,6 +29502,17 @@
         }
       }
     },
+    "Decline all": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部拒绝"
+          }
+        }
+      }
+    },
     "Declined": {
       "extractionState": "manual",
       "localizations": {
@@ -32269,6 +32434,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "閒置 worktree 中的相依套件與建置輸出"
+          }
+        }
+      }
+    },
+    "Deploy": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部署"
+          }
+        }
+      }
+    },
+    "Deploy %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部署 %@"
+          }
+        }
+      }
+    },
+    "Deploy %lld items": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部署 %lld 项"
+          }
+        }
+      }
+    },
+    "Deploy %lld projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部署 %lld 个项目"
           }
         }
       }
@@ -37805,6 +38014,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "資料夾"
+          }
+        }
+      }
+    },
+    "Folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹"
           }
         }
       }
@@ -44819,6 +45039,28 @@
         }
       }
     },
+    "Landed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已合入"
+          }
+        }
+      }
+    },
+    "Landed on %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已合入 %@"
+          }
+        }
+      }
+    },
     "Landing sub-agent work": {
       "extractionState": "manual",
       "localizations": {
@@ -44850,6 +45092,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在合併子代理工作"
+          }
+        }
+      }
+    },
+    "Landing…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在合入…"
           }
         }
       }
@@ -47277,6 +47530,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "MCP 服务器、Tivano CLI、Tivano MCP，以及 GitHub、GitLab、Gitea 等代码托管连接。"
+          }
+        }
+      }
+    },
+    "Main model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主模型"
           }
         }
       }
@@ -51546,6 +51810,28 @@
         }
       }
     },
+    "New workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建工作区"
+          }
+        }
+      }
+    },
+    "New workspace…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建工作区…"
+          }
+        }
+      }
+    },
     "New worktree": {
       "extractionState": "manual",
       "localizations": {
@@ -51682,6 +51968,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "下一個"
+          }
+        }
+      }
+    },
+    "Next question": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一个问题"
           }
         }
       }
@@ -54394,6 +54691,17 @@
         }
       }
     },
+    "Not finished": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未完成"
+          }
+        }
+      }
+    },
     "Not in your list": {
       "extractionState": "manual",
       "localizations": {
@@ -54499,6 +54807,17 @@
         }
       }
     },
+    "Not landed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未合入"
+          }
+        }
+      }
+    },
     "Not refreshed yet": {
       "extractionState": "manual",
       "localizations": {
@@ -54530,6 +54849,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚未重新整理"
+          }
+        }
+      }
+    },
+    "Not selected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未勾选"
           }
         }
       }
@@ -58123,6 +58453,17 @@
         }
       }
     },
+    "Other answer…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他回答…"
+          }
+        }
+      }
+    },
     "Other models": {
       "extractionState": "manual",
       "localizations": {
@@ -61278,6 +61619,50 @@
         }
       }
     },
+    "Publish": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布"
+          }
+        }
+      }
+    },
+    "Publish %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布 %@"
+          }
+        }
+      }
+    },
+    "Publish %lld items": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布 %lld 项"
+          }
+        }
+      }
+    },
+    "Publish %lld projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布 %lld 个项目"
+          }
+        }
+      }
+    },
     "Pull requests": {
       "extractionState": "manual",
       "localizations": {
@@ -61366,6 +61751,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "推送"
+          }
+        }
+      }
+    },
+    "Push %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送 %@"
+          }
+        }
+      }
+    },
+    "Push %lld items": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送 %lld 项"
+          }
+        }
+      }
+    },
+    "Push %lld projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送 %lld 个项目"
           }
         }
       }
@@ -64119,6 +64537,17 @@
         }
       }
     },
+    "Remove folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除文件夹"
+          }
+        }
+      }
+    },
     "Remove from Tivano anyway": {
       "extractionState": "manual",
       "localizations": {
@@ -64797,6 +65226,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新命名對話"
+          }
+        }
+      }
+    },
+    "Rename workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名工作区"
           }
         }
       }
@@ -65880,6 +66320,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢復子代理"
+          }
+        }
+      }
+    },
+    "Resumes %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 恢复"
           }
         }
       }
@@ -66996,6 +67447,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "執行 %@"
+          }
+        }
+      }
+    },
+    "Run %lld actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行 %lld 项操作"
           }
         }
       }
@@ -69235,6 +69697,17 @@
         }
       }
     },
+    "Selected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已勾选"
+          }
+        }
+      }
+    },
     "Selected %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -69526,6 +69999,17 @@
         }
       }
     },
+    "Send %lld items": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送 %lld 项"
+          }
+        }
+      }
+    },
     "Send (Return)": {
       "extractionState": "manual",
       "localizations": {
@@ -69592,6 +70076,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "派出 1 個"
+          }
+        }
+      }
+    },
+    "Send from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %@ 发送"
           }
         }
       }
@@ -79213,6 +79708,17 @@
         }
       }
     },
+    "Switch workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换工作区"
+          }
+        }
+      }
+    },
     "Switched Codex from %@ to %@: the usage limit resets at %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -79719,6 +80225,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "任務"
+          }
+        }
+      }
+    },
+    "Task not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到该任务"
           }
         }
       }
@@ -92358,6 +92875,28 @@
         }
       }
     },
+    "Undoing…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在撤回…"
+          }
+        }
+      }
+    },
+    "Undone": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤回"
+          }
+        }
+      }
+    },
     "Unexpected git cat-file response.": {
       "extractionState": "manual",
       "localizations": {
@@ -96640,6 +97179,17 @@
         }
       }
     },
+    "Waiting to land": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待合入"
+          }
+        }
+      }
+    },
     "Waiting until its active tasks finish.": {
       "extractionState": "manual",
       "localizations": {
@@ -97192,6 +97742,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "我們要建構什麼？"
+          }
+        }
+      }
+    },
+    "What should we work on?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接下来做什么？"
           }
         }
       }
@@ -98461,6 +99022,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作區"
+          }
+        }
+      }
+    },
+    "Workspace name": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区名称"
+          }
+        }
+      }
+    },
+    "Workspaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区"
           }
         }
       }
@@ -99877,6 +100460,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "你的回答未能送達 %@：其工作階段已關閉。請傳送訊息以繼續。"
+          }
+        }
+      }
+    },
+    "Your answer…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入你的回答…"
           }
         }
       }

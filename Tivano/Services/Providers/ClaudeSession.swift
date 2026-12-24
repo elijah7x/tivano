@@ -55,12 +55,15 @@ final class ClaudeSession: ProviderSession {
     /// What the CLI said as it failed to launch: the `errors` of a result that came
     /// before the initialize was answered, or the last of its stderr.
     private var launchError: String?
+    private var coordinatorMCPConfigURL: URL?
     private static var knownOptions: [String: Set<String>] = [:]
 
     init(configuration: SessionConfiguration) {
         self.configuration = configuration
         runtimeMode = configuration.runtimeMode
-        permissionMode = Self.modeName(configuration.runtimeMode, configuration.interactionMode)
+        permissionMode = configuration.coordinator != nil
+            ? "default"
+            : Self.modeName(configuration.runtimeMode, configuration.interactionMode)
         model = configuration.model
     }
 
@@ -94,39 +97,95 @@ final class ClaudeSession: ProviderSession {
         tools.isEmpty ? [] : ["--disallowedTools", tools.joined(separator: ",")]
     }
 
-    func start() async throws -> String {
-        guard !CaptureRun.isEnabled else { throw ClaudeCredentialError.capture }
-        guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
-        let id = configuration.resumeID ?? UUID().uuidString.lowercased()
-        let isForking = configuration.resumeID != nil && configuration.forkSession
+    nonisolated static let coordinatorTools = ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]
+    nonisolated static let coordinatorAllowedTools = ["mcp__tivano", "Read", "Grep", "Glob", "WebSearch", "WebFetch"]
+
+    nonisolated static func coordinatorMCPConfigJSON(endpoint: URL, token: String) -> JSONValue {
+        [
+            "mcpServers": [
+                "tivano": [
+                    "type": "http",
+                    "url": .string(endpoint.absoluteString),
+                    "headers": ["Authorization": .string("Bearer \(token)")],
+                ],
+            ],
+        ]
+    }
+
+    /// Writes the coordinator's private 0600 MCP config file so the bearer token stays out of argv.
+    nonisolated static func writeCoordinatorMCPConfig(
+        endpoint: URL,
+        token: String,
+        in directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("tivano-coordinator-mcp-\(UUID().uuidString.lowercased()).json")
+        let data = coordinatorMCPConfigJSON(endpoint: endpoint, token: token).data(pretty: true)
+        guard FileManager.default.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        return url
+    }
+
+    nonisolated static func buildLaunchArguments(
+        id: String,
+        permissionMode: String,
+        model: String?,
+        effort: String?,
+        fastMode: Bool,
+        userMCPConfigPath: String?,
+        coordinatorMCPConfigPath: String?,
+        coordinatorPrompt: String?,
+        supportsSystemPromptSnapshot: Bool,
+        hydraPolicy: String?,
+        appendSystemPrompt: String?,
+        workingDirectory: String,
+        additionalDirectories: [String],
+        deniesShell: Bool,
+        isEphemeral: Bool,
+        resumeID: String?,
+        resumeAt: String?,
+        forkSession: Bool
+    ) -> [String] {
+        let isCoordinator = coordinatorMCPConfigPath != nil
         var arguments = [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio",
             "--setting-sources", "user,project,local",
-            "--allow-dangerously-skip-permissions", "--permission-mode", permissionMode,
         ]
-        if let model = configuration.model, model != "default" { arguments += ["--model", model] }
-        if let effort = configuration.effort, !effort.isEmpty { arguments += ["--effort", effort] }
-        if configuration.fastMode { arguments += ["--settings", #"{"fastMode":true}"#] }
-        // Connected servers from Settings are the only MCP servers the session sees.
-        // --strict-mcp-config leaves the user's own Claude config files alone but out of this session; with none connected, the flag is not passed and Claude reads its own config as usual.
-        if let mcpConfig = await Self.readClaudeMCPConfigPath() { arguments += ["--mcp-config", mcpConfig, "--strict-mcp-config"] }
-        let environment = configuration.environment
-        let options = await Self.knownOptions(of: executable, environment: environment)
-        // Resumed chats must use the current setting, even with Hydra off.
-        if options.contains("--system-prompt-snapshot") { arguments += ["--system-prompt-snapshot", "off"] }
+        if isCoordinator {
+            arguments += ["--permission-mode", "default"]
+            arguments += ["--tools", coordinatorTools.joined(separator: ",")]
+            arguments += ["--allowedTools", coordinatorAllowedTools.joined(separator: ",")]
+        } else {
+            arguments += ["--allow-dangerously-skip-permissions", "--permission-mode", permissionMode]
+        }
+        if let model, model != "default" { arguments += ["--model", model] }
+        if let effort, !effort.isEmpty { arguments += ["--effort", effort] }
+        if fastMode { arguments += ["--settings", #"{"fastMode":true}"#] }
+        if let coordinatorMCPConfigPath {
+            arguments += ["--mcp-config", coordinatorMCPConfigPath, "--strict-mcp-config"]
+        } else if let userMCPConfigPath {
+            arguments += ["--mcp-config", userMCPConfigPath, "--strict-mcp-config"]
+        }
+        if supportsSystemPromptSnapshot { arguments += ["--system-prompt-snapshot", "off"] }
         var disallowedTools: [String] = []
         var appendedSystemPrompts: [String] = []
-        if let hydra = configuration.hydra {
-            // The system prompt is rendered fresh rather than replayed from the
-            // conversation's first request, so switching Hydra on for an existing chat
-            // reaches the model. The heads are threads Tivano starts: the lead asks
-            // for them with the delegation block, and its own agent tool goes, since a
-            // head it spawned itself would run inside this session instead of the app.
-            appendedSystemPrompts.append(HydraPrompts.fallbackPolicy(hydra))
+        if isCoordinator {
+            if let prompt = coordinatorPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
+                appendedSystemPrompts.append(prompt)
+            }
+        } else if let hydraPolicy, !hydraPolicy.isEmpty {
+            appendedSystemPrompts.append(hydraPolicy)
             disallowedTools += ["Agent", "Task"]
         }
-        if let extraPrompt = configuration.appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let extraPrompt = appendSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
            !extraPrompt.isEmpty {
             appendedSystemPrompts.append(extraPrompt)
         }
@@ -134,22 +193,72 @@ final class ClaudeSession: ProviderSession {
             arguments += ["--append-system-prompt", appendedSystemPrompts.joined(separator: "\n\n")]
         }
         var seenDirs: Set<String> = [workingDirectory]
-        for directory in configuration.additionalDirectories where !directory.isEmpty && seenDirs.insert(directory).inserted {
+        for directory in additionalDirectories where !directory.isEmpty && seenDirs.insert(directory).inserted {
             arguments += ["--add-dir", directory]
         }
-        if configuration.deniesShell {
-            // A subagent would get its own shell, so ephemeral sessions deny delegation too.
+        if !isCoordinator, deniesShell {
             disallowedTools += ["Bash", "BashOutput", "KillShell"] + ["Agent", "Task"].filter { !disallowedTools.contains($0) }
         }
-        if configuration.isEphemeral { arguments.append("--no-session-persistence") }
-        arguments += Self.disallowedToolsArguments(disallowedTools)
-        if let resumeID = configuration.resumeID {
+        if isEphemeral { arguments.append("--no-session-persistence") }
+        arguments += disallowedToolsArguments(disallowedTools)
+        if let resumeID {
             arguments += ["--resume", resumeID]
-            if let anchor = configuration.resumeAt { arguments += ["--resume-session-at", anchor] }
-            if configuration.forkSession { arguments += ["--fork-session"] }
+            if let anchor = resumeAt { arguments += ["--resume-session-at", anchor] }
+            if forkSession { arguments += ["--fork-session"] }
         } else {
             arguments += ["--session-id", id]
         }
+        return arguments
+    }
+
+    func start() async throws -> String {
+        guard !CaptureRun.isEnabled else { throw ClaudeCredentialError.capture }
+        guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        let id = configuration.resumeID ?? UUID().uuidString.lowercased()
+        let isForking = configuration.resumeID != nil && configuration.forkSession
+        let coordinatorConfigPath: String?
+        let userMCPConfigPath: String?
+        if let coordinator = configuration.coordinator {
+            removeCoordinatorMCPConfig()
+            let fileURL = try Self.writeCoordinatorMCPConfig(endpoint: coordinator.endpoint, token: coordinator.token)
+            coordinatorMCPConfigURL = fileURL
+            coordinatorConfigPath = fileURL.path
+            userMCPConfigPath = nil
+        } else {
+            coordinatorConfigPath = nil
+            // Connected servers from Settings are the only MCP servers the session sees.
+            // --strict-mcp-config leaves the user's own Claude config files alone but out of this session; with none connected, the flag is not passed and Claude reads its own config as usual.
+            userMCPConfigPath = await Self.readClaudeMCPConfigPath()
+        }
+        var started = false
+        defer {
+            if !started { removeCoordinatorMCPConfig() }
+        }
+        let environment = configuration.coordinator != nil
+            ? WorkspaceToolServer.mergingLoopbackNoProxy(configuration.environment)
+            : configuration.environment
+        let options = await Self.knownOptions(of: executable, environment: environment)
+        // Resumed chats must use the current setting, even with Hydra off.
+        let arguments = Self.buildLaunchArguments(
+            id: id,
+            permissionMode: permissionMode,
+            model: configuration.model,
+            effort: configuration.effort,
+            fastMode: configuration.fastMode,
+            userMCPConfigPath: userMCPConfigPath,
+            coordinatorMCPConfigPath: coordinatorConfigPath,
+            coordinatorPrompt: configuration.coordinator?.prompt,
+            supportsSystemPromptSnapshot: options.contains("--system-prompt-snapshot"),
+            hydraPolicy: configuration.hydra.map(HydraPrompts.fallbackPolicy),
+            appendSystemPrompt: configuration.appendSystemPrompt,
+            workingDirectory: workingDirectory,
+            additionalDirectories: configuration.additionalDirectories,
+            deniesShell: configuration.deniesShell,
+            isEphemeral: configuration.isEphemeral,
+            resumeID: configuration.resumeID,
+            resumeAt: configuration.resumeAt,
+            forkSession: configuration.forkSession
+        )
 
         let process = StdioProcess(
             executable: executable,
@@ -172,6 +281,7 @@ final class ClaudeSession: ProviderSession {
         let initialize: [String: JSONValue] = ["subtype": "initialize", "hooks": .null]
         let initialization = try await control(.object(initialize))
         isStarted = true
+        started = true
         let models = Self.models(in: initialization)
         if !models.isEmpty { onEvent?(.models(models, current: configuration.model)) }
         let commands = SlashCommand.claudeCommands(initialization["commands"]?.array ?? [])
@@ -202,7 +312,9 @@ final class ClaudeSession: ProviderSession {
         defer { if preparationID == preparation { preparationID = nil } }
         do {
             guard continuePreparation(preparation) else { return }
-            let mode = Self.modeName(input.runtimeMode, input.interactionMode)
+            let mode = configuration.coordinator != nil
+                ? "default"
+                : Self.modeName(input.runtimeMode, input.interactionMode)
             if mode != permissionMode || !permissionModeIsConfirmed {
                 permissionModeIsConfirmed = false
                 _ = try await control(["subtype": "set_permission_mode", "mode": .string(mode)])
@@ -346,7 +458,14 @@ final class ClaudeSession: ProviderSession {
         preparationID = nil
         isStopping = true
         clearBackgroundTasks()
+        removeCoordinatorMCPConfig()
         process?.terminate()
+    }
+
+    private func removeCoordinatorMCPConfig() {
+        guard let url = coordinatorMCPConfigURL else { return }
+        coordinatorMCPConfigURL = nil
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: - Wire
@@ -786,7 +905,8 @@ final class ClaudeSession: ProviderSession {
     }
 
     private func shouldAutoApproveToolRequest(_ request: JSONValue, kind: ToolCall.Kind) -> Bool {
-        guard !interruptRequested,
+        guard configuration.coordinator == nil,
+              !interruptRequested,
               runtimeMode == .fullAccess,
               permissionMode == "bypassPermissions",
               permissionModeIsConfirmed else { return false }
@@ -806,6 +926,10 @@ final class ClaudeSession: ProviderSession {
         }
         if interruptRequested {
             sendToolResponse(requestID, ["behavior": "deny", "message": "The user stopped the turn.", "interrupt": true])
+            return
+        }
+        if configuration.coordinator != nil {
+            sendToolResponse(requestID, ["behavior": "deny", "message": "This coordinator session is read-only; delegate changes with dispatch_task."])
             return
         }
         let name = request["tool_name"]?.string ?? "Tool"
@@ -882,6 +1006,7 @@ final class ClaudeSession: ProviderSession {
 
     private func didClose() {
         guard !hasClosed else { return }
+        removeCoordinatorMCPConfig()
         // An exit that is reported carries its lost background tasks to the runtime, which
         // names them and wakes the agent; clearing them first left it nothing to report.
         if !isStopping, isStarted { backgroundTasks.removeAll() } else { clearBackgroundTasks() }

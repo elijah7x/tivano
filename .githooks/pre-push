@@ -21,13 +21,44 @@ main_sha=$(git ls-remote --exit-code "$remote_url" refs/heads/main | awk '
 [ -n "$main_sha" ] || fail "Cannot determine trusted remote main; no refs may be pushed."
 git cat-file -e "$main_sha^{commit}" 2>/dev/null \
   || fail "Remote main is not available locally. Fetch the canonical origin and retry."
+# The stable line (main, preview, stable and preview tags) never carries a path that exists only on
+# the 4.0 beta line (docs/packaging.md, "The stable line and the 4.0 beta line"). This fallback
+# mirrors config/beta-only-paths.txt; keep the two lists in step. A directory prefix ends with "/",
+# anything else is an exact path or a glob; patterns never contain whitespace.
+beta_only_fallback='Tivano/App/Workspace/
+Tivano/App/Views/Workspace/
+Tivano/Services/Workspace/
+Tivano/Core/Models/Workspace.swift
+Tivano/Core/Models/WorkspacePrompts.swift
+Tivano/Services/Store/WorkspaceLedgerStore.swift
+Tivano/Services/Git/WorkspaceLanding.swift
+scripts/workspace_ledger_checks.py
+scripts/workspace_tools_checks.py
+scripts/workspace_landing_checks.py'
+# Prints every path in the tree of $1 that a beta-only pattern matches. The patterns come from the
+# pushed commit's own config/beta-only-paths.txt when it has one and always from the fallback above,
+# so deleting or emptying the list cannot disarm this guard. Only the tree is inspected, never
+# ancestry: a beta tag's commit has live main as its parent by design.
+tree_beta_only_paths() {
+  beta_commit=$1
+  git cat-file -e "$beta_commit^{tree}" 2>/dev/null || return 1
+  beta_list=$(git show "$beta_commit:config/beta-only-paths.txt" 2>/dev/null \
+    | sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' || true)
+  beta_patterns=$(printf '%s\n%s\n' "$beta_only_fallback" "$beta_list" | awk 'NF && !seen[$0]++')
+  git ls-tree -r --name-only "$beta_commit" | while IFS= read -r beta_path; do
+    for beta_pattern in $beta_patterns; do
+      beta_prefix=${beta_pattern%/}
+      case "$beta_path" in $beta_prefix|$beta_prefix/*) printf '%s\n' "$beta_path" ;; esac
+    done
+  done | awk '!seen[$0]++'
+}
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_ref" != refs/heads/dev ] || fail "Refusing to push retired dev branch; use main instead."
   if [ "$local_sha" = 0000000000000000000000000000000000000000 ]; then
     [ "$remote_ref" = "${TIVANO_CLEANUP_REF:-}" ] &&
     [ "$remote_sha" = "${TIVANO_CLEANUP_SHA:-}" ] &&
-    # Retired release branches, and preview/beta once their line has landed in main,
-    # may be deleted only at their exact reviewed SHA.
+    # Retired release branches, preview once its line has landed in main, and beta only when the
+    # owner ends the 4.0 split, may be deleted only at their exact reviewed SHA.
     printf '%s\n' "$remote_ref" | grep -Eq '^refs/heads/(release/v[0-9]+\.[0-9]+\.[0-9]+|preview|beta)$' \
       || fail "Refusing deletion of $remote_ref without its reviewed SHA."
     continue
@@ -114,6 +145,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       release_commit=$(git rev-parse "$local_sha^{commit}") || exit 1
       [ "$release_commit" = "$expected" ] \
         || fail "Refusing ${remote_ref#refs/tags/}: it does not point to its reviewed public revision."
+      ;;
+  esac
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/preview|refs/tags/v[0-9]*-preview.*|refs/tags/v[0-9]*)
+      beta_leaked=$(tree_beta_only_paths "$local_sha") \
+        || fail "Cannot inspect the tree of $remote_ref; no refs may be pushed."
+      [ -z "$beta_leaked" ] || fail "Refusing $remote_ref: the stable line never carries 4.0-only paths. Only main merges into beta, never beta into main (docs/packaging.md):
+$beta_leaked"
       ;;
   esac
   roots=$(git rev-list --max-parents=0 "$local_sha") || exit 1

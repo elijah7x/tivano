@@ -4,7 +4,12 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { registerAskUserTool } from "./askUser.ts";
 import { CODEMODE_TOOL } from "./codemode.ts";
-import { canonical, createGateHandler, resolveToolPath } from "./gate.ts";
+import {
+	canonical,
+	COORDINATOR_BUILTIN_TOOLS,
+	createGateHandler,
+	resolveToolPath,
+} from "./gate.ts";
 import { ObservedHashStore } from "./hashline.ts";
 import { registerHashlineTools } from "./hashlineTools.ts";
 import type { HydraTracker } from "./hydra.ts";
@@ -36,6 +41,8 @@ export interface SessionContext {
 	readonly mcpTools: McpTool[];
 	readonly mcp: McpBridge;
 	readonly hydra: HydraTracker | null;
+	/** Locks this session to the coordinator's read-only + workspace tool allow list. */
+	readonly coordinator: boolean;
 	/** From the current model config; updated by `set_model`. */
 	model: ModelConfig;
 	thinkingLevel: ThinkingLevelName;
@@ -117,12 +124,21 @@ function attachTurnVideos(
 export function createTivanoExtension(ctx: SessionContext): ExtensionFactory {
 	return (pi: ExtensionAPI) => {
 		const observedHashes = new ObservedHashStore();
+		const builtinApi = ctx.coordinator
+			? (Object.create(pi, {
+					registerTool: {
+						value: ((tool: Parameters<typeof pi.registerTool>[0]) => {
+							if (COORDINATOR_BUILTIN_TOOLS.has(tool.name)) pi.registerTool(tool);
+						}) as typeof pi.registerTool,
+					},
+				}) as typeof pi)
+			: pi;
 		registerMcpTools(pi, ctx);
-		registerHashlineTools(pi, ctx.cwd, observedHashes);
-		registerSearchTools(pi, ctx.cwd, observedHashes);
-		registerWebTools(pi);
-		registerTodoTool(pi, ctx);
-		if (!ctx.hydra) registerAskUserTool(pi, ctx);
+		registerHashlineTools(builtinApi, ctx.cwd, observedHashes);
+		registerSearchTools(builtinApi, ctx.cwd, observedHashes);
+		registerWebTools(builtinApi);
+		registerTodoTool(builtinApi, ctx);
+		if (!ctx.hydra && !ctx.coordinator) registerAskUserTool(pi, ctx);
 
 		pi.on("before_agent_start", async (event) => {
 			return { systemPrompt: [tivanoSystemPrompt(event.systemPrompt), ...promptAdditions(ctx)].join("\n\n") };

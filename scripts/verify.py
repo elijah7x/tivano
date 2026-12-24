@@ -69,6 +69,18 @@ def check(name, layer, arguments, timeout, prerequisites, triggers, output='temp
 
 # Register every new check and all its covered inputs here; this is the coverage source of truth.
 CHECKS = (
+    check('release_line_checks', 'fast', (), 60, (), ('config/beta-only-paths.txt', 'config/release.xcconfig', 'Tivano/', 'scripts/'), 'none (read-only)'),
+    check('workspace_ledger_checks', 'fast', (), 240, SWIFT,
+          ('scripts/library_split_checks.py', 'Tivano/Core/Models/Workspace.swift', 'Tivano/Core/Models/Chimera.swift',
+           'Tivano/Services/Store/WorkspaceLedgerStore.swift')),
+    check('workspace_tools_checks', 'fast', (), 120, SWIFT,
+          (*paths(SUPPORT, 'JSONValue.swift'), *paths(MODELS, 'Workspace.swift RemoteMCP.swift'),
+           'Tivano/Services/RemoteMCP/RemoteMCPHTTPServer.swift',
+           'Tivano/Services/Workspace/WorkspaceToolCatalog.swift', 'Tivano/Services/Workspace/WorkspaceToolServer.swift')),
+    check('workspace_landing_checks', 'fast', (), 240, (*SWIFT, 'git'),
+          ('Tivano/Services/Git/WorkspaceLanding.swift', 'Tivano/Services/Git/Git.swift',
+           'Tivano/Services/Git/WorkingTreeWatch.swift',
+           'Tivano/Core/Support/PathIdentity.swift', 'Tivano/Core/Support/SharedLibraryLease.swift')),
     check('claude_usage_checks', 'fast', (), 300, SWIFT,
           (*paths(PROVIDERS, 'PlanLimits.swift ClaudeAccountCredentials.swift'),
            *paths(SUPPORT, 'JSONValue.swift ISO8601.swift'), *DOMAIN)),
@@ -78,7 +90,7 @@ CHECKS = (
            'Tivano/App/Views/Usage/UsageViews.swift',
            'Tivano/Resources/Localizable.xcstrings')),
     check('claude_launch_args_checks', 'fast', (), 120, SWIFT,
-          (*paths(PROVIDERS, 'ClaudeSession.swift'),), 'temporary directory'),
+          (*paths(PROVIDERS, 'ClaudeSession.swift'), *paths(SUPPORT, 'JSONValue.swift')), 'temporary directory'),
     check('claude_catalog_checks', 'fast', (), 120, SWIFT,
           (*paths(SUPPORT, 'JSONValue.swift StdioFramer.swift StreamCoalescing.swift StdioProcess.swift'),
            *paths(PROVIDERS, 'ClaudeSession.swift ClaudeSession+Catalog.swift SessionSupport.swift ProviderRegistry.swift'),

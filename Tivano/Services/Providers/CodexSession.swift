@@ -112,10 +112,13 @@ final class CodexSession: ProviderSession {
                 eventQueue.cancel()
             }
         }
+        let environment = configuration.coordinator != nil
+            ? WorkspaceToolServer.mergingLoopbackNoProxy(configuration.environment)
+            : configuration.environment
         let connection = try await Self.connect(
             executable: executable,
             directory: configuration.workingDirectory,
-            environment: configuration.environment
+            environment: environment
         ) { [weak self] connection in
             connection.onNotification = { [weak self, weak connection] method, params in
                 guard let self else { return }
@@ -136,7 +139,9 @@ final class CodexSession: ProviderSession {
             }
         }
         self.connection = connection
-        await MCPStore.waitUntilReady()
+        if configuration.coordinator == nil {
+            await MCPStore.waitUntilReady()
+        }
         let params = threadParameters
 
         if let resumeID = configuration.resumeID {
@@ -170,7 +175,7 @@ final class CodexSession: ProviderSession {
     private func requestThread(_ connection: JSONRPCConnection, _ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
         do {
             return try await Self.deadlineRequest(connection, method, .object(params), seconds: 90, mutating: true)
-        } catch let error as RPCError where (error.message.contains("failed to load configuration") || error.message.contains("invalid transport")) && params["config"]?["mcp_servers"] != nil {
+        } catch let error as RPCError where configuration.coordinator == nil && (error.message.contains("failed to load configuration") || error.message.contains("invalid transport")) && params["config"]?["mcp_servers"] != nil {
             var retried = params
             if case .object(var config) = retried["config"] {
                 config["mcp_servers"] = nil
@@ -210,7 +215,7 @@ final class CodexSession: ProviderSession {
             activeModel = model
             params["model"] = .string(model)
             params["collaborationMode"] = [
-                "mode": input.interactionMode == .plan ? "plan" : "default",
+                "mode": configuration.coordinator != nil ? "default" : (input.interactionMode == .plan ? "plan" : "default"),
                 "settings": [
                     "model": .string(model),
                     "reasoning_effort": .optional(effort),
@@ -303,10 +308,13 @@ final class CodexSession: ProviderSession {
     /// made in the source chat's server could not be resumed by the branch's own session.
     func fork(thread originalID: String, through lastTurnID: String) async throws -> String {
         guard let executable = configuration.executable else { throw ProviderError.notInstalled(configuration.provider) }
+        let environment = configuration.coordinator != nil
+            ? WorkspaceToolServer.mergingLoopbackNoProxy(configuration.environment)
+            : configuration.environment
         let connection = try await Self.connect(
             executable: executable,
             directory: configuration.workingDirectory,
-            environment: configuration.environment,
+            environment: environment,
             configure: { _ in }
         )
         let watchdog = Task {
@@ -372,7 +380,29 @@ final class CodexSession: ProviderSession {
         ]
         if let model = configuration.model { params["model"] = .string(model) }
         var config: [String: JSONValue] = [:]
-        if let instructions = voiceInstructions {
+        if let coordinator = configuration.coordinator {
+            config["features"] = [
+                "multi_agent": false,
+                "multi_agent_v2": false,
+                "apps": false,
+                "plugins": false,
+                "hooks": false,
+                "image_generation": false,
+                "browser_use": false,
+                "computer_use": false,
+                "in_app_browser": false,
+            ]
+            params["developerInstructions"] = .string(mergedDeveloperInstructions(base: coordinator.prompt))
+            var servers: [String: JSONValue] = [:]
+            for name in MCPProviderConfig.codexUserServerNames() {
+                servers[name] = ["enabled": false]
+            }
+            servers["tivano"] = [
+                "url": .string(coordinator.endpoint.absoluteString),
+                "http_headers": ["Authorization": .string("Bearer \(coordinator.token)")],
+            ]
+            config["mcp_servers"] = .object(servers)
+        } else if let instructions = voiceInstructions {
             config["features"] = ["multi_agent": false, "multi_agent_v2": false]
             params["developerInstructions"] = .string(mergedDeveloperInstructions(base: instructions))
         } else if let hydra = configuration.hydra {
@@ -388,7 +418,7 @@ final class CodexSession: ProviderSession {
         if !config.isEmpty { params["config"] = .object(config) }
         // Connected MCP servers from Settings ride along at launch; no file means none.
         // Merged into whatever config is already there, never replacing it.
-        if let servers = MCPProviderConfig.codexOverrides() {
+        if configuration.coordinator == nil, let servers = MCPProviderConfig.codexOverrides() {
             var config = params["config"]?.object ?? [:]
             config["mcp_servers"] = servers
             params["config"] = .object(config)
@@ -1360,6 +1390,21 @@ final class CodexSession: ProviderSession {
 
     private func handleRequest(_ id: RPCID, _ method: String, _ params: JSONValue) {
         guard !isStopping else { return }
+        if configuration.coordinator != nil {
+            switch method {
+            case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+                connection?.respond(to: id, result: ["decision": "decline"])
+            case "item/permissions/requestApproval":
+                connection?.respond(to: id, result: ["permissions": [:], "scope": "turn"])
+            case "item/tool/requestUserInput":
+                connection?.respond(to: id, result: ["answers": [:]])
+            case "mcpServer/elicitation/request":
+                connection?.respond(to: id, result: ["action": "decline"])
+            default:
+                connection?.respond(to: id, errorCode: -32601, message: "Tivano does not support \(method).")
+            }
+            return
+        }
         switch method {
         case "item/commandExecution/requestApproval":
             let (options, payloads) = decisionOptions(params["availableDecisions"]?.array, command: true)
@@ -1488,15 +1533,18 @@ final class CodexSession: ProviderSession {
     }
 
     private func policySettings(_ mode: RuntimeMode) -> PolicySettings {
+        if configuration.coordinator != nil {
+            return PolicySettings(approvalPolicy: "never", sandbox: "read-only", sandboxPolicy: ["type": "readOnly"], reviewer: "user")
+        }
         switch mode {
         case .supervised:
-            PolicySettings(approvalPolicy: "untrusted", sandbox: "read-only", sandboxPolicy: ["type": "readOnly"], reviewer: "user")
+            return PolicySettings(approvalPolicy: "untrusted", sandbox: "read-only", sandboxPolicy: ["type": "readOnly"], reviewer: "user")
         case .autoAcceptEdits:
-            PolicySettings(approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: ["type": "workspaceWrite"], reviewer: "user")
+            return PolicySettings(approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: ["type": "workspaceWrite"], reviewer: "user")
         case .auto:
-            PolicySettings(approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: ["type": "workspaceWrite"], reviewer: "auto_review")
+            return PolicySettings(approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: ["type": "workspaceWrite"], reviewer: "auto_review")
         case .fullAccess:
-            PolicySettings(approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: ["type": "dangerFullAccess"], reviewer: "user")
+            return PolicySettings(approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: ["type": "dangerFullAccess"], reviewer: "user")
         }
     }
 }

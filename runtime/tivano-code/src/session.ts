@@ -21,7 +21,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { CODEMODE_TOOL, createTivanoCodemodeExtension } from "./codemode.ts";
 import { createTivanoExtension, type SessionContext } from "./extension.ts";
-import { readOnlyFileKeys } from "./gate.ts";
+import { coordinatorAllowedTools, readOnlyFileKeys } from "./gate.ts";
 import { budgetContextFiles } from "./guidance.ts";
 import { HydraTracker } from "./hydra.ts";
 import { toJsonEvent } from "./jsonEvent.ts";
@@ -221,9 +221,10 @@ export class RuntimeSession {
 		const model = await registerModel(services.modelRuntime, command.model, command.apiKey);
 
 		let host: RuntimeSession | undefined;
+		const coordinator = command.coordinator === true;
 		const emitSessionLine = (line: Record<string, unknown> & { type: string }) => host?.emit(line);
 		const mcp = new McpBridge((line) => emitSessionLine(line));
-		const hydra = command.hydra && typeof command.hydra === "object"
+		const hydra = !coordinator && command.hydra && typeof command.hydra === "object"
 			? new HydraTracker(command.hydra, (text) => host?.steerFromBudget(text))
 			: null;
 		const ctx: SessionContext = {
@@ -235,6 +236,7 @@ export class RuntimeSession {
 			mcpTools: Array.isArray(command.mcpTools) ? command.mcpTools : [],
 			mcp,
 			hydra,
+			coordinator,
 			model: command.model,
 			thinkingLevel: command.thinkingLevel ?? "off",
 			keyless: isKeyless(command.apiKey),
@@ -249,15 +251,18 @@ export class RuntimeSession {
 		// the project is never trusted. Context files (AGENTS.md, CLAUDE.md) load as Pi finds them,
 		// within a prompt budget (guidance.ts).
 		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
+		const extensionFactories = coordinator
+			? [{ name: "tivano", factory: createTivanoExtension(ctx), hidden: true }]
+			: [
+					// Codemode first: it writes its prompt section, then Tivano appends to the finished prompt.
+					{ name: "codemode", factory: createTivanoCodemodeExtension(), hidden: true },
+					{ name: "tivano", factory: createTivanoExtension(ctx), hidden: true },
+				];
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
 			settingsManager,
-			// Codemode first: it writes its prompt section, then Tivano appends to the finished prompt.
-			extensionFactories: [
-				{ name: "codemode", factory: createTivanoCodemodeExtension(), hidden: true },
-				{ name: "tivano", factory: createTivanoExtension(ctx), hidden: true },
-			],
+			extensionFactories,
 			agentsFilesOverride: ({ agentsFiles }) => ({ agentsFiles: budgetContextFiles(agentsFiles) }),
 			noExtensions: true,
 			noSkills: true,
@@ -268,7 +273,9 @@ export class RuntimeSession {
 		// reload() re-reads settings and drops overrides, so apply them afterwards.
 		// Pi leaves its search tools off; Tivano's run without ripgrep or fd (search.ts).
 		const searchTools = ["+grep", "+find", "+ls"];
-		const defaultTools = [`+${CODEMODE_TOOL}`, ...searchTools, ...(command.deniesShell === true ? ["-bash"] : [])];
+		const defaultTools = coordinator
+			? [...searchTools, "-bash", "-edit", "-write"]
+			: [`+${CODEMODE_TOOL}`, ...searchTools, ...(command.deniesShell === true ? ["-bash"] : [])];
 		settingsManager.applyOverrides({ defaultTools } as Parameters<SettingsManager["applyOverrides"]>[0]);
 
 		const sessionManager = openSessionManager(command.sessionFile, cwd);
@@ -291,13 +298,23 @@ export class RuntimeSession {
 			resourceLoader,
 			sessionManager,
 			settingsManager,
-			excludeTools: command.deniesShell === true ? ["bash"] : undefined,
+			excludeTools: coordinator ? ["bash", "edit", "write"] : command.deniesShell === true ? ["bash"] : undefined,
 		});
 		host.session = session;
 		ctx.thinkingLevel = session.thinkingLevel;
 		installRetryPolicy(session);
 		try {
 			await host.bind();
+			if (coordinator) {
+				const allowed = coordinatorAllowedTools(ctx);
+				const filterable = session as unknown as {
+					getActiveToolNames?: () => string[];
+					setActiveToolsByName?: (names: string[]) => void;
+				};
+				if (typeof filterable.getActiveToolNames === "function" && typeof filterable.setActiveToolsByName === "function") {
+					filterable.setActiveToolsByName(filterable.getActiveToolNames().filter((name) => allowed.has(name)));
+				}
+			}
 		} catch (error) {
 			host.dispose();
 			throw error;

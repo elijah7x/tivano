@@ -83,7 +83,7 @@ Command ids (`id`) are unique per host connection; every command gets exactly on
 | `type` | Fields | Response `data` |
 |---|---|---|
 | `hello` | — (host-level) | `{protocol: 1, runtimeVersion, piVersion}` |
-| `open_session` | `session`, `cwd`, `sessionFile` (abs path or `null`), `model` (ModelConfig), `apiKey` (string or `null`), `thinkingLevel` (or `null`), `gate` (Gate), `mcpTools` ([McpTool]), `hydra` (HydraBudget or `null`), `additionalDirectories` ([string]), `readOnlyFiles` ([string]), `deniesShell` (bool), `seedMessages` (`[{role: "user"|"assistant", text}]`, appended as plain text history only when the session is new and empty; used when a thread switches to Tivano Code mid-conversation or predates 3.5) | State |
+| `open_session` | `session`, `cwd`, `sessionFile` (abs path or `null`), `model` (ModelConfig), `apiKey` (string or `null`), `thinkingLevel` (or `null`), `gate` (Gate), `mcpTools` ([McpTool]), `hydra` (HydraBudget or `null`), `additionalDirectories` ([string]), `readOnlyFiles` ([string]), `deniesShell` (bool), `coordinator?` (bool, default `false`), `seedMessages` (`[{role: "user"|"assistant", text}]`, appended as plain text history only when the session is new and empty; used when a thread switches to Tivano Code mid-conversation or predates 3.5) | State |
 | `close_session` | `session` | `{}` — disposes the session; no events follow |
 | `prompt` | `session`, `message`, `images?` (`[{type:"image", data:<base64>, mimeType}]`), `videos?` (`[{mimeType, fileUri}]`, below) | `{}`; fails while the session is streaming |
 | `steer` / `follow_up` | `session`, `message` | `{}` |
@@ -227,6 +227,13 @@ last entry ensures reopening the session later lands on the rewound branch inste
   tool's signal). Above 8 tools, only `mcp_search` (query → names, descriptions, schemas) and `mcp_call`
   (`{name, arguments}`) register, so a large hub does not fill the context. Pi's own MCP extension, which
   starts MCP server processes per session, is never loaded.
+- **Coordinator mode** (`coordinator: true` on `open_session`): used for a workspace's main thread. Registers every
+  provided workspace tool directly even when there are more than `MCP_DIRECT_LIMIT` (8), omits `codemode` and Pi's
+  `ask_user`, and restricts built-in tools to a strict allow list (`read`, `grep`, `find`, `ls`, `web_fetch`,
+  `web_search`, `todo`), excluding `bash`, `edit`, `write`, and any other mutating or execution tool. As a second fence,
+  the gate blocks any tool call outside that allow list plus the session's workspace tools in every runtime mode
+  (including `fullAccess`) without asking the user; workspace tools themselves pass the gate without prompting and route
+  through `mcp_call` to `WorkspaceToolServer`. Sessions without `coordinator: true` behave unchanged.
 - **Hydra budget** (when `hydra` is set), per prompt: steer `pacingNote` every `pacingTools` tools without a successful
   `edit`/`write`; steer `wrapUpNote + reportTrailer` once at `wrapUpTools` tools or `wrapUpSeconds`; at `maxTools` or
   `maxSeconds`, steer `finalNote + reportTrailer` and block every further tool. The tool count for the hard stop is

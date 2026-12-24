@@ -324,7 +324,22 @@ struct HydraLaunch: Sendable {}
 
 struct ModelOption: Sendable {}
 
+struct WorkspaceCoordinatorLaunch: Hashable, Sendable {
+    var workspaceID = UUID()
+    var prompt = ""
+    var endpoint = URL(fileURLWithPath: "/")
+    var token = ""
+}
+
+enum WorkspaceToolCatalog { static var runtimeToolsList: [JSONValue] { [] } }
+struct WorkspaceToolReply { var text: String; var isError: Bool }
+final class WorkspaceToolServer: Sendable {
+    static let shared = WorkspaceToolServer()
+    func call(workspaceID: UUID, name: String, arguments: JSONValue) async -> WorkspaceToolReply { .init(text: "", isError: true) }
+}
+
 struct SessionConfiguration {
+    var coordinator: WorkspaceCoordinatorLaunch? = nil
     var provider: ProviderKind = .tivanoCode
     var executable: URL?
     var workingDirectory: URL = URL(fileURLWithPath: "/work")

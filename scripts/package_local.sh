@@ -13,6 +13,13 @@ case "${1-}" in
   --both) EDITIONS=(release dev) ;;
   *) echo 'Usage: package_local.sh --release|--preview|--dev|--both' >&2; exit 1 ;;
 esac
+# The stable line never contains the 4.0-only Workspace feature, so a Release-identity build is
+# refused unless the tree matches its own config/release.xcconfig line (docs/packaging.md).
+case " ${EDITIONS[*]} " in
+  *' release '*)
+    python3 scripts/release_line_checks.py --expect auto \
+      || { echo 'This tree is not fit for a Release package; nothing was built or installed.' >&2; exit 1; } ;;
+esac
 ROOT=$(pwd -P)
 COMMON_DIR=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)
 COMMON_DIR=$(cd "$COMMON_DIR" && pwd -P)

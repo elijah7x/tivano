@@ -9,6 +9,7 @@ struct RootView: View {
 
     var body: some View {
         let settingsShown: Bool = SettingsNavigation.shared.isPresented
+        let workspaceShown: Bool = model.workspaces.isPresented
         let currentAlert: AppAlert? = model.alert
         let alertTitle: String = Chrome.localized(currentAlert?.title ?? "")
         let isAlertPresented = Binding<Bool>(
@@ -25,8 +26,10 @@ struct RootView: View {
             set: { (_: Bool) in }
         )
         ZStack {
-            GlobalWeatherLayer()
-            standardLayout(settingsShown: settingsShown)
+            if !workspaceShown {
+                GlobalWeatherLayer()
+            }
+            standardLayout(settingsShown: settingsShown, workspaceShown: workspaceShown)
         }
         .background {
             RootSelectionReaction(model: model)
@@ -36,7 +39,11 @@ struct RootView: View {
             WindowBackdrop(opacity: model.settings.backdropOpacity, wallpaper: WallpaperStore.shared.image)
         }
         .background {
-            RootWindowChromeConfigurator(sidebar: model.sidebar, settingsShown: settingsShown)
+            RootWindowChromeConfigurator(
+                sidebar: model.sidebar,
+                settingsShown: settingsShown,
+                workspaceShown: workspaceShown
+            )
         }
         .ignoresSafeArea()
         .overlay {
@@ -58,7 +65,7 @@ struct RootView: View {
             }
         }
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in
-            guard !settingsShown else { return false }
+            guard !settingsShown, !workspaceShown else { return false }
             return handleDrop(urls)
         }
         .alert(
@@ -90,9 +97,14 @@ struct RootView: View {
         }
     }
 
-    private func standardLayout(settingsShown: Bool) -> some View {
-        HStack(spacing: 0) {
-            RootSidebarContainer(sidebar: model.sidebar, settingsShown: settingsShown)
+    private func standardLayout(settingsShown: Bool, workspaceShown: Bool) -> some View {
+        let detailHidden = settingsShown || workspaceShown
+        return HStack(spacing: 0) {
+            RootSidebarContainer(
+                sidebar: model.sidebar,
+                settingsShown: settingsShown,
+                workspaceShown: workspaceShown
+            )
 
             ZStack {
                 // The chat stays built underneath, including the streaming runtime and draft.
@@ -107,15 +119,15 @@ struct RootView: View {
                     // live resize all reach past the sheet for a few frames, and drew over the
                     // sidebar or off the window's edge until they landed.
                     .clipped()
-                    .opacity(settingsShown ? 0 : 1)
-                    .allowsHitTesting(!settingsShown)
-                    .accessibilityHidden(settingsShown)
+                    .opacity(detailHidden ? 0 : 1)
+                    .allowsHitTesting(!detailHidden)
+                    .accessibilityHidden(detailHidden)
                 if voiceStageShown {
                     VoiceStage(reveal: voiceReveal)
-                        .disabled(settingsShown || !model.voice.stageOpen)
-                        .allowsHitTesting(model.voice.stageOpen && !settingsShown)
-                        .opacity(settingsShown ? 0 : 1)
-                        .accessibilityHidden(settingsShown || !model.voice.stageOpen)
+                        .disabled(detailHidden || !model.voice.stageOpen)
+                        .allowsHitTesting(model.voice.stageOpen && !detailHidden)
+                        .opacity(detailHidden ? 0 : 1)
+                        .accessibilityHidden(detailHidden || !model.voice.stageOpen)
                 }
                 if settingsShown {
                     SettingsDetail(page: SettingsNavigation.shared.page)
@@ -123,12 +135,21 @@ struct RootView: View {
                 }
             }
         }
+        .overlay {
+            if workspaceShown {
+                WorkspaceScreen()
+                    .opacity(settingsShown ? 0 : 1)
+                    .disabled(settingsShown)
+                    .allowsHitTesting(!settingsShown)
+                    .accessibilityHidden(settingsShown)
+            }
+        }
         // While the sidebar is hidden, dragging the window's leading edge pulls it back out.
         .overlay(alignment: .leading) {
-            CollapsedSidebarResizeHandle(sidebar: model.sidebar, settingsShown: settingsShown)
+            CollapsedSidebarResizeHandle(sidebar: model.sidebar, settingsShown: detailHidden)
         }
         .overlay(alignment: .topLeading) {
-            EmptyStateSidebarToggle(sidebar: model.sidebar, settingsShown: settingsShown)
+            EmptyStateSidebarToggle(sidebar: model.sidebar, settingsShown: detailHidden)
         }
     }
 
@@ -169,11 +190,12 @@ private struct RootSelectionReaction: View {
 private struct RootWindowChromeConfigurator: View {
     let sidebar: SidebarLayout
     let settingsShown: Bool
+    let workspaceShown: Bool
 
     var body: some View {
         WindowChromeConfigurator(
-            sidebarVisible: settingsShown || sidebar.holdsTrafficLights,
-            sidebarDragging: sidebar.isDragging && !settingsShown,
+            sidebarVisible: settingsShown || (!workspaceShown && sidebar.holdsTrafficLights),
+            sidebarDragging: sidebar.isDragging && !settingsShown && !workspaceShown,
             placement: .standard
         )
     }
@@ -184,26 +206,33 @@ private struct RootWindowChromeConfigurator: View {
 private struct RootSidebarContainer: View {
     let sidebar: SidebarLayout
     let settingsShown: Bool
+    let workspaceShown: Bool
     @State private var sidebarVisibility = SidebarVisibility(isShown: true)
 
     var body: some View {
         let settingsSidebarWidth = max(sidebar.width, 212)
-        let trayShown = settingsShown || (sidebar.isVisible && sidebar.renderedWidth > 0)
+        let hasSidebarSpace = settingsShown || (sidebar.isVisible && sidebar.renderedWidth > 0)
+        let trayShown = settingsShown || (!workspaceShown && sidebar.isVisible && sidebar.renderedWidth > 0)
         ZStack(alignment: .leading) {
             // Keep the chat sidebar mounted so its search and scroll survive Settings.
             // The rows are laid out at the sidebar's width once, and the slide moves the clip
             // alone, so no row re-wraps per frame.
             SidebarView()
                 .environment(\.sidebarVisibility, sidebarVisibility)
-                .modifier(SidebarVisibilitySync(visibility: sidebarVisibility, sidebar: sidebar, settingsShown: settingsShown))
+                .modifier(SidebarVisibilitySync(
+                    visibility: sidebarVisibility,
+                    sidebar: sidebar,
+                    settingsShown: settingsShown,
+                    workspaceShown: workspaceShown
+                ))
                 .frame(width: sidebar.width)
                 .frame(width: sidebar.renderedWidth, alignment: .trailing)
                 .clipped()
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebar.noteLaidOutWidth($0) }
-                .opacity(settingsShown ? 0 : 1)
-                .disabled(settingsShown)
-                .allowsHitTesting(!settingsShown)
-                .accessibilityHidden(settingsShown)
+                .opacity((settingsShown || workspaceShown) ? 0 : 1)
+                .disabled(settingsShown || workspaceShown)
+                .allowsHitTesting(!settingsShown && !workspaceShown)
+                .accessibilityHidden(settingsShown || workspaceShown)
             if settingsShown {
                 SettingsSidebar()
                     .frame(width: settingsSidebarWidth)
@@ -214,7 +243,7 @@ private struct RootSidebarContainer: View {
         .sidebarTray()
         .overlay(alignment: .trailing) {
             SidebarResizeHandle(
-                isActive: sidebar.isVisible && !settingsShown,
+                isActive: sidebar.isVisible && !settingsShown && !workspaceShown,
                 onBegin: { sidebar.beginDrag() },
                 onChange: { sidebar.drag(by: $0) },
                 onEnd: { sidebar.endDrag() }
@@ -223,7 +252,7 @@ private struct RootSidebarContainer: View {
             .padding(.top, Chrome.trafficLightTop + Chrome.trafficLightDiameter)
         }
         .padding([.top, .bottom], Chrome.sidebarTrayInset)
-        .padding(.leading, trayShown ? Chrome.sidebarTrayInset : 0)
+        .padding(.leading, hasSidebarSpace ? Chrome.sidebarTrayInset : 0)
         .opacity(trayShown ? 1 : 0)
         .allowsHitTesting(trayShown)
         .accessibilityHidden(!trayShown)
@@ -236,9 +265,10 @@ private struct SidebarVisibilitySync: ViewModifier {
     let visibility: SidebarVisibility
     let sidebar: SidebarLayout
     let settingsShown: Bool
+    let workspaceShown: Bool
 
     func body(content: Content) -> some View {
-        let isShown = !settingsShown && sidebar.renderedWidth > 0 && FrontMonitor.shared.isVisible
+        let isShown = !settingsShown && !workspaceShown && sidebar.renderedWidth > 0 && FrontMonitor.shared.isVisible
         content.onChange(of: isShown, initial: true) { _, shown in
             if visibility.isShown != shown {
                 visibility.isShown = shown
@@ -295,7 +325,7 @@ struct DetailView: View {
     }
 
     private var isCovered: Bool {
-        SettingsNavigation.shared.isPresented || model.voice.stageOpen
+        SettingsNavigation.shared.isPresented || model.voice.stageOpen || model.workspaces.isPresented
     }
 
     /// A listed column is spared from eviction, so the list stays short of the slots: with

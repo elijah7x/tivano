@@ -618,8 +618,8 @@ def gate_config(runtime="supervised", interaction="build", final=False, system_p
 
 def open_session(client, fake, session, *, api_key, gate=None, api="openai-completions",
                  cwd=None, session_file=None, mcp_tools=None, hydra=None,
-                 read_only_files=None, additional_directories=None, denies_shell=False, seed_messages=None, model=None,
-                 thinking_level=None):
+                 read_only_files=None, additional_directories=None, denies_shell=False, coordinator=False,
+                 seed_messages=None, model=None, thinking_level=None):
     workdir = Path(cwd) if cwd is not None else client.root / "work"
     workdir.mkdir(parents=True, exist_ok=True)
     command = {
@@ -638,6 +638,8 @@ def open_session(client, fake, session, *, api_key, gate=None, api="openai-compl
         "deniesShell": bool(denies_shell),
         "seedMessages": seed_messages or [],
     }
+    if coordinator:
+        command["coordinator"] = True
     response = client.request(command, expect_success=True)
     return response.get("data") or {}
 
@@ -806,8 +808,8 @@ def gate_payload(request):
 
 def run_gate_case(client, fake, root, name, *, gate, steps, marker, answer="Deny",
                   api="openai-completions", mcp_tools=None, read_only_files=None,
-                  additional_directories=None, denies_shell=False, hydra=None, seed_messages=None, session_file=None,
-                  mcp_handler=None, timeout=DEFAULT_TIMEOUT):
+                  additional_directories=None, denies_shell=False, coordinator=False, hydra=None,
+                  seed_messages=None, session_file=None, mcp_handler=None, timeout=DEFAULT_TIMEOUT):
     sid = name
     client.set_ui_policy(sid, lambda _request: {"value": answer})
     if mcp_handler is not None:
@@ -825,6 +827,7 @@ def run_gate_case(client, fake, root, name, *, gate, steps, marker, answer="Deny
         read_only_files=read_only_files,
         additional_directories=additional_directories,
         denies_shell=denies_shell,
+        coordinator=coordinator,
         hydra=hydra,
         seed_messages=seed_messages,
         session_file=session_file,
@@ -4126,6 +4129,143 @@ def scenario_branch_rewind(runtime, fake, root):
             "3 branch messages; branch to Turn 2 kept %d messages; "
             "reopened file kept Turn 1 with tool call/result" % turn_1_count
         )
+
+
+@scenario("coordinator_lock")
+def scenario_coordinator_lock(runtime, fake, root):
+    workspace_tool_names = [
+        "dispatch_task",
+        "continue_task",
+        "stop_task",
+        "undo_task",
+        "list_tasks",
+        "read_task",
+        "read_decisions",
+        "answer_question",
+        "ask_user",
+        "propose_action",
+        "remember",
+    ]
+    workspace_tools = [
+        {
+            "name": name,
+            "description": "Workspace tool " + name,
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": True},
+        }
+        for name in workspace_tool_names
+    ]
+    work = root / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    note = work / "note.txt"
+    note.write_text("original-content\n", encoding="utf-8")
+
+    marker_full = "TIVANO_FAKE_COORDINATOR_FULL"
+    marker_sup = "TIVANO_FAKE_COORDINATOR_SUPERVISED"
+    recorded_mcp = []
+
+    def handle_mcp(request):
+        recorded_mcp.append((request.get("session"), request.get("name"), request.get("arguments")))
+        return {
+            "content": [{"type": "text", "text": json.dumps({"ok": True, "tool": request.get("name")})}],
+            "isError": False,
+        }
+
+    full_steps = [
+        [
+            {"name": "dispatch_task", "arguments": {"title": "Fix bug", "repo": "app", "brief": "Do it", "done_when": "Tests pass"}},
+            {"name": "read", "arguments": {"path": "note.txt"}},
+            {"name": "ask_user", "arguments": {"question": "Proceed?", "options": ["Yes", "No"]}},
+        ],
+        [
+            {"name": "bash", "arguments": {"command": "touch bash-created.txt"}},
+            {"name": "edit", "arguments": {"path": "note.txt", "oldText": "original-content", "newText": "mutated"}},
+            {"name": "write", "arguments": {"path": "write-created.txt", "content": "mutated"}},
+            {"name": "codemode", "arguments": {"code": "await tools.write({ path: 'cm-created.txt', content: 'x' }); return 'ok';"}},
+        ],
+        "Coordinator lock finished.",
+    ]
+    supervised_steps = [
+        [
+            {"name": "list_tasks", "arguments": {}},
+            {"name": "read", "arguments": {"path": "note.txt"}},
+            {"name": "write", "arguments": {"path": "sup-created.txt", "content": "nope"}},
+        ],
+        "Supervised coordinator finished.",
+    ]
+
+    with running(runtime, root) as client:
+        sid, mark = run_gate_case(
+            client, fake, root, "coordinator-full",
+            gate=gate_config("fullAccess"),
+            steps=full_steps,
+            marker=marker_full,
+            answer="Allow",
+            mcp_tools=workspace_tools,
+            denies_shell=True,
+            coordinator=True,
+            mcp_handler=handle_mcp,
+        )
+        requests = [request for request in fake.requests() if request["marker"] == marker_full]
+        require(len(requests) >= 2, "coordinator fullAccess expected at least 2 requests, saw %d" % len(requests))
+        advertised = set(requests[0]["tools"])
+        missing_ws = [name for name in workspace_tool_names if name not in advertised]
+        require(not missing_ws, "coordinator missing direct workspace tools: %r (advertised=%r)" % (missing_ws, sorted(advertised)))
+        for progressive in ("mcp_search", "mcp_call"):
+            require(progressive not in advertised, "coordinator must register 11 tools directly, not %s" % progressive)
+        for forbidden in ("bash", "edit", "write", "codemode"):
+            require(forbidden not in advertised, "coordinator advertised forbidden tool %s: %r" % (forbidden, sorted(advertised)))
+        for allowed_builtin in ("read", "grep", "find", "ls", "web_fetch", "web_search", "todo"):
+            require(allowed_builtin in advertised, "coordinator missing allow-listed tool %s" % allowed_builtin)
+
+        ui_events = [
+            event for event in client.events(sid, mark)
+            if event.get("type") == "extension_ui_request"
+            and event.get("method") in ("select", "confirm", "input", "editor", "ask_user")
+        ]
+        require(not ui_events, "coordinator emitted unexpected UI requests: %r" % ui_events)
+        require(
+            [name for session_id, name, _args in recorded_mcp if session_id == sid] == ["dispatch_task", "ask_user"],
+            "coordinator mcp_call sequence mismatch: %r" % recorded_mcp,
+        )
+        require(note.read_text(encoding="utf-8") == "original-content\n", "coordinator modified note.txt on disk")
+        for filename in ("bash-created.txt", "write-created.txt", "cm-created.txt"):
+            require(not (work / filename).exists(), "coordinator created %s on disk in fullAccess" % filename)
+        ends = tool_ends(client.events(sid, mark))
+        by_name = {}
+        for event in ends:
+            by_name.setdefault(event.get("toolName"), []).append(event)
+        require(
+            by_name.get("read") and by_name["read"][0].get("isError") is not True
+            and "original-content" in result_text(by_name["read"][0]),
+            "coordinator read failed: %r" % by_name.get("read"),
+        )
+        for forbidden in ("bash", "edit", "write", "codemode"):
+            for event in by_name.get(forbidden, []):
+                require(
+                    event.get("isError") is True,
+                    "coordinator call to %s unexpectedly succeeded: %s" % (forbidden, result_text(event)[:200]),
+                )
+
+        # Also verify supervised mode: workspace tools and in-project reads run without asking, writes stay blocked.
+        sid_sup, mark_sup = run_gate_case(
+            client, fake, root, "coordinator-supervised",
+            gate=gate_config("supervised"),
+            steps=supervised_steps,
+            marker=marker_sup,
+            answer="Deny",
+            mcp_tools=workspace_tools,
+            denies_shell=True,
+            coordinator=True,
+            mcp_handler=handle_mcp,
+        )
+        require(not client.ui_requests(sid_sup), "supervised coordinator asked for approval")
+        require(
+            [name for session_id, name, _args in recorded_mcp if session_id == sid_sup] == ["list_tasks"],
+            "supervised coordinator list_tasks did not reach mcp_handler: %r" % recorded_mcp,
+        )
+        require(not (work / "sup-created.txt").exists(), "supervised coordinator created sup-created.txt")
+
+    return "11 workspace tools registered directly; bash/edit/write/codemode absent and blocked in fullAccess & supervised with zero disk changes"
 
 
 def main():

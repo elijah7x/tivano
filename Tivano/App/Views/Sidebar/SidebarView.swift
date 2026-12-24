@@ -195,6 +195,8 @@ struct SidebarView: View {
             .padding(.trailing, headerTrailingPadding)
             .padding(.top, headerTopPadding)
 
+            WorkspaceSidebarRow(inPopover: inPopover, dismiss: dismiss)
+
             ScrollViewReader { (proxy: ScrollViewProxy) in
                 ScrollView(.vertical) {
                     let items: [SidebarItem] = query.isEmpty ? listItems(placements: placements, helpers: helpers, liveThreads: liveThreads) : []

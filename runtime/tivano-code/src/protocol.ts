@@ -169,6 +169,7 @@ export interface OpenSessionCommand extends CommandBase {
 	additionalDirectories: string[];
 	readOnlyFiles: string[];
 	deniesShell: boolean;
+	coordinator?: boolean;
 	seedMessages: SeedMessage[];
 }
 
