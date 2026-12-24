@@ -541,7 +541,7 @@ CHECKS = (
            'Tivano/Resources/Localizable.xcstrings')),
     check('layer_boundary_checks', 'fast', (), 300, SWIFT,
           ('Tivano/Core/', 'Tivano/Services/', 'Tivano/UI/', 'project.yml'),
-          'temporary directory'),
+          'temporary directory', serial=True),
     check('fix_ledger_checks', 'fast', (), 60, ('git',),
           ('scripts/fix_ledger.py', 'AGENTS.md')),
     check('library_split_checks', 'fast', (), 180, SWIFT,
@@ -617,7 +617,8 @@ CHECKS = (
            'Tivano/Services/Providers/OmpSession.swift',
            'scripts/turn_item_id_checks.py')),
     check('commandcode_acp_checks', 'fast', (), 180, SWIFT,
-          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES)),
+          ('scripts/fixtures/commandcode_acp_peer.py', 'Tivano/Core/Models/Provider.swift', *ACP_SOURCES),
+          serial=True),
     check('provider_probe_checks', 'fast', (), 120, SWIFT,
           ('Tivano/Services/MCP/MCPProviderConfig.swift', 'Tivano/Services/MCP/MCPServerSnapshot.swift',
            'Tivano/Core/Models/MCP.swift', 'Tivano/Core/Support/JSONValue.swift',
@@ -1149,7 +1150,7 @@ def resolve_check_workers(args, policy=None, repo=None, environ=None, cpu_count=
             or truthy(git_config_value('tivano.verify.fullSpeed', repo=repo))
             or is_ci_owned(repo=repo)
         )
-    return min(6, max(2, ncpu // 2)) if full_speed else min(4, max(1, ncpu // 2))
+    return min(4, max(2, ncpu // 2)) if full_speed else min(2, max(1, ncpu // 2))
 
 
 def slot_module_cache_dir(artifact_root_path, slot_id):

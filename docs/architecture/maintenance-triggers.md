@@ -33,7 +33,7 @@ With `scripts/*_checks.py` having grown past 150 scripts (~6.3 MB Python, mostly
 
 - **No production file moves or Swift Package module split**: `Tivano` stays one app target with four-layer boundary enforcement (`scripts/layer_boundary_checks.py`), keeping `main -> beta` merges free of directory-move churn.
 - **Hostless Swift Testing target (`TivanoLogicTests`)**: `project.yml` defines a Developer-ID-signed, hostless unit-test target compiling `Tivano/Core`, `Tivano/Services`, and `Tests/TivanoLogicTests/` in one incremental module (run via `scripts/tivano_logic_tests.py` and wired into `scripts/verify.py`), without building or launching `Tivano.app`.
-- **Parallel fast checks + locked per-slot module caches**: `scripts/verify.py` runs independent fast checks in a bounded worker pool (`--check-workers`, default 4 on laptops / up to 6 at full speed, `1` for serial) with `flock`-locked persistent per-slot Swift module caches wiped on timeout/signal interruption.
+- **Parallel fast checks + locked per-slot module caches**: `scripts/verify.py` runs independent fast checks in a bounded worker pool (`--check-workers`, default 2 under utility QoS / up to 4 at full speed, `1` for serial) with `flock`-locked persistent per-slot Swift module caches wiped on timeout/signal interruption.
 - **New-test & migration rule**: all new `Core`/`Services` logic regression tests go into `Tests/TivanoLogicTests/` (strictly isolated from real Keychain, `UserDefaults.standard`, network, and user data). Remaining Python `swiftc` checks migrate incrementally with parity and negative-control proof before retirement.
 
 ## Trigger summary

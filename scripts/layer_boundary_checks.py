@@ -77,6 +77,7 @@ def run_typecheck(
         '-target', f'{arch}-apple-macosx15.0',
         '-module-name', module_name,
         '-module-cache-path', str(module_cache),
+        '-enable-batch-mode',
         '-j', '4',
         *files,
     ]

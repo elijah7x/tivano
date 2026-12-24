@@ -823,14 +823,16 @@ def test_verify_parallel_and_module_cache(real_verify, temp_root):
         'tivano_code_runtime_checks',
         'timeline_performance_checks',
         'antigravity_check_negatives',
+        'layer_boundary_checks',
+        'commandcode_acp_checks',
     ):
         expect(
             serial_name in checks_by_name and checks_by_name[serial_name].serial is True,
             f'{serial_name} must be marked serial=True in CHECKS',
         )
     expect(
-        checks_by_name['layer_boundary_checks'].serial is False,
-        'layer_boundary_checks must default to serial=False',
+        checks_by_name['known_regions_checks'].serial is False,
+        'known_regions_checks must default to serial=False',
     )
 
     # (a) resolve_check_workers defaults, full_speed, precedence, and validation.
@@ -842,15 +844,15 @@ def test_verify_parallel_and_module_cache(real_verify, temp_root):
         real_verify.resolve_check_workers(
             verify_namespace(), policy={'full_speed': False},
             repo=workers_repo, environ={}, cpu_count=10,
-        ) == 4,
-        'default check_workers for 10 CPUs must be 4',
+        ) == 2,
+        'default check_workers for 10 CPUs under utility QoS must cap at 2',
     )
     expect(
         real_verify.resolve_check_workers(
             verify_namespace(), policy={'full_speed': False},
             repo=workers_repo, environ={}, cpu_count=6,
-        ) == 3,
-        'default check_workers for 6 CPUs must be 3',
+        ) == 2,
+        'default check_workers for 6 CPUs under utility QoS must cap at 2',
     )
     expect(
         real_verify.resolve_check_workers(
@@ -863,15 +865,15 @@ def test_verify_parallel_and_module_cache(real_verify, temp_root):
         real_verify.resolve_check_workers(
             verify_namespace(), policy={'full_speed': True},
             repo=workers_repo, environ={}, cpu_count=16,
-        ) == 6,
-        'full_speed check_workers for 16 CPUs must cap at 6',
+        ) == 4,
+        'full_speed check_workers for 16 CPUs must cap at 4',
     )
     expect(
         real_verify.resolve_check_workers(
             verify_namespace(), policy={'full_speed': True},
             repo=workers_repo, environ={}, cpu_count=10,
-        ) == 5,
-        'full_speed check_workers for 10 CPUs must be 5',
+        ) == 4,
+        'full_speed check_workers for 10 CPUs must cap at 4',
     )
     expect(
         real_verify.resolve_check_workers(
@@ -884,7 +886,7 @@ def test_verify_parallel_and_module_cache(real_verify, temp_root):
         real_verify.resolve_check_workers(
             verify_namespace(full_speed=True), policy=None,
             repo=workers_repo, environ={}, cpu_count=10,
-        ) == 5,
+        ) == 4,
         'policy=None with args.full_speed=True must use full_speed worker default',
     )
 
