@@ -478,6 +478,17 @@
         }
       }
     },
+    "%@ is used by a workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正被工作区使用"
+          }
+        }
+      }
+    },
     "%@ Retrying.": {
       "extractionState": "manual",
       "localizations": {
@@ -758,6 +769,17 @@
         }
       }
     },
+    "%@ cannot run a workspace's main thread. Choose Claude Code, Codex or Tivano Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不能运行工作区的主对话，请选择 Claude Code、Codex 或 Tivano Code。"
+          }
+        }
+      }
+    },
     "%@ compacts its own context.": {
       "extractionState": "manual",
       "localizations": {
@@ -789,6 +811,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 會自行壓縮上下文。"
+          }
+        }
+      }
+    },
+    "%@ could not reply: %@ You can also switch the main model below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 无法回复：%@ 你也可以在下方切换主模型。"
           }
         }
       }
@@ -1248,6 +1281,28 @@
         }
       }
     },
+    "%@ has used up its limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已达用量上限。"
+          }
+        }
+      }
+    },
+    "%@ is already in this workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已在此工作区中。"
+          }
+        }
+      }
+    },
     "%@ is available.": {
       "extractionState": "manual",
       "localizations": {
@@ -1318,6 +1373,17 @@
         }
       }
     },
+    "%@ is busy. Try again in a moment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正忙，请稍后再试。"
+          }
+        }
+      }
+    },
     "%@ is done": {
       "extractionState": "manual",
       "localizations": {
@@ -1349,6 +1415,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 已完成"
+          }
+        }
+      }
+    },
+    "%@ is inside a Git project. Add the project's top folder instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 位于 Git 项目内部，请改为添加该项目的顶层文件夹。"
+          }
+        }
+      }
+    },
+    "%@ is not a folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是文件夹。"
+          }
+        }
+      }
+    },
+    "%@ is not available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不可用。"
           }
         }
       }
@@ -1767,6 +1866,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "比上一時段多 %@"
+          }
+        }
+      }
+    },
+    "%@ needs a branch with at least one commit before work can be added to it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 需要先有至少包含一次提交的分支，才能把改动加入项目。"
           }
         }
       }
@@ -2369,6 +2479,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 回傳了狀態碼 %lld。"
+          }
+        }
+      }
+    },
+    "%@ still has open tasks. Stop them first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 还有进行中的任务，请先停止。"
+          }
+        }
+      }
+    },
+    "%@ stopped with an error: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 出错停止：%@"
           }
         }
       }
@@ -10142,6 +10274,17 @@
         }
       }
     },
+    "Add it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入项目"
+          }
+        }
+      }
+    },
     "Add key": {
       "extractionState": "manual",
       "localizations": {
@@ -16295,6 +16438,17 @@
         }
       }
     },
+    "Backup model": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备用模型"
+          }
+        }
+      }
+    },
     "Banked resets": {
       "extractionState": "manual",
       "localizations": {
@@ -17731,6 +17885,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "CLI 更新"
+          }
+        }
+      }
+    },
+    "Could not send": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法发送"
           }
         }
       }
@@ -20209,6 +20374,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "選擇其他專案"
+          }
+        }
+      }
+    },
+    "Choose at least one folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请至少选择一个文件夹。"
           }
         }
       }
@@ -26955,6 +27131,17 @@
         }
       }
     },
+    "Could not be added to the project: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加入项目：%@"
+          }
+        }
+      }
+    },
     "Could not branch chat": {
       "extractionState": "manual",
       "localizations": {
@@ -26997,6 +27184,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法更改 CLI 指令"
+          }
+        }
+      }
+    },
+    "Could not change the workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改工作区"
           }
         }
       }
@@ -27821,6 +28019,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法切換分支"
+          }
+        }
+      }
+    },
+    "Could not undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法撤销"
           }
         }
       }
@@ -31983,6 +32192,17 @@
         }
       }
     },
+    "Delete the workspace first: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先删除工作区：%@。"
+          }
+        }
+      }
+    },
     "Delete the worktree \"%@\"?": {
       "extractionState": "manual",
       "localizations": {
@@ -33568,6 +33788,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已完成，未派出子代理。"
+          }
+        }
+      }
+    },
+    "Don’t add it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不加入"
           }
         }
       }
@@ -43770,6 +44001,17 @@
         }
       }
     },
+    "It gave no reason.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未说明原因。"
+          }
+        }
+      }
+    },
     "It has uncommitted changes. Commit or discard them first.": {
       "extractionState": "manual",
       "localizations": {
@@ -43836,6 +44078,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "正由某個專案使用中。"
+          }
+        }
+      }
+    },
+    "Its changes and the project's could not be combined.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它的改动无法与项目合并。"
+          }
+        }
+      }
+    },
+    "Its check keeps failing: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查一直失败：%@"
           }
         }
       }
@@ -44046,6 +44310,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "其歷史紀錄將會移除。移除 worktree 可釋放儲存空間；分支與提交會保留，含有未提交變更的 worktree 也會保留。"
+          }
+        }
+      }
+    },
+    "Its merge with the project was never finished.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与项目的合并未能完成。"
           }
         }
       }
@@ -45523,6 +45798,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "近一年"
+          }
+        }
+      }
+    },
+    "Later changes touch the same lines in %@. Ask for it in the workspace instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后续改动触及了 %@ 的相同位置，请改为在工作区中直接提出。"
           }
         }
       }
@@ -53979,6 +54265,17 @@
         }
       }
     },
+    "No such model here": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里没有这个模型"
+          }
+        }
+      }
+    },
     "No tasks yet": {
       "extractionState": "manual",
       "localizations": {
@@ -54503,6 +54800,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "非 worktree"
+          }
+        }
+      }
+    },
+    "Not added to the project": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未加入项目"
           }
         }
       }
@@ -55092,6 +55400,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "該位址沒有回應。請檢查位址後重試。"
+          }
+        }
+      }
+    },
+    "Nothing could check “%@” automatically (%lld files changed). Add it to the project anyway?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能自动检查“%@”（已改动 %lld 个文件）。仍要加入项目吗？"
           }
         }
       }
@@ -59630,6 +59949,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "选模型添加"
+          }
+        }
+      }
+    },
+    "Pick one of the models listed, or change the model in the task.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请从列出的模型中选择，或在任务里切换模型。"
           }
         }
       }
@@ -68015,6 +68345,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "執行指令與編輯檔案時無須確認"
+          }
+        }
+      }
+    },
+    "Runs on %@ instead of %@: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改用 %@ 代替 %@：%@。"
           }
         }
       }
@@ -77170,6 +77511,17 @@
         }
       }
     },
+    "Stopped by you": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由你停止"
+          }
+        }
+      }
+    },
     "Stopped or interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -80043,6 +80395,17 @@
         }
       }
     },
+    "Taken back out": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已从项目撤销"
+          }
+        }
+      }
+    },
     "Talk with Codex from the waveform button in any Codex chat, and let it work directly in the thread. Requires ChatGPT sign-in; turning this off ends an active call.": {
       "extractionState": "manual",
       "localizations": {
@@ -81725,6 +82088,17 @@
         }
       }
     },
+    "The turn could not start": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开始这一轮"
+          }
+        }
+      }
+    },
     "The URL must start with https:// (or http:// for a local server).": {
       "extractionState": "manual",
       "localizations": {
@@ -82281,6 +82655,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新執行前可執行檔已變更，因此 Tivano 未進行更新。"
+          }
+        }
+      }
+    },
+    "The branch %@ no longer exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分支 %@ 已不存在。"
           }
         }
       }
@@ -87061,6 +87446,17 @@
         }
       }
     },
+    "The worker could not finish it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能完成此任务。"
+          }
+        }
+      }
+    },
     "The working directory is unavailable.": {
       "extractionState": "manual",
       "localizations": {
@@ -88736,6 +89132,39 @@
         }
       }
     },
+    "This task has no copy of the project.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任务没有项目副本。"
+          }
+        }
+      }
+    },
+    "This task has nothing in the project to undo.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任务在项目中没有可撤销的改动。"
+          }
+        }
+      }
+    },
+    "This task no longer exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任务已不存在。"
+          }
+        }
+      }
+    },
     "This task's parent is unavailable.": {
       "extractionState": "manual",
       "localizations": {
@@ -88767,6 +89196,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "此任務的父工作階段無法使用。"
+          }
+        }
+      }
+    },
+    "This task's project is no longer in the workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任务所属的项目已不在工作区中。"
           }
         }
       }
@@ -89047,6 +89487,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法準備此工作區。不會退回至專案目錄。"
+          }
+        }
+      }
+    },
+    "This workspace is not available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此工作区不可用。"
           }
         }
       }
@@ -90735,6 +91186,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tivano 需要授权以恢复正常的合盖休眠。"
+          }
+        }
+      }
+    },
+    "Tivano quit while this ran. Check whether it went through before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行期间 Tivano 已退出，重试前请先检查是否已执行成功。"
           }
         }
       }
@@ -94632,6 +95094,17 @@
         }
       }
     },
+    "Usage limit, resumes %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用量上限，%@ 恢复"
+          }
+        }
+      }
+    },
     "Usage limits": {
       "extractionState": "manual",
       "localizations": {
@@ -95232,6 +95705,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "用於對話標題、對話脈絡、輸入框預測、提交訊息及其他背景工作。"
+          }
+        }
+      }
+    },
+    "Used in workspaces when the role’s model cannot run or has used up its limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在工作区中，当角色的模型无法运行或达到用量上限时改用此模型。"
           }
         }
       }
@@ -97260,6 +97744,50 @@
         }
       }
     },
+    "Waits for a merge or rebase in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 %@ 完成合并或变基"
+          }
+        }
+      }
+    },
+    "Waits for another chat in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 %@ 中的其他对话"
+          }
+        }
+      }
+    },
+    "Waits for your unsaved edits in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 %@ 中未提交的改动"
+          }
+        }
+      }
+    },
+    "Waits until %@ is free": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 %@ 空闲"
+          }
+        }
+      }
+    },
     "Wallpaper": {
       "extractionState": "manual",
       "localizations": {
@@ -98234,6 +98762,17 @@
         }
       }
     },
+    "Which model should do this task?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要用哪个模型执行此任务？"
+          }
+        }
+      }
+    },
     "While a turn runs, lines the draft up behind it.": {
       "extractionState": "manual",
       "localizations": {
@@ -99044,6 +99583,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作区"
+          }
+        }
+      }
+    },
+    "Workspaces are read-only because the library cannot be saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存资料库，工作区当前为只读。"
+          }
+        }
+      }
+    },
+    "Workspaces are still loading. Try again in a moment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区仍在加载，请稍后再试。"
           }
         }
       }
@@ -99921,6 +100482,17 @@
         }
       }
     },
+    "You have uncommitted edits in %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 %@ 中有未提交的改动。"
+          }
+        }
+      }
+    },
     "You implement a clearly specified feature or fix. Keep the change narrow and follow the project's existing patterns.": {
       "extractionState": "manual",
       "localizations": {
@@ -99952,6 +100524,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "你依明確的需求實作功能或修復問題。變更保持精準，遵循專案現有的寫作慣例。"
+          }
+        }
+      }
+    },
+    "You moved it from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已将其从 %@ 切换过来。"
           }
         }
       }
@@ -103356,6 +103939,17 @@
         }
       }
     },
+    "it is not available": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原模型不可用"
+          }
+        }
+      }
+    },
     "its default model": {
       "extractionState": "manual",
       "localizations": {
@@ -103492,6 +104086,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "其資料夾 %@ 為 Tivano 存放自有資料的位置"
+          }
+        }
+      }
+    },
+    "its usage limit is spent": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已达用量上限"
           }
         }
       }

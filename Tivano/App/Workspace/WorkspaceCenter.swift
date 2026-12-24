@@ -53,7 +53,15 @@ final class WorkspaceCenter {
     @ObservationIgnored var starting: Set<UUID> = []
     /// Tasks whose undone work went back into their copy, until their worker has been told.
     @ObservationIgnored var restored: Set<UUID> = []
-    @ObservationIgnored var landings: [UUID: (run: UUID, task: Task<Void, Never>)] = [:]
+    /// How often each task was stopped: a start that was under way meanwhile gives up.
+    @ObservationIgnored var halts: [UUID: Int] = [:]
+    /// Tasks between two models. The end of their old model's turn means nothing.
+    @ObservationIgnored var moving: Set<UUID> = []
+    /// Landings whose turn at the project has come.
+    @ObservationIgnored var activeLandings: Set<UUID> = []
+    @ObservationIgnored var landings: [UUID: (run: UUID, task: Task<Void, Never>)] = [:] {
+        didSet { if landings.isEmpty != oldValue.isEmpty { app?.updateTaskSleepPrevention() } }
+    }
     @ObservationIgnored var repoQueues: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var ticker: Task<Void, Never>?
     @ObservationIgnored var mainFailures: [UUID: Int] = [:]
@@ -96,7 +104,7 @@ final class WorkspaceCenter {
     func tasks(in workspace: UUID) -> [WorkspaceTask] { ledger.tasks.filter { $0.workspaceID == workspace }.sorted { $0.number > $1.number } }
     func task(_ id: UUID) -> WorkspaceTask? { ledger.tasks.first { $0.id == id } }
     /// The latest landing of a task, if it ever got that far.
-    func change(of task: UUID) -> WorkspaceChange? { ledger.changes.filter { $0.taskID == task }.max { $0.createdAt < $1.createdAt } }
+    func change(of task: UUID) -> WorkspaceChange? { ledger.change(of: task) }
 
     func look(of task: WorkspaceTask) -> WorkspaceTaskLook {
         if question(for: task.id) != nil { return .needsYou }

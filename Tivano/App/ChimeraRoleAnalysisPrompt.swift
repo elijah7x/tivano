@@ -27,7 +27,7 @@ extension AppModel {
 
     func chimeraRoleAnalysisPrompt(now: Date = .now) -> String {
         let windowStart = now.addingTimeInterval(-30 * 24 * 60 * 60)
-        let recentChats = threads.filter { !$0.isHelper && $0.updatedAt >= windowStart }
+        let recentChats = threads.filter { !$0.isHelper && $0.workspaceRef == nil && $0.updatedAt >= windowStart }
 
         var recentlyUsedModels: [ProviderKind: Set<String>] = [:]
         for chat in recentChats {

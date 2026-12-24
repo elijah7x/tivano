@@ -613,6 +613,10 @@ final class AppModel {
         var nextActive = Set<UUID>()
         var hasActiveRuntime = false
         var hasNonLimitActiveRuntime = false
+        if workspaces.isActing {
+            hasActiveRuntime = true
+            hasNonLimitActiveRuntime = true
+        }
         for (id, runtime) in runtimes where Self.hasActiveTasks(runtime) {
             nextActive.insert(id)
             hasActiveRuntime = true
@@ -660,6 +664,9 @@ final class AppModel {
         }
         if localControl.hasPendingMutations {
             out.append((nil, Chrome.localized("Local control"), "An external control request is in progress"))
+        }
+        if workspaces.isActing {
+            out.append((nil, Chrome.localized("Workspace"), "Checking or landing finished work"))
         }
         return out
     }
@@ -846,7 +853,7 @@ final class AppModel {
             if library.threads[index].lastStatus == .running || library.threads[index].pendingResultTurnID != nil {
                 library.threads[index].lastStatus = .interrupted
                 library.threads[index].unreadStatus = .interrupted
-                library.threads[index].hasUnread = !library.threads[index].isHydraHead
+                library.threads[index].hasUnread = !library.threads[index].isHydraHead && library.threads[index].workspaceRef == nil
                 library.threads[index].unreadRevision = UUID()
                 library.threads[index].pendingResultTurnID = nil
                 library.threads[index].lastAttentionTurnID = nil
@@ -2161,10 +2168,10 @@ final class AppModel {
         // entered is where the new chat starts. Before any preference has been recorded,
         // the chat last worked in stands in.
         let recentThread = current == nil
-            ? threads.filter { !$0.isHelper && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            ? threads.filter { !$0.isHelper && $0.workspaceRef == nil && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
             : nil
         let recentSubagentThread = current == nil
-            ? threads.filter { !$0.isHelper && ($0.hydraEnabled || $0.chimeraEnabled) && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            ? threads.filter { !$0.isHelper && $0.workspaceRef == nil && ($0.hydraEnabled || $0.chimeraEnabled) && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
             : nil
         let useLastChimera = current == nil
             && (settings.chimeraDefaultEnabled ?? (settings.lastHydraPairID == nil && recentThread?.chimeraEnabled == true))
@@ -3377,7 +3384,9 @@ final class AppModel {
         updateDockBadge()
         if sessionsToRelease.remove(id) != nil { runtime?.stopSession() }
         if let member = thread(id), member.workspaceRef != nil {
-            if !continues { workspaces.turnFinished(member, status: status, turnID: turnID, userStopped: userStopped) }
+            if continues { workspaces.turnPassed(member, turnID: turnID) } else {
+                workspaces.turnFinished(member, status: status, turnID: turnID, userStopped: userStopped)
+            }
             return
         }
         if isHead, let head = thread(id) {

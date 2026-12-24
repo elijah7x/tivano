@@ -1419,6 +1419,14 @@ final class ThreadRuntime {
         Task { await ensureLoaded(); await startTurn(text: text, attachments: []) }
     }
 
+    /// Words of the app's still in line. The user's own queued messages stay.
+    func dropWorkspaceTurns() {
+        guard followUps.contains(where: { $0.automatic == true }) else { return }
+        followUps.removeAll { $0.automatic == true }
+        saveRevision += 1
+        scheduleSave()
+    }
+
     // MARK: - Follow-up queue
 
     /// Whether the chat box can queue a message: while a turn runs, and while heads are
@@ -1889,15 +1897,23 @@ final class ThreadRuntime {
             externalSubmission?.original.model = initialThread.model
             externalSubmission?.original.effort = initialThread.effort
         }
+        // From here to the turn's own record, any way out has to tell the workspace.
+        var opensWorkspaceTurn = false
+        defer {
+            if opensWorkspaceTurn {
+                app.workspaces.turnCouldNotStart(threadID, reason: Chrome.localized("The turn could not start"), userInitiated: userInitiated)
+            }
+        }
         if initialThread.workspaceRef != nil {
             do {
                 try await app.workspaces.prepareTurn(initialThread, text: text, userInitiated: userInitiated)
                 guard let latest = app.thread(threadID) else { return }
                 initialThread = latest
+                opensWorkspaceTurn = true
             } catch {
                 if userInitiated { retainUnsentMessage(text: text, attachments: attachments) }
                 appendNotice(.error, error.localizedDescription)
-                app.workspaces.turnCouldNotStart(initialThread, reason: error.localizedDescription)
+                app.workspaces.turnCouldNotStart(threadID, reason: error.localizedDescription, userInitiated: userInitiated)
                 return
             }
         }
@@ -2006,6 +2022,7 @@ final class ThreadRuntime {
             }
             return
         }
+        opensWorkspaceTurn = false
         guard currentTurnID == turn.id else {
             if externalTurnID != nil { failExternalBeforeTurn(turn.id, error: ControlFailure(code: .conflict)) }
             return

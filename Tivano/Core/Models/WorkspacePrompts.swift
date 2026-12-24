@@ -113,14 +113,17 @@ enum WorkspacePrompts {
 
     /// What the app knows about a task, never what its worker claims.
     static func state(_ task: WorkspaceTask, ledger: WorkspaceLedgerSnapshot) -> String {
-        let change = ledger.changes.filter { $0.taskID == task.id }.max { $0.createdAt < $1.createdAt }
+        let change = ledger.change(of: task.id)
         let note = task.note.map { " (\($0))" } ?? ""
         switch task.state {
         case .queued:
             let waits = WorkspaceRules.waitingFor(task, among: ledger.tasks).map(\.key)
             return waits.isEmpty ? "not started yet" : "waits for \(waits.joined(separator: ", "))"
         case .running: return "a worker is on it"
-        case .waiting: return "waiting" + note
+        case .waiting:
+            guard let question = ledger.questions.last(where: { $0.taskID == task.id && $0.isOpen }) else { return "waiting" + note }
+            guard question.audience == .user else { return "waits for your answer to \(question.key)" }
+            return "waits for the user, who is already being asked \(question.key): \"\(clip(question.text, 300))\" Do not ask it again"
         case .landing: return "Tivano is checking and landing it"
         case .failed: return "not finished" + note
         case .stopped: return "stopped" + note
@@ -175,7 +178,7 @@ enum WorkspacePrompts {
     static let restarted = "Tivano was restarted while you were working. " + continueWork
     static let failedTurn = "Your last turn ended with an error. " + continueWork
     static let limitReset = "Your usage limit has reset. " + continueWork
-    static let restoredWork = "Your earlier change was taken back out of the project. It is back in your copy as uncommitted changes, for you to build on."
+    static let restoredWork = "Your earlier change was taken back out of the project. It is back in your copy as uncommitted changes, for you to build on. If a file has conflict markers, resolve them and `git add` it."
 
     static func handedOver(brief: String) -> String {
         "You take over this task from another worker. Its files, finished or not, are in this folder.\n\n" + brief

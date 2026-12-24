@@ -39,9 +39,12 @@ extension WorkspaceCenter {
         }
         var pick = task.pick
         var note: String?
-        if await !canRun(pick) {
-            guard let backup = task.backup, await canRun(backup) else {
-                askForModel(id, why: String(format: Chrome.localized("%@ is not available."), label(pick)))
+        if await !canRun(pick, in: task.workspaceID) {
+            var backup = task.backup
+            if let candidate = backup, await !canRun(candidate, in: task.workspaceID) { backup = nil }
+            guard self.task(id)?.state == .running else { return }
+            guard let backup else {
+                await askForModel(id, why: String(format: Chrome.localized("%@ is not available."), label(pick)))
                 return
             }
             note = switchNote(from: pick, to: backup, why: Chrome.localized("it is not available"))
@@ -50,10 +53,14 @@ extension WorkspaceCenter {
         guard self.task(id)?.state == .running else { return }
         do {
             var copy: WorkspaceLanding.Copy?
-            if let branch = repo.targetBranch {
+            if let branch = repo.targetBranch, task.copyPath != nil {
+                copy = try await openCopy(id, landing: WorkspaceLanding(repository: repo.path, targetBranch: branch))
+            } else if let branch = repo.targetBranch {
                 copy = try await WorkspaceLanding(repository: repo.path, targetBranch: branch)
                     .makeCopy(taskKey: task.key, title: task.title, workspaceSlug: space(task.workspaceID)?.name ?? "", in: Storage.worktreesDirectory)
             }
+            // Kept even when it was stopped meanwhile, so the copy is found again.
+            update(id) { $0.copyPath = copy?.path; $0.branch = copy?.branch; $0.baseCommit = copy?.baseCommit }
             guard self.task(id)?.state == .running else { return }
             var thread = ChatThread(projectID: repo.projectID, provider: pick.provider, model: pick.model, effort: pick.effort, runtimeMode: .fullAccess)
             thread.title = task.title
@@ -67,9 +74,6 @@ extension WorkspaceCenter {
                 $0.threadID = thread.id
                 $0.pick = pick
                 $0.modelNote = note ?? $0.modelNote
-                $0.copyPath = copy?.path
-                $0.branch = copy?.branch
-                $0.baseCommit = copy?.baseCommit
             }
             guard let task = self.task(id) else { return }
             tell(id, brief(of: task, repo: repo))
@@ -86,7 +90,13 @@ extension WorkspaceCenter {
 
     /// Sends a worker words of the app's. Behind a running turn they wait for its end.
     func tell(_ id: UUID, _ text: String) {
-        guard failure == nil, let app, let task = task(id), let threadID = task.threadID, app.thread(threadID) != nil else { return }
+        guard failure == nil, let app, let task = task(id), let threadID = task.threadID else { return }
+        guard app.thread(threadID) != nil else {
+            // Its chat was never saved. The copy and the record are enough to start a new one.
+            update(id) { $0.threadID = nil; $0.handedSessionID = nil; $0.state = .queued; $0.note = nil; $0.finishedAt = nil }
+            schedule()
+            return
+        }
         update(id) { $0.state = .running; $0.resumesAt = nil; $0.finishedAt = nil; $0.note = nil }
         app.runtime(for: threadID).sendWorkspaceTurn(text)
         keepTicking()
@@ -101,6 +111,12 @@ extension WorkspaceCenter {
         guard let task = task(id), let repo = repo(task.repoID) else {
             throw ShellError(Chrome.localized("This task's project is no longer in the workspace."))
         }
+        // Words of the app's that waited in line are void once the task was stopped.
+        let halts = halts[id] ?? 0
+        func checkNotStopped() throws {
+            if self.halts[id] ?? 0 != halts || !userInitiated && self.task(id)?.state != .running { throw ShellError(Chrome.localized("Stopped by you")) }
+        }
+        try checkNotStopped()
         if userInitiated {
             put(.note(WorkspaceNote(workspaceID: task.workspaceID, taskID: id, kind: .userWord, text: WorkspacePrompts.clip(text, 8_000))))
             withdrawQuestions { $0.taskID == id }
@@ -108,9 +124,16 @@ extension WorkspaceCenter {
             update(id) { $0.directiveRevision += 1; $0.nudges = 0; $0.rounds = 0; $0.failures = 0 }
         }
         await cancelLanding(id)
+        try checkNotStopped()
+        // Whatever was checked before is about to change.
+        if var change = change(of: id), [.checking, .blocked, .landing].contains(change.state) {
+            change.state = .abandoned
+            put(.change(change))
+        }
         if let branch = repo.targetBranch {
             let copy = try await openCopy(id, landing: WorkspaceLanding(repository: repo.path, targetBranch: branch))
             app?.updateThread(thread.id) { $0.worktreePath = copy.path; $0.branch = copy.branch }
+            try checkNotStopped()
         }
         update(id) {
             // The model button in the task's chat changes the chat itself.
@@ -138,11 +161,15 @@ extension WorkspaceCenter {
         }
         update(id) { $0.copyPath = copy.path; $0.branch = copy.branch; $0.baseCommit = copy.baseCommit }
         // Work taken back out of the project is still wanted here: put it back as edits.
-        if var change = change(of: id), change.state == .undone, let landed = change.landedCommit {
+        let undone = ledger.changes.filter { $0.taskID == id && $0.state == .undone && $0.landedCommit != nil }.sorted { $0.createdAt < $1.createdAt }
+        if !undone.isEmpty {
+            _ = try await landing.save(copy, message: task.title)
             _ = try await landing.bringUpToDate(copy)
-            _ = try await Git(copy.path).run(["-c", "core.hooksPath=/dev/null", "cherry-pick", "--no-commit", landed])
-            change.state = .abandoned
-            put(.change(change))
+            _ = try await Git(copy.path).run(["-c", "core.hooksPath=/dev/null", "cherry-pick", "--no-commit"] + undone.compactMap(\.landedCommit))
+            for var change in undone {
+                change.state = .abandoned
+                put(.change(change))
+            }
             restored.insert(id)
         }
         return copy
@@ -166,6 +193,10 @@ extension WorkspaceCenter {
 
     func taskTurnFinished(_ id: UUID, turnID: UUID, status: TurnStatus, userStopped: Bool, waitsForBackground: Bool) {
         guard let app, let task = task(id), let threadID = task.threadID, task.state == .running, let repo = repo(task.repoID) else { return }
+        guard !moving.contains(id) else {
+            handledTurns[threadID] = turnID
+            return
+        }
         let runtime = app.runtime(for: threadID)
         let reply = runtime.workspaceReply(turnID)
         let reading = WorkspacePrompts.read(reply?.text ?? "")
@@ -173,6 +204,7 @@ extension WorkspaceCenter {
         if status == .completed, waitsForBackground, reading == .missing, !runtime.backgroundTasks.isEmpty { return }
         handledTurns[threadID] = turnID
         if userStopped {
+            runtime.dropWorkspaceTurns()
             update(id) { $0.state = .stopped; $0.note = Chrome.localized("Stopped by you"); $0.finishedAt = .now }
             raise(.stopped, in: task.workspaceID, task: id, "The user stopped \(WorkspacePrompts.describe(task, repo: repo.name)). Leave it alone unless they ask for it.", wakes: false)
             schedule()
@@ -214,6 +246,14 @@ extension WorkspaceCenter {
         }
     }
 
+    /// A turn ended with the next one already in line, so only that one's result counts. The block
+    /// for the app still leaves the chat.
+    func turnPassed(_ thread: ChatThread, turnID: UUID) {
+        guard thread.workspaceRef?.taskID != nil, let runtime = app?.runtime(for: thread.id), let reply = runtime.workspaceReply(turnID),
+              case .result(let result) = WorkspacePrompts.read(reply.text) else { return }
+        runtime.replaceWorkspaceReply(reply.entry, with: WorkspacePrompts.withoutResult(reply.text, result: result))
+    }
+
     /// Ends a task that is not done. Its files stay in its copy.
     func fail(_ id: UUID, note: String, kind: WorkspaceEvent.Kind = .failed) {
         guard let task = task(id), let repo = repo(task.repoID) else { return }
@@ -242,10 +282,12 @@ extension WorkspaceCenter {
         String(format: Chrome.localized("Runs on %@ instead of %@: %@."), label(new), label(old), why)
     }
 
-    func canRun(_ pick: ChimeraPick) async -> Bool {
+    func canRun(_ pick: ChimeraPick, in workspace: UUID?) async -> Bool {
         guard let app, app.settings.isEnabled(pick.provider) else { return false }
         await app.providers.loadCatalog(pick.provider)
-        return app.chimeraCanRun(pick) && app.providers.status(pick.provider).auth != .signedOut
+        // The main thread's own model works even when the provider's list leaves it out.
+        let isMain = workspace.flatMap(mainPick).map { $0.provider == pick.provider && $0.model == pick.model } ?? false
+        return (isMain && app.providers.status(pick.provider).isInstalled || app.chimeraCanRun(pick)) && app.providers.status(pick.provider).auth != .signedOut
     }
 
     func mainPick(_ workspace: UUID) -> ChimeraPick? {
@@ -262,7 +304,7 @@ extension WorkspaceCenter {
         guard let task = task(id), task.state == .running, runtime.phase == .idle, runtime.turns.last?.id == turnID else { return }
         let backup = task.backup.flatMap { $0.provider == task.pick.provider && $0.model == task.pick.model ? nil : $0 }
         if limit.hit {
-            if let backup, await canRun(backup) {
+            if let backup, await canRun(backup, in: task.workspaceID) {
                 move(id, to: backup, note: switchNote(from: task.pick, to: backup, why: Chrome.localized("its usage limit is spent")))
             } else if let resetsAt = limit.resetsAt {
                 let resumesAt = resetsAt.addingTimeInterval(AutoContinue.margin)
@@ -273,7 +315,7 @@ extension WorkspaceCenter {
                 }
                 keepTicking()
             } else {
-                askForModel(id, why: String(format: Chrome.localized("%@ has used up its limit."), label(task.pick)))
+                await askForModel(id, why: String(format: Chrome.localized("%@ has used up its limit."), label(task.pick)))
             }
             schedule()
             return
@@ -285,10 +327,10 @@ extension WorkspaceCenter {
             tell(id, WorkspacePrompts.failedTurn)
             return
         }
-        if let backup, await canRun(backup) {
+        if let backup, await canRun(backup, in: task.workspaceID) {
             move(id, to: backup, note: switchNote(from: task.pick, to: backup, why: sentence(reason).trimmingCharacters(in: .punctuationCharacters)))
         } else {
-            askForModel(id, why: String(format: Chrome.localized("%@ stopped with an error: %@"), label(task.pick), sentence(reason)))
+            await askForModel(id, why: String(format: Chrome.localized("%@ stopped with an error: %@"), label(task.pick), sentence(reason)))
         }
     }
 
@@ -299,13 +341,16 @@ extension WorkspaceCenter {
         return ([task.pick] + [task.backup, mainPick(task.workspaceID)].compactMap { $0 } + roles).filter { seen.insert(label($0)).inserted }
     }
 
-    private func askForModel(_ id: UUID, why: String) {
-        guard let task = task(id) else { return }
+    private func askForModel(_ id: UUID, why: String) async {
+        guard let offered = task(id).map(alternatives) else { return }
+        var able: [ChimeraPick] = []
+        for pick in offered where await canRun(pick, in: task(id)?.workspaceID) { able.append(pick) }
+        guard let task = task(id), task.state == .running else { return }
         update(id) { $0.state = .waiting; $0.note = nil }
         ask(WorkspaceQuestion(
             workspaceID: task.workspaceID, taskID: id, number: nextNumber(in: task.workspaceID),
             text: why + " " + Chrome.localized("Which model should do this task?"),
-            options: alternatives(for: task).prefix(4).map(label), source: .app, audience: .user, purpose: .pickModel
+            options: (able.isEmpty ? offered : able).prefix(4).map(label), source: .app, audience: .user, purpose: .pickModel
         ))
     }
 
@@ -328,8 +373,8 @@ extension WorkspaceCenter {
             schedule()
             return
         }
+        if goesOn { moving.insert(id) }
         Task {
-            if goesOn { update(id) { $0.state = .waiting } }
             await settle(threadID)
             app.stageProviderSwitch(threadID) {
                 $0.provider = pick.provider
@@ -337,7 +382,8 @@ extension WorkspaceCenter {
                 $0.effort = pick.effort
                 $0.runtimeMode = .fullAccess
             }
-            if goesOn, self.task(id)?.state == .waiting { tell(id, WorkspacePrompts.continueWork) }
+            // Stopped meanwhile: the new model waits until somebody speaks to it.
+            if goesOn, moving.remove(id) != nil { tell(id, WorkspacePrompts.continueWork) }
         }
     }
 
@@ -355,10 +401,15 @@ extension WorkspaceCenter {
 
     func stop(_ id: UUID, note: String, byUser: Bool) {
         guard let task = task(id), task.state.isOpen, let repo = repo(task.repoID) else { return }
+        halts[id, default: 0] += 1
+        moving.remove(id)
         update(id) { $0.state = .stopped; $0.note = note; $0.finishedAt = .now; $0.resumesAt = nil }
         withdrawQuestions { $0.taskID == id }
         Task { await cancelLanding(id) }
-        if let threadID = task.threadID { app?.existingRuntime(for: threadID)?.interrupt() }
+        if let threadID = task.threadID, let runtime = app?.existingRuntime(for: threadID) {
+            runtime.dropWorkspaceTurns()
+            runtime.interrupt()
+        }
         if byUser {
             raise(.stopped, in: task.workspaceID, task: id, "The user stopped \(WorkspacePrompts.describe(task, repo: repo.name)). Leave it alone unless they ask for it.", wakes: false)
         }
@@ -368,7 +419,8 @@ extension WorkspaceCenter {
 
     /// Picks a stopped or failed task up again in its own copy.
     func resume(_ id: UUID) {
-        guard let task = task(id), !task.state.isOpen else { return }
+        guard let task = task(id), !task.state.isOpen, let repo = repo(task.repoID) else { return }
+        raise(.userSpokeInTask, in: task.workspaceID, task: id, "The user let \(WorkspacePrompts.describe(task, repo: repo.name)) go on.", wakes: false)
         update(id) { $0.nudges = 0; $0.failures = 0; $0.rounds = 0; $0.directiveRevision += 1 }
         if task.threadID == nil {
             update(id) { $0.state = .queued; $0.note = nil; $0.finishedAt = nil }
@@ -385,12 +437,18 @@ extension WorkspaceCenter {
         if question.purpose == .pickModel, let taskID = question.taskID, let task = task(taskID) {
             let wanted = text.lowercased()
             let picks = alternatives(for: task)
-            guard let pick = picks.first(where: { label($0).lowercased() == wanted }) ?? picks.first(where: { label($0).lowercased().contains(wanted) }) else {
+            let near = picks.filter { label($0).lowercased().contains(wanted) }
+            guard let pick = picks.first(where: { label($0).lowercased() == wanted }) ?? (near.count == 1 ? near.first : nil) else {
                 app?.alert = AppAlert(title: Chrome.localized("No such model here"), message: Chrome.localized("Pick one of the models listed, or change the model in the task."))
                 return
             }
-            settle(question, answer: text, by: .user)
-            if pick == task.pick { move(taskID, to: pick, note: task.modelNote) } else { setModel(pick, for: taskID) }
+            // One answer settles it for every task the same model left waiting.
+            let failed = task.pick
+            for same in ledger.questions where same.workspaceID == question.workspaceID && same.isOpen && same.purpose == .pickModel {
+                guard let id = same.taskID, let stuck = self.task(id), stuck.pick.provider == failed.provider, stuck.pick.model == failed.model else { continue }
+                settle(same, answer: text, by: .user)
+                if pick == stuck.pick { move(id, to: pick, note: stuck.modelNote) } else { setModel(pick, for: id) }
+            }
             return
         }
         settle(question, answer: text, by: .user)

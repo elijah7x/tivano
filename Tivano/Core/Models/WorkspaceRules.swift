@@ -16,7 +16,7 @@ enum WorkspaceRules {
         let running = tasks.filter { $0.state == .running }
         var room = limit - running.count
         // Without Git there are no copies: one task at a time works in the folder itself.
-        let shared = Dictionary(repos.filter { !$0.isGit }.map { ($0.id, PathIdentity.lexical($0.path)) }, uniquingKeysWith: { a, _ in a })
+        let shared = Dictionary(repos.filter { !$0.isGit }.map { ($0.id, PathIdentity.resolved($0.path)) }, uniquingKeysWith: { a, _ in a })
         var occupied = Set(tasks.filter { $0.state == .running || $0.state == .landing }.compactMap { shared[$0.repoID] })
         var result: [UUID] = []
         for task in tasks.filter({ $0.state == .queued }).sorted(by: { ($0.createdAt, $0.number) < ($1.createdAt, $1.number) }) {
@@ -45,8 +45,11 @@ enum WorkspaceRules {
     static func realCheck(_ command: String?) -> String? {
         guard let command = command?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty else { return nil }
         let proves = command.split(whereSeparator: { "\n;&|".contains($0) }).contains { part in
-            guard let word = part.split(whereSeparator: \.isWhitespace).first else { return false }
-            return !["true", ":", "echo", "printf", "exit", "cd", "pwd", "ls", "cat", "none", "n/a"].contains(word.lowercased())
+            // The program itself, behind variables, wrappers and brackets.
+            let words = part.split(whereSeparator: { $0.isWhitespace || "(){}".contains($0) }).map { ($0.split(separator: "/").last.map(String.init) ?? String($0)).lowercased() }
+            let wrappers: Set<String> = ["env", "command", "exec", "time", "nohup", "!"]
+            guard let word = words.first(where: { !$0.contains("=") && !wrappers.contains($0) }) else { return false }
+            return !["true", ":", "echo", "printf", "exit", "cd", "pwd", "ls", "cat", "none", "a", "sleep", "export", "set", "source", "."].contains(word)
         }
         guard proves, !command.hasSuffix("|| true"), !command.hasSuffix("; true"), !command.hasSuffix("|| :") else { return nil }
         return command

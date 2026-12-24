@@ -5,6 +5,9 @@ import Foundation
 extension WorkspaceCenter {
     nonisolated static let checkTimeout: TimeInterval = 30 * 60
 
+    /// Work of the app's own that a relaunch would cut short: checks, landings, approved actions.
+    var isActing: Bool { !landings.isEmpty || ledger.actions.contains { $0.state == .running } }
+
     func beginLanding(_ id: UUID, check: String?) {
         guard let task = task(id), let repo = repo(task.repoID) else { return }
         put(.change(WorkspaceChange(workspaceID: task.workspaceID, taskID: id, repoID: repo.id, state: .checking, checkCommand: check, targetBranch: repo.targetBranch)))
@@ -29,7 +32,8 @@ extension WorkspaceCenter {
     func cancelLanding(_ id: UUID) async {
         guard let landing = landings.removeValue(forKey: id) else { return }
         landing.task.cancel()
-        await landing.task.value
+        // One still in line behind another task's check just never begins.
+        if activeLandings.contains(landing.run) { await landing.task.value }
     }
 
     private func inTurn(for path: String, _ body: @escaping @MainActor () async -> Void) async {
@@ -45,10 +49,20 @@ extension WorkspaceCenter {
 
     private func runLanding(_ id: UUID, run: UUID) async {
         func isCurrent() -> Bool { !Task.isCancelled && landings[id]?.run == run && failure == nil }
-        guard isCurrent(), let task = task(id), let repo = repo(task.repoID), var change = change(of: id),
-              [.checking, .blocked, .landing].contains(change.state) else { return }
-        guard let branch = repo.targetBranch, let copy = copy(of: task) else {
+        guard isCurrent(), let task = task(id), let repo = repo(task.repoID) else { return }
+        activeLandings.insert(run)
+        defer { activeLandings.remove(run) }
+        guard var change = change(of: id), [.checking, .blocked, .landing].contains(change.state) else {
+            // The app stopped between the change's end and the task's.
+            if self.change(of: id)?.state == .landed { done(id) } else { tell(id, WorkspacePrompts.restarted) }
+            return
+        }
+        guard let branch = repo.targetBranch else {
             await finishInPlace(id, change: change, folder: repo.path, isCurrent: isCurrent)
+            return
+        }
+        guard let copy = copy(of: task) else {
+            fail(id, note: Chrome.localized("This task has no copy of the project."))
             return
         }
         let landing = WorkspaceLanding(repository: repo.path, targetBranch: branch)
@@ -127,6 +141,12 @@ extension WorkspaceCenter {
                 }
                 // Detached: stopping the task must not kill Git half way.
                 let outcome = await Task.detached { await landing.land(copy, expectedHead: head, message: message) }.value
+                guard isCurrent() else {
+                    // The user stopped it or spoke while Git was at it. What landed is on record and
+                    // can be undone, but the task is where they put it.
+                    if case .done(let commit, let files) = outcome { recordLanding(id, change: change, commit: commit, files: files, closes: false) }
+                    return
+                }
                 switch outcome {
                 case .done(let commit, let files): recordLanding(id, change: change, commit: commit, files: files); return
                 case .nothing: finishWithoutChanges(id, change: change); return
@@ -154,10 +174,12 @@ extension WorkspaceCenter {
         return change
     }
 
-    /// The commit on the target branch that holds exactly the tree of `head`.
+    /// The commit on the target branch that holds exactly the tree of `head`. `head` contains the
+    /// branch as it was before landing, so only newer commits count: an older one with the same
+    /// files is not this landing.
     private func landedCommit(matching head: String, in git: Git, branch: String) async -> String? {
         guard let tree = try? await git.treeHash(of: head),
-              let log = try? await git.run(["log", "-n", "200", "--first-parent", "--format=%H %T", "refs/heads/\(branch)"]), log.succeeded else { return nil }
+              let log = try? await git.run(["log", "-n", "200", "--first-parent", "--format=%H %T", "\(head)..refs/heads/\(branch)"]), log.succeeded else { return nil }
         for line in log.output.split(separator: "\n") {
             let parts = line.split(separator: " ")
             if parts.count == 2, parts[1] == tree { return String(parts[0]) }
@@ -243,7 +265,7 @@ extension WorkspaceCenter {
         land(id)
     }
 
-    private func recordLanding(_ id: UUID, change: WorkspaceChange, commit: String, files: [String]) {
+    private func recordLanding(_ id: UUID, change: WorkspaceChange, commit: String, files: [String], closes: Bool = true) {
         guard let task = task(id), let repo = repo(task.repoID) else { return }
         var change = change
         change.state = .landed
@@ -251,9 +273,9 @@ extension WorkspaceCenter {
         change.files = files
         change.reason = nil
         put(.change(touched(change)))
-        done(id)
+        if closes { done(id) }
         let proof = change.checkPassed == true ? "Its check passed: \(change.checkCommand ?? "")." : "No check covered it."
-        raise(.landed, in: task.workspaceID, task: id, "\(WorkspacePrompts.describe(task, repo: repo.name)) landed on \(repo.targetBranch ?? "") (\(files.count) file(s)). \(proof) Worker's report: \(WorkspacePrompts.clip(task.report ?? "none", 1_200))")
+        raise(.landed, in: task.workspaceID, task: id, "\(WorkspacePrompts.describe(task, repo: repo.name)) landed on \(repo.targetBranch ?? "") (\(files.count) file(s)). \(proof) Worker's report: \(WorkspacePrompts.clip(task.report ?? "none", 1_200))", wakes: closes)
         Task { await trimCopies(of: task.workspaceID) }
     }
 
@@ -305,30 +327,36 @@ extension WorkspaceCenter {
 
     /// Takes a landed change back out with a new commit. Returns why it could not.
     func takeBack(_ id: UUID, byUser: Bool) async -> String? {
-        guard failure == nil, let task = task(id), let repo = repo(task.repoID), let branch = repo.targetBranch,
-              let landed = change(of: id), landed.state == .landed, let commit = landed.landedCommit else {
+        guard failure == nil, let task = task(id), let repo = repo(task.repoID), let branch = repo.targetBranch, !ledger.landed(by: id).isEmpty else {
             return Chrome.localized("This task has nothing in the project to undo.")
+        }
+        if task.state.isOpen {
+            stop(id, note: Chrome.localized("Stopped"), byUser: false)
+            if let threadID = task.threadID { await settle(threadID) }
         }
         var problem: String?
         await inTurn(for: repo.path) {
-            guard var change = self.change(of: id), change.state == .landed else { return }
-            change.state = .undoing
-            self.put(.change(self.touched(change)))
-            _ = await self.flush()
             let landing = WorkspaceLanding(repository: repo.path, targetBranch: branch)
-            let outcome = await Task.detached { await landing.undo(landedCommit: commit, message: "Undo: \(task.title)") }.value
-            change.state = .landed
-            switch outcome {
-            case .done(let undo, _):
-                change.state = .undone
-                change.undoCommit = undo
-            case .nothing: change.state = .undone
-            case .conflict(let files): problem = String(format: Chrome.localized("Later changes touch the same lines in %@. Ask for it in the workspace instead."), files.prefix(3).joined(separator: ", "))
-            case .blocked(.dirtyFiles(let files)): problem = String(format: Chrome.localized("You have uncommitted edits in %@."), files.prefix(3).joined(separator: ", "))
-            case .blocked: problem = String(format: Chrome.localized("%@ is busy. Try again in a moment."), repo.name)
-            case .failed(let reason): problem = reason
+            // A task that landed more than once leaves as it came, the newest first.
+            for var change in self.ledger.landed(by: id).reversed() {
+                guard problem == nil, let commit = change.landedCommit else { return }
+                change.state = .undoing
+                self.put(.change(self.touched(change)))
+                _ = await self.flush()
+                let outcome = await Task.detached { await landing.undo(landedCommit: commit, message: "Undo: \(task.title)") }.value
+                change.state = .landed
+                switch outcome {
+                case .done(let undo, _):
+                    change.state = .undone
+                    change.undoCommit = undo
+                case .nothing: change.state = .undone
+                case .conflict(let files): problem = String(format: Chrome.localized("Later changes touch the same lines in %@. Ask for it in the workspace instead."), files.prefix(3).joined(separator: ", "))
+                case .blocked(.dirtyFiles(let files)): problem = String(format: Chrome.localized("You have uncommitted edits in %@."), files.prefix(3).joined(separator: ", "))
+                case .blocked: problem = String(format: Chrome.localized("%@ is busy. Try again in a moment."), repo.name)
+                case .failed(let reason): problem = reason
+                }
+                self.put(.change(self.touched(change)))
             }
-            self.put(.change(self.touched(change)))
         }
         guard problem == nil else { return problem }
         update(id) { $0.state = .stopped; $0.note = Chrome.localized("Taken back out") }

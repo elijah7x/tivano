@@ -242,6 +242,9 @@ struct WorkspaceScreen: View {
             }
             .animation(widthAnimation, value: isPanelOpen)
         }
+        .task(id: workspace.mainThreadID) {
+            await model.runtime(for: workspace.mainThreadID).ensureLoaded()
+        }
     }
 
     private func closePanel() {
@@ -450,9 +453,9 @@ private struct WorkspaceMainComposer: View {
             HStack(spacing: 6) {
                 if let thread {
                     ViewThatFits(in: .horizontal) {
-                        ModelEffortButton(thread: thread, hasHistory: !runtime.turns.isEmpty, compact: false)
+                        WorkspaceMainModelButton(thread: thread, compact: false)
                             .fixedSize()
-                        ModelEffortButton(thread: thread, hasHistory: !runtime.turns.isEmpty, compact: true)
+                        WorkspaceMainModelButton(thread: thread, compact: true)
                             .fixedSize()
                     }
                 }
@@ -796,5 +799,116 @@ private struct WorkspaceMainSendButton: View {
             .foregroundStyle(.white)
             .scaleEffect(isShown ? 1 : 0.5)
             .opacity(isShown ? 1 : 0)
+    }
+}
+
+/// Main-thread model chip restricted to `center.mainProviders`, styled like `ModelEffortButton`.
+private struct WorkspaceMainModelButton: View {
+    @Environment(AppModel.self) private var model
+    let thread: ChatThread
+    var compact = false
+
+    @State private var isPresented = false
+    @State private var isHovered = false
+
+    private var fallbackName: String {
+        thread.model?.trimmed.nilIfEmpty.map { ModelPin(provider: thread.provider, modelID: $0).displayName }
+            ?? thread.provider.displayName
+    }
+
+    var body: some View {
+        let registry = model.providers
+        let center = model.workspaces
+        let available = Set(registry.availableProviders)
+        let readyProviders = center.mainProviders.filter { available.contains($0) }
+        let allowedProviders = readyProviders.isEmpty ? center.mainProviders : readyProviders
+        let current: ModelOption? = if let modelID = thread.model?.trimmed.nilIfEmpty {
+            registry.model(modelID, for: thread.provider)
+        } else {
+            registry.defaultModel(for: thread.provider)
+        }
+        let selection: NewThreadModelSelection? = center.mainProviders.contains(thread.provider)
+            ? NewThreadModelSelection(
+                provider: thread.provider,
+                modelID: thread.model?.trimmed.nilIfEmpty ?? current?.id ?? "",
+                effort: thread.effort
+            )
+            : nil
+        let initialProvider = readyProviders.contains(thread.provider)
+            ? thread.provider
+            : (readyProviders.first ?? center.mainProviders.first ?? thread.provider)
+
+        Button {
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                ProviderIcon(provider: thread.provider, size: 14)
+                if thread.fastMode, current?.supportsFast == true {
+                    Image(systemName: "bolt.fill")
+                        .font(Chrome.inlineIconFont)
+                        .foregroundStyle(.yellow)
+                }
+                if !compact {
+                    Text(verbatim: current?.chipName(for: thread.provider) ?? fallbackName)
+                        .foregroundStyle(Chrome.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
+                    if let effort = shownEffort(of: current) {
+                        ModelEffortBadge(effort: effort, isHovered: isHovered)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(Chrome.chevronFont)
+                        .foregroundStyle(Chrome.secondaryText)
+                }
+            }
+        }
+        .buttonStyle(.chip(active: isPresented))
+        .onHover { isHovered = $0 }
+        .focusable(false)
+        .help(Text(verbatim: helpText(current: current)))
+        .accessibilityLabel(Text(verbatim: helpText(current: current)))
+        .anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom, sizing: .tracksContent) {
+            NewThreadModelPicker(
+                selection: selection,
+                selectedModelID: selection?.modelID,
+                initialProvider: initialProvider,
+                showsAutomaticChoice: false,
+                allowedProviders: allowedProviders
+            ) { chosen in
+                guard let chosen else { return }
+                model.stageProviderSwitch(thread.id) {
+                    $0.provider = chosen.provider
+                    $0.model = chosen.modelID
+                    $0.effort = chosen.effort
+                }
+            }
+            .frame(width: 360)
+        }
+        .task(id: thread.provider) {
+            await registry.loadCatalog(thread.provider)
+        }
+        .onChange(of: isPresented) { _, presented in
+            if presented {
+                Task { await registry.loadCatalog(thread.provider) }
+            }
+        }
+    }
+
+    private func shownEffort(of current: ModelOption?) -> String? {
+        guard let current, !current.efforts.isEmpty else { return nil }
+        let clampedEffort = (thread.provider == .minimaxCode || thread.provider == .tivanoCode)
+            ? thread.effort.flatMap { current.efforts.contains($0) ? $0 : nil }
+            : thread.effort
+        return clampedEffort ?? current.defaultEffort ?? ""
+    }
+
+    private func helpText(current: ModelOption?) -> String {
+        var parts = [current?.shortName ?? fallbackName]
+        if let effort = shownEffort(of: current) {
+            parts.append(ModelOption.effortTitle(effort))
+        }
+        parts.append(thread.provider.routeSummary)
+        return parts.joined(separator: " · ")
     }
 }

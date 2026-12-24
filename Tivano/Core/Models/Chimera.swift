@@ -267,7 +267,7 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
         return validated
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, specialty, role, pick, builtin, enabled }
+    private enum CodingKeys: String, CodingKey { case id, name, specialty, role, pick, backup, builtin, enabled }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -277,6 +277,8 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
             ?? container.decodeIfPresent(String.self, forKey: .role)
             ?? ""
         pick = try container.decodeIfPresent(ChimeraPick.self, forKey: .pick)
+        // A backup this build cannot read must not take the role with it.
+        backup = try? container.decodeIfPresent(ChimeraPick.self, forKey: .backup)
         builtin = try container.decodeIfPresent(ChimeraBuiltin.self, forKey: .builtin)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
@@ -287,6 +289,7 @@ struct ChimeraPreset: Codable, Hashable, Identifiable, Sendable {
         try container.encode(name, forKey: .name)
         try container.encode(specialty, forKey: .specialty)
         try container.encodeIfPresent(pick, forKey: .pick)
+        try container.encodeIfPresent(backup, forKey: .backup)
         try container.encodeIfPresent(builtin, forKey: .builtin)
         try container.encode(enabled, forKey: .enabled)
     }

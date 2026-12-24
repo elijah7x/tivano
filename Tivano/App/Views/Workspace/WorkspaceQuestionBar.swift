@@ -340,7 +340,15 @@ struct WorkspaceProposedActionsCard: View {
     private func actionRow(_ action: WorkspaceAction, center: WorkspaceCenter) -> some View {
         let isTicked = !untickedIDs.contains(action.id)
         let repoName = center.repo(action.repoID)?.name ?? ""
-        let command = action.command?.trimmed.nilIfEmpty
+        let shortCommit: String? = action.kind == .push
+            ? action.commit?.trimmed.nilIfEmpty.map { String($0.prefix(8)) }
+            : nil
+        let command: String? = action.kind == .push
+            ? nil
+            : action.command.flatMap { $0.trimmed.isEmpty ? nil : $0.trimmingCharacters(in: .newlines) }
+        let accessibilitySummary = [repoName.nilIfEmpty, shortCommit, action.summary]
+            .compactMap { $0 }
+            .joined(separator: " · ")
 
         return HStack(alignment: .top, spacing: 10) {
             Button {
@@ -358,7 +366,7 @@ struct WorkspaceProposedActionsCard: View {
             }
             .buttonStyle(.plain)
             .disabled(isDisabled)
-            .accessibilityLabel(Text(verbatim: action.summary))
+            .accessibilityLabel(Text(verbatim: accessibilitySummary))
             .accessibilityValue(Text(verbatim: Chrome.localized(isTicked ? "Selected" : "Not selected")))
 
             VStack(alignment: .leading, spacing: 4) {
@@ -368,10 +376,20 @@ struct WorkspaceProposedActionsCard: View {
                             .font(.ui(.callout, weight: .semibold))
                             .foregroundStyle(Chrome.primaryText)
                             .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                    if let shortCommit {
+                        Text(verbatim: shortCommit)
+                            .font(.ui(.caption, design: .monospaced))
+                            .foregroundStyle(Chrome.secondaryText)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .textSelection(.enabled)
                     }
                     Text(verbatim: action.summary)
                         .font(.ui(.callout))
-                        .foregroundStyle(repoName.isEmpty ? Chrome.primaryText : Chrome.secondaryText)
+                        .foregroundStyle(repoName.isEmpty && shortCommit == nil ? Chrome.primaryText : Chrome.secondaryText)
+                        .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -379,6 +397,8 @@ struct WorkspaceProposedActionsCard: View {
                     Text(verbatim: command)
                         .font(.ui(.caption, design: .monospaced))
                         .foregroundStyle(Chrome.secondaryText)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.leading)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)

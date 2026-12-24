@@ -1583,6 +1583,87 @@ func runRetiredProviders() throws {
     print("retired_providers: ok")
 }
 
+/// Workspace membership survives the hot/cold split, and a library written before
+/// workspaceRef existed decodes with nil membership.
+func runWorkspaceRefRoundTrip() throws {
+    let root = Storage.root
+    let fm = FileManager.default
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+    let project = Project(name: "WorkspaceProject", path: "/Users/synthetic/workspace-project")
+    let workspaceID = UUID()
+    let taskID = UUID()
+    let mainRef = WorkspaceRef(workspaceID: workspaceID, taskID: nil)
+    let taskRef = WorkspaceRef(workspaceID: workspaceID, taskID: taskID)
+
+    var mainThread = ChatThread(projectID: project.id, provider: .claude, model: "claude-opus-4-6", effort: "medium", runtimeMode: .supervised)
+    mainThread.title = "Workspace main thread"
+    mainThread.hasStartedTurn = true
+    mainThread.isArchived = false
+    mainThread.workspaceRef = mainRef
+
+    var taskThread = ChatThread(projectID: project.id, provider: .claude, model: "claude-opus-4-6", effort: "medium", runtimeMode: .supervised)
+    taskThread.title = "Workspace task thread"
+    taskThread.hasStartedTurn = true
+    taskThread.isArchived = true
+    taskThread.workspaceRef = taskRef
+
+    var library = Library()
+    library.projects = [project]
+    library.threads = [mainThread, taskThread]
+    try require(LibraryPartitionStore.shared.writeSynchronously(library, root: root), "workspaceRef seed write failed")
+
+    let hot = try inspectHot(at: root)
+    let cold = try inspectCold(at: root)
+    try require(hot.threads.count == 1 && hot.threads[0].id == mainThread.id, "workspaceRef main thread not in hot partition")
+    try require(cold.threads.count == 1 && cold.threads[0].id == taskThread.id, "workspaceRef task thread not in cold partition")
+    try require(hot.threads[0].workspaceRef == mainRef, "main thread workspaceRef lost in hot partition")
+    try require(cold.threads[0].workspaceRef == taskRef, "task thread workspaceRef lost in cold partition")
+    try require(hot.threads[0].workspaceRef?.isMainThread == true && cold.threads[0].workspaceRef?.isMainThread == false,
+                "workspaceRef main/task roles changed in the partition")
+
+    LibraryPartitionStore.shared.resetCachedState(for: root)
+    guard case .loaded(let loaded) = Storage.loadLibraryRecovering() else {
+        throw CheckError(message: "library with workspaceRef did not load cleanly")
+    }
+    try require(loaded.threads.count == 2, "workspaceRef library lost threads: \(loaded.threads.count)")
+    let loadedMain = loaded.threads.first(where: { $0.id == mainThread.id })
+    let loadedTask = loaded.threads.first(where: { $0.id == taskThread.id })
+    try require(loadedMain?.workspaceRef == mainRef, "main thread workspaceRef lost after load")
+    try require(loadedTask?.workspaceRef == taskRef, "task thread workspaceRef lost after load")
+
+    // A library written before the key existed decodes with workspaceRef nil.
+    for item in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+        try fm.removeItem(at: item)
+    }
+    LibraryPartitionStore.shared.resetCachedState(for: root)
+
+    var legacyThread = ChatThread(projectID: project.id, provider: .claude, model: "claude-opus-4-6", effort: "medium", runtimeMode: .supervised)
+    legacyThread.title = "Legacy thread"
+    legacyThread.hasStartedTurn = true
+    legacyThread.isArchived = false
+    var legacyLibrary = Library()
+    legacyLibrary.projects = [project]
+    legacyLibrary.threads = [legacyThread]
+    guard var object = try JSONSerialization.jsonObject(with: JSONEncoder.storage.encode(legacyLibrary)) as? [String: Any],
+          var threads = object["threads"] as? [[String: Any]], threads.count == 1 else {
+        throw CheckError(message: "legacy library did not encode as one thread")
+    }
+    threads[0].removeValue(forKey: "workspaceRef")
+    object["threads"] = threads
+    try JSONSerialization.data(withJSONObject: object).write(to: Storage.libraryURL, options: .atomic)
+
+    LibraryPartitionStore.shared.resetCachedState(for: root)
+    guard case .loaded(let legacyLoaded) = Storage.loadLibraryRecovering() else {
+        throw CheckError(message: "library without workspaceRef did not load cleanly")
+    }
+    try require(legacyLoaded.threads.count == 1 && legacyLoaded.threads[0].id == legacyThread.id,
+                "legacy library lost its thread")
+    try require(legacyLoaded.threads[0].workspaceRef == nil,
+                "a library written without workspaceRef decoded with a value")
+    print("PASS: workspaceRef survives hot/cold round trip; legacy library without the key decodes nil")
+}
+
 @main
 struct LibrarySplitHarness {
     static func main() async {
@@ -1609,6 +1690,8 @@ struct LibrarySplitHarness {
                 try runReviewFindings()
             case "retired_providers":
                 try runRetiredProviders()
+            case "workspace_ref":
+                try runWorkspaceRefRoundTrip()
             case "rehearse_copy":
                 try runRehearseCopy()
             case "negative":
@@ -2068,7 +2151,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             return 0
 
-        for scenario in ("benchmark", "moves", "downgrade", "attachments", "corruption", "review_findings", "retired_providers"):
+        for scenario in ("benchmark", "moves", "downgrade", "attachments", "corruption", "review_findings", "retired_providers", "workspace_ref"):
             run_dir = tmp_root / f"run-{scenario}"
             result = subprocess.run(
                 [str(binary), scenario, "--control-replay", str(run_dir)],

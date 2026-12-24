@@ -32,6 +32,7 @@ struct ChimeraPresetsSection: View {
         let candidates: [ProviderKind] =
             ProviderKind.alphabetical.filter { model.settings.isEnabled($0) && model.providers.status($0).isInstalled }
             + model.settings.chimeraPresets.compactMap { $0.pick?.provider }
+            + model.settings.chimeraPresets.compactMap { $0.backup?.provider }
             + model.settings.chimeraPinnedColumns.compactMap { $0?.provider }
             + model.settings.chimeraPresets.compactMap { model.settings.chimeraRoleOtherPicks[$0.id]?.provider }
         for provider in candidates where seen.insert(provider).inserted {
@@ -1019,6 +1020,7 @@ private struct ChimeraRoutingRow: View {
                     roleName: displayTitle,
                     systemImage: preset.systemImage,
                     currentPick: displayOtherPick,
+                    backupPick: $preset.backup,
                     canClearOther: canClearOther,
                     onClearOther: {
                         model.settings.setChimeraRoleOtherPick(nil, for: preset.id)
@@ -1102,6 +1104,7 @@ private struct NewCustomRolePopover: View {
     @State private var name = ""
     @State private var prompt = ""
     @State private var pick: ChimeraPick?
+    @State private var backup: ChimeraPick?
     @FocusState private var isNameFocused: Bool
 
     private var canCreate: Bool {
@@ -1119,6 +1122,10 @@ private struct NewCustomRolePopover: View {
     private func submit() {
         guard let created = model.settings.createCustomChimeraRole(name: name, specialty: prompt, pick: pick) else {
             return
+        }
+        if let backup,
+           let index = model.settings.chimeraPresets.firstIndex(where: { $0.id == created.id }) {
+            model.settings.chimeraPresets[index].backup = backup
         }
         onCreated(created.id)
         closePopover()
@@ -1155,6 +1162,8 @@ private struct NewCustomRolePopover: View {
                     // Prevent inner PopoverItem("Follow the lead") from dismissing this popover.
                     .environment(\.closePopoverBox, nil)
             }
+
+            ChimeraBackupModelRow(pick: $backup, maxWidth: 220)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: Chrome.localized("Prompt"))
@@ -1298,6 +1307,8 @@ private struct ChimeraRoleEditPopover: View {
                     .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .accessibilityLabel(Text("Name"))
             }
+
+            ChimeraBackupModelRow(pick: $preset.backup, maxWidth: 220)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: Chrome.localized("Prompt"))
@@ -1503,6 +1514,7 @@ private struct ChimeraRowOtherModelPopover: View {
     let roleName: String
     let systemImage: String
     let currentPick: ChimeraPick?
+    @Binding var backupPick: ChimeraPick?
     let canClearOther: Bool
     let onClearOther: () -> Void
     let onSelect: (NewThreadModelSelection?) -> Void
@@ -1575,6 +1587,15 @@ private struct ChimeraRowOtherModelPopover: View {
                 onSelect(chosen)
             }
 
+            if model.workspaces.isEnabled {
+                Divider().opacity(0.5)
+                    .padding(.horizontal, 14)
+
+                ChimeraBackupModelRow(pick: $backupPick, maxWidth: 210)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+            }
+
             Divider().opacity(0.5)
 
             HStack(spacing: 8) {
@@ -1599,5 +1620,103 @@ private struct ChimeraRowOtherModelPopover: View {
             .padding(.vertical, 10)
         }
         .frame(width: 360)
+    }
+}
+
+// MARK: - Backup Model Row & Picker
+
+struct ChimeraBackupModelRow: View {
+    @Environment(AppModel.self) private var model
+    @Binding var pick: ChimeraPick?
+    var maxWidth: CGFloat = 220
+
+    var body: some View {
+        if model.workspaces.isEnabled {
+            HStack(alignment: .center, spacing: 12) {
+                Text(verbatim: Chrome.localized("Backup model"))
+                    .font(.ui(.subheadline, weight: .semibold))
+                    .foregroundStyle(Chrome.secondaryText)
+                Spacer(minLength: 8)
+                ChimeraBackupPickPicker(pick: $pick, maxWidth: maxWidth)
+            }
+            .help(Text(verbatim: Chrome.localized(ChimeraBackupPickPicker.helpKey)))
+        }
+    }
+}
+
+struct ChimeraBackupPickPicker: View {
+    static let helpKey = "Used in workspaces when the role’s model cannot run or has used up its limit."
+
+    @Environment(AppModel.self) private var model
+    @Binding var pick: ChimeraPick?
+    var maxWidth: CGFloat = 220
+    @State private var isPresented = false
+
+    var body: some View {
+        let registry = model.providers
+        let providers = ProviderKind.alphabetical.filter {
+            model.settings.isEnabled($0) && registry.status($0).isInstalled
+        }
+        let option = pick.flatMap { pick in
+            let known = pick.model.flatMap { registry.model($0, for: pick.provider) }
+            return pick.model == nil ? registry.defaultModel(for: pick.provider) : known
+        }
+        let options: [ModelOption] = pick.map { pick in
+            let kept = Set([pick.model, option?.id].compactMap { $0 })
+            return model.pickerModels(for: pick.provider, keeping: kept)
+        } ?? []
+        let selection = pick.map {
+            NewThreadModelSelection(provider: $0.provider, modelID: $0.model ?? option?.id ?? "", effort: $0.effort)
+        }
+        let effortTitle = option.flatMap { option in
+            option.efforts.isEmpty ? nil : Chrome.localized(ModelOption.effortTitle(
+                pick?.effort.flatMap { option.efforts.contains($0) ? $0 : nil } ?? option.defaultEffort ?? ""
+            ))
+        }
+        let title = pick.map {
+            [
+                option?.label(among: options) ?? $0.model ?? Chrome.localized("Default model"),
+                effortTitle,
+            ]
+            .compactMap { $0 }.joined(separator: " · ")
+        } ?? Chrome.localized("None")
+        let available = pick.map { model.chimeraCanRun($0) } ?? true
+        let displayedTitle = available ? title : String(format: Chrome.localized("%@ (unavailable)"), title)
+        let helpText = Chrome.localized(Self.helpKey)
+
+        ModelChoiceButton(
+            title: displayedTitle,
+            help: helpText,
+            iconName: pick?.provider.iconName,
+            accessibilityLabel: "Backup model",
+            maxWidth: maxWidth,
+            isPresented: $isPresented
+        ) {
+            NewThreadModelPicker(
+                selection: selection,
+                selectedModelID: selection?.modelID,
+                initialProvider: pick?.provider ?? providers.first,
+                automaticTitle: "None",
+                showsAutomaticChoice: true,
+                allowedProviders: providers
+            ) { selection in
+                if let selection {
+                    pick = ChimeraPick(
+                        provider: selection.provider,
+                        model: selection.modelID.trimmed.nilIfEmpty,
+                        effort: selection.effort?.trimmed.nilIfEmpty
+                    )
+                } else {
+                    pick = nil
+                    isPresented = false
+                }
+            }
+            .environment(\.closePopoverBox, nil)
+        }
+        .task(id: pick?.provider) {
+            if let provider = pick?.provider {
+                await registry.loadCatalog(provider)
+            }
+        }
     }
 }

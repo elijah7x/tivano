@@ -306,7 +306,7 @@ final class AppControlService {
     func requireOrdinaryThread(_ id: UUID, app: AppModel, requireReady: Bool = true) throws -> ChatThread {
         guard let thread = app.thread(id) else { throw ControlFailure(code: .notFound) }
         guard !thread.isArchived else { throw ControlFailure(code: .archived) }
-        guard !thread.isHelper, !thread.isHydraHead, !thread.isVoiceSession,
+        guard !thread.isHelper, !thread.isHydraHead, !thread.isVoiceSession, thread.workspaceRef == nil,
               app.children(of: id).allSatisfy(\.isHydraHead) else { throw ControlFailure(code: .unsupported) }
         if let projectID = thread.projectID, app.project(projectID) == nil { throw ControlFailure(code: .missingProject) }
         if requireReady {
@@ -397,7 +397,7 @@ final class AppControlService {
             let ids = app.threads.lazy.filter { thread in
                 let affiliation: ControlAffiliationFilter = thread.projectID == nil ? .standalone : (app.project(thread.projectID) == nil ? .missing_project : .project)
                 let role: ControlRoleFilter = thread.isHydraHead ? .head : (thread.isHelper ? .helper : .normal)
-                return (query.archive == .all || (query.archive == .archived) == thread.isArchived)
+                return thread.workspaceRef == nil && (query.archive == .all || (query.archive == .archived) == thread.isArchived)
                     && (query.role == .all || query.role == role)
                     && (query.affiliation == .all || query.affiliation == affiliation)
                     && (query.projectID == nil || query.projectID == thread.projectID)

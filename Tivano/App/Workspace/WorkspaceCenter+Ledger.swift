@@ -43,9 +43,11 @@ extension WorkspaceCenter {
             case .running where task.threadID == nil: update(task.id) { $0.state = .queued }
             case .running: tell(task.id, WorkspacePrompts.restarted)
             case .landing: land(task.id)
+            case .waiting: if isStranded(task) { pickUp(task) }
             default: break
             }
         }
+        for space in ledger.workspaces where app?.thread(space.mainThreadID) == nil { replaceMainThread(of: space) }
         for change in ledger.changes where change.state == .undoing {
             var change = change
             change.state = .landed
@@ -54,6 +56,7 @@ extension WorkspaceCenter {
             undo(change.taskID)
         }
         for space in ledger.workspaces {
+            if let resumesAt = space.resumesAt, resumesAt > .now { continue }
             if space.isAnswering {
                 tellCoordinator(space.id, WorkspacePrompts.restartResume)
             } else if hasNews(space.id) {
@@ -62,6 +65,23 @@ extension WorkspaceCenter {
         }
         schedule()
         keepTicking()
+    }
+
+    /// Waits for nothing that will ever come: the app stopped between two steps.
+    private func isStranded(_ task: WorkspaceTask) -> Bool {
+        task.state == .waiting && task.resumesAt == nil && change(of: task.id)?.state != .blocked && !moving.contains(task.id)
+            && !ledger.questions.contains { $0.taskID == task.id && $0.isOpen }
+    }
+
+    private func pickUp(_ task: WorkspaceTask) {
+        if change(of: task.id)?.state == .checking {
+            update(task.id) { $0.state = .landing }
+            land(task.id)
+        } else if task.threadID == nil {
+            update(task.id) { $0.state = .queued }
+        } else {
+            tell(task.id, WorkspacePrompts.restarted)
+        }
     }
 
     // MARK: Writing
@@ -175,13 +195,15 @@ extension WorkspaceCenter {
             case .waiting:
                 if let resumesAt = task.resumesAt, resumesAt <= now {
                     tell(task.id, WorkspacePrompts.limitReset)
-                } else if let change = change(of: task.id), change.state == .blocked, now.timeIntervalSince(change.updatedAt) > 25 {
+                } else if let change = change(of: task.id), change.state == .blocked, now.timeIntervalSince(change.updatedAt) > 15 {
                     land(task.id)
+                } else if isStranded(task), now.timeIntervalSince(task.updatedAt) > 90 {
+                    pickUp(task)
                 }
             case .landing:
                 if landings[task.id] == nil { land(task.id) }
             case .running:
-                guard !starting.contains(task.id), let threadID = task.threadID, let runtime = app.existingRuntime(for: threadID),
+                guard !starting.contains(task.id), !moving.contains(task.id), let threadID = task.threadID, let runtime = app.existingRuntime(for: threadID),
                       runtime.phase == .idle, let turn = runtime.turns.last, let ended = turn.completedAt,
                       now.timeIntervalSince(ended) > (runtime.backgroundTasks.isEmpty ? 60 : 900),
                       now.timeIntervalSince(task.updatedAt) > 60 else { continue }

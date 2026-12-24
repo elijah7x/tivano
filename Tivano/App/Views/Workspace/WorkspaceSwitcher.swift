@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Top-line workspace title button that opens the workspace switcher popover.
@@ -72,6 +73,7 @@ struct WorkspaceSwitcher: View {
     let onNewWorkspace: () -> Void
 
     @State private var isRenaming = false
+    @State private var isRemovingProject = false
     @State private var renameText = ""
     @FocusState private var isRenameFocused: Bool
 
@@ -79,6 +81,7 @@ struct WorkspaceSwitcher: View {
         let center = model.workspaces
         let active = center.active
         let archived = center.archived
+        let repos = center.repos(in: currentWorkspace.id)
         let isDisabled = center.failure != nil
 
         PopoverMenu(maxWidth: 300, maxHeight: 420, scrolls: active.count + archived.count > 8) {
@@ -100,6 +103,12 @@ struct WorkspaceSwitcher: View {
                 .buttonStyle(.plain)
                 .disabled(isDisabled)
                 .opacity(isDisabled ? 0.4 : 1)
+
+                PopoverItem("Add project…", symbol: "folder.badge.plus", isEnabled: !isDisabled) {
+                    chooseProjectsToAdd(workspaceID: currentWorkspace.id, center: center)
+                }
+
+                removeProjectSubmenuRow(repos: repos, isDisabled: isDisabled, center: center)
 
                 PopoverItem("Archive workspace", symbol: "archivebox", isEnabled: !isDisabled) {
                     let fallbackID = center.active.first { $0.id != currentWorkspace.id }?.id
@@ -211,6 +220,74 @@ struct WorkspaceSwitcher: View {
         }
     }
 
+    private func chooseProjectsToAdd(workspaceID: UUID, center: WorkspaceCenter) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = Chrome.localized("Add")
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        guard !urls.isEmpty else { return }
+        Task { @MainActor in
+            do {
+                for url in urls {
+                    try await center.addFolder(url, to: workspaceID)
+                }
+            } catch {
+                model.alert = AppAlert(
+                    title: Chrome.localized("Could not change the workspace"),
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private func removeProjectSubmenuRow(
+        repos: [WorkspaceRepo],
+        isDisabled: Bool,
+        center: WorkspaceCenter
+    ) -> some View {
+        let canRemove = !isDisabled && !repos.isEmpty
+        return Button {
+            guard canRemove else { return }
+            isRemovingProject.toggle()
+        } label: {
+            WorkspaceInlineMenuRowLabel(
+                title: Chrome.localized("Remove project"),
+                symbol: "folder.badge.minus",
+                showsSubmenuChevron: true,
+                isActive: isRemovingProject
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!canRemove)
+        .opacity(canRemove ? 1 : 0.4)
+        .popover(isPresented: $isRemovingProject, arrowEdge: .trailing) {
+            PopoverMenu(maxWidth: 260, maxHeight: 320, scrolls: repos.count > 8) {
+                ForEach(repos) { repo in
+                    PopoverItem(repo.name, symbol: "folder", isEnabled: !isDisabled, localizesTitle: false) {
+                        removeProject(repo.id, center: center)
+                    }
+                }
+            }
+        }
+    }
+
+    private func removeProject(_ repoID: UUID, center: WorkspaceCenter) {
+        isRemovingProject = false
+        Task { @MainActor in
+            do {
+                try await center.removeRepo(repoID)
+            } catch {
+                model.alert = AppAlert(
+                    title: Chrome.localized("Could not change the workspace"),
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
     private func inlineMenuItemLabel(title: String, symbol: String) -> some View {
         WorkspaceInlineMenuRowLabel(title: title, symbol: symbol)
     }
@@ -219,11 +296,12 @@ struct WorkspaceSwitcher: View {
 private struct WorkspaceInlineMenuRowLabel: View {
     let title: String
     let symbol: String
+    var showsSubmenuChevron = false
+    var isActive = false
     @State private var isHovering = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 14, height: 14)
             Image.themed(symbol)
                 .font(.ui(.callout))
                 .frame(width: 16)
@@ -231,13 +309,18 @@ private struct WorkspaceInlineMenuRowLabel: View {
                 .font(.ui(.body))
                 .lineLimit(1)
             Spacer(minLength: 16)
+            if showsSubmenuChevron {
+                Image(systemName: "chevron.right")
+                    .font(Chrome.chevronFont)
+                    .foregroundStyle(Chrome.secondaryText)
+            }
         }
         .foregroundStyle(Chrome.primaryText)
         .padding(.horizontal, 8)
         .frame(height: 26)
         .background {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isHovering ? Chrome.overlay(0.1) : .clear)
+                .fill(isHovering || isActive ? Chrome.overlay(0.1) : .clear)
         }
         .contentShape(.rect)
         .onHover { hovering in

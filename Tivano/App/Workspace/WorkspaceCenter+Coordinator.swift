@@ -105,10 +105,44 @@ extension WorkspaceCenter {
         }
     }
 
-    /// `prepareTurn` refused a turn, so no end of it will be heard.
-    func turnCouldNotStart(_ thread: ChatThread, reason: String) {
-        guard let ref = thread.workspaceRef, failure == nil else { return }
-        if let taskID = ref.taskID { fail(taskID, note: sentence(reason)) }
+    /// A turn that never began, so no end of it will be heard. The main thread shows no notices:
+    /// the reason has to reach the user another way.
+    func turnCouldNotStart(_ threadID: UUID, reason: String, userInitiated: Bool) {
+        guard let app, let ref = app.thread(threadID)?.workspaceRef, app.runtime(for: threadID).phase == .idle else { return }
+        if let taskID = ref.taskID {
+            // One that was stopped meanwhile is where the user wants it.
+            if failure == nil, let task = task(taskID), task.state != .stopped, !(userInitiated && !task.state.isOpen) { fail(taskID, note: sentence(reason)) }
+            return
+        }
+        updateSpace(ref.workspaceID) { $0.isAnswering = false }
+        if userInitiated || failure != nil {
+            app.alert = AppAlert(title: Chrome.localized("Could not send"), message: sentence(reason))
+        } else {
+            askToRetry(ref.workspaceID, threadID: threadID, reason: reason)
+        }
+    }
+
+    private func askToRetry(_ id: UUID, threadID: UUID, reason: String?) {
+        guard let app, let thread = app.thread(threadID),
+              !ledger.questions.contains(where: { $0.workspaceID == id && $0.isOpen && $0.purpose == .retryReply }) else { return }
+        ask(WorkspaceQuestion(
+            workspaceID: id, number: nextNumber(in: id),
+            text: String(format: Chrome.localized("%@ could not reply: %@ You can also switch the main model below."), app.modelLabel(provider: thread.provider, model: thread.model), sentence(reason)),
+            options: [Chrome.localized("Try again")], source: .app, audience: .user, purpose: .retryReply
+        ))
+    }
+
+    /// A workspace without its main thread cannot be spoken to. The ledger has what matters.
+    func replaceMainThread(of space: WorkspaceSpace) {
+        guard let app else { return }
+        let provider = mainProviders.first { $0 == app.settings.defaultProvider } ?? mainProviders.first { app.providers.status($0).isInstalled } ?? .claude
+        var thread = ChatThread(projectID: nil, provider: provider, model: nil, effort: nil, runtimeMode: .fullAccess)
+        thread.title = space.name
+        thread.hasCustomTitle = true
+        thread.hydraEnabled = false
+        thread.workspaceRef = WorkspaceRef(workspaceID: space.id)
+        app.insertWorkspaceThread(thread)
+        updateSpace(space.id) { $0.mainThreadID = thread.id; $0.handedSessionID = nil; $0.isAnswering = false }
     }
 
     /// What goes in front of a turn's words: the record, for a session that has never read it, and
@@ -178,23 +212,27 @@ extension WorkspaceCenter {
             return
         }
         updateSpace(id) { $0.isAnswering = false }
-        guard !userStopped, status == .failed || status == .interrupted else { return }
+        guard !userStopped, status == .failed || status == .interrupted else {
+            if userStopped { passOnQuestions(id) }
+            return
+        }
         Task { await recoverReply(id, thread: thread, turnID: turnID) }
+    }
+
+    /// A worker's question the coordinator heard and left open goes to the user as it is, unless
+    /// the coordinator has just asked them something itself.
+    private func passOnQuestions(_ id: UUID) {
+        guard !ledger.questions.contains(where: { $0.workspaceID == id && $0.isOpen && $0.audience == .user && $0.source == .coordinator }) else { return }
+        let unheard = Set(news(id).filter { $0.kind == .question }.compactMap(\.taskID))
+        for question in ledger.questions where question.workspaceID == id && question.isOpen && question.audience == .coordinator {
+            if let taskID = question.taskID, !unheard.contains(taskID) { ask(question) }
+        }
     }
 
     private func coordinatorReplied(_ id: UUID, thread: ChatThread, turnID: UUID) {
         guard let space = space(id), let app else { return }
         let runtime = app.runtime(for: thread.id)
-        // A worker's question the coordinator heard and left open goes to the user as it is,
-        // unless the coordinator has just asked them something itself.
-        let asking = ledger.questions.contains { $0.workspaceID == id && $0.isOpen && $0.audience == .user && $0.source == .coordinator }
-        if !asking {
-            let waiting = Set(news(id).compactMap(\.taskID))
-            for question in ledger.questions where question.workspaceID == id && question.isOpen && question.audience == .coordinator {
-                guard let taskID = question.taskID, !waiting.contains(taskID) else { continue }
-                ask(question)
-            }
-        }
+        passOnQuestions(id)
         // A conversation near its end is replaced while nothing runs. The ledger carries it over.
         if thread.provider != .tivanoCode, let used = runtime.usage?.fraction, used > 0.8 {
             app.updateThread(thread.id) { $0.providerSessionID = nil; $0.providerResumeAt = nil }
@@ -228,12 +266,7 @@ extension WorkspaceCenter {
             tellCoordinator(id, WorkspacePrompts.updateTurn + "\nYour last turn ended with an error. Finish answering the user's last message; check list_tasks first, because part of it may be done.")
             return
         }
-        let name = app.modelLabel(provider: thread.provider, model: thread.model)
-        ask(WorkspaceQuestion(
-            workspaceID: id, number: nextNumber(in: id),
-            text: String(format: Chrome.localized("%@ could not reply: %@ You can also switch the main model below."), name, sentence(reason)),
-            options: [Chrome.localized("Try again")], source: .app, audience: .user, purpose: .retryReply
-        ))
+        askToRetry(id, threadID: thread.id, reason: reason)
     }
 
     func sentence(_ reason: String?) -> String {

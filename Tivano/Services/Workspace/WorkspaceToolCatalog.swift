@@ -96,7 +96,7 @@ enum WorkspaceToolCatalog {
             ),
             Tool(
                 name: "undo_task",
-                description: "Take a finished task's landed change back out of the project.",
+                description: "Take everything a task landed back out of the project. To drop only part of it, use continue_task.",
                 inputSchema: objectSchema(
                     properties: ["task_id": string],
                     required: ["task_id"]

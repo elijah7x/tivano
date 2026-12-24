@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 for provider in ProviderKind.allCases where windows.model.providers.status(provider).isInstalled {
                     await windows.model.providers.loadCatalog(provider)
                 }
+                await WorkspaceTrial.run(windows.model)
             }
             return
         }

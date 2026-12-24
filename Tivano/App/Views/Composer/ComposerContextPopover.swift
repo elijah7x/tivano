@@ -305,7 +305,8 @@ struct ComposerContextPopover: View {
     private static func isReferenceableThread(_ thread: ChatThread, excluding currentThreadID: UUID?) -> Bool {
         guard thread.id != currentThreadID,
               !thread.isInPanel,
-              !thread.isHydraHead else { return false }
+              !thread.isHydraHead,
+              thread.workspaceRef == nil else { return false }
         let trimmedTitle = thread.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !thread.hasStartedTurn && (trimmedTitle.isEmpty || (thread.title == ChatThread.untitled && thread.lastStatus == nil)) {
             return false

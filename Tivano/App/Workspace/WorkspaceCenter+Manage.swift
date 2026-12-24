@@ -106,8 +106,14 @@ extension WorkspaceCenter {
     /// Refused with a message while the project still has open tasks.
     func removeRepo(_ id: UUID) async throws {
         guard let repo = repo(id) else { return }
-        guard !ledger.tasks.contains(where: { $0.repoID == id && $0.state.isOpen }) else {
+        guard !ledger.tasks.contains(where: { $0.repoID == id && $0.state.isOpen }),
+              !ledger.actions.contains(where: { $0.repoID == id && $0.state == .running }) else {
             throw ShellError(String(format: Chrome.localized("%@ still has open tasks. Stop them first."), repo.name))
+        }
+        for action in ledger.actions where action.repoID == id && action.state == .proposed {
+            var action = action
+            action.state = .withdrawn
+            put(.action(action))
         }
         ledger.repos.removeAll { $0.id == id }
         write([.deleteRepo(id)])

@@ -59,6 +59,10 @@ struct HydraSettingsPage: View {
                 } ?? false)
                 || (preset.pick?.provider.displayName.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
                 || (preset.pick?.model?.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
+                || (model.workspaces.isEnabled && (
+                    (preset.backup?.provider.displayName.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
+                        || (preset.backup?.model?.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
+                ))
         }
         let matchesBuiltinCatalog = !trimmedQuery.isEmpty && ChimeraBuiltin.allCases.contains { builtin in
             builtin.title.localizedCaseInsensitiveContains(trimmedQuery)
@@ -66,7 +70,7 @@ struct HydraSettingsPage: View {
                 || builtin.defaultPrompt.localizedCaseInsensitiveContains(trimmedQuery)
                 || Chrome.localized(builtin.defaultPrompt).localizedCaseInsensitiveContains(trimmedQuery)
         }
-        let showsAdaptive = matchesIdentityItem || matchesBuiltinCatalog || shows([
+        let adaptiveKeys = [
             "Adaptive roles",
             "Adaptive sub-agents",
             "The lead splits work across specialized roles, running each on its assigned model in parallel.",
@@ -77,7 +81,11 @@ struct HydraSettingsPage: View {
             "Custom specialties",
             "Analyze & configure",
             "Not sure how to assign models? Let an agent analyze your chats",
-        ])
+        ] + (model.workspaces.isEnabled ? [
+            "Backup model",
+            "Used in workspaces when the role’s model cannot run or has used up its limit.",
+        ] : [])
+        let showsAdaptive = matchesIdentityItem || matchesBuiltinCatalog || shows(adaptiveKeys)
         let showsExecution = shows([
             "Execution & panels",
             "Working directory",

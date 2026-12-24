@@ -243,7 +243,10 @@ extension WorkspaceCenter {
     }
 
     private func run(_ action: WorkspaceAction) async {
-        guard let repo = repo(action.repoID) else { return }
+        guard let repo = repo(action.repoID) else {
+            set(action, .failed, result: Chrome.localized("This task's project is no longer in the workspace."))
+            return
+        }
         await LoginEnvironment.load()
         var environment = LoginEnvironment.current
         environment["GIT_TERMINAL_PROMPT"] = "0"
@@ -252,7 +255,7 @@ extension WorkspaceCenter {
         do {
             let result: ShellResult
             if action.kind == .push {
-                guard let branch = repo.targetBranch, let commit = action.commit else { return }
+                guard let branch = repo.targetBranch, let commit = action.commit else { throw ShellError("There is no branch to push.") }
                 let git = Git(repo.path)
                 let configured = try await git.run(["config", "--get", "branch.\(branch).remote"]).trimmedOutput
                 let remote = configured.isEmpty || configured == "." ? "origin" : configured
@@ -260,7 +263,7 @@ extension WorkspaceCenter {
                 let destination = upstream.isEmpty || configured == "." ? "refs/heads/\(branch)" : upstream
                 result = try await git.run(["push", remote, "\(commit):\(destination)"], environment: environment, timeout: 15 * 60)
             } else {
-                guard let command = action.command else { return }
+                guard let command = action.command else { throw ShellError("There is no command to run.") }
                 result = try await Shell.run(
                     URL(fileURLWithPath: "/bin/zsh"), ["-c", command], in: URL(fileURLWithPath: repo.path),
                     environment: environment, timeout: 60 * 60, outputLimit: 200_000

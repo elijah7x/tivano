@@ -238,6 +238,18 @@ struct WorkspaceLedgerSnapshot: Hashable, Sendable {
     var actions: [WorkspaceAction] = []
     /// Rows that could not be read. They stay in the file untouched.
     var unreadableRows = 0
+
+    /// The change that tells where a task's work is. A round that ended without touching a file
+    /// says nothing about the work before it.
+    func change(of task: UUID) -> WorkspaceChange? {
+        let own = changes.filter { $0.taskID == task }.sorted { $0.createdAt < $1.createdAt }
+        return own.last { $0.state != .abandoned || $0.landedCommit != nil || !$0.files.isEmpty } ?? own.last
+    }
+
+    /// Everything a task has in the project now, oldest first.
+    func landed(by task: UUID) -> [WorkspaceChange] {
+        changes.filter { $0.taskID == task && $0.state == .landed && $0.landedCommit != nil }.sorted { $0.createdAt < $1.createdAt }
+    }
 }
 
 enum WorkspaceRecord: Hashable, Sendable {

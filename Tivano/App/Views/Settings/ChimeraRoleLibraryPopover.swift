@@ -25,7 +25,10 @@ struct ChimeraRoleLibraryPopover: View {
     var body: some View {
         let disabledPresets = model.settings.chimeraPresets.filter { !$0.enabled }
         let categories = ChimeraCategory.allCases.filter { !ChimeraBuiltin.libraryCases(in: $0).isEmpty }
-        let disabledProviders = Array(Set(disabledPresets.compactMap { $0.pick?.provider }))
+        let disabledProviders = Array(Set(
+            disabledPresets.compactMap { $0.pick?.provider }
+                + disabledPresets.compactMap { $0.backup?.provider }
+        ))
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
@@ -201,6 +204,7 @@ private struct ChimeraRoleLibraryRow: View {
 
     @State private var isPickerPresented = false
     @State private var stagedPick: ChimeraPick?
+    @State private var stagedBackup: ChimeraPick?
     /// Prevents `PopoverItem("Follow the lead")` inside the nested model picker from closing
     /// the outer anchored Role Library popover before the user clicks "Add role".
     @State private var keepPickerOpenBox = PopoverCloseBox {}
@@ -254,6 +258,7 @@ private struct ChimeraRoleLibraryRow: View {
             } else {
                 Button {
                     stagedPick = nil
+                    stagedBackup = nil
                     isPickerPresented = true
                 } label: {
                     Label("Pick model to add", systemImage: "plus")
@@ -298,13 +303,27 @@ private struct ChimeraRoleLibraryRow: View {
             }
             .environment(\.closePopoverBox, keepPickerOpenBox)
 
+            if model.workspaces.isEnabled {
+                Divider().opacity(0.5)
+                    .padding(.horizontal, 14)
+
+                ChimeraBackupModelRow(pick: $stagedBackup, maxWidth: 210)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+            }
+
             Divider().opacity(0.5)
 
             HStack(spacing: 8) {
                 Spacer()
                 Button {
+                    let chosenBackup = stagedBackup
                     withAnimation(Chrome.panelSlide) {
                         model.settings.addLibraryChimeraRole(builtin, pick: stagedPick)
+                        if let chosenBackup,
+                           let index = model.settings.chimeraPresets.firstIndex(where: { $0.builtin == builtin }) {
+                            model.settings.chimeraPresets[index].backup = chosenBackup
+                        }
                     }
                     isPickerPresented = false
                 } label: {

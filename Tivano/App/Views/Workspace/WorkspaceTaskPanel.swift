@@ -80,6 +80,11 @@ struct WorkspaceTaskPanel: View {
                     scrollState.reset()
                 }
             }
+            .task(id: task.threadID) {
+                if let threadID = task.threadID {
+                    await model.runtime(for: threadID).ensureLoaded()
+                }
+            }
             .task(id: task.pick.provider) {
                 await model.providers.loadCatalog(task.pick.provider)
             }
@@ -330,7 +335,7 @@ private struct WorkspaceChangeResultBlock: View {
 
                     Spacer(minLength: 8)
 
-                    if change.state == .landed {
+                    if change.state == .landed && change.landedCommit != nil {
                         Button("Undo", action: onUndo)
                             .chromePillButton(.compact)
                             .disabled(isReadOnly)
@@ -384,7 +389,8 @@ private struct WorkspaceChangeResultBlock: View {
         case .landing:
             return Chrome.localized("Landing…")
         case .landed:
-            if let branch = change.targetBranch?.trimmed.nilIfEmpty {
+            if change.landedCommit != nil,
+               let branch = change.targetBranch?.trimmed.nilIfEmpty {
                 return String(format: Chrome.localized("Landed on %@"), branch)
             }
             return Chrome.localized("Landed")
