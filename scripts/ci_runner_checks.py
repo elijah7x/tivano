@@ -1216,6 +1216,48 @@ def test_verify_parallel_and_module_cache(real_verify, temp_root):
         if fd0 is not None:
             os.close(fd0)
 
+    # (h) run_checks forwards resolved --jobs and --isolated-derived-data to tivano_logic_tests.
+    lt_checks = (make_check('tivano_logic_tests', serial=True),)
+    lt_sel = make_selected(lt_checks)
+    lt_run = temp_root / 'lt-forward-run'
+    lt_run.mkdir()
+    lt_art = temp_root / 'lt-forward-art'
+    captured_lt = []
+
+    def lt_runner(name, command, timeout, prerequisites, run, git_bin, short=None,
+                  low_priority=False, built_app=None, extra_env=None,
+                  active_processes=None, active_lock=None):
+        captured_lt.append((list(command), dict(extra_env or {})))
+        return {'status': 'PASS', 'exit_code': 0, 'seconds': 0.01}
+
+    lt_report_1 = make_report(lt_checks, lt_sel)
+    real_verify.run_checks(
+        lt_checks, lt_sel, lt_report_1, lt_run, 'git', lt_art,
+        {'full_speed': False, 'low_priority': False, 'jobs': 1}, 1,
+        runner=lt_runner, isolated_derived_data=True,
+    )
+    lt_report_2 = make_report(lt_checks, lt_sel)
+    real_verify.run_checks(
+        lt_checks, lt_sel, lt_report_2, lt_run, 'git', lt_art,
+        {'full_speed': True, 'low_priority': False, 'jobs': 0}, 1,
+        runner=lt_runner, isolated_derived_data=False,
+    )
+    expect(len(captured_lt) == 2, f'expected 2 tivano_logic_tests invocations, got {len(captured_lt)}')
+    cmd1, env1 = captured_lt[0]
+    expect(
+        '--jobs' in cmd1 and cmd1[cmd1.index('--jobs') + 1] == '1'
+        and '--isolated-derived-data' in cmd1
+        and env1.get('TIVANO_VERIFY_ISOLATED_DERIVED') == '1',
+        f'tivano_logic_tests must receive --jobs 1 and --isolated-derived-data, got cmd={cmd1} env={env1}',
+    )
+    cmd2, env2 = captured_lt[1]
+    expect(
+        '--jobs' in cmd2 and cmd2[cmd2.index('--jobs') + 1] == '0'
+        and '--isolated-derived-data' not in cmd2
+        and 'TIVANO_VERIFY_ISOLATED_DERIVED' not in env2,
+        f'tivano_logic_tests must receive --jobs 0 without isolation when disabled, got cmd={cmd2} env={env2}',
+    )
+
 
 def test_pending_wait(thor_ci, ci_gate, results):
     failed = None

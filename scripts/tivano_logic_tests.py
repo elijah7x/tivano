@@ -176,6 +176,9 @@ def main() -> int:
             except ValueError:
                 print(f'FAIL: invalid TIVANO_VERIFY_JOBS={env_jobs!r}', file=sys.stderr)
                 return 1
+    if jobs is not None and jobs < 0:
+        print(f'FAIL: jobs must be >= 0, got {jobs}', file=sys.stderr)
+        return 1
 
     def handle_sigterm(_signum: int, _frame: object) -> None:
         raise KeyboardInterrupt('SIGTERM')
@@ -201,7 +204,19 @@ def main() -> int:
             cmd.append(f'-only-testing:{target_filter}')
 
         env = dict(os.environ)
-        # Keep real HOME for Developer ID Keychain signing while isolating Git config inside the test runner.
+        # Keep real HOME for Developer ID Keychain signing while stripping repo-routing
+        # Git variables so tests cannot accidentally target a real checkout.
+        for key in (
+            'GIT_DIR',
+            'GIT_WORK_TREE',
+            'GIT_COMMON_DIR',
+            'GIT_INDEX_FILE',
+            'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+            'GIT_PREFIX',
+        ):
+            env.pop(key, None)
+            env.pop('TEST_RUNNER_' + key, None)
         env['TEST_RUNNER_GIT_CONFIG_GLOBAL'] = '/dev/null'
         env['TEST_RUNNER_GIT_CONFIG_NOSYSTEM'] = '1'
         env['TEST_RUNNER_GIT_ATTR_NOSYSTEM'] = '1'

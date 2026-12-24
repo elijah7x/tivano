@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 
@@ -85,9 +86,33 @@ struct GitParsingTests {
         }
     }
 
-    /// Runs git with none of the user's configuration: no global or system file, no prompt.
+    private static let gitRepoRoutingKeys = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ]
+
+    /// Clears repository-routing variables from the test process once before `LoginEnvironment`
+    /// captures `ProcessInfo.processInfo.environment`, so both fixture commands and `Git(...)`
+    /// target only the temporary fixture repository even if invoked from a Git hook or rebase.
+    private static let sanitizedProcessGitEnvironment: Void = {
+        for key in gitRepoRoutingKeys {
+            unsetenv(key)
+        }
+    }()
+
+    /// Runs git with none of the user's configuration: no global or system file, no prompt,
+    /// and no inherited repository-routing environment variables.
     private static func runGit(_ arguments: [String], in directory: URL) async throws -> String {
+        _ = Self.sanitizedProcessGitEnvironment
         var environment = ProcessInfo.processInfo.environment
+        for key in gitRepoRoutingKeys {
+            environment.removeValue(forKey: key)
+        }
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
         environment["GIT_ATTR_NOSYSTEM"] = "1"
@@ -264,6 +289,10 @@ struct GitParsingTests {
     /// that names no file, and a newline splits one name in two.
     @Test("Git.listFiles() lists special, Unicode, and newline filenames verbatim and excludes ignored files")
     func listFilesListsEveryNameVerbatim() async throws {
+        _ = Self.sanitizedProcessGitEnvironment
+        for key in Self.gitRepoRoutingKeys {
+            #expect(LoginEnvironment.current[key] == nil, "LoginEnvironment must not carry \(key) in GitParsingTests")
+        }
         let temp = try IsolatedTempDirectory(prefix: "tivano-list-files-repo")
         defer { withExtendedLifetime(temp) {} }
         let repository = temp.url
@@ -330,6 +359,10 @@ struct GitParsingTests {
     /// containment check on standardized file URLs took the missing file for one outside the repository.
     @Test("Git.restore() restores a deleted file in a repository opened through /private/tmp")
     func restoreUnderPrivatePath() async throws {
+        _ = Self.sanitizedProcessGitEnvironment
+        for key in Self.gitRepoRoutingKeys {
+            #expect(LoginEnvironment.current[key] == nil, "LoginEnvironment must not carry \(key) in GitParsingTests")
+        }
         let temp = try IsolatedTempDirectory(
             prefix: "tivano-git-restore",
             parent: URL(fileURLWithPath: "/private/tmp", isDirectory: true)

@@ -1464,7 +1464,8 @@ def execute(name, command, timeout, prerequisites, run, git, short=None, low_pri
 
 
 def run_checks(checks, selected, report, run, git, artifact_root_path, policy, check_workers,
-               fail_fast=False, built_app=None, build_failed=False, save_callback=None, runner=None):
+               fail_fast=False, built_app=None, build_failed=False, save_callback=None, runner=None,
+               isolated_derived_data=False):
     run_path = Path(run)
     runner_fn = execute if runner is None else runner
     existing_checks = report.get('checks') or {}
@@ -1547,6 +1548,13 @@ def run_checks(checks, selected, report, run, git, artifact_root_path, policy, c
             if 'short-socket-path' in item.prerequisites:
                 # Retain this separate artifact tree, including on failure.
                 short = Path(tempfile.mkdtemp(prefix='tvlc-', dir='/tmp')).resolve() / 'lc'
+            command = item.command(run_path, git, short)
+            if item.name == 'tivano_logic_tests':
+                if 'jobs' in policy and policy['jobs'] is not None:
+                    command.extend(['--jobs', str(int(policy['jobs']))])
+                if isolated_derived_data:
+                    command.append('--isolated-derived-data')
+                    extra_env['TIVANO_VERIFY_ISOLATED_DERIVED'] = '1'
             runner_kwargs = {
                 'low_priority': (bool(policy.get('low_priority', False)) and item.layer != 'gui'),
                 'built_app': built_app,
@@ -1558,7 +1566,7 @@ def run_checks(checks, selected, report, run, git, artifact_root_path, policy, c
                 runner_kwargs['stop_event'] = stop_event
             result = runner_fn(
                 item.name,
-                item.command(run_path, git, short),
+                command,
                 item.timeout,
                 item.prerequisites,
                 run_path,
@@ -1877,6 +1885,7 @@ def _main_body(args, parser):
         CHECKS, selected, report, run, git, root, policy, check_workers,
         fail_fast=args.fail_fast, built_app=built_app_path,
         build_failed=build_failed, save_callback=save,
+        isolated_derived_data=args.isolated_derived_data,
     )
     if interrupted or failed_fast:
         save()
