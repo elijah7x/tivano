@@ -289,6 +289,8 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
     /// Hydra 2 (Labs): one record per user request a lead ran on v2, for scoring.
     /// Append-only; see `HydraJobRecord`.
     var hydraJobs: [HydraJobRecord] = []
+    /// Set on a workspace's main thread and on its tasks' chats.
+    var workspaceRef: WorkspaceRef?
 
     /// Spawned from another thread, whichever side of the panel it is on.
     var isHelper: Bool { parentThreadID != nil }
@@ -309,7 +311,7 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
     /// Eligible for a standalone sidebar or palette entry. Hydra heads never stand alone,
     /// even after leaving their panel or when their lead is missing or archived.
     /// Sidebar layouts separately nest ordinary helpers under their visible parents.
-    var isStandaloneListCandidate: Bool { !isArchived && !isInPanel && !isHydraHead }
+    var isStandaloneListCandidate: Bool { !isArchived && !isInPanel && !isHydraHead && workspaceRef == nil }
 
     static func orderedByActivity(_ threads: [ChatThread]) -> [ChatThread] {
         let calendar = Calendar.current
@@ -460,6 +462,7 @@ struct ChatThread: Codable, Identifiable, Hashable, Sendable {
         hydraSpawnCount = container.value(.hydraSpawnCount, default: 0)
         hydra = container.value(.hydra, default: nil)
         hydraJobs = container.value(.hydraJobs, default: [])
+        workspaceRef = container.value(.workspaceRef, default: nil)
     }
 }
 

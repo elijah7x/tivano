@@ -78,6 +78,8 @@ struct SessionConfiguration: Sendable {
     var byokKeyResolver: (@Sendable (BYOKEndpoint) -> String)? = nil
     /// Whether the session attaches configured MCP servers (false for metadata probes).
     var attachesMCPServers = true
+    /// Set on a workspace's main thread: the session gets the workspace tools and nothing that writes.
+    var coordinator: WorkspaceCoordinatorLaunch? = nil
 }
 
 /// One exchange of a conversation, for replaying it into a session that starts over.

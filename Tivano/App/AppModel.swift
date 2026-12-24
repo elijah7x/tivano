@@ -27,6 +27,7 @@ final class AppModel {
     let settings: AppSettings
     let providers: ProviderRegistry
     /// The user's MCP connections, handed to every provider session at launch.
+    @ObservationIgnored private(set) lazy var workspaces = WorkspaceCenter(app: self)
     let mcp: MCPStore
     let terminals: TerminalStore
     let sidebar: SidebarLayout
