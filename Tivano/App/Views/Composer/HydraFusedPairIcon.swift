@@ -34,11 +34,14 @@ struct HydraFusedPairIcon: View {
                 .scaleEffect(y: fused ? 1 : 0.15)
         }
         .frame(width: size, height: size)
+        // Keyed here rather than set by `withAnimation`: the composer's chip drops the
+        // animations that reach it from outside.
+        .animation(isFused && !reduceMotion ? .spring(duration: 0.55, bounce: 0.25) : nil, value: isFused)
         .task(id: "\(lead.rawValue)/\(heads.rawValue)") {
             guard animates else { return }
             isFused = false
             try? await Task.sleep(for: .milliseconds(30))
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.25)) { isFused = true }
+            isFused = true
         }
         .accessibilityHidden(true)
     }

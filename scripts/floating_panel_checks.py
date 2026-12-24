@@ -669,6 +669,39 @@ def check_panels_snap_parameter(sources):
     require(placement, 'let panelsSnap: Bool', label)
 
 
+def check_transcript_panel_default_height(sources):
+    label = 'transcript floating panel default height clears initial brief and working card'
+    layout = strip_line_comments(
+        block(sources[SUBAGENT_PANEL], 'struct SubagentPanelLayout: Equatable {', label)
+    )
+
+    def read_cgfloat(name):
+        match = re.search(rf'\bstatic\s+let\s+{name}\s*:\s*CGFloat\s*=\s*([0-9]+(?:\.[0-9]+)?)\b', layout)
+        if not match:
+            raise ValueError(f'{label}: missing numeric CGFloat constant {name!r}')
+        return float(match.group(1))
+
+    compact = read_cgfloat('compactHeight')
+    floor = read_cgfloat('defaultHeightFloor')
+    ceiling = read_cgfloat('defaultHeightCeiling')
+    fraction = read_cgfloat('defaultHeightFraction')
+
+    if floor < 420:
+        raise ValueError(f'{label}: defaultHeightFloor ({floor:g}) must be >= 420 to keep the initial brief below the top strip')
+    if floor < compact + 140:
+        raise ValueError(f'{label}: defaultHeightFloor ({floor:g}) must stay well above compactHeight ({compact:g})')
+    if ceiling <= floor:
+        raise ValueError(f'{label}: defaultHeightCeiling ({ceiling:g}) must exceed defaultHeightFloor ({floor:g})')
+    if fraction < 0.55:
+        raise ValueError(f'{label}: defaultHeightFraction ({fraction:g}) must be >= 0.55')
+
+    default_fn = block(layout, '    static func defaultHeight(forPaneHeight paneHeight: CGFloat) -> CGFloat {', label)
+    require(default_fn, 'min(defaultHeightCeiling, max(defaultHeightFloor, paneHeight * defaultHeightFraction))', label)
+
+    panel_height = block(layout, '    var panelHeight: CGFloat {', label)
+    require(panel_height, 'Self.defaultHeight(forPaneHeight: pane.height)', label)
+
+
 CHECKS = (
     ('working_indicator_max_width', check_working_indicator_max_width),
     ('working_indicator_toggle_unanimated', check_working_indicator_toggle_unanimated),
@@ -691,6 +724,7 @@ CHECKS = (
     ('unified_panel_header_overflow_guard', check_unified_panel_header_overflow_guard),
     ('compact_progress_title_single_line', check_compact_progress_title_single_line),
     ('panels_snap_parameter', check_panels_snap_parameter),
+    ('transcript_panel_default_height', check_transcript_panel_default_height),
 )
 
 
