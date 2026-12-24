@@ -193,15 +193,21 @@ struct WorkspaceLanding: Sendable {
             throw ShellError("Cannot save while the task copy has unresolved conflicts: \(unmerged.joined(separator: ", "))")
         }
 
-        try await removeByproducts(in: copyGit, at: copy.path)
-        let dirty = try await copyGit.dirtyPaths()
+        let dirty = try await unsavedPaths(in: copyGit)
         if dirty.isEmpty { return nil }
 
         if let identityError = await missingUserIdentityMessage(in: copyGit) {
             throw ShellError(identityError)
         }
 
+        let byproducts = try await byproductFiles(in: copyGit)
         try Git.check(await copyGit.run(Self.noHooksArgs + ["add", "-A", "--", "."]))
+        if !byproducts.isEmpty {
+            try Git.check(await copyGit.run(
+                ["--literal-pathspecs", "rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                input: Data(byproducts.joined(separator: "\0").utf8)
+            ))
+        }
 
         let diffCached = try await copyGit.run(["diff", "--cached", "--quiet"])
         if diffCached.status == 0 { return nil }
@@ -218,30 +224,41 @@ struct WorkspaceLanding: Sendable {
     /// What tools leave behind by themselves. A project without an ignore file would get it committed.
     private static let byproducts: Set<String> = ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", "DerivedData", ".DS_Store"]
 
-    /// Deletes untracked, non-ignored byproducts from the copy. Nothing Git tracks is touched.
-    private func removeByproducts(in copyGit: Git, at root: String) async throws {
+    /// Untracked, non-ignored files inside byproducts. They stay on disk and are never committed.
+    private func byproductFiles(in copyGit: Git) async throws -> Set<String> {
         let listed = try await copyGit.output(["ls-files", "--others", "--exclude-standard", "-z"])
-        let folders = Set(listed.split(separator: "\0").compactMap { path -> String? in
+        var found: [String: [String]] = [:]
+        for path in listed.split(separator: "\0").map(String.init) {
             let parts = path.split(separator: "/")
-            return parts.firstIndex { Self.byproducts.contains(String($0)) }.map { parts[...$0].joined(separator: "/") }
-        })
-        for folder in folders {
+            guard let index = parts.firstIndex(where: { Self.byproducts.contains(String($0)) }) else { continue }
+            found[parts[...index].joined(separator: "/"), default: []].append(path)
+        }
+        var files: Set<String> = []
+        for (folder, paths) in found {
             // A tracked file inside means the project keeps this folder on purpose.
             guard try await copyGit.output(["--literal-pathspecs", "ls-files", "-z", "--", folder]).isEmpty else { continue }
-            try? FileManager.default.removeItem(atPath: root + "/" + folder)
+            files.formUnion(paths)
         }
+        return files
+    }
+
+    private func unsavedPaths(in copyGit: Git) async throws -> [String] {
+        let dirty = try await copyGit.dirtyPaths()
+        guard !dirty.isEmpty else { return [] }
+        let byproducts = try await byproductFiles(in: copyGit)
+        return dirty.filter { !byproducts.contains($0) }
+    }
+
+    /// Files in `copy` that a save would commit.
+    func unsavedFiles(_ copy: Copy) async throws -> [String] {
+        try await unsavedPaths(in: validatedCopyGit(copy))
     }
 
     /// Whether `copy` has committed or uncommitted changes relative to `targetBranch`'s merge base.
     func hasChanges(_ copy: Copy) async throws -> Bool {
         let copyGit = try await validatedCopyGit(copy)
-        let base = try await copyMergeBase(in: copyGit)
-        let unmerged = try await unmergedPaths(in: copyGit)
-        if !unmerged.isEmpty { return true }
-
-        let baseTree = try await copyGit.treeHash(of: base)
-        let workingTree = try await copyGit.captureTree()
-        return baseTree != workingTree
+        if !(try await unmergedPaths(in: copyGit)).isEmpty { return true }
+        return !(try await changedFiles(copy)).isEmpty
     }
 
     /// Paths changed in `copy` (committed or not) relative to `targetBranch`'s merge base.
@@ -251,11 +268,12 @@ struct WorkspaceLanding: Sendable {
         let unmerged = try await unmergedPaths(in: copyGit)
         if unmerged.isEmpty {
             let workingTree = try await copyGit.captureTree()
-            return try await copyGit.changedPaths(from: base, to: workingTree)
+            let byproducts = try await byproductFiles(in: copyGit)
+            return try await copyGit.changedPaths(from: base, to: workingTree).filter { !byproducts.contains($0) }
         }
         // Index has unresolved entries so captureTree cannot write a tree; union committed and dirty paths.
         let committed = try await copyGit.changedPaths(from: base, to: "HEAD")
-        let dirty = try await copyGit.dirtyPaths()
+        let dirty = try await unsavedPaths(in: copyGit)
         return Self.deduplicated(committed + dirty + unmerged)
     }
 
@@ -276,7 +294,7 @@ struct WorkspaceLanding: Sendable {
         if await copyGit.isAncestor(targetTip, of: "HEAD") {
             return .nothing
         }
-        let dirty = try await copyGit.dirtyPaths()
+        let dirty = try await unsavedPaths(in: copyGit)
         if !dirty.isEmpty {
             return .blocked(reason: .dirtyFiles(dirty))
         }
@@ -343,7 +361,7 @@ struct WorkspaceLanding: Sendable {
             if await copyGit.hasOperationInProgress() {
                 return .blocked(reason: .targetMoved)
             }
-            let copyDirty = try await copyGit.dirtyPaths()
+            let copyDirty = try await unsavedPaths(in: copyGit)
             guard copyDirty.isEmpty else {
                 return .blocked(reason: .targetMoved)
             }

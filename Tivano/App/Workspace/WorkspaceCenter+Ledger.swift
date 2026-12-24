@@ -14,6 +14,9 @@ extension WorkspaceCenter {
             ledger = try await store.load()
             self.store = store
             isLoaded = true
+            if ledger.unreadableRows > 0 {
+                app.alert = AppAlert(title: Chrome.localized("Some workspace records could not be read"), message: Chrome.localized("They are kept in the file, but tasks or messages may be missing here. Workspaces cannot be deleted until this is repaired."))
+            }
         } catch {
             failure = error.localizedDescription
             return

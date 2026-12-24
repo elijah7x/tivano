@@ -426,6 +426,11 @@ func testSaveOddPathsAndIgnoredFiles(_ root: URL) async throws {
     }
     try require(!committedFiles.contains("scratch.ignored"), "saved commit included ignored file")
     try require(!committedFiles.contains { $0.contains("__pycache__") || $0.hasPrefix("new/") }, "saved commit included byproducts: \(committedFiles)")
+    for path in ["__pycache__/a.cpython-315.pyc", "中文目录/__pycache__/b.pyc", "new/deep/node_modules/m/index.js"] {
+        try require(FileManager.default.fileExists(atPath: copyURL.appendingPathComponent(path).path), "save deleted \(path)")
+    }
+    try require(try await landing.unsavedFiles(copy).isEmpty, "byproducts count as unsaved")
+    try require(!(try await landing.changedFiles(copy)).contains { $0.contains("__pycache__") || $0.hasPrefix("new/") }, "byproducts count as changes")
     try require(committedFiles.contains("vendor/node_modules/kept/index.js") && committedFiles.contains("vendor/node_modules/kept/more.js"), "a tracked folder lost its files")
     try require(!committedFiles.contains("build-out/artifact.bin"), "saved commit included ignored dir")
 
@@ -442,6 +447,7 @@ func testSaveOddPathsAndIgnoredFiles(_ root: URL) async throws {
 
     // hasChanges still true after commit because relative to targetBranch merge base.
     try require(try await landing.hasChanges(copy), "committed copy must still report hasChanges relative to merge base")
+    guard case .done = await landing.land(copy, expectedHead: savedCommit, message: "odd") else { throw CheckFailure("byproducts blocked the landing") }
 }
 
 // MARK: - 6. land clean + symlinks, executable bits, deletions, renames, case-only renames, odd paths, submodules

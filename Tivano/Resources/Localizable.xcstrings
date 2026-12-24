@@ -44360,6 +44360,17 @@
         }
       }
     },
+    "Its undone work no longer fits the project. Ask for it again in the workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销的改动和项目现状已对不上，请在工作区里重新提出。"
+          }
+        }
+      }
+    },
     "Jira issues and Confluence pages": {
       "extractionState": "manual",
       "localizations": {
@@ -68581,6 +68592,17 @@
         }
       }
     },
+    "Some workspace records could not be read": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分工作区记录无法读取"
+          }
+        }
+      }
+    },
     "SQL query": {
       "extractionState": "manual",
       "localizations": {
@@ -87702,6 +87724,17 @@
         }
       }
     },
+    "They are kept in the file, but tasks or messages may be missing here. Workspaces cannot be deleted until this is repaired.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些记录仍保留在文件里，但这里可能少了任务或消息。修复之前不能删除工作区。"
+          }
+        }
+      }
+    },
     "Thinking": {
       "extractionState": "manual",
       "localizations": {
@@ -88105,6 +88138,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "此版本的 MiniMax Code 拒絕了該模型變體。請選擇 thinking 變體，或更新 MiniMax Code。"
+          }
+        }
+      }
+    },
+    "This workspace cannot be saved right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区暂时无法保存。"
           }
         }
       }

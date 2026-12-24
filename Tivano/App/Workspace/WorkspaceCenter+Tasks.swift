@@ -164,8 +164,22 @@ extension WorkspaceCenter {
         let undone = ledger.changes.filter { $0.taskID == id && $0.state == .undone && $0.landedCommit != nil }.sorted { $0.createdAt < $1.createdAt }
         if !undone.isEmpty {
             _ = try await landing.save(copy, message: task.title)
-            _ = try await landing.bringUpToDate(copy)
-            _ = try await Git(copy.path).run(["-c", "core.hooksPath=/dev/null", "cherry-pick", "--no-commit"] + undone.compactMap(\.landedCommit))
+            // Everything is saved by now, so going back to HEAD loses nothing. The records stay
+            // until the work is really back.
+            let git = Git(copy.path), noFit = ShellError(Chrome.localized("Its undone work no longer fits the project. Ask for it again in the workspace."))
+            switch try await landing.bringUpToDate(copy) {
+            case .done, .nothing: break
+            case .conflict:
+                try Git.check(await git.run(["merge", "--abort"]))
+                throw noFit
+            case .blocked: throw ShellError(String(format: Chrome.localized("%@ is busy. Try again in a moment."), repo(task.repoID)?.name ?? ""))
+            case .failed(let reason): throw ShellError(reason)
+            }
+            let picked = try await git.run(["-c", "core.hooksPath=/dev/null", "cherry-pick", "--no-commit"] + undone.compactMap(\.landedCommit))
+            guard picked.succeeded else {
+                try Git.check(await git.run(["-c", "core.hooksPath=/dev/null", "reset", "--hard", "HEAD"]))
+                throw noFit
+            }
             for var change in undone {
                 change.state = .abandoned
                 put(.change(change))

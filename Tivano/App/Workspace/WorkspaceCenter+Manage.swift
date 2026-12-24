@@ -74,6 +74,11 @@ extension WorkspaceCenter {
     /// work that never landed stays on its Git branch.
     func delete(_ workspace: UUID) async {
         guard failure == nil, let space = space(workspace), let app else { return }
+        // Deleting takes every row of the workspace with it, the unreadable ones too.
+        guard ledger.unreadableRows == 0 else {
+            app.alert = AppAlert(title: Chrome.localized("Some workspace records could not be read"), message: Chrome.localized("They are kept in the file, but tasks or messages may be missing here. Workspaces cannot be deleted until this is repaired."))
+            return
+        }
         let tasks = tasks(in: workspace)
         wakes.removeValue(forKey: workspace)?.task.cancel()
         for task in tasks where task.state.isOpen { stop(task.id, note: Chrome.localized("Stopped"), byUser: false) }

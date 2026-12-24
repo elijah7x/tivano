@@ -120,10 +120,15 @@ extension WorkspaceCenter {
                             sendBack(id, WorkspacePrompts.checkFailed(command, output: result.output), giveUp: String(format: Chrome.localized("Its check keeps failing: %@"), command))
                             return
                         }
-                        // What the check left behind was not checked. All work is committed, so
-                        // the copy goes back to exactly the tree that was.
-                        _ = try await git.run(["-c", "core.hooksPath=/dev/null", "reset", "--hard", head])
-                        _ = try await git.run(["clean", "-fd"])
+                        // Somebody committed meanwhile: that was not checked, so it goes round again.
+                        guard try await git.commitHash() == head else { continue }
+                        let extra = try await landing.unsavedFiles(copy)
+                        if !extra.isEmpty {
+                            guard let note = try await setAside(extra, in: git, head: head, task: id) else { continue }
+                            change.checkOutput = [change.checkOutput, note].compactMap { $0 }.joined(separator: "\n")
+                            put(.change(touched(change)))
+                        }
+                        guard isCurrent() else { return }
                     }
                 } else if !change.acceptedUnchecked, !WorkspaceRules.isTextOnly(files) {
                     put(.change(touched(change)))
@@ -315,6 +320,25 @@ extension WorkspaceCenter {
         schedule()
     }
 
+    /// What changed while a check ran was not checked, so it does not land. It may be the check's
+    /// own output or somebody's edit: a ref keeps it, then the copy goes back to the checked tree.
+    /// Nil when a file changed again meanwhile; then nothing was taken away.
+    private func setAside(_ files: [String], in git: Git, head: String, task: UUID) async throws -> String? {
+        let tree = try await git.captureTree(paths: files)
+        let commit = try await git.output(["commit-tree", tree, "-p", head, "-m", "Changed while a check ran"]).trimmed
+        let ref = "refs/tivano/set-aside/\(task.uuidString.lowercased())/\(commit.prefix(12))"
+        try Git.check(await git.run(["update-ref", ref, commit]))
+        // The index takes what the ref holds, and Git walks the files back from there. It refuses
+        // when a file is newer than the ref.
+        try Git.check(await git.run(["read-tree", commit]))
+        _ = try await git.run(["update-index", "-q", "--refresh"])
+        guard try await git.run(["read-tree", "-m", "-u", commit, head]).succeeded else {
+            try Git.check(await git.run(["read-tree", head]))
+            return nil
+        }
+        return "Not landed, because it changed while the check ran: \(files.prefix(8).joined(separator: ", ")). Kept in \(ref)."
+    }
+
     // MARK: Undoing
 
     func undo(_ id: UUID) {
@@ -342,7 +366,12 @@ extension WorkspaceCenter {
                 guard problem == nil, let commit = change.landedCommit else { return }
                 change.state = .undoing
                 self.put(.change(self.touched(change)))
-                _ = await self.flush()
+                guard await self.flush() else {
+                    change.state = .landed
+                    self.put(.change(change))
+                    problem = self.failure ?? Chrome.localized("This workspace cannot be saved right now.")
+                    return
+                }
                 let outcome = await Task.detached { await landing.undo(landedCommit: commit, message: "Undo: \(task.title)") }.value
                 change.state = .landed
                 switch outcome {
