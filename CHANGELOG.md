@@ -10,6 +10,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+## [3.5.13] - 2026-12-25
+
 ### English
 
 ### Bug fixes
@@ -33,6 +35,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 ### 优化改进
 
 - 展开详情的子代理浮窗现在默认更高，开头的任务简报不会再被顶栏挡住，一眼就能和精简进度面板区分开。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.5.9] - 2026-12-24
 
