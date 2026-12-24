@@ -406,6 +406,16 @@ func testSaveOddPathsAndIgnoredFiles(_ root: URL) async throws {
     try require(!detected.contains("scratch.ignored"), "changedFiles included ignored file")
     try require(!detected.contains("build-out/artifact.bin"), "changedFiles included ignored dir file")
 
+    // Byproducts of tools never reach the project, whether or not it has an ignore file; a folder of
+    // that name the project tracks is its own business.
+    try writeFile(copyURL.appendingPathComponent("__pycache__/a.cpython-315.pyc"), "x")
+    try writeFile(copyURL.appendingPathComponent("中文目录/__pycache__/b.pyc"), "x")
+    try writeFile(copyURL.appendingPathComponent("new/deep/node_modules/m/index.js"), "x")
+    try writeFile(copyURL.appendingPathComponent("vendor/node_modules/kept/index.js"), "x")
+    let copyGit = Git(copy.path)
+    try Git.check(await copyGit.run(["add", "-f", "--", "vendor/node_modules/kept/index.js"]))
+    try writeFile(copyURL.appendingPathComponent("vendor/node_modules/kept/more.js"), "x")
+
     let message = "Add odd-path files"
     guard let savedCommit = try await landing.save(copy, message: message) else {
         throw CheckFailure("save returned nil with uncommitted odd files")
@@ -415,6 +425,8 @@ func testSaveOddPathsAndIgnoredFiles(_ root: URL) async throws {
         try require(committedFiles.contains(path), "saved commit missing odd path: \(path.debugDescription)")
     }
     try require(!committedFiles.contains("scratch.ignored"), "saved commit included ignored file")
+    try require(!committedFiles.contains { $0.contains("__pycache__") || $0.hasPrefix("new/") }, "saved commit included byproducts: \(committedFiles)")
+    try require(committedFiles.contains("vendor/node_modules/kept/index.js") && committedFiles.contains("vendor/node_modules/kept/more.js"), "a tracked folder lost its files")
     try require(!committedFiles.contains("build-out/artifact.bin"), "saved commit included ignored dir")
 
     let actualMessage = try await commitMessage(of: savedCommit, in: seeded.repo)

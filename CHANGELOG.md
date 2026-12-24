@@ -32,6 +32,36 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 - 展开详情的子代理浮窗现在默认更高，开头的任务简报不会再被顶栏挡住，一眼就能和精简进度面板区分开。
 
+## [4.0.0-beta.1] - 2026-12-24
+
+### English
+
+### New features
+
+- Workspaces, only in the 4.0 beta. A workspace holds several projects and one conversation: say what you want, and the main thread splits it into tasks, hands them to other agents and tells you when it is done.
+- The main thread never edits your code. Each task runs in its own copy of the project, and its work joins your branch only after its check has passed again in Tivano. Undo takes a task back out.
+- You are asked only when a choice is yours. Questions show up in one place, and pushing or publishing always waits for your click, whatever you typed before.
+- Sub-agent roles from Settings do the tasks, each on its own model. A role can have a backup model for when the first one is unavailable; without one, Tivano asks you instead of switching quietly.
+- The main thread runs on Claude Code, Codex or Tivano Code. Change its model at any time and the workspace carries on, also after a restart.
+
+### Refinements
+
+- This beta has everything in 3.5.9. The stable version does not include workspaces.
+
+### 简体中文
+
+### 新功能
+
+- 新增工作区，仅在 4.0 测试版提供。一个工作区可以放多个项目，只有一条对话：你说想要什么，主线程负责拆任务、派给其他智能体，做完再告诉你。
+- 主线程不碰代码。每个任务都在独立的项目副本里进行，Tivano 重新跑一遍检查，通过后才合入你的分支；不想要了，点「撤销」就能退回。
+- 只有真正该你决定的事才会问你，问题只出现在一个地方。推送和发布一定要你点按钮，打字说「好」不算批准。
+- 任务由「设置」里的子代理角色来做，每个角色可以用不同的模型，还能设一个备用模型。没设备用时，模型不可用会先问你，不会悄悄换掉。
+- 主线程可以用 Claude Code、Codex 或 Tivano Code。中途换模型、重启应用，工作区都能接着做。
+
+### 优化改进
+
+- 包含 3.5.9 的全部内容。正式版不包含工作区。
+
 ## [3.5.9] - 2026-12-24
 
 ### English

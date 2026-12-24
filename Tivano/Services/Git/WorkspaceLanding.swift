@@ -193,6 +193,7 @@ struct WorkspaceLanding: Sendable {
             throw ShellError("Cannot save while the task copy has unresolved conflicts: \(unmerged.joined(separator: ", "))")
         }
 
+        try await removeByproducts(in: copyGit, at: copy.path)
         let dirty = try await copyGit.dirtyPaths()
         if dirty.isEmpty { return nil }
 
@@ -212,6 +213,22 @@ struct WorkspaceLanding: Sendable {
         )
         try Git.check(commit)
         return try await copyGit.commitHash(of: "HEAD")
+    }
+
+    /// What tools leave behind by themselves. A project without an ignore file would get it committed.
+    private static let byproducts: Set<String> = ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", "DerivedData", ".DS_Store"]
+
+    /// Deletes untracked, non-ignored byproducts from the copy. Nothing Git tracks is touched.
+    private func removeByproducts(in copyGit: Git, at root: String) async throws {
+        let listed = try await copyGit.output(["ls-files", "--others", "--exclude-standard", "--directory", "-z"])
+        for path in listed.split(separator: "\0") {
+            let parts = path.split(separator: "/")
+            guard let last = parts.firstIndex(where: { Self.byproducts.contains(String($0)) }) else { continue }
+            let folder = parts[...last].joined(separator: "/")
+            // A tracked file inside means the project keeps this folder on purpose.
+            guard try await copyGit.output(["--literal-pathspecs", "ls-files", "-z", "--", folder]).isEmpty else { continue }
+            try? FileManager.default.removeItem(atPath: root + "/" + folder)
+        }
     }
 
     /// Whether `copy` has committed or uncommitted changes relative to `targetBranch`'s merge base.

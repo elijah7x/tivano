@@ -157,6 +157,7 @@ enum WorkspacePrompts {
         \(place)\(prepare)
         Follow the project's own instructions. Work the details out yourself and finish the whole task in this turn. Nobody answers while you work.
         Verify the result with a command that fails when it is wrong, and run it before you finish.
+        Everything left in this folder that Git does not ignore becomes part of the project: remove what you only needed on the way.
 
         ## How to end
         End your last message with this block and nothing after it:
