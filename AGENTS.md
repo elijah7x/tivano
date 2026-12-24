@@ -43,7 +43,11 @@
   (`Charts`, `Chrome`, `Common`, `Markdown`, `Sound`, `Theme`) reach only into Core.
 - `Tivano/App` (entry, model, runtime, window, captures, control, quick chat, token usage, views) reaches all.
 - Place new code in the lowest layer whose dependencies it needs; split upward dependencies into an extension
-  above (see `App/HydraCookbook+Resolve.swift`). No test target; verification uses `python3 scripts/verify.py`.
+  above (see `App/HydraCookbook+Resolve.swift`). Hostless `Core` + `Services` logic tests live in the Swift
+  Testing target `Tests/TivanoLogicTests/` (`python3 scripts/tivano_logic_tests.py`, also wired into
+  `python3 scripts/verify.py`); write new `Core`/`Services` regression tests there in Swift rather than adding
+  new Python-wrapped `swiftc` check scripts, and keep `Tests/` strictly isolated from real user data, Keychain,
+  `UserDefaults.standard`, and network. App/UI/fake-peer/CLI verification continues via `python3 scripts/verify.py`.
 - `runtime/tivano-code` is the TypeScript sidecar that runs Tivano Code on Pi (built with Bun by
   `scripts/build_tivano_code_runtime.sh`, contract in `docs/architecture/tivano-code-runtime.md`, checked by
   `scripts/tivano_code_runtime_checks.py`); it must never load user or project Pi extensions.
@@ -51,10 +55,13 @@
 ## Checks
 
 - Run `python3 scripts/verify.py` locally before merging into `main` or finalizing a release; any `FAIL`,
-  `TIMEOUT`, or missing prerequisite blocks merge or release. Never weaken assertions, timeouts, or thresholds.
-- For bugs an offline check can catch, add or extend that check and register its covered files in `verify.py`
-  in the same commit. Check scripts must fail explicitly on mismatched markers/targets and never fall back to
-  real network, Keychain, or user data.
+  `TIMEOUT`, or missing prerequisite blocks merge or release. Independent fast checks run in a bounded worker
+  pool (`--check-workers N`, `1` for serial) with locked per-slot Swift module caches; `tivano_logic_tests` runs
+  the incremental `TivanoLogicTests` target when `Core`, `Services`, or `Tests/TivanoLogicTests/` change. Never
+  weaken assertions, timeouts, or thresholds.
+- For bugs an offline check can catch, add a Swift Testing case in `Tests/TivanoLogicTests/` (for `Core`/`Services`
+  logic) or add/extend a `scripts/*_checks.py` suite registered in `verify.py` in the same commit. Check scripts
+  must fail explicitly on mismatched markers/targets and never fall back to real network, Keychain, or user data.
 - Thor build-host CI (`ci_gate.py` / `thor_ci.py`, tracking `main` by default) is an optional on-demand
   capability and does not block `scripts/ship.sh` by default; set `TIVANO_REQUIRE_CI_GATE=1` to enforce a
   passing build-host CI record. See `docs/operations/build-host-ci.md` for `verify.py`, `ci_gate.py`, and `reused_from`.

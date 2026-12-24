@@ -27,6 +27,15 @@ The owner commissioned structural work so that a dozen conversations can run abo
 - **Storage format**: the owner accepts forward-only changes. Sub-agent reports move out of `library.json` and `library-cold.json` into a side store. Downgrades stay unsupported.
 - **Still gated**: per-row SQLite for thread metadata stays behind the SQLite trigger below, re-measured after reports leave the library files. The background daemon stays rejected.
 
+## Owner commission: native logic tests and parallel verification (2026-12-24)
+
+With `scripts/*_checks.py` having grown past 150 scripts (~6.3 MB Python, mostly cold per-check `swiftc` compiles), the owner commissioned a long-term test-pipeline upgrade while preserving the single-target production app layout:
+
+- **No production file moves or Swift Package module split**: `Tivano` stays one app target with four-layer boundary enforcement (`scripts/layer_boundary_checks.py`), keeping `main -> beta` merges free of directory-move churn.
+- **Hostless Swift Testing target (`TivanoLogicTests`)**: `project.yml` defines a Developer-ID-signed, hostless unit-test target compiling `Tivano/Core`, `Tivano/Services`, and `Tests/TivanoLogicTests/` in one incremental module (run via `scripts/tivano_logic_tests.py` and wired into `scripts/verify.py`), without building or launching `Tivano.app`.
+- **Parallel fast checks + locked per-slot module caches**: `scripts/verify.py` runs independent fast checks in a bounded worker pool (`--check-workers`, default 4 on laptops / up to 6 at full speed, `1` for serial) with `flock`-locked persistent per-slot Swift module caches wiped on timeout/signal interruption.
+- **New-test & migration rule**: all new `Core`/`Services` logic regression tests go into `Tests/TivanoLogicTests/` (strictly isolated from real Keychain, `UserDefaults.standard`, network, and user data). Remaining Python `swiftc` checks migrate incrementally with parity and negative-control proof before retirement.
+
 ## Trigger summary
 
 | Area | Trigger to act | Evidence required | Default stance |

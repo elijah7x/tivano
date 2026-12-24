@@ -251,10 +251,15 @@ of truth.
   release.
 - `--base` auto-detection: `scripts/verify.py` automatically chooses `preview`
   when `HEAD` carries unmerged preview commits, and `main` otherwise.
-- Shared DerivedData cache: local worktrees reuse a lock-guarded shared
-  `<artifact-root>/private-artifacts/verify-derived.noindex`, falling back to
-  worktree-local `build.noindex/verify-derived` when the lock is busy or when
-  `tivano.ci.owned=true`.
+- Shared DerivedData & per-slot Swift module caches: local worktrees reuse a
+  lock-guarded shared `<artifact-root>/private-artifacts/verify-derived.noindex`
+  (and `verify-logic-tests-derived.noindex` for `tivano_logic_tests`), falling
+  back to worktree-local `build.noindex/` when busy or `tivano.ci.owned=true`.
+  Independent fast checks run in a bounded worker pool (`--check-workers`,
+  `TIVANO_VERIFY_CHECK_WORKERS`, or `tivano.verify.checkWorkers`; pass `1` for
+  serial), each claiming a `flock`-locked slot under
+  `private-artifacts/verify-module-cache.noindex/` that is wiped automatically
+  on timeout or signal termination.
 - Local throttling: local non-GUI builds and checks run under mild utility QoS
   with `nice 10` and reserve 2 CPU cores. Pass `--full-speed`, set
   `TIVANO_VERIFY_FULL_SPEED=1`, or set `git config tivano.verify.fullSpeed true`
