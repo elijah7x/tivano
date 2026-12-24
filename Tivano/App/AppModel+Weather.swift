@@ -163,7 +163,7 @@ extension AppModel {
             if !runtime.questions.isEmpty { questionParents.insert(parent) }
         }
         let visibleThreads = threads.lazy.filter { thread -> Bool in
-            if !thread.isStandaloneListCandidate {
+            if thread.isArchived || thread.isHydraHead || thread.isInPanel || thread.workspaceRef != nil {
                 return false
             }
             if let projectID: UUID = thread.projectID {

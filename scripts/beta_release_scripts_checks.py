@@ -680,10 +680,15 @@ def check_ship_beta_preflight_notes(tmp_root: Path) -> None:
     config_dir = work_dir / "config"
     scripts_dir.mkdir(parents=True)
     config_dir.mkdir(parents=True)
-    for name in ("ship_beta.sh", "version.sh", "build_changelog.py"):
+    for name in ("ship_beta.sh", "version.sh", "build_changelog.py", "release_line_checks.py"):
         dst = scripts_dir / name
         shutil.copy2(ROOT / "scripts" / name, dst)
         dst.chmod(0o755)
+
+    # Only a 4.0-line tree gets as far as its notes.
+    gate = Path("Tivano/Core/Models/Workspace.swift")
+    (work_dir / gate).parent.mkdir(parents=True)
+    shutil.copy2(ROOT / gate, work_dir / gate)
 
     marker = work_dir / "release-called"
     fake_release = scripts_dir / "release.sh"
@@ -694,11 +699,11 @@ def check_ship_beta_preflight_notes(tmp_root: Path) -> None:
     fake_release.chmod(0o755)
 
     (config_dir / "release.xcconfig").write_text(
-        "MARKETING_VERSION = 3.2.0\nTIVANO_RELEASE_VERSION = 3.2.0-beta.1\nCURRENT_PROJECT_VERSION = 75\n",
+        "MARKETING_VERSION = 4.0.0\nTIVANO_RELEASE_VERSION = 4.0.0-beta.1\nCURRENT_PROJECT_VERSION = 75\n",
         encoding="utf-8",
     )
     (work_dir / "CHANGELOG.md").write_text(
-        "# Changelog\n\n## [3.2.0-beta.1] - 2026-12-03\n\n- Plain bullet without required heading\n",
+        "# Changelog\n\n## [4.0.0-beta.1] - 2026-12-03\n\n- Plain bullet without required heading\n",
         encoding="utf-8",
     )
     for argv in (

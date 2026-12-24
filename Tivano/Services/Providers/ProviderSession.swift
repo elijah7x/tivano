@@ -410,3 +410,14 @@ extension ApprovalRequest.Kind {
         }
     }
 }
+
+/// What a coordinator's session launches with on top of an ordinary chat. Its presence is what
+/// locks the session: no file edits, no shell, no servers or plugins of the user's.
+struct WorkspaceCoordinatorLaunch: Hashable, Sendable {
+    var workspaceID: UUID
+    var prompt: String
+    /// Loopback MCP endpoint, for providers that connect over HTTP.
+    var endpoint: URL
+    /// Names the workspace to the endpoint. Never logged.
+    var token: String
+}

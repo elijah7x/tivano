@@ -82,6 +82,7 @@ struct AppModel {{
         var isArchived = false
         var isHydraHead = false
         var isInPanel = false
+        var workspaceRef: UUID? = nil
         var unreadStatus: TurnStatus? = nil
         var lastStatus: TurnStatus? = nil
         var hasUnread = false

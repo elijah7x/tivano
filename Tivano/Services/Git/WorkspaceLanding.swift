@@ -220,11 +220,12 @@ struct WorkspaceLanding: Sendable {
 
     /// Deletes untracked, non-ignored byproducts from the copy. Nothing Git tracks is touched.
     private func removeByproducts(in copyGit: Git, at root: String) async throws {
-        let listed = try await copyGit.output(["ls-files", "--others", "--exclude-standard", "--directory", "-z"])
-        for path in listed.split(separator: "\0") {
+        let listed = try await copyGit.output(["ls-files", "--others", "--exclude-standard", "-z"])
+        let folders = Set(listed.split(separator: "\0").compactMap { path -> String? in
             let parts = path.split(separator: "/")
-            guard let last = parts.firstIndex(where: { Self.byproducts.contains(String($0)) }) else { continue }
-            let folder = parts[...last].joined(separator: "/")
+            return parts.firstIndex { Self.byproducts.contains(String($0)) }.map { parts[...$0].joined(separator: "/") }
+        })
+        for folder in folders {
             // A tracked file inside means the project keeps this folder on purpose.
             guard try await copyGit.output(["--literal-pathspecs", "ls-files", "-z", "--", folder]).isEmpty else { continue }
             try? FileManager.default.removeItem(atPath: root + "/" + folder)

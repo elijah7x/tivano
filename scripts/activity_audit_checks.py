@@ -49,6 +49,8 @@ struct Settings { var taskSleepMode = Mode.on }
     var hasActiveTurns = false, activeWorkIsLimitWait = false
     var activeTaskThreadIDs: Set<UUID> = []
     var taskSleepPrevention = SleepPrevention()
+    struct Workspaces { var isActing = false }
+    var workspaces = Workspaces()
     func existingRuntime(for id: UUID) -> ThreadRuntime? { runtimes[id] }
 '''
 swift = swift.replace('/* PERSISTED_STATE */', declaration('Tivano/App/Runtime/ThreadRuntime.swift', '    var holdsOnlyPersistedState:'))

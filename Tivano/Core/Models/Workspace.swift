@@ -10,13 +10,6 @@ enum WorkspaceFeature {
     }
 }
 
-/// Set on a chat that belongs to a workspace: its main thread (`taskID` nil) or one task's.
-struct WorkspaceRef: Codable, Hashable, Sendable {
-    var workspaceID: UUID
-    var taskID: UUID?
-    var isMainThread: Bool { taskID == nil }
-}
-
 struct WorkspaceSpace: Codable, Identifiable, Hashable, Sendable {
     var id = UUID()
     var name: String
@@ -272,17 +265,6 @@ enum WorkspaceLedgerMutation: Hashable, Sendable {
 }
 
 // MARK: - The coordinator's tools
-
-/// What a coordinator's session launches with on top of an ordinary chat. Its presence is what
-/// locks the session: no file edits, no shell, no servers or plugins of the user's.
-struct WorkspaceCoordinatorLaunch: Hashable, Sendable {
-    var workspaceID: UUID
-    var prompt: String
-    /// Loopback MCP endpoint, for providers that connect over HTTP.
-    var endpoint: URL
-    /// Names the workspace to the endpoint. Never logged.
-    var token: String
-}
 
 enum WorkspaceToolCall: Hashable, Sendable {
     case dispatchTask(title: String, repo: String, brief: String, doneWhen: String, role: String?, after: [String])

@@ -179,6 +179,13 @@ struct ThreadBranchOrigin: Codable, Hashable, Sendable {
     var lastCopiedTurnID: UUID? = nil
 }
 
+/// Set on a chat that belongs to a workspace: its main thread (`taskID` nil) or one task's.
+struct WorkspaceRef: Codable, Hashable, Sendable {
+    var workspaceID: UUID
+    var taskID: UUID?
+    var isMainThread: Bool { taskID == nil }
+}
+
 struct ChatThread: Codable, Identifiable, Hashable, Sendable {
     static let untitled = "New thread"
     /// The title as shown to the user: the untitled sentinel is translated; real titles stay as typed.

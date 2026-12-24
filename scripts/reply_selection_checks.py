@@ -36,7 +36,7 @@ for path, marker in (
     ("Tivano/App/Views/Chat/MessagePopoverMenu.swift", "@MainActor\nfinal class SelectionCopy"),
     ("Tivano/App/Views/Chat/MessagePopoverMenu.swift", "fileprivate final class RightClickCatcherView"),
     ("Tivano/UI/Chrome/Popovers.swift", "struct RowAction:"),
-    ("Tivano/App/Runtime/ThreadRuntime.swift", "struct ReplyQuote:"),
+    ("Tivano/App/Runtime/ReplyQuote.swift", "struct ReplyQuote:"),
     ("Tivano/App/Runtime/ThreadRuntime.swift", "struct DraftCommand:"),
     ("Tivano/App/Runtime/ThreadRuntime.swift", "struct ComposerDraft:"),
 ):

@@ -2168,7 +2168,7 @@ final class AppModel {
         // entered is where the new chat starts. Before any preference has been recorded,
         // the chat last worked in stands in.
         let recentThread = current == nil
-            ? threads.filter { !$0.isHelper && $0.workspaceRef == nil && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
+            ? threads.filter { !$0.isHelper && (project != nil || $0.projectID == nil) && $0.workspaceRef == nil }.max { $0.updatedAt < $1.updatedAt }
             : nil
         let recentSubagentThread = current == nil
             ? threads.filter { !$0.isHelper && $0.workspaceRef == nil && ($0.hydraEnabled || $0.chimeraEnabled) && (project != nil || $0.projectID == nil) }.max { $0.updatedAt < $1.updatedAt }
