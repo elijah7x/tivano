@@ -14,6 +14,9 @@
 # a failed run can be repeated. Build-host CI gate runs only when
 # TIVANO_REQUIRE_CI_GATE=1. Never installs, quits or launches an app; Release is
 # updated through its own updater.
+#
+# main is the stable line: scripts/release_line_checks.py --expect stable runs before anything is
+# prepared, built or pushed, so a stable release never carries the 4.0-only Workspace feature.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -131,6 +134,12 @@ MAIN_CHECKOUT=$(checkout_of main)
 MAIN_ID=$(worktree_identity "$MAIN_CHECKOUT" main) || fail "Invalid main checkout."
 assert_clean "$MAIN_CHECKOUT"
 MAIN_START=$(git rev-parse main)
+
+# The stable line check comes first: nothing is prepared, built or published from a main that
+# carries 4.0-only paths or identifiers (docs/packaging.md, "The stable line and the 4.0 beta line").
+step "Checking that main is the stable line"
+python3 "$MAIN_CHECKOUT/scripts/release_line_checks.py" --ref main --expect stable \
+  || fail "main is not a stable-line tree; nothing was prepared, built or published. Only main merges into beta, never beta into main."
 
 step "Checking main and versions"
 git fetch origin --prune --tags --quiet

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Publishes a GitHub-only beta prerelease without touching the stable update feed or mirror.
 # Run scripts/ship_beta.sh from a clean local beta branch. Never installs.
+# beta is the permanent 4.0 line: the release-line check runs before anything is built or published.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -10,6 +11,10 @@ fail() { echo "$1" >&2; exit 1; }
 [ "$#" = 0 ] || fail "Usage: scripts/ship_beta.sh"
 [ "$(git branch --show-current)" = beta ] || fail "Run from local branch beta."
 [ -z "$(git status --porcelain)" ] || fail "Commit pending changes before shipping."
+# beta is the 4.0 line and must still carry the Workspace feature behind its gate, with a 4.x
+# MARKETING_VERSION (docs/packaging.md, "The stable line and the 4.0 beta line").
+python3 scripts/release_line_checks.py --ref HEAD --expect beta \
+  || fail "beta is not a 4.0-line tree; nothing was built or published."
 VERSION=$(scripts/version.sh release full)
 [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)$ ]] || fail "Release version must be X.Y.Z-beta.N."
 TITLE="Tivano ${BASH_REMATCH[1]} Beta ${BASH_REMATCH[2]}"

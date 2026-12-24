@@ -1,6 +1,7 @@
 #!/bin/bash
 # Publishes a GitHub-only prerelease that no update channel offers to stable users.
 # Run scripts/ship_preview.sh from a clean local preview branch. Never installs.
+# preview is on the stable line: the release-line check runs before anything is built or published.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -10,6 +11,10 @@ fail() { echo "$1" >&2; exit 1; }
 [ "$#" = 0 ] || fail "Usage: scripts/ship_preview.sh"
 [ "$(git branch --show-current)" = preview ] || fail "Run from local branch preview."
 [ -z "$(git status --porcelain)" ] || fail "Commit pending changes before shipping."
+# The preview branch belongs to the stable line and never carries the 4.0-only Workspace feature
+# (docs/packaging.md, "The stable line and the 4.0 beta line").
+python3 scripts/release_line_checks.py --ref HEAD --expect stable \
+  || fail "preview is not a stable-line tree; nothing was built or published. Only main merges into preview, never beta."
 VERSION=$(scripts/version.sh release full)
 [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-preview\.([1-9][0-9]*)$ ]] || fail "Release version must be X.Y.Z-preview.N."
 TITLE="Tivano ${BASH_REMATCH[1]} Preview ${BASH_REMATCH[2]}"

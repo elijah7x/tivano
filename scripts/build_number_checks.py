@@ -271,7 +271,7 @@ def check_ship_reprepare(base: Path) -> None:
     repo = base / "ship"
     (repo / "scripts").mkdir(parents=True)
     (repo / "config").mkdir()
-    for name in ("ship.sh", "set_version.py", "build_number.py", "release_credits.py"):
+    for name in ("ship.sh", "set_version.py", "build_number.py", "release_credits.py", "release_line_checks.py"):
         shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
     (repo / "scripts/release.sh").write_text(STUB_RELEASE, encoding="utf-8")
     (repo / "scripts/release.sh").chmod(0o755)

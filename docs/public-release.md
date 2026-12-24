@@ -123,6 +123,11 @@ The release build also requires Xcode and XcodeGen.
   `publish_release.sh` from that clean `main` checkout. Push `main` to `origin`
   only with explicit push authorization or as part of an explicit release
   request (`scripts/ship.sh`); a tag does not update `main`.
+- Stable releases come from the stable line only. `scripts/ship.sh` and
+  `scripts/ship_preview.sh` run `scripts/release_line_checks.py --expect stable`
+  before anything is prepared, built or published, and `scripts/ship_beta.sh`
+  runs it with `--expect beta`; a failed check blocks the release. See
+  [the stable line and the 4.0 beta line](packaging.md#the-stable-line-and-the-40-beta-line).
 - By default, `scripts/ship.sh` adopts the current version in
   `config/dev.xcconfig` (`scripts/set_version.py release catch-up-dev`), or uses
   an explicitly passed `x.y.z` (`scripts/ship.sh x.y.z`, aligning both
@@ -141,8 +146,10 @@ The release build also requires Xcode and XcodeGen.
 - Review the local push policy: the tracked `.githooks/pre-push` guard enforces
   fast-forward-only pushes on `main` (and optional `preview` or `beta`), rejects
   history rewrites and pre-migration root ancestry so legacy history cannot flow
-  back, and permits `v*` tags only when they point at `origin/main` (or a
-  reviewed preview or beta commit). Do not disable the hook or use `--no-verify`.
+  back, permits `v*` tags only when they point at `origin/main` (or a
+  reviewed preview or beta commit), and refuses `main`, `preview`, stable tags
+  and preview tags whose tree carries a 4.0-only path
+  (`config/beta-only-paths.txt`). Do not disable the hook or use `--no-verify`.
 - Review the DMG appearance and run a first-install and update smoke check on
   a machine that has not trusted the local development certificate. Confirm
   launch, provider login, permissions, and localization. Changes
@@ -229,6 +236,9 @@ Keep the tracked `.githooks/pre-push` guard installed
 refuses to overwrite a different existing hook). It enforces fast-forward-only
 pushes on `main`, `preview`, and `beta`, blocks pre-migration root ancestry so
 legacy history cannot flow back, validates `v*` version tags against
-`origin/main` (or reviewed preview/beta commits), and allows remote branch
-cleanup deletion only with the exact reviewed ref and SHA
+`origin/main` (or reviewed preview/beta commits), refuses any `main`, `preview`,
+stable-tag or preview-tag push whose tree carries a 4.0-only path (the stable
+line never contains Workspace; see
+[packaging](packaging.md#the-stable-line-and-the-40-beta-line)), and allows remote
+branch cleanup deletion only with the exact reviewed ref and SHA
 (`TIVANO_CLEANUP_REF` / `TIVANO_CLEANUP_SHA`).

@@ -74,6 +74,7 @@ def check(name, layer, arguments, timeout, prerequisites, triggers,
 
 # Register every new check and all its covered inputs here; this is the coverage source of truth.
 CHECKS = (
+    check('release_line_checks', 'fast', (), 60, (), ('config/beta-only-paths.txt', 'config/release.xcconfig', 'Tivano/', 'scripts/'), 'none (read-only)'),
     check('tivano_logic_tests', 'fast', (), 600, SWIFT,
           ('Tests/TivanoLogicTests/', 'Tivano/Core/', 'Tivano/Services/'),
           'shared incremental logic-test DerivedData', serial=True),

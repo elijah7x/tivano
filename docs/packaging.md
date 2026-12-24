@@ -177,30 +177,33 @@ identity (`dev.tivano.Tivano`) with the unbadged Release icon — never a `PRE`,
 `Tivano Preview` (`dev.tivano.Tivano.preview`) and `Tivano Dev`
 (`dev.tivano.Tivano.dev`) editions.
 
-`preview` and `beta` branches are created on demand by the owner, not kept
-long-lived or limited to major versions: create `preview` or `beta` from `main`
-only on an explicit owner request, and never create, keep long-term, or restore
-either branch unprompted. While `preview` or `beta` exists, it runs parallel to
-local `main` and may be fast-forward pushed to `origin/preview` or
-`origin/beta` on an explicit owner request. Merge `main` into `preview` or
-`beta` with an ordinary merge commit when wanted. When preview or beta features
-ship stable, merge or squash them into `main`, then delete the local `preview`
-or `beta` branch. Delete remote `preview` or `beta` only on a separate explicit
-owner instruction (a merge never authorizes it), after confirming the remote tip
-is contained in what landed (`git merge-base --is-ancestor <remote branch SHA>
-<landed local branch tip>`); pass `TIVANO_CLEANUP_REF=refs/heads/preview` (or
-`refs/heads/beta`) and `TIVANO_CLEANUP_SHA=<that exact SHA>` through the
-pre-push guard. Current tooling (`scripts/ship_preview.sh`,
-`scripts/ship_beta.sh`, `scripts/package_local.sh --preview`, the pre-push
-guard, and `scripts/verify.py` base auto-detection) assumes at most one active
-branch named `preview` and one named `beta` at a time; running multiple preview
-or beta lines in parallel requires updating those tools first. On `preview` or
-`beta`, set `config/release.xcconfig` with
-`scripts/set_version.py release X.Y.Z-preview.N` (or `X.Y.Z-beta.N`) and write a
-`## [X.Y.Z-preview.N] - YYYY-MM-DD` (or `## [X.Y.Z-beta.N] - YYYY-MM-DD`)
-CHANGELOG section following the same Release-note prose standard below (matching
-`## [3.0.0]`). `MARKETING_VERSION` stays numeric; `TivanoReleaseVersion` carries
-the full identity.
+`preview` is created on demand by the owner and is not kept long-lived: create
+`preview` from `main` only on an explicit owner request, never create, keep
+long-term, or restore it unprompted, and merge `main` into `preview` with an
+ordinary merge commit when wanted. When preview features ship stable, merge or
+squash them into `main`, then delete the local `preview` branch. Delete remote
+`preview` only on a separate explicit owner instruction (a merge never authorizes
+it), after confirming the remote tip is contained in what landed
+(`git merge-base --is-ancestor <remote branch SHA> <landed local branch tip>`);
+pass `TIVANO_CLEANUP_REF=refs/heads/preview` and
+`TIVANO_CLEANUP_SHA=<that exact SHA>` through the pre-push guard. `preview`
+belongs to the stable line and never contains Workspace or any other 4.0-only
+feature.
+
+`beta` is not an on-demand branch: it is the permanent 4.0 line, described under
+[The stable line and the 4.0 beta line](#the-stable-line-and-the-40-beta-line).
+It may be fast-forward pushed to `origin/beta` on an explicit owner request and
+is deleted only when the owner ends the split. Current tooling
+(`scripts/ship_preview.sh`, `scripts/ship_beta.sh`,
+`scripts/package_local.sh --preview`, the pre-push guard, and
+`scripts/verify.py` base auto-detection) assumes at most one branch named
+`preview` and one named `beta` at a time; running multiple preview or beta lines
+in parallel requires updating those tools first. On `preview` or `beta`, set
+`config/release.xcconfig` with `scripts/set_version.py release X.Y.Z-preview.N`
+(or `X.Y.Z-beta.N`) and write a `## [X.Y.Z-preview.N] - YYYY-MM-DD` (or
+`## [X.Y.Z-beta.N] - YYYY-MM-DD`) CHANGELOG section following the same
+Release-note prose standard below (matching `## [3.0.0]`). `MARKETING_VERSION`
+stays numeric; `TivanoReleaseVersion` carries the full identity.
 
 An explicit owner request ("发 preview") authorizes `scripts/ship_preview.sh`;
 an explicit owner request ("发 beta") authorizes `scripts/ship_beta.sh`. Each
@@ -230,20 +233,59 @@ with `scripts/package_local.sh --preview`; every commit landing on `preview`
 advances `N` in the same commit (`scripts/set_version.py preview next`), while
 packaging never changes it.
 
+## The stable line and the 4.0 beta line
+
+From 4.0 on, the branches diverge for good. `beta` is the permanent 4.0 line
+(`4.0.0-beta.1`, `4.0.0-beta.2`, ...). `main`, the 3.x releases and `preview`
+form the stable line. **Stable releases do not contain Workspace** — nor any
+later 4.0-only feature — while `beta` receives everything `main` gets, including
+the 3.x fixes and improvements.
+
+- **Direction:** `main` -> `beta` only, by ordinary merge commit (`git merge main`
+  on `beta`). Nothing ever merges from `beta` into `main` or `preview`; the split
+  ends only on the owner's explicit decision, and until then the remote `beta`
+  branch is never deleted.
+- **Conflicts** are expected only in `CHANGELOG.md` and `config/release.xcconfig`.
+  Keep beta's release version (its `MARKETING_VERSION`, `TIVANO_RELEASE_VERSION`
+  and `CURRENT_PROJECT_VERSION`; `main` carries the 3.x line), keep all of
+  `main`'s changelog sections, and put the beta sections in date order among them.
+- **4.0-only work** branches from `beta` and merges back to `beta`. Fixes that
+  also apply to 3.x are made on `main` first and then merged over to `beta`.
+- **New 4.0-only files** are added to `config/beta-only-paths.txt` in the same
+  commit that adds the file (and to the fallback copy in `.githooks/pre-push`).
+  That list lives on both lines unchanged. Shared files that reference the
+  feature (such as `AppModel.swift` or `Library.swift`) need no entry: the check
+  also refuses the identifiers `WorkspaceCenter`, `WorkspaceFeature` and
+  `workspaceRef` in any Swift file under `Tivano/` on the stable line.
+- **`beta.N` steps by one** for each published beta:
+  `python3 scripts/set_version.py release X.Y.Z-beta.<N+1>` in the commit that
+  carries the new changelog section.
+- **Enforcement:** `scripts/release_line_checks.py` decides the line of a tree
+  (`--expect auto`: beta when `TIVANO_RELEASE_VERSION` is `X.Y.Z-beta.N` with
+  `X >= 4`) and verifies it. `scripts/ship.sh` and `scripts/ship_preview.sh`
+  run it with `--expect stable` and `scripts/ship_beta.sh` with `--expect beta`
+  before anything is built or published; `scripts/package_local.sh` runs it with
+  `--expect auto` before building Release. The pre-push guard refuses `main`,
+  `preview`, stable tags and preview tags whose tree contains a listed path,
+  reading the list from the pushed commit's own `config/beta-only-paths.txt`
+  and from its built-in fallback, so deleting the list cannot disarm it. Only
+  trees are inspected, never ancestry, which is why `ship_beta.sh` keeps
+  publishing a commit whose parent is live `main`.
+
 ## Merging and integration
 
-- Single mainline (`main`): daily development uses local `main` (the legacy
-  `dev` branch and `integrate-dev` worktree are retired; `preview` and `beta`
-  are created from `main` only on demand). The long-lived checkout always stays
-  on local `main`.
+- Single mainline (`main`): daily development for the stable line uses local
+  `main` (the legacy `dev` branch and `integrate-dev` worktree are retired;
+  `preview` is created from `main` only on demand and `beta` is the permanent
+  4.0 line). The long-lived checkout always stays on local `main`.
 - Direct edits vs. worktrees: when the long-lived checkout is clean and there is
   no concurrent conflict, single-task changes may be made directly on `main`.
   When multiple tasks or agents run concurrently, `main` has unfinished work, or
   a change is large, work in an isolated worktree branched from `main` (such as
   `worktrees.noindex/<task>` or a Tivano session worktree) and merge back into
-  local `main` after `python3 scripts/verify.py` passes. (If an on-demand
-  `preview` or `beta` branch is active, keep its integration worktree detached,
-  e.g. `integrate-preview` or `integrate-beta`.)
+  local `main` after `python3 scripts/verify.py` passes. (Keep the worktree used
+  to integrate `preview` or `beta` detached, e.g. `integrate-preview` or
+  `integrate-beta`.)
 - Landing changes on `main`: include a `## [Unreleased]` CHANGELOG entry for
   user-facing changes — written in the same concise Release-note prose style
   defined below — and, for code changes, advance the local Dev version
@@ -256,10 +298,11 @@ packaging never changes it.
   happens only on explicit push authorization or as part of an explicit release
   (`scripts/ship.sh`). Keep the local pre-push guard (`.githooks/pre-push`) and
   do not bypass it (it allows fast-forward `main`, `preview`, and `beta` pushes,
-  blocks pre-migration root history from flowing back, and validates `v*` tags:
-  `vX.Y.Z` on `origin/main` or reviewed preview/beta tags). Never rewrite existing
-  history or force-push unless the owner explicitly authorizes a specific
-  history migration (past migrations never carry forward).
+  blocks pre-migration root history from flowing back, validates `v*` tags:
+  `vX.Y.Z` on `origin/main` or reviewed preview/beta tags, and refuses `main`,
+  `preview`, stable tags and preview tags whose tree carries a 4.0-only path).
+  Never rewrite existing history or force-push unless the owner explicitly
+  authorizes a specific history migration (past migrations never carry forward).
 - Outside pull requests: because `main` is the single mainline, accepted
   external PRs can be merged directly or cherry-picked/squashed onto `main`
   after local testing and verification. Preserve the contributor's identity from
