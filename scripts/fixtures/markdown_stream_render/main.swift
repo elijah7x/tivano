@@ -109,7 +109,8 @@ MainActor.assumeIsolated {
     guard spend.totalTokens == .max, spend.inputTokens == .max, 2.addingClamped(3) == 5,
           Int.min.addingClamped(-1) == .min,
           ContextUsage.percent(usage.fraction ?? 0) == 1_000_000, ContextUsage.percent(.nan) == 0,
-          ContextUsage.percent(0.429) == 42 else {
+          ContextUsage.percent(0.429) == 42,
+          (0...100).allSatisfy({ ContextUsage.percent(Double($0) / 100, rounded: true) == $0 }) else {
         print("FAIL provider counts")
         exit(1)
     }

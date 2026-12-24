@@ -116,7 +116,7 @@ struct UsagePanel: View {
     private func contextWindowSection(usage: ContextUsage, fraction: Double, window: Int) -> some View {
         let usedText: String = Self.tokens(usage.usedTokens)
         let windowText: String = Self.tokens(window)
-        let percent: Int = ContextUsage.percent((fraction * 100.0).rounded() / 100.0)
+        let percent: Int = ContextUsage.percent(fraction, rounded: true)
         let summaryText: String = "\(usedText) / \(windowText) (\(percent)%)"
         HStack {
             Text("Context window")

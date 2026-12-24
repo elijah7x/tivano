@@ -393,8 +393,10 @@ struct ContextUsage: Codable, Hashable, Sendable {
 
     /// A fraction as a whole percentage. A provider's numbers can put it past what an
     /// `Int` holds, and converting that directly would quit the app.
-    static func percent(_ fraction: Double) -> Int {
-        fraction.isNaN ? 0 : Int(min(max(fraction * 100, 0), 1_000_000))
+    static func percent(_ fraction: Double, rounded: Bool = false) -> Int {
+        guard !fraction.isNaN else { return 0 }
+        let percent = min(max(fraction * 100, 0), 1_000_000)
+        return Int(rounded ? percent.rounded() : percent)
     }
 }
 

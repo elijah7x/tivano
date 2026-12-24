@@ -10,6 +10,18 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+### English
+
+### Bug fixes
+
+- The usage panel no longer shows some context window percentages one point too low.
+
+### 简体中文
+
+### 问题修复
+
+- 用量面板里的上下文占用百分比不再偶尔少显示 1%。
+
 ## [3.5.9] - 2026-12-24
 
 ### English
