@@ -26,4 +26,4 @@
 
 ## T08 App 集成入口
 
-`omp_native_stress.py` 与 T08 App 集成脚本（`t08_*.py`）及其 fixture（`Integration.swift`、`mcp_server.py`）已于 2026-11-15 归档到仓库外 artifact root 下的 `private-artifacts/retired-probes-20261115/`，见 `docs/T08-acceptance.md`。
+`omp_native_stress.py` 与 T08 App 集成脚本（`t08_*.py`）及其 fixture（`Integration.swift`、`mcp_server.py`）已于 2026-11-15 归档到仓库外 artifact root 下的 `private-artifacts/retired-probes-20261115/`（原 T08 验收记录保留在 Git 历史中）。

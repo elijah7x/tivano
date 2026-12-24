@@ -61,8 +61,7 @@ The expanded matrix adds failed-start cleanup, unsupported resume, recovery perm
 resume deadlines, repeated cancel/rebuild, report readiness, incremental tool kind,
 probe default restoration, unavailable credential routes, 6,000-delta flood, local
 credential records, patch invalidation and simulated non-DSH ACP turns/cancellation.
-The repaired suite passes 33/33; the original baseline was 4/17. See
-`docs/dsh-validation.md` for source-linked evidence and remaining limitations.
+The repaired suite passes 33/33; the original baseline was 4/17. Historical source-linked validation notes remain in Git history.
 
 ## Archived live and profile runners
 

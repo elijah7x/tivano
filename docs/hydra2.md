@@ -8,7 +8,7 @@
 - Hydra 2 替换派发决策、交接、回报、返工和审查流程，并改变完成 head 的副本保留时机；副本创建、增量落地和 watchdog 的底层算法继续复用。
 - Hydra 不受 Alpha 总开关约束，也没有全局总开关或版本切换，用户在单个对话的模型选择器中按需开关同模型、预设搭配或自适应角色。Settings › 主模型和子代理（`Lead Model & Sub-agents`）提供 `Delegation tilt`（`Restrained` / `Proactive` / `Aggressive`）与三档并发规模（`Conservative (1–4)` / `Relaxed (4–8)` / `Unlimited`），自动提交并合并功能已移除。head profile 编辑入口保留在 Settings，规则可见、可编辑。
 - job 账本不再写入 `mode`；评估时缺少该字段按 v2 解读，v1 从未写入 job 账本。早期 v2 记录缺少的其他字段表示未知，不把未知改写为零或 false。
-- 决策模型（TypeSafe Jev）的影子测试已于 2026-11-14 移除，详见 [hydra-decisions.md](hydra-decisions.md)。
+- 决策模型（TypeSafe Jev）的影子测试已于 2026-11-14 移除，归档记录保存在 Git 历史与仓库外 `private-artifacts/jev-decisions-archive-2026-11-14/`。
 
 ## 基线说明了什么
 

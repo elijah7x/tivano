@@ -8,7 +8,7 @@
 
 Pure native macOS ADE, making creation smoother and calmer — written in Swift and SwiftUI for Apple silicon Macs on macOS 15 Sequoia and later (with Liquid Glass on macOS 26 and later).
 
-![Tivano - Native macOS workspace for coding agents with adaptive sub-agents, isolated Git worktrees, and Liquid Glass](docs/assets/tivano-hero.png)
+![Tivano - Native macOS workspace for coding agents with adaptive sub-agents, isolated Git worktrees, and Liquid Glass](docs/assets/tivano-hero.webp)
 
 ## What Tivano believes
 
