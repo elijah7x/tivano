@@ -10,6 +10,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 
 ## [Unreleased]
 
+## [3.5.9] - 2026-12-24
+
 ### English
 
 ### Refinements
@@ -35,6 +37,10 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 安装窗口换了新设计：薄雾中的松林山谷，一缕风将 Tivano 送往「应用程序」。
 - 代理回复之后，如果有个工具一直没结束，提示会直接说明并提醒你核对回复，不再看起来像整轮都失败了。
 - 一些小改动：进入子代理对话的按钮换了更显眼的图标，输入框的 @ 图标更圆更匀称，编辑搭配时也不用再填「子代理擅长什么」。
+
+### Thanks
+
+- No outside contributors.
 
 ## [3.5.1] - 2026-12-22
 
