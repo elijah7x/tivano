@@ -36,7 +36,6 @@ lead 在每条用户消息开始、首次工具调用之前明确决定哪些部
 - owner 对 agentic 任务的粗略目标派发率依次为约 **30% / 55% / 75%**，普通对话应更低。这是后续观察目标，不是每个 job 的派发配额；现场依据见 `docs/research/hydra2-delegation-2026-10-28.md`。
 - 用户要求的审计、评审或扫描属于可派发的阅读工作：heads 阅读并回报，lead 判断发现，不以“最终检查”为由把整项审计留给 lead。heads 仍不构建、不运行测试、不做验证；回报后的必要构建或测试由 lead 执行。
 - 三种倾向都适用于同模型和搭档组合。共享 heads 的 provider + model 与 lead 相同时称为同模型，effort 单独记录；profile 可覆盖单个 head 的实际配置，评估另看实际 heads。
-- `HydraPair.headsNote` 可由组合编辑器或 Cookbook 配方提供；非空时写入 lead 策略，同模型与搭档组合都生效。
 - 并发规模分为三档：保守（`conservative`，1–4）、宽松（`relaxed`，4–8）与不限（`unlimited`），由主模型按档位指引决定同时派出的子代理数量；全局设置与组合各自指定档位时取更严格的一档，不限档不设固定并发上限。多项目时直接给出完整路由规则，改动均由子代理增量落地回对应工作目录，由主模型统一审查、验证并自行决定 Git 提交与合并。
 - 每个请求最多 20 轮派发，整批计一次；`continue` 返工与新派发共用预算。若某一批最终派出 0 个子代理，直接撤销本次计次，不消耗退轮额度。一轮里所有子代理都失败或被停止且没有落地改动时，这一轮退还，每个请求最多退还 4 次。若连续 3 轮未产生文件改动且期间主代理无构建或编辑进展，提前收口不再派发（连续 2 轮无改动时会提前预警）；剩余轮次不多于 2 轮时也会在回报中提前提示准备收尾。用户亲自发出的消息（包括任务未结束时的追加）重新计数（含连续无改动计数）；自动续接、后台唤醒、报告与拒绝回合不重置。
 - v2 只读子代理（`"files": []`）直接共享对应 checkout 工作，不创建独立副本，回报时也不按“已在 checkout 落地修改”提示。
@@ -81,7 +80,7 @@ lead 在每条用户消息开始、首次工具调用之前明确决定哪些部
 lead 线程追加 `hydraJobs: [HydraJobRecord]`，运行中持续更新：
 
 - 独立 job ID、原始请求、lead `turnID`（不是用户消息 ID）、开始与结束时间；`ending` 为 `completed` / `interrupted` / `hydraOff` / `recovered`，区分正常完成、中断、关闭 Hydra 和恢复收尾。
-- lead provider / model / effort，pair ID，共享 heads provider / model / effort / `headsNote`，job 的 tilt 快照。
+- lead provider / model / effort，pair ID，共享 heads provider / model / effort，job 的 tilt 快照。
 - lead checkout 的 base commit、dirty 标记及按 checkout 保存的 `baseTrees`。tree 是审查基线，不等于完整可重放环境。
 - 每个 head 的 ID、名字、实际 provider / model / effort、brief 字符数、负责路径、状态、执行秒数（不含排队和落地）、落地文件与冲突数、三栏、格式遵守和 continuation 次数。
 - `leadBuilt` 记录任一 lead turn 观察到的构建命令；`leadEditsAfterReports` 累计 report / review turns 的完成编辑调用。两者均为启发式，不能证明所有构建或修改。

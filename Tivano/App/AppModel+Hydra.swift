@@ -359,7 +359,6 @@ extension AppModel {
             headProfiles: [],
             isolatesHeads: settings.hydraIsolateHeads,
             projects: ownRefs,
-            headsNote: keepsModel ? pair?.headsNote?.trimmed.nilIfEmpty : nil,
             headsMatchLead: headsMatchLead,
             tilt: settings.hydraTilt,
             isChimera: isChimera,

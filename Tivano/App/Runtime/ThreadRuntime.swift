@@ -2946,11 +2946,8 @@ final class ThreadRuntime {
         if quiet >= (toolRunning ? Self.quietToolStopAfter : Self.quietStopAfter) {
             // Stopped once: the interrupt watchdog takes it from here.
             guard interruptWatchdog == nil, currentTurnID != nil else { return }
-            let name = thread?.provider.displayName ?? Chrome.localized("The agent")
-            let message = toolRunning
-                ? Chrome.localized("%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.")
-                : Chrome.localized("%@ sent nothing for 10 minutes, so Tivano stopped the turn.")
-            appendNotice(.error, String(format: message, name))
+            let notice = quietStopNotice(toolRunning: toolRunning)
+            appendNotice(notice.level, notice.message)
             interrupt(byUser: false)
         } else if !toolRunning, quiet >= Self.quietLabelAfter {
             let minutes = Int(quiet / 60)

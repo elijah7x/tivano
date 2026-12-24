@@ -36,7 +36,6 @@ extension HydraPrompts {
         }
         var heads = ""
         if !launch.headsMatchLead, let label = launch.headsLabel ?? launch.workerModel { heads += " Heads run on \(label)." }
-        if let note = launch.headsNote?.trimmed, !note.isEmpty { heads += " They are good at: \(note)." }
         let others = launch.projects.dropFirst().map(\.name)
         let projects = others.isEmpty ? "" : " Other sidebar projects also accept their name in `\"project\"`: \(others.joined(separator: ", "))."
         return """

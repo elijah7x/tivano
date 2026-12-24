@@ -144,9 +144,6 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
     /// The purpose-tuned heads of the pair's advanced mode; empty, every head runs on the
     /// shared worker fields above, as before.
     var headProfiles: [HydraHeadProfile]
-    /// What the pair's heads are good at, in the user's words ("fast, for mechanical
-    /// edits", "front-end"). Hydra 2 puts it in the lead's policy; nil or blank is none.
-    var headsNote: String?
 
     init(provider: ProviderKind) {
         id = UUID()
@@ -168,7 +165,6 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
         case maxHeads
         case name
         case headProfiles
-        case headsNote
     }
 
     private struct RawHeadProfileProvider: Decodable {
@@ -232,7 +228,6 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
             )
         }
         headProfiles = decodedProfiles
-        headsNote = container.value(.headsNote, default: nil)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -249,7 +244,6 @@ struct HydraPair: Codable, Hashable, Identifiable, Sendable {
         try container.encode(concurrencyTier, forKey: .concurrencyTier)
         try container.encodeIfPresent(name, forKey: .name)
         try container.encode(headProfiles, forKey: .headProfiles)
-        try container.encodeIfPresent(headsNote, forKey: .headsNote)
     }
 
     /// The provider the heads run on: the lead's, unless the pair sends them elsewhere.
@@ -301,8 +295,6 @@ struct HydraLaunch: Hashable, Sendable {
     /// The projects in the sidebar, the chat's own first: the lead may send a head to any
     /// of them by name, and its work lands there.
     var projects: [HydraProjectRef] = []
-    /// The pair's note on what its heads are good at.
-    var headsNote: String?
     /// Whether the heads run on exactly the lead's provider and model: no pair, or a
     /// pair that changes nothing. The lead then delegates only for parallel or
     /// context-isolating work.

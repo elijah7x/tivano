@@ -63,7 +63,6 @@ extension AppModel {
             headsProvider: launch?.headsProvider.rawValue,
             headsModel: launch?.workerModel,
             headsEffort: launch?.workerEffort,
-            headsNote: launch?.headsNote,
             tilt: launch?.tilt,
             baseCommit: baseCommit,
             baseDirty: baseDirty,

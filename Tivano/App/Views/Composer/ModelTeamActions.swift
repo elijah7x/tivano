@@ -247,7 +247,6 @@ struct ModelTeamActions {
         var next = draft(from: model.temporaryHydraPair(for: thread))
         takeLead(of: thread, into: &next)
         setCrew(crew, of: &next)
-        next.headsNote = nil
         enterKeepingLead(next, temporary: true)
     }
 

@@ -2373,6 +2373,41 @@
         }
       }
     },
+    "%@ replied, but a tool it started never finished. Tivano stopped the turn after 30 quiet minutes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ a répondu, mais un outil qu’il avait lancé ne s’est jamais terminé. Tivano a arrêté le tour après 30 minutes de silence."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ は返信しましたが、開始したツールが終了しませんでした。30 分間出力がなかったため、Tivano がターンを停止しました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 답변했지만 시작한 도구가 끝나지 않았습니다. 30분 동안 아무 출력도 없어 Tivano가 턴을 중지했습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已回复，但它启动的一个工具一直没有结束。静默 30 分钟后，Tivano 停止了这一轮。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已回覆，但它啟動的一個工具一直沒有結束。靜默 30 分鐘後，Tivano 停止了本輪。"
+          }
+        }
+      }
+    },
     "%@ sent nothing for 10 minutes, so Tivano stopped the turn.": {
       "extractionState": "manual",
       "localizations": {
@@ -83142,76 +83177,6 @@
         }
       }
     },
-    "The lead is told this, so it sends this kind of work to the heads. For example: fast, for mechanical edits; or front-end.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cette indication est transmise à l’agent principal afin qu’il confie ce type de tâche aux sous-agents. Par exemple : rapide, pour des retouches mécaniques ; ou front-end."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この説明がリードに伝えられ、該当する作業をサブエージェントへ振り分ける判断に使われます。例：「高速で機械的な編集向け」や「フロントエンド担当」。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 설명이 리드에게 전달되어 해당하는 작업을 서브에이전트에게 맡깁니다. 예: 빠름(단순 수정용) 또는 프런트엔드."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理会收到这段说明，从而把这类工作交给子代理。例如：速度快，适合机械性修改；或前端。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理會收到這段說明，並據此將此類工作交給子代理。例如：速度快，適合機械式修改；或前端。"
-          }
-        }
-      }
-    },
-    "The lead is told this, so it sends this kind of work to the sub-agents. For example: fast, for mechanical edits; or front-end.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cette indication est transmise à l’agent principal afin qu’il confie ce type de tâche aux sous-agents. Par exemple : rapide, pour des retouches mécaniques ; ou front-end."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この説明がリードに伝えられ、該当する作業をサブエージェントへ振り分ける判断に使われます。例：「高速で機械的な編集向け」や「フロントエンド担当」。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 설명이 리드에게 전달되어 해당하는 작업을 하위 에이전트에게 맡깁니다. 예: 빠름(단순 수정용) 또는 프런트엔드."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理会收到这段说明，从而把这类工作交给子代理。例如：速度快，适合机械性修改；或前端。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主代理會收到這段說明，並據此將此類工作交給子代理。例如：速度快，適合機械式修改；或前端。"
-          }
-        }
-      }
-    },
     "The lead keeps parallel sub-agents small (1–4) and picks only what the task needs.": {
       "extractionState": "manual",
       "localizations": {
@@ -97227,41 +97192,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "我們要建構什麼？"
-          }
-        }
-      }
-    },
-    "What the sub-agents are good at": {
-      "extractionState": "manual",
-      "localizations": {
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Points forts des sous-agents"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェントが得意なこと"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트의 강점"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理擅长什么"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理擅長什麼"
           }
         }
       }

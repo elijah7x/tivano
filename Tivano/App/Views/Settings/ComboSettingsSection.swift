@@ -375,7 +375,6 @@ struct HydraPairEditor: View {
         }
         VStack(alignment: .leading, spacing: 0) {
             nameSection(registry: registry)
-            headsNoteSection
             leadSection(registry: registry, providers: providers, options: options, leadEfforts: leadEfforts)
             subagentsSection(registry: registry, headsProviders: headsProviders, headsOptions: headsOptions, workerEfforts: workerEfforts)
             catalogNotes(registry: registry, catalogProviders: catalogProviders)
@@ -411,28 +410,6 @@ struct HydraPairEditor: View {
                 .padding(.vertical, 7)
                 .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             Text("Shown in the model picker and the composer")
-                .font(.ui(.subheadline))
-                .foregroundStyle(Chrome.secondaryText)
-                .padding(.horizontal, 2)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 14)
-    }
-
-    private var headsNoteSection: some View {
-        let noteBinding = Binding<String>(
-            get: { pair.headsNote ?? "" },
-            set: { (text: String) in update { $0.headsNote = text.isEmpty ? nil : text } }
-        )
-        return VStack(alignment: .leading, spacing: 4) {
-            TextField("", text: noteBinding, prompt: Text("What the sub-agents are good at"))
-                .textFieldStyle(.plain)
-                .font(.ui(.title3, weight: .semibold))
-                .foregroundStyle(Chrome.primaryText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Chrome.overlay(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            Text("The lead is told this, so it sends this kind of work to the sub-agents. For example: fast, for mechanical edits; or front-end.")
                 .font(.ui(.subheadline))
                 .foregroundStyle(Chrome.secondaryText)
                 .padding(.horizontal, 2)

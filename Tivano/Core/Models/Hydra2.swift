@@ -357,7 +357,6 @@ struct HydraJobRecord: Codable, Hashable, Identifiable, Sendable {
     var headsProvider: String?
     var headsModel: String?
     var headsEffort: String?
-    var headsNote: String?
     /// The delegation tilt the request ran on; nil on records from before it existed.
     var tilt: HydraTilt?
     /// The lead checkout's HEAD when the request started, and whether it had
@@ -443,7 +442,6 @@ extension HydraJobRecord {
         headsProvider = container.value(.headsProvider, default: nil)
         headsModel = container.value(.headsModel, default: nil)
         headsEffort = container.value(.headsEffort, default: nil)
-        headsNote = container.value(.headsNote, default: nil)
         tilt = container.value(.tilt, default: nil)
         baseCommit = container.value(.baseCommit, default: nil)
         baseDirty = container.value(.baseDirty, default: nil)

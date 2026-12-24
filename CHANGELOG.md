@@ -21,6 +21,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - Sub-agents no longer stop to ask for a go-ahead when your chat has full access. What was approved is noted in the sub-agent's chat, and a real question can now be answered by clicking its notice.
 - The button that opens a sub-agent's chat has a clearer icon of its own, and the @ button in the composer is redrawn to look properly round.
 - The installer window has a new look: a misty pine valley, with the wind carrying Tivano toward Applications.
+- When an agent has replied but a tool it started never finishes, the notice now says so instead of looking like the whole turn failed.
+- Combos no longer ask what their sub-agents are good at. Choosing the model already says it.
 
 ### 简体中文
 
@@ -33,6 +35,8 @@ Release-note prose rules apply to every channel — Stable, Preview, Beta, and `
 - 对话开了完全访问后，子代理不会再停下来等你点同意，同意过什么会记在它的对话里；真有问题要问你时，点一下提示就能进去回答。
 - 进入子代理对话的按钮换了新图标，更显眼，也不再和弹出面板的按钮混淆；输入框的 @ 图标也重新画过，更圆更匀称。
 - 安装窗口换了新设计：薄雾中的松林山谷，一缕风将 Tivano 送往「应用程序」。
+- 回复已经写完、只是有个工具一直没结束时，提示会直接说明，不再看起来像整轮都失败了。
+- 编辑搭配时不用再填「子代理擅长什么」了，选好模型就够。
 
 ## [3.5.1] - 2026-12-22
 
