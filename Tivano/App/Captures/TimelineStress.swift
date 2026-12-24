@@ -7155,7 +7155,7 @@ extension TimelineStress {
             streamGate.paused = true
         }
 
-        let defaultHeight = min(520.0, max(300.0, CGFloat(windowHeight) * 0.5))
+        let defaultHeight = SubagentPanelLayout.defaultHeight(forPaneHeight: CGFloat(windowHeight))
         model.settings.panelSize = CGSize(width: 400, height: defaultHeight)
         stage.resize(to: NSSize(width: 1320, height: CGFloat(windowHeight)))
         await startQuietRunningTurn(
@@ -7240,7 +7240,7 @@ extension TimelineStress {
             }
             activeStreamID = nil
 
-            let defaultHeight = min(520.0, max(300.0, CGFloat(windowHeight) * 0.5))
+            let defaultHeight = SubagentPanelLayout.defaultHeight(forPaneHeight: CGFloat(windowHeight))
             model.settings.panelSize = CGSize(width: CGFloat(width), height: defaultHeight)
             stage.resize(to: NSSize(width: 1320, height: CGFloat(windowHeight)))
 

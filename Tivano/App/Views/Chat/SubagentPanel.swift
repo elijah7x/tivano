@@ -134,6 +134,17 @@ struct SubagentPanelLayout: Equatable {
     var compact = false
     /// Room for the strip, a single-line task over the bar, and the chat box under them.
     static let compactHeight: CGFloat = 280
+    /// Default height for full transcript panels (detailed Hydra heads and helper chats):
+    /// tall enough even on compact panes to clear the top inset, initial brief/message,
+    /// live working card, and composer without tucking the sent message behind the strip,
+    /// and clearly taller than `compactHeight` at first glance.
+    static let defaultHeightFloor: CGFloat = 440
+    static let defaultHeightCeiling: CGFloat = 600
+    static let defaultHeightFraction: CGFloat = 0.6
+
+    static func defaultHeight(forPaneHeight paneHeight: CGFloat) -> CGFloat {
+        min(defaultHeightCeiling, max(defaultHeightFloor, paneHeight * defaultHeightFraction))
+    }
 
     var panelWidth: CGFloat {
         min(max(preferred?.width ?? Self.width, Self.minWidth), max(Self.minWidth, pane.width - 2 * Self.sideMargin))
@@ -168,7 +179,7 @@ struct SubagentPanelLayout: Equatable {
     }
 
     var panelHeight: CGFloat {
-        let ideal = compact ? Self.compactHeight : preferred?.height ?? min(520, max(300, pane.height * 0.5))
+        let ideal = compact ? Self.compactHeight : preferred?.height ?? Self.defaultHeight(forPaneHeight: pane.height)
         let depth = CGFloat(max(1, stackDepth))
         let share = (verticalRoom - (depth - 1) * Self.gap) / depth
         return max(Self.minHeight, min(ideal, share))
